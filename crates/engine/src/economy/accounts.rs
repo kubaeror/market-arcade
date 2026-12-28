@@ -82,41 +82,47 @@ fn prediction_cost_basis_cents(world: &World, actor_id: &str) -> i64 {
 fn inventory_totals(world: &World, actor_id: &str) -> (i64, i64) {
     let mut value = 0i64;
     let mut basis = 0i64;
-    let owned_instances: Vec<&crate::inventory::ItemInstance> =
+    {
+        let mut add_instance = |instance: &crate::inventory::ItemInstance| {
+            value = value.saturating_add(instance_value_cents(world, instance));
+            basis = basis.saturating_add(instance.cost_basis_cents.max(0));
+        };
         if let Some(ids) = world.indexed_owned_instance_ids(actor_id) {
-            ids.filter_map(|id| world.inventory.instances.get(id))
-                .collect()
+            for id in ids {
+                if let Some(instance) = world.inventory.instances.get(id) {
+                    add_instance(instance);
+                }
+            }
         } else {
-            world
-                .inventory
-                .instances
-                .values()
-                .filter(|instance| instance.owner_id == actor_id)
-                .collect()
-        };
-    for instance in owned_instances {
-        value = value.saturating_add(instance_value_cents(world, instance));
-        basis = basis.saturating_add(instance.cost_basis_cents.max(0));
-    }
-    let owned_stacks: Vec<&crate::inventory::ItemStack> =
-        if let Some(ids) = world.indexed_owned_stack_ids(actor_id) {
-            ids.filter_map(|id| world.inventory.stacks.get(id))
-                .collect()
-        } else {
-            world
-                .inventory
-                .stacks
-                .values()
-                .filter(|stack| stack.owner_id == actor_id)
-                .collect()
-        };
-    for stack in owned_stacks {
-        if stack.qty == 0 {
-            continue;
+            for instance in world.inventory.instances.values() {
+                if instance.owner_id == actor_id {
+                    add_instance(instance);
+                }
+            }
         }
-        let qty = i64::try_from(stack.qty).unwrap_or(i64::MAX);
-        value = value.saturating_add(stack_value_cents(world, &stack.sku).saturating_mul(qty));
-        basis = basis.saturating_add(stack.cost_basis_total_cents.max(0));
+    }
+    {
+        let mut add_stack = |stack: &crate::inventory::ItemStack| {
+            if stack.qty == 0 {
+                return;
+            }
+            let qty = i64::try_from(stack.qty).unwrap_or(i64::MAX);
+            value = value.saturating_add(stack_value_cents(world, &stack.sku).saturating_mul(qty));
+            basis = basis.saturating_add(stack.cost_basis_total_cents.max(0));
+        };
+        if let Some(ids) = world.indexed_owned_stack_ids(actor_id) {
+            for id in ids {
+                if let Some(stack) = world.inventory.stacks.get(id) {
+                    add_stack(stack);
+                }
+            }
+        } else {
+            for stack in world.inventory.stacks.values() {
+                if stack.owner_id == actor_id {
+                    add_stack(stack);
+                }
+            }
+        }
     }
     // Detached stack lots held in open Market orders / iceberg hidden reserves.
     for order_id in world.market.book_index.all_ids_for_owner(actor_id) {
@@ -394,7 +400,6 @@ impl World {
             return self.agent_financials(actor_id);
         };
         let Some((
-            risk_profile,
             manual_override,
             stored_weekly_budget,
             weekly_spent,
@@ -403,7 +408,6 @@ impl World {
             fees_cents,
         )) = self.bots.bots.get(&firm_id).map(|firm| {
             (
-                firm.risk_profile.clone(),
                 firm.weekly_budget_overridden,
                 firm.weekly_budget_cents,
                 firm.weekly_spent_cents,
@@ -416,8 +420,14 @@ impl World {
             return self.agent_financials(actor_id);
         };
         let mut fin = self.agent_financials(actor_id)?;
-        let computed_budget =
-            Self::agent_risk_budget_from_financials(&fin, &risk_profile, previous_high_water);
+        let computed_budget = match self.bots.bots.get(&firm_id) {
+            Some(firm) => Self::agent_risk_budget_from_financials(
+                &fin,
+                &firm.risk_profile,
+                previous_high_water,
+            ),
+            None => return self.agent_financials(actor_id),
+        };
         // Explicit override flag only: never infer a manual override from
         // comparing stored budget vs computed (the spend floor can differ).
         let effective_budget = if manual_override {
@@ -516,4 +526,92 @@ pub fn refresh_agent_accounting(world: &mut World, actor_id: &str) -> Option<Age
 #[must_use]
 pub fn agent_risk_budget(world: &World, firm: &BotFirm) -> i64 {
     world.agent_risk_budget(firm)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::BTreeMap;
+
+    use domain::catalog::parse_catalog;
+    use domain::content::{CONTENT_FILES, parse_content};
+    use domain::enums::Difficulty;
+
+    use super::*;
+    use crate::world::initialize_new_world;
+
+    const T0: i64 = 1_700_006_400_000;
+
+    fn test_world() -> World {
+        let data_dir =
+            std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../testdata/curated");
+        let catalog_text =
+            std::fs::read_to_string(data_dir.join("catalog.json")).expect("read curated catalog");
+        let catalog = parse_catalog(&catalog_text).expect("catalog parses");
+        let documents = CONTENT_FILES
+            .into_iter()
+            .map(|stem| {
+                let path = data_dir.join("content").join(format!("{stem}.json"));
+                let text = std::fs::read_to_string(&path)
+                    .unwrap_or_else(|err| panic!("read {}: {err}", path.display()));
+                (stem.to_string(), text)
+            })
+            .collect::<BTreeMap<_, _>>();
+        let content = parse_content(&documents).expect("content parses");
+        let config = content.config.clone();
+        initialize_new_world(&catalog, &content, &config, 730, T0).expect("world")
+    }
+
+    #[test]
+    fn inventory_totals_match_indexed_and_full_scan_paths() {
+        let mut world = test_world();
+        let alice = world
+            .create_profile("Alice", Difficulty::Standard, None, T0)
+            .expect("profile")
+            .id;
+        let unique = world
+            .catalog
+            .skus
+            .iter()
+            .filter(|(sku, meta)| !meta.stackable && world.is_sku_tradable(sku))
+            .min_by_key(|(sku, meta)| (meta.seed_price_cents, (*sku).clone()))
+            .map(|(sku, _)| sku.clone())
+            .expect("tradable unique sku");
+        let meta = world.catalog.sku(&unique).cloned().expect("meta");
+        world
+            .mint_instance(
+                &alice,
+                &unique,
+                100_000,
+                meta.wear.clone(),
+                meta.edition.clone(),
+                1_000,
+                "test",
+                None,
+                None,
+            )
+            .expect("mint unique");
+        let stack = world
+            .catalog
+            .skus
+            .iter()
+            .filter(|(sku, meta)| meta.stackable && world.is_sku_tradable(sku))
+            .min_by_key(|(sku, meta)| (meta.seed_price_cents, (*sku).clone()))
+            .map(|(sku, _)| sku.clone())
+            .expect("tradable stack sku");
+        world
+            .mint_stack(&alice, &stack, 3, 3_000, "test", None, None)
+            .expect("mint stack");
+
+        assert!(world.inventory.owner_index.is_some());
+        let indexed = inventory_totals(&world, &alice);
+        assert!(indexed.0 > 0);
+        assert!(indexed.1 > 0);
+
+        world.inventory.owner_index = None;
+        let scanned = inventory_totals(&world, &alice);
+        assert_eq!(
+            indexed, scanned,
+            "indexed and full-scan inventory totals must match"
+        );
+    }
 }
