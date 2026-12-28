@@ -153,7 +153,8 @@ test.describe('Platform-scoped trade locks (Market vs Vault/Trade)', () => {
       'aria-pressed',
       'true',
     )
-    await ticket.getByLabel('Limit price').fill('0.50')
+    const askPriceCents = await restingAskPrice(ctx, BANANA_SKU)
+    await ticket.getByLabel('Limit price').fill((askPriceCents / 100).toFixed(2))
     await ticket.getByRole('button', { name: 'Preview' }).click()
     const placeAsk = ticket.getByRole('button', { name: 'Place ask' })
     await expect(placeAsk).toBeEnabled()
@@ -164,7 +165,8 @@ test.describe('Platform-scoped trade locks (Market vs Vault/Trade)', () => {
       placeAsk.click(),
     ])
     expect(orderResponse.ok()).toBeTruthy()
-    const order = (await orderResponse.json()) as { order: { id: string } }
+    const order = (await orderResponse.json()) as { order: { id: string; status: string } }
+    expect(order.order.status).toBe('open')
     const cancel = await page.request.delete(`/api/market/orders/${order.order.id}`)
     expect(cancel.ok()).toBeTruthy()
 
