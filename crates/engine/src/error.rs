@@ -714,6 +714,12 @@ pub enum WorldError {
     /// Agent business request violates caps/ownership/interval rules.
     #[error("invalid agent business request: {0}")]
     BusinessRuleViolation(String),
+    /// T56 P1 realism systems are disabled in world configuration.
+    #[error("realism systems are disabled")]
+    RealismDisabled,
+    /// Sponsorship, negotiation, auction or prediction realism rule violated.
+    #[error("invalid realism request: {0}")]
+    RealismRuleViolation(String),
     /// RFQ/dark-pool flow is disabled in world configuration.
     #[error("rfq is disabled")]
     RfqDisabled,
@@ -935,6 +941,8 @@ impl WorldError {
             Self::InsuranceInsolvent => "insurance_insolvent",
             Self::BusinessDisabled => "business_disabled",
             Self::BusinessRuleViolation(_) => "invalid_business_request",
+            Self::RealismDisabled => "realism_disabled",
+            Self::RealismRuleViolation(_) => "invalid_realism_request",
             Self::RfqDisabled => "rfq_disabled",
             Self::RfqRequestNotFound => "rfq_request_not_found",
             Self::RfqQuoteNotFound => "rfq_quote_not_found",

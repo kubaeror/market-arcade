@@ -74,6 +74,8 @@ fn defaults_are_staged_and_band_counts_are_exact() {
     assert_eq!(config.volatility.speed_amplification_max_bps, 35_000);
 
     assert!(!config.game_demand.enabled);
+    assert!(!config.realism.enabled);
+    assert!(config.realism.is_default());
     assert!(!config.rfq.enabled);
     assert!(!config.stream.enabled);
     assert!(!config.telemetry.enabled);
@@ -143,6 +145,7 @@ fn partial_and_legacy_json_deserialize_with_nested_defaults() {
     assert_eq!(partial.stream, defaults.stream);
     assert_eq!(partial.telemetry, defaults.telemetry);
     assert_eq!(partial.scenario, defaults.scenario);
+    assert_eq!(partial.realism, defaults.realism);
     assert_eq!(partial.narratives_enabled, defaults.narratives_enabled);
 
     // A legacy `GameConfig` without a `simulation` section still parses with
@@ -170,6 +173,43 @@ fn partial_and_legacy_json_deserialize_with_nested_defaults() {
     }))
     .expect("legacy config without simulation");
     assert_eq!(legacy.simulation, SimulationConfig::default());
+}
+
+#[test]
+fn realism_config_defaults_disabled_roundtrips_and_validates_bounds() {
+    let config = SimulationConfig::default();
+    let realism = &config.realism;
+    assert!(!realism.enabled);
+    assert!(realism.is_default());
+    assert_eq!(realism.max_negotiation_rounds, 3);
+    assert_eq!(realism.max_sponsor_payment_cents, 1_000_000);
+
+    let encoded = serde_json::to_value(realism).expect("serialize realism");
+    let decoded: domain::content::config::SimulationRealismConfig =
+        serde_json::from_value(encoded).expect("deserialize realism");
+    assert_eq!(&decoded, realism);
+    // Default section is omitted from serialized defaults.
+    assert!(
+        serde_json::to_value(&config)
+            .expect("simulation json")
+            .get("realism")
+            .is_none()
+    );
+
+    let mut bad = config.clone();
+    bad.realism.max_negotiation_rounds = 0;
+    assert_invalid(&bad, "max_negotiation_rounds");
+    let mut bad = config.clone();
+    bad.realism.max_active_rumor_cycles = 40;
+    assert_invalid(&bad, "max_active_rumor_cycles");
+    let mut bad = config;
+    bad.realism.auction_snipe_shade_bps = 1_001;
+    assert_invalid(&bad, "auction_snipe_shade_bps");
+
+    let unknown: serde_json::Error =
+        serde_json::from_str::<SimulationConfig>(r#"{"realism": {"mystery": 1}}"#)
+            .expect_err("unknown nested realism field");
+    assert!(unknown.to_string().contains("unknown field"));
 }
 
 #[test]

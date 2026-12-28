@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom'
 import { BarChart3, Building2, FileText, Gauge, RefreshCw } from 'lucide-react'
 
 import {
+  useAnalystTrackRecords,
   useConsensusAll,
   useFirmReports,
   useSentiment,
@@ -19,6 +20,7 @@ import {
 } from '../../lib/format'
 import { Badge } from '../ui/Badge'
 import { ConsensusRow, SentimentRow } from './AnalystConsensusRow'
+import { AnalystTrackRecordsPanel } from './AnalystTrackRecordsPanel'
 import { Button } from '../ui/Button'
 import { Panel } from '../ui/Card'
 import { SearchInput } from '../ui/SearchInput'
@@ -29,6 +31,7 @@ import { Table, TBody, TH, THead, TR } from '../ui/Table'
 export function AnalystTab() {
   const consensusQuery = useConsensusAll(true)
   const sentimentQuery = useSentiment()
+  const trackRecordsQuery = useAnalystTrackRecords()
   const inventoryQuery = useInventory(true)
   const watchlistQuery = useWatchlist(true)
   const firmReports = useFirmReports(4)
@@ -181,6 +184,15 @@ export function AnalystTab() {
               the MIB.
             </p>
           </Panel>
+
+          {trackRecordsQuery.data && (
+            <AnalystTrackRecordsPanel
+              enabled={trackRecordsQuery.data.enabled}
+              records={trackRecordsQuery.data.records}
+              metrics={trackRecordsQuery.data.metrics}
+              rumorCycles={trackRecordsQuery.data.rumor_cycles}
+            />
+          )}
 
           <Panel
             title="Firm Reports archive"

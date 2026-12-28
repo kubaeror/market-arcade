@@ -37,10 +37,11 @@ pub use config::{
     SessionConfig, SimulationAgentBusinessConfig, SimulationAgentModelsConfig,
     SimulationCalendarConfig, SimulationConfig, SimulationFundamentalsConfig,
     SimulationGameDemandConfig, SimulationLiquidityConfig, SimulationNewsDiffusionConfig,
-    SimulationOrderProfileConfig, SimulationPopulationConfig, SimulationRfqConfig,
-    SimulationRivalryConfig, SimulationScenarioConfig, SimulationSchedulerConfig,
-    SimulationStreamConfig, SimulationTelemetryConfig, SimulationVolatilityConfig,
-    TRADE_HOLD_PROFILES, TapeImpactValuation, ValuationConfig, default_population_bands,
+    SimulationOrderProfileConfig, SimulationPopulationConfig, SimulationRealismConfig,
+    SimulationRfqConfig, SimulationRivalryConfig, SimulationScenarioConfig,
+    SimulationSchedulerConfig, SimulationStreamConfig, SimulationTelemetryConfig,
+    SimulationVolatilityConfig, TRADE_HOLD_PROFILES, TapeImpactValuation, ValuationConfig,
+    default_population_bands,
 };
 pub use contacts::{Contact, ContactAvatar, ContactsDoc, TrustLevel, UnlockCondition, UnlockRule};
 pub use crafting_config::{

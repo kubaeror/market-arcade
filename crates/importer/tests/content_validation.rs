@@ -174,6 +174,16 @@ fn simulation_config_section_is_validated_by_content_validator() {
     bundle.config.payload.simulation.instruments.enabled = true;
     bundle.config.payload.simulation.instruments.max_instruments = 0;
     assert_invalid(&catalog, &bundle, "max_instruments");
+
+    let (catalog, mut bundle) = committed();
+    bundle.config.payload.simulation.realism.enabled = true;
+    bundle
+        .config
+        .payload
+        .simulation
+        .realism
+        .max_negotiation_rounds = 0;
+    assert_invalid(&catalog, &bundle, "max_negotiation_rounds");
 }
 
 #[test]

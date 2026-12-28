@@ -85,6 +85,7 @@ impl crate::world::World {
             expires_at_ms: plan.preview.expires_at_ms,
             created_at_ms: self.world_time_ms,
             message: request.message.clone(),
+            counter_of: None,
             decline_reason,
             escrow,
             settlement: None,
@@ -300,11 +301,16 @@ impl crate::world::World {
         old_trial.status = QuietDealStatus::Declined;
         old_trial.decline_reason = Some("countered by profile".to_string());
         trial.quiet.deals.insert(deal_id.to_string(), old_trial);
+        trial.note_quiet_negotiation(deal_id, profile_id, &fallback_counterparty, now_ms)?;
         let mut new_request = request.clone();
         if new_request.counterparty_id.is_none() {
             new_request.counterparty_id = Some(fallback_counterparty);
         }
-        let new_deal = trial.create_quiet_deal(profile_id, &new_request, now_ms)?;
+        let mut new_deal = trial.create_quiet_deal(profile_id, &new_request, now_ms)?;
+        new_deal.counter_of = Some(deal_id.to_string());
+        if let Some(stored) = trial.quiet.deals.get_mut(&new_deal.id) {
+            stored.counter_of = Some(deal_id.to_string());
+        }
         *self = trial;
         Ok(new_deal)
     }

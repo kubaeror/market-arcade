@@ -37,6 +37,7 @@ pub mod profile;
 pub mod profile_preferences;
 pub mod progression;
 pub mod quiet;
+pub mod realism;
 pub mod sim;
 pub mod subsystems;
 pub mod tape;

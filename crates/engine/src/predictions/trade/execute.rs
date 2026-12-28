@@ -33,6 +33,17 @@ impl crate::world::World {
             .cloned()
             .ok_or_else(|| WorldError::PredictionMarketNotFound(preview.market_id.clone()))?;
         let old_price = market.price_yes_cents;
+        let realism_edge_bps =
+            if self.realism_enabled() && self.rules.simulation.realism.prediction_depth_enabled {
+                self.bots
+                    .bots
+                    .values()
+                    .find(|bot| bot.actor_id == actor_id)
+                    .and_then(|bot| self.agent_prediction_probability_bps(&bot.id, &market.id))
+                    .map(|model_bps| (model_bps - market.price_yes_cents.saturating_mul(100)).abs())
+            } else {
+                None
+            };
         let price_min = self.rules.predictions.price_min_cents.max(1);
         let price_max = self.rules.predictions.price_max_cents.max(price_min);
         let mut realized = 0i64;
@@ -249,6 +260,18 @@ impl crate::world::World {
             related_id: Some(market.id.clone()),
         });
         self.refresh_prediction_marks_for(actor_id);
+        let tracked_volume = if preview.action == "buy" {
+            preview.amount_cents
+        } else {
+            preview.net_credit_cents
+        };
+        self.record_prediction_participation(
+            actor_id,
+            &market.id,
+            tracked_volume,
+            realism_edge_bps,
+            now_ms,
+        );
         self.revision = self.revision.saturating_add(1);
         let market_after = self
             .predictions

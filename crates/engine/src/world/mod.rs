@@ -205,6 +205,14 @@ pub struct World {
         skip_serializing_if = "crate::instruments::InstrumentsState::is_empty"
     )]
     pub instruments: CowSlot<crate::instruments::InstrumentsState>,
+    /// Sparse bounded T56 realism state (sponsorships, analyst track records/
+    /// rumor cycles, negotiation, auction strategy and prediction depth;
+    /// omitted while empty so disabled/legacy snapshots stay unchanged).
+    #[serde(
+        default,
+        skip_serializing_if = "crate::realism::RealismState::is_empty"
+    )]
+    pub realism: CowSlot<crate::realism::RealismState>,
     /// Transient sparse membership cache of the current Armory rotation offers
     /// (never serialized; rebuilt at init/hydration and rotation rollover).
     #[serde(skip, default)]
@@ -474,6 +482,7 @@ impl World {
         world.hydrate_agent_models();
         world.hydrate_agent_realism();
         world.hydrate_narratives();
+        world.hydrate_realism();
         world.rebuild_market_book_index();
         world.validate_invariants()?;
         world.validate_hydrated_money_conservation()?;

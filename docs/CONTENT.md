@@ -67,7 +67,10 @@ Top-level sections: `game`, `currency`, `units`, `clock`, `session`, `locks`,
 `market`, `difficulty`, `vault`, `promos`, `booms`, `quiet_desk`, `lot_house`,
 `armory`, `credit`, `predictions`, `leagues`, `provenance`, `lockers`, `bots`,
 `fees`, `risk_caps`, `valuation`, `market_maker`, `crafting`, `simulation`,
-`comments`.
+`comments`. Within `simulation`, optional `instruments` (T45) and `realism`
+(T56) sections default to disabled and are omitted from serialized defaults;
+`simulation.realism` fields/bounds are documented in
+[`docs/ECONOMY_SIMULATION.md`](ECONOMY_SIMULATION.md).
 
 ### `market` / `valuation` (Task 5)
 

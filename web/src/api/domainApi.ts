@@ -207,6 +207,7 @@ export const analystApi = {
   consensus: (params: ConsensusParams = {}) =>
     api.get<ConsensusListResponse>('/analyst/consensus', params),
   sentiment: () => api.get<SentimentResponse>('/analyst/sentiment'),
+  trackRecords: () => api.get<import('./types').AnalystTrackRecordsResponse>('/analyst/track-records'),
 }
 
 /** Fetches the top consensus movers by absolute expected 7-day change. */

@@ -89,6 +89,12 @@ pub enum LedgerKind {
     InvestorContribution,
     /// External investor capital buyback out of an agent.
     InvestorBuyback,
+    /// Sponsor contract payment/ownership funding transfer (T56).
+    Sponsorship,
+    /// Ownership stake capital contribution (T56).
+    OwnershipStake,
+    /// League prize payment to a winning firm/profile (T56).
+    LeaguePrize,
     /// Any other movement.
     Other,
 }
@@ -150,6 +156,9 @@ impl LedgerKind {
             "dividend" => Self::Dividend,
             "investor_contribution" => Self::InvestorContribution,
             "investor_buyback" => Self::InvestorBuyback,
+            "sponsorship" => Self::Sponsorship,
+            "ownership_stake" => Self::OwnershipStake,
+            "league_prize" => Self::LeaguePrize,
             "other" => Self::Other,
             _ => return None,
         };

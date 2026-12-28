@@ -191,6 +191,9 @@ pub struct QuietDeal {
     /// Message.
     #[serde(default)]
     pub message: Option<String>,
+    /// Original deal id for explicit counteroffers (T56).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub counter_of: Option<String>,
     /// Decline/counter reason.
     #[serde(default)]
     pub decline_reason: Option<String>,

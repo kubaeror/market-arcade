@@ -45,9 +45,10 @@ pub use simulation_config::{
     SimulationCalendarConfig, SimulationConfig, SimulationFundamentalsConfig,
     SimulationGameDemandConfig, SimulationInstrumentsConfig, SimulationLiquidityConfig,
     SimulationNewsDiffusionConfig, SimulationOrderProfileConfig, SimulationPopulationConfig,
-    SimulationRfqConfig, SimulationRivalryConfig, SimulationScenarioConfig,
-    SimulationSchedulerConfig, SimulationStreamConfig, SimulationTelemetryConfig,
-    SimulationVolatilityConfig, TRADE_HOLD_PROFILES, default_population_bands,
+    SimulationRealismConfig, SimulationRfqConfig, SimulationRivalryConfig,
+    SimulationScenarioConfig, SimulationSchedulerConfig, SimulationStreamConfig,
+    SimulationTelemetryConfig, SimulationVolatilityConfig, TRADE_HOLD_PROFILES,
+    default_population_bands,
 };
 
 #[path = "world_config.rs"]

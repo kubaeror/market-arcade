@@ -147,6 +147,7 @@ impl World {
         self.analyst_tick(now);
         self.league_tick(now);
         self.narrative_daily_tick(now);
+        self.on_realism_tick(now);
         self.signal_diffusion_tick(now);
         self.recompute_macro_state(now);
         self.sync_active_event_kinds(now);

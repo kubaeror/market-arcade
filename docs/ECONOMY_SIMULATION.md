@@ -33,6 +33,44 @@ Authoritative field-by-field contracts live in [`docs/API.md`](API.md),
   flippers, snipers, collector funds, whales, unboxer/alchemists, casual
   cohorts and analysts.
 
+## P1 realism systems (T56, config-gated)
+
+`simulation.realism` is disabled by default (`enabled=false`, default section
+omitted from serialized `config.json`) and leaves state, snapshots and read
+routes unchanged when disabled. Enabled bounds: `max_sponsor_contracts=32`,
+`max_sponsor_payments=128`, `max_sponsor_stories=32`,
+`max_sponsor_payment_cents=1_000_000`, `max_sponsor_duration_ticks=4032`,
+`max_negotiation_rounds=3`, `max_negotiation_records=128`,
+`max_auction_events=32`, `auction_snipe_shade_bps=250`,
+`max_prediction_participation_records=64`,
+`prediction_information_bonus_cap_bps=500`, `rumor_cycle_interval_ticks=288`,
+`rumor_cycle_ttl_ticks=288`, `max_active_rumor_cycles=4`,
+`max_rumor_cycles=32`.
+
+- **Sponsorships / ownership / league prizes.** `World::create_sponsor_contract`
+  supports `sponsorship`, `ownership_stake` and `league_prize` contracts with
+  caps, installment schedule and expiry. First installment pays immediately for
+  sponsorship/ownership; league prizes pay once at expiry to the deterministic
+  league leader (or explicit recipient). Internal sponsors use real
+  Vault/Market accounts and `LedgerKind::Sponsorship/OwnershipStake/LeaguePrize`;
+  external sponsors (`external_sector`/`investor:*`) use tracked
+  `ExternalFundingKind::Sponsorship` + `LedgerKind::ExternalFlow` and increment
+  `minted_sponsorship_cents`. Insufficient funds default the contract without
+  negative balances; stories record bounded season-linked public narration.
+- **Analyst track records & rumor cycles.** Public track records read T44
+  `forecasts.stats` and `analyst_forecast_metrics()` exactly (no second model);
+  rumor cycles deterministically open/resolve bounded `RumorRecord`s linked to
+  analysts, publish T53 `Rumor` signals/news and never expose outcomes before
+  their scheduled resolution.
+- **Negotiation, auctions and prediction depth.** Exchange/Quiet/Wanted
+  counteroffers are bounded by `max_negotiation_rounds`; Wanted counteroffers
+  adjust escrow and settle real matching inventory at the negotiated price.
+  Auction strategy produces shaded/sniping bids via `plan_auction_bid` and real
+  `place_lot_bid` (anti-snipe extensions preserved). Prediction trades record
+  per-market/per-archetype participation and bounded information scores across
+  all participating agent archetypes. All T56 history/state is capped and
+  omission-safe in snapshots.
+
 ## Money, accounting and supply
 
 - **Tracked money supply.** Every cash leg (starting capital, entrant funding,
