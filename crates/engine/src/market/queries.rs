@@ -2,9 +2,7 @@
 //! and owner order/ladder listings.
 
 use crate::error::WorldError;
-use crate::market::book::{
-    aggregate_levels, iceberg_view, ladder_view, mid_and_spread, order_view,
-};
+use crate::market::book::{aggregate_levels, iceberg_view, ladder_view, mid_and_spread};
 use crate::market::candles::aggregate_candles;
 use crate::market::liquidity::LiquidityQuoteLevel;
 use crate::market::query_views::{
@@ -799,7 +797,10 @@ impl crate::world::World {
                     .cmp(&a.created_at_ms)
                     .then_with(|| b.id.cmp(&a.id))
             });
-            own_orders = owned.into_iter().map(order_view).collect();
+            own_orders = owned
+                .into_iter()
+                .map(|order| self.enriched_order_view(order))
+                .collect();
         }
         Ok(OrderBookView {
             sku: sku.to_string(),
@@ -1362,7 +1363,10 @@ impl crate::world::World {
                 .cmp(&a.created_at_ms)
                 .then_with(|| b.id.cmp(&a.id))
         });
-        orders.into_iter().map(order_view).collect()
+        orders
+            .into_iter()
+            .map(|order| self.enriched_order_view(order))
+            .collect()
     }
 
     /// Lists ladders belonging to `owner_id` (newest first).
@@ -1405,7 +1409,10 @@ impl crate::world::World {
     /// Returns a single order view by id (public helper for tests/ops).
     #[must_use]
     pub fn order_view_by_id(&self, order_id: &str) -> Option<OrderView> {
-        self.market.orders.get(order_id).map(order_view)
+        self.market
+            .orders
+            .get(order_id)
+            .map(|order| self.enriched_order_view(order))
     }
 
     /// Whether a SKU is stackable (quantity-based) in this world.

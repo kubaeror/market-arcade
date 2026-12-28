@@ -208,6 +208,24 @@ impl GameConfig {
         self.armory.validate()?;
         self.credit.validate()?;
         self.simulation.validate()?;
+        // T38 trade-hold profile consistency: the default `game_30m` profile
+        // must match the legacy purchase lock duration; the realism profile
+        // must be explicitly longer (validated above).
+        let order_profile = &self.simulation.order_profile;
+        if order_profile.trade_hold_profile == "game_30m"
+            && order_profile.trade_hold_ms != self.locks.purchase_lock_ms
+        {
+            return Err(invalid_config(
+                "simulation.order_profile.trade_hold_ms must equal locks.purchase_lock_ms for trade_hold_profile `game_30m`",
+            ));
+        }
+        if order_profile.trade_hold_profile == "realism_7d"
+            && order_profile.realism_trade_hold_ms <= self.locks.purchase_lock_ms
+        {
+            return Err(invalid_config(
+                "simulation.order_profile.realism_trade_hold_ms must exceed locks.purchase_lock_ms for trade_hold_profile `realism_7d`",
+            ));
+        }
         // T55 league season narrative bounds and calendar seasons share one
         // game-day timeline; keep the configurable season lengths aligned.
         let league_season_days = u64::from(self.leagues.season_weeks.max(1)) * 7;

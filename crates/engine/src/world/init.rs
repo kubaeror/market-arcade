@@ -470,6 +470,7 @@ pub fn initialize_new_world_with_pricebook(
         office: OfficeState::default().into(),
         trade_journal: crate::trade_journal::TradeJournalState::default().into(),
         auto_buy: crate::auto_buy::AutoBuyState::default().into(),
+        rfq: crate::market::rfq::RfqState::default().into(),
         idempotency: crate::idempotency::IdempotencyState::default().into(),
         offline_reports: BTreeMap::new().into(),
         catchup_progress: None,

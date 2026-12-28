@@ -438,6 +438,16 @@ pub struct MarketState {
     /// Iceberg groups keyed by id.
     #[serde(default)]
     pub icebergs: BTreeMap<String, Iceberg>,
+    /// Persisted stop/trailing trigger metadata keyed by order id (T38;
+    /// omitted from snapshots while no advanced orders have been placed).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub stop_orders: BTreeMap<String, StopTriggerMeta>,
+    /// Persisted pegged/relative quote metadata keyed by order id (T38).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub peg_orders: BTreeMap<String, PegMeta>,
+    /// Persisted latency-queue metadata keyed by order id (T38).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub pending_orders: BTreeMap<String, PendingOrderMeta>,
     /// Placeholder cash accounts for non-profile bot actors (Task 11 replaces).
     #[serde(default)]
     pub actor_cash: BTreeMap<String, i64>,
@@ -485,6 +495,9 @@ impl Default for MarketState {
             book_index: MarketBookIndex::default(),
             ladders: BTreeMap::new(),
             icebergs: BTreeMap::new(),
+            stop_orders: BTreeMap::new(),
+            peg_orders: BTreeMap::new(),
+            pending_orders: BTreeMap::new(),
             actor_cash: BTreeMap::new(),
             next_order_serial: 1,
             next_trade_serial: 1,
@@ -631,11 +644,37 @@ impl MarketState {
         self.orders.insert(order.id.clone(), order);
     }
 
-    /// Removes an order from `orders` and the transient book index.
+    /// Removes an order from `orders`, its advanced-order metadata maps and the
+    /// transient book index.
     pub fn remove_stored_order(&mut self, order_id: &str) -> Option<Order> {
+        self.stop_orders.remove(order_id);
+        self.peg_orders.remove(order_id);
+        self.pending_orders.remove(order_id);
         let order = self.orders.remove(order_id)?;
         self.book_index.on_remove(&order);
         Some(order)
+    }
+
+    /// Registers a persisted stop/trailing trigger metadata entry for an order.
+    pub fn set_stop_meta(&mut self, order_id: &str, meta: StopTriggerMeta) {
+        self.stop_orders.insert(order_id.to_string(), meta);
+    }
+
+    /// Registers persisted pegged-order metadata.
+    pub fn set_peg_meta(&mut self, order_id: &str, meta: PegMeta) {
+        self.peg_orders.insert(order_id.to_string(), meta);
+    }
+
+    /// Registers persisted latency-queue metadata.
+    pub fn set_pending_meta(&mut self, order_id: &str, meta: PendingOrderMeta) {
+        self.pending_orders.insert(order_id.to_string(), meta);
+    }
+
+    /// Clears all advanced-order metadata for a terminal/pruned order id.
+    pub fn clear_advanced_meta(&mut self, order_id: &str) {
+        self.stop_orders.remove(order_id);
+        self.peg_orders.remove(order_id);
+        self.pending_orders.remove(order_id);
     }
 
     /// Synchronizes the index after an in-place mutation of the stored order

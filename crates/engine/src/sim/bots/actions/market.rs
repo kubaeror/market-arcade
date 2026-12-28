@@ -137,14 +137,16 @@ impl World {
             let cash = self.venue_balance(&firm.actor_id, Wallet::Market);
             let buy_notional = bid.saturating_mul(qty);
             if risk_mult >= 6_500 && cash >= buy_notional.saturating_mul(2).max(100) {
-                let request = OrderRequest {
-                    kind: "limit".to_string(),
-                    side: "buy".to_string(),
-                    sku: sku.clone(),
-                    price_cents: Some(bid),
-                    qty,
-                    ..OrderRequest::default()
-                };
+                let request = self
+                    .bot_pegged_quote_request("buy", &sku, bid, qty)
+                    .unwrap_or(OrderRequest {
+                        kind: "limit".to_string(),
+                        side: "buy".to_string(),
+                        sku: sku.clone(),
+                        price_cents: Some(bid),
+                        qty,
+                        ..OrderRequest::default()
+                    });
                 let _ = self.bot_place_resting(&firm.id, &request, now_ms);
             }
             let available = self.bot_available_units(&firm.actor_id, &sku);
@@ -166,18 +168,61 @@ impl World {
                         ..OrderRequest::default()
                     }
                 } else {
-                    OrderRequest {
-                        kind: "limit".to_string(),
-                        side: "sell".to_string(),
-                        sku: sku.clone(),
-                        price_cents: Some(ask),
-                        qty,
-                        ..OrderRequest::default()
-                    }
+                    self.bot_pegged_quote_request("sell", &sku, ask, qty)
+                        .unwrap_or(OrderRequest {
+                            kind: "limit".to_string(),
+                            side: "sell".to_string(),
+                            sku: sku.clone(),
+                            price_cents: Some(ask),
+                            qty,
+                            ..OrderRequest::default()
+                        })
                 };
                 let _ = self.bot_place_resting(&firm.id, &request, now_ms);
             }
         }
+    }
+
+    /// Builds a pegged/relative market-maker quote when the config-gated
+    /// profile enables pegged orders; returns `None` (legacy limit quote) when
+    /// disabled or when no reference price is available.
+    fn bot_pegged_quote_request(
+        &self,
+        side: &str,
+        sku: &str,
+        desired_price_cents: i64,
+        qty: i64,
+    ) -> Option<OrderRequest> {
+        let profile = &self.rules.simulation.order_profile;
+        if !(profile.advanced_orders_enabled && profile.pegged_orders_enabled) {
+            return None;
+        }
+        let reference = self
+            .derived_market_state(sku)
+            .ok()
+            .map(|state| state.reference_cents)
+            .filter(|reference| *reference > 0)?;
+        let cap = i64::try_from(profile.max_pegged_offset_bps).unwrap_or(0);
+        let raw_offset = crate::valuation::mul_div_sat(
+            desired_price_cents.saturating_sub(reference),
+            10_000,
+            reference,
+        );
+        let offset_bps = raw_offset.clamp(-cap, cap);
+        let order_side = if side == "buy" {
+            crate::market::OrderSide::Buy
+        } else {
+            crate::market::OrderSide::Sell
+        };
+        self.bounded_pegged_price_cents(sku, order_side, reference, offset_bps, cap)?;
+        Some(OrderRequest {
+            kind: "pegged".to_string(),
+            side: side.to_string(),
+            sku: sku.to_string(),
+            qty,
+            peg_offset_bps: Some(offset_bps),
+            ..OrderRequest::default()
+        })
     }
 
     #[allow(clippy::too_many_lines)]

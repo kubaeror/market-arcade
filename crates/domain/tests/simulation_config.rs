@@ -449,3 +449,39 @@ fn every_simulation_section_validates_bounds() {
     config.scenario.max_days = 0;
     assert_invalid(&config, "max_days");
 }
+
+#[test]
+fn trade_hold_profile_duration_cross_checks_and_active_selector() {
+    let config = parse_content(&content_texts())
+        .expect("committed content parses")
+        .config;
+    config.validate().expect("default config valid");
+    assert_eq!(
+        config.simulation.order_profile.active_trade_hold_ms(),
+        1_800_000
+    );
+    assert!(!config.simulation.order_profile.uses_realism_trade_hold());
+
+    let mut bad_game = config.clone();
+    bad_game.simulation.order_profile.trade_hold_ms = 123_456;
+    let err = bad_game.validate().expect_err("game_30m duration mismatch");
+    assert!(err.to_string().contains("trade_hold_ms"), "{err}");
+
+    let mut realism = config.clone();
+    realism.simulation.order_profile.trade_hold_profile = "realism_7d".to_string();
+    realism
+        .validate()
+        .expect("realism profile valid with default durations");
+    assert_eq!(
+        realism.simulation.order_profile.active_trade_hold_ms(),
+        604_800_000
+    );
+    assert!(realism.simulation.order_profile.uses_realism_trade_hold());
+
+    let mut bad_realism = realism.clone();
+    bad_realism.simulation.order_profile.realism_trade_hold_ms = bad_realism.locks.purchase_lock_ms;
+    let err = bad_realism
+        .validate()
+        .expect_err("realism duration must exceed legacy lock");
+    assert!(err.to_string().contains("realism_trade_hold_ms"), "{err}");
+}

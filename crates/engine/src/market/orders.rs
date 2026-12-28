@@ -6,7 +6,7 @@ mod execute;
 pub(crate) use execute::OrderAtomicityAbort;
 mod finalize;
 mod history;
-mod parse;
+pub(crate) mod parse;
 pub(crate) mod preview;
 pub(crate) mod taker;
 

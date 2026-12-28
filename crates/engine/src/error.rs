@@ -179,7 +179,8 @@ pub enum WorldError {
     /// Quantity is zero, negative, above the cap or inconsistent.
     #[error("invalid quantity: {0}")]
     InvalidQty(String),
-    /// Order kind is not `limit`, `market` or `iceberg`.
+    /// Order kind is not `limit`, `market` or `iceberg` (or a disabled
+    /// optional advanced order kind).
     #[error("invalid order kind `{0}`")]
     InvalidOrderKind(String),
     /// Side is not `buy` or `sell`.
@@ -701,6 +702,24 @@ pub enum WorldError {
     /// Agent business request violates caps/ownership/interval rules.
     #[error("invalid agent business request: {0}")]
     BusinessRuleViolation(String),
+    /// RFQ/dark-pool flow is disabled in world configuration.
+    #[error("rfq is disabled")]
+    RfqDisabled,
+    /// RFQ request does not exist or is not visible to this actor.
+    #[error("rfq request not found")]
+    RfqRequestNotFound,
+    /// RFQ quote does not exist or is not visible to this actor.
+    #[error("rfq quote not found")]
+    RfqQuoteNotFound,
+    /// RFQ request or quote is no longer open (expired/cancelled/filled).
+    #[error("rfq is not open")]
+    RfqNotOpen,
+    /// RFQ request violates configured price/qty/exposure/ownership rules.
+    #[error("invalid rfq request: {0}")]
+    RfqRuleViolation(String),
+    /// Order-book streaming is disabled in world configuration.
+    #[error("order-book streaming is disabled")]
+    StreamDisabled,
     /// Office catalog item is not unlocked for this profile.
     #[error("office item is locked")]
     OfficeItemLocked {
@@ -900,6 +919,12 @@ impl WorldError {
             Self::InsuranceInsolvent => "insurance_insolvent",
             Self::BusinessDisabled => "business_disabled",
             Self::BusinessRuleViolation(_) => "invalid_business_request",
+            Self::RfqDisabled => "rfq_disabled",
+            Self::RfqRequestNotFound => "rfq_request_not_found",
+            Self::RfqQuoteNotFound => "rfq_quote_not_found",
+            Self::RfqNotOpen => "rfq_not_open",
+            Self::RfqRuleViolation(_) => "invalid_rfq_request",
+            Self::StreamDisabled => "stream_disabled",
             Self::OfficeItemLocked { .. } => "office_item_locked",
             Self::InvalidOfficeLayout(_) => "invalid_office_layout",
             Self::OfficeItemNotOwned { .. } => "office_item_not_owned",

@@ -145,6 +145,8 @@ fn preview_fee_and_net(
     if side != OrderSide::Sell {
         return (0, 0);
     }
+    let advanced = world.rules.simulation.order_profile.advanced_fees_active();
+    let taker_bps = i64::try_from(world.rules.simulation.order_profile.taker_fee_bps).unwrap_or(0);
     let fee_cents = sim
         .fills
         .iter()
@@ -152,7 +154,13 @@ fn preview_fee_and_net(
             let gross = fill
                 .price_cents
                 .saturating_mul(i64::try_from(fill.qty).unwrap_or(i64::MAX));
-            world.seller_fee_cents(owner_id, gross)
+            if advanced {
+                domain::money::mul_div_half_up(gross, taker_bps, 10_000)
+                    .unwrap_or(0)
+                    .max(0)
+            } else {
+                world.seller_fee_cents(owner_id, gross)
+            }
         })
         .fold(0i64, i64::saturating_add);
     (fee_cents, sim.gross_cents.saturating_sub(fee_cents))
@@ -172,6 +180,21 @@ impl crate::world::World {
         owner_id: &str,
         parsed: &ParsedOrder,
     ) -> Result<(OrderPreview, BookQueryStats), WorldError> {
+        let profile = &self.rules.simulation.order_profile;
+        let latency_pending = parsed.kind == RequestOrderKind::Limit
+            && profile.advanced_orders_enabled
+            && profile.latency_ticks.min(profile.max_latency_ticks) > 0;
+        if matches!(
+            parsed.kind,
+            RequestOrderKind::Stop
+                | RequestOrderKind::StopLimit
+                | RequestOrderKind::TrailingStop
+                | RequestOrderKind::Pegged
+        ) || latency_pending
+        {
+            let preview = self.build_advanced_preview(owner_id, parsed);
+            return Ok((preview, BookQueryStats::default()));
+        }
         let price_limit =
             crate::market::orders::parse::order_price_limit_with_selection(parsed, false)?;
         let sell_plan = if parsed.side == OrderSide::Sell {
@@ -212,9 +235,13 @@ impl crate::world::World {
         parsed: &ParsedOrder,
         sim: &SimMatch,
     ) -> OrderPreview {
+        let profile = &self.rules.simulation.order_profile;
         let resting_qty = match parsed.kind {
-            RequestOrderKind::Market => 0,
-            RequestOrderKind::Limit | RequestOrderKind::Iceberg => sim.remaining_qty,
+            RequestOrderKind::Market | RequestOrderKind::Stop | RequestOrderKind::TrailingStop => 0,
+            RequestOrderKind::Limit
+            | RequestOrderKind::Iceberg
+            | RequestOrderKind::StopLimit
+            | RequestOrderKind::Pegged => sim.remaining_qty,
         };
         let limit_price = parsed.price_cents.or_else(|| match parsed.kind {
             RequestOrderKind::Market => order_price_limit(parsed, false).ok().flatten(),
@@ -242,13 +269,30 @@ impl crate::world::World {
                 });
         let slippage_bps = preview_slippage_bps(parsed.side, sim, average_fill_price_cents);
         let (fee_cents, net_proceeds_cents) = preview_fee_and_net(self, owner_id, parsed.side, sim);
+        let buyer_fee_cents = if self.rules.simulation.order_profile.advanced_fees_active()
+            && parsed.side == OrderSide::Buy
+            && sim.filled_qty > 0
+        {
+            let bps = i64::try_from(self.rules.simulation.order_profile.taker_fee_bps).unwrap_or(0);
+            domain::money::mul_div_half_up(sim.gross_cents, bps, 10_000)
+                .unwrap_or(0)
+                .max(0)
+        } else {
+            0
+        };
         let escrow_required_cents = if parsed.side == OrderSide::Buy {
-            sim.gross_cents
-                .saturating_add(if parsed.kind == RequestOrderKind::Market {
+            sim.gross_cents.saturating_add(
+                if matches!(
+                    parsed.kind,
+                    RequestOrderKind::Market
+                        | RequestOrderKind::Stop
+                        | RequestOrderKind::TrailingStop
+                ) {
                     0
                 } else {
                     resting_notional_cents
-                })
+                },
+            )
         } else {
             0
         };
@@ -263,8 +307,13 @@ impl crate::world::World {
             None
         };
         let confirm_price_cents = match parsed.kind {
-            RequestOrderKind::Market => worst_fill_price_cents.or(sim.best_price_cents),
-            RequestOrderKind::Limit | RequestOrderKind::Iceberg => parsed.price_cents,
+            RequestOrderKind::Market | RequestOrderKind::Stop | RequestOrderKind::TrailingStop => {
+                worst_fill_price_cents.or(sim.best_price_cents)
+            }
+            RequestOrderKind::Limit
+            | RequestOrderKind::Iceberg
+            | RequestOrderKind::StopLimit
+            | RequestOrderKind::Pegged => parsed.price_cents,
         };
         OrderPreview {
             kind: parsed.kind.as_str().to_string(),
@@ -320,6 +369,28 @@ impl crate::world::World {
                 self.liquidity_executable_enabled(),
                 parsed.quote_id.is_some(),
             ),
+            trigger_price_cents: parsed.trigger_price_cents,
+            trigger_reference: (parsed.kind == RequestOrderKind::Stop
+                || parsed.kind == RequestOrderKind::StopLimit
+                || parsed.kind == RequestOrderKind::TrailingStop)
+                .then_some(parsed.trigger_reference),
+            trail_offset_bps: parsed.trail_offset_bps,
+            peg_offset_bps: parsed.peg_offset_bps,
+            pegged_price_cents: parsed.pegged_price_cents,
+            latency_ticks: if profile.advanced_orders_enabled
+                && parsed.kind == RequestOrderKind::Limit
+            {
+                profile.latency_ticks.min(profile.max_latency_ticks)
+            } else {
+                0
+            },
+            queue_ttl_ticks: profile.queue_ttl_ticks,
+            buyer_fee_cents,
+            taker_fee_bps: profile.taker_fee_bps,
+            maker_fee_bps: profile.maker_fee_bps,
+            maker_rebate_bps: profile.maker_rebate_bps,
+            trade_hold_profile: profile.trade_hold_profile.clone(),
+            trade_hold_ms: self.purchase_lock_ms(),
         }
     }
 

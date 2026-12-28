@@ -256,6 +256,12 @@ pub struct World {
         skip_serializing_if = "crate::auto_buy::AutoBuyState::is_empty"
     )]
     pub auto_buy: CowSlot<crate::auto_buy::AutoBuyState>,
+    /// Config-gated RFQ/dark-pool state (T39; omitted while empty/disabled).
+    #[serde(
+        default,
+        skip_serializing_if = "crate::market::rfq::RfqState::is_empty"
+    )]
+    pub rfq: CowSlot<crate::market::rfq::RfqState>,
     /// Bounded server idempotency-response cache for retried mutating
     /// commands; persisted so retries survive restarts.
     #[serde(default)]

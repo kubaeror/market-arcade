@@ -40,6 +40,8 @@ pub struct FillParams<'a> {
     pub related_ids: Vec<String>,
     /// Real UTC timestamp for ledger/notifications.
     pub now_ms: i64,
+    /// Tape venue attribution (`Market` for book fills, `Otc` for RFQ).
+    pub venue: Venue,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -197,7 +199,48 @@ impl crate::world::World {
         params: &FillParams<'_>,
         sold_units: SoldUnits,
     ) -> Result<TradeView, WorldError> {
-        let fee_cents = self.seller_fee_cents(params.seller_id, params.gross_cents);
+        let advanced = self.rules.simulation.order_profile.advanced_fees_active();
+        let (buyer_fee_cents, seller_fee_cents, maker_rebate_cents) = if advanced {
+            let profile = &self.rules.simulation.order_profile;
+            let taker_is_buyer = params.side == OrderSide::Buy;
+            let taker_bps = i64::try_from(profile.taker_fee_bps).unwrap_or(0);
+            let maker_bps = i64::try_from(profile.maker_fee_bps).unwrap_or(0);
+            let rebate_bps = i64::try_from(profile.maker_rebate_bps).unwrap_or(0);
+            let buyer_bps = if taker_is_buyer { taker_bps } else { maker_bps };
+            let seller_bps = if taker_is_buyer { maker_bps } else { taker_bps };
+            let buyer_fee = domain::money::mul_div_half_up(params.gross_cents, buyer_bps, 10_000)
+                .unwrap_or(0)
+                .max(0);
+            let seller_fee = domain::money::mul_div_half_up(params.gross_cents, seller_bps, 10_000)
+                .unwrap_or(0)
+                .max(0);
+            let rebate = domain::money::mul_div_half_up(params.gross_cents, rebate_bps, 10_000)
+                .unwrap_or(0)
+                .max(0);
+            (buyer_fee, seller_fee, rebate)
+        } else {
+            (
+                0,
+                self.seller_fee_cents(params.seller_id, params.gross_cents),
+                0,
+            )
+        };
+        if buyer_fee_cents > 0 {
+            let needed = if params.maker_buy {
+                0
+            } else {
+                params.gross_cents
+            };
+            let required = needed.saturating_add(buyer_fee_cents);
+            let available = self.owner_available_cash(params.buyer_id);
+            if available < required {
+                return Err(WorldError::InsufficientFunds {
+                    required_cents: required,
+                    available_cents: available,
+                });
+            }
+        }
+        let fee_cents = seller_fee_cents;
         let order_ref = params.order_id.map(str::to_string);
         if params.maker_buy {
             self.consume_maker_buy_escrow(params.buyer_id, params.gross_cents);
@@ -224,16 +267,47 @@ impl crate::world::World {
                 params.now_ms,
             )?;
         }
-        if fee_cents > 0 {
+        if seller_fee_cents > 0 {
             crate::economy::post_fee_to_house(
                 self,
                 params.seller_id,
                 domain::enums::Wallet::Market,
-                fee_cents,
-                order_ref,
+                seller_fee_cents,
+                order_ref.clone(),
                 "Market seller fee",
                 params.now_ms,
             )?;
+        }
+        if buyer_fee_cents > 0 {
+            crate::economy::post_fee_to_house(
+                self,
+                params.buyer_id,
+                domain::enums::Wallet::Market,
+                buyer_fee_cents,
+                order_ref.clone(),
+                "Market buyer fee",
+                params.now_ms,
+            )?;
+        }
+        if advanced && maker_rebate_cents > 0 {
+            let maker_id = if params.side == OrderSide::Buy {
+                params.seller_id
+            } else {
+                params.buyer_id
+            };
+            crate::economy::post_transfer_cross(
+                self,
+                crate::vault::state::HOUSE_TREASURY_ACTOR,
+                domain::enums::Wallet::Vault,
+                maker_id,
+                domain::enums::Wallet::Market,
+                maker_rebate_cents,
+                crate::ledger::LedgerKind::Fee,
+                order_ref,
+                "Market maker rebate",
+                params.now_ms,
+            )?;
+            self.house_record_rebate(maker_rebate_cents);
         }
         let unlock_at_ms = self.purchase_unlock_at_ms();
         let sold_basis_cents = match &sold_units {
@@ -283,7 +357,7 @@ impl crate::world::World {
             qty: params.qty,
             unit_price_cents: params.unit_price_cents,
             gross_cents: params.gross_cents,
-            venue: Venue::Market,
+            venue: params.venue,
             buyer_id: params.buyer_id.to_string(),
             seller_id: params.seller_id.to_string(),
             side: Some(params.side),
@@ -330,6 +404,9 @@ impl crate::world::World {
             maker_order_id: entry.maker_order_id,
             big_print: entry.big_print,
             unlock_at_ms,
+            buyer_fee_cents,
+            seller_fee_cents,
+            maker_rebate_cents,
         })
     }
 
