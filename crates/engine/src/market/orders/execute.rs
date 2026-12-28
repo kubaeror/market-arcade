@@ -362,9 +362,10 @@ impl crate::world::World {
             ));
         }
         #[cfg(test)]
-        if take_injected_order_panic_after_mutation() {
-            panic!("injected order panic after mutation");
-        }
+        assert!(
+            !take_injected_order_panic_after_mutation(),
+            "injected order panic after mutation"
+        );
         let iceberg_id = if parsed.kind == RequestOrderKind::Iceberg {
             Some(self.allocate_iceberg_id())
         } else {
@@ -852,7 +853,7 @@ mod tests {
         injected.advance_ticks(1);
 
         assert!(
-            INJECTED_ORDER_FAILURE_FIRED.with(|flag| flag.get()),
+            INJECTED_ORDER_FAILURE_FIRED.with(std::cell::Cell::get),
             "tick must execute at least one in-place order"
         );
         assert!(!injected.tick_in_progress);
