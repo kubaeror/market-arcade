@@ -2,6 +2,8 @@
 
 use super::*;
 
+use crate::sim::{BotStage, TickStagePhase};
+
 impl World {
     /// Ensures bot Armory Pass and redemptions when credits are available.
     /// Returns `true` when at least one real engine mutation occurred.
@@ -12,6 +14,18 @@ impl World {
     /// Main per-tick bot actions entry point. Deterministic sorted ordering and
     /// bounded fair scheduler dispatch (T30).
     pub fn on_sim_bots_actions(&mut self, tick_end_ms: i64) {
+        self.on_sim_bots_actions_observed(tick_end_ms, |_, _| {});
+    }
+
+    /// Observed variant of [`World::on_sim_bots_actions`]: emits pure
+    /// `(BotStage, TickStagePhase::Start/End)` events around each sequential
+    /// substage of the normal bot path. Early returns (tick index already
+    /// processed, or uninitialized bots with no active profile) emit no events.
+    /// The observer does no timing or I/O on its own.
+    pub fn on_sim_bots_actions_observed<F>(&mut self, tick_end_ms: i64, mut observer: F)
+    where
+        F: FnMut(BotStage, TickStagePhase),
+    {
         self.bots.book_cache = None;
         self.bots.signal_board = None;
         self.inventory.ensure_owner_index();
@@ -27,13 +41,24 @@ impl World {
             }
             self.ensure_bots_initialized(tick_end_ms);
         }
+        observer(BotStage::BookCacheInit, TickStagePhase::Start);
         self.bot_book_cache_init();
+        observer(BotStage::BookCacheInit, TickStagePhase::End);
+        observer(BotStage::SignalBoardRefresh, TickStagePhase::Start);
         self.refresh_agent_signal_board();
+        observer(BotStage::SignalBoardRefresh, TickStagePhase::End);
+        observer(BotStage::SchedulerIndex, TickStagePhase::Start);
         let (scheduler_index_rebuilds, active_agents_scanned) =
             self.ensure_scheduler_agent_index(tick_index);
+        observer(BotStage::SchedulerIndex, TickStagePhase::End);
+        observer(BotStage::Opportunities, TickStagePhase::Start);
         let (opp, scan) = self.bot_opportunities(tick_index);
+        observer(BotStage::Opportunities, TickStagePhase::End);
         self.bots.hot_skus.clone_from(&opp.hot_skus);
+        observer(BotStage::NpcPrune, TickStagePhase::Start);
         self.games.prune_inactive_npc_actors(&self.bots);
+        observer(BotStage::NpcPrune, TickStagePhase::End);
+        observer(BotStage::SchedulerTick, TickStagePhase::Start);
         self.bot_run_scheduler_tick(
             tick_index,
             tick_end_ms,
@@ -42,6 +67,7 @@ impl World {
             scheduler_index_rebuilds,
             active_agents_scanned,
         );
+        observer(BotStage::SchedulerTick, TickStagePhase::End);
         self.bots.book_cache = None;
         self.bots.signal_board = None;
         self.bots.last_tick_index = Some(tick_index);

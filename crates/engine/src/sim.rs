@@ -30,6 +30,7 @@ pub mod regime;
 pub mod speed;
 pub mod watchlist;
 
+pub use bots::BotStage;
 pub use deadlines::{DeadlineStage, DeadlineState, DeadlineTickStats};
 pub use speed::{
     SPEED_BPS, SpeedSemantics, diffusion_multiplier_bps, replay_key, volatility_multiplier_bps,
@@ -103,15 +104,35 @@ pub fn run_one_tick(world: &mut World, tick_index: u64) {
 /// events followed by the repeated events of the retry (including a `Start`
 /// without a matching `End` for the panicking stage). Retry semantics are
 /// unchanged.
-pub fn run_one_tick_observed<F>(world: &mut World, tick_index: u64, mut observer: F)
+pub fn run_one_tick_observed<F>(world: &mut World, tick_index: u64, observer: F)
 where
     F: FnMut(DeadlineStage, TickStagePhase),
+{
+    run_one_tick_observed_with_bot_observer(world, tick_index, observer, |_, _| {});
+}
+
+/// Runs one tick like [`run_one_tick_observed`] while additionally forwarding
+/// pure bot substage events from [`World::on_sim_bots_actions_observed`] to
+/// `bot_observer`. The engine stays free of wall-clock APIs; timing is left to
+/// the caller.
+///
+/// Retry semantics on an atomicity abort are identical to
+/// [`run_one_tick_observed`] (both observers may see the aborted attempt's
+/// events followed by the retry's events).
+pub fn run_one_tick_observed_with_bot_observer<F, B>(
+    world: &mut World,
+    tick_index: u64,
+    mut observer: F,
+    mut bot_observer: B,
+) where
+    F: FnMut(DeadlineStage, TickStagePhase),
+    B: FnMut(BotStage, TickStagePhase),
 {
     let backup = world.clone();
     world.tick_safe_mode = false;
     world.order_mutation_started = false;
     let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        run_one_tick_inner(world, tick_index, &mut observer);
+        run_one_tick_inner(world, tick_index, &mut observer, &mut bot_observer);
     }));
     match outcome {
         Ok(()) => {
@@ -127,7 +148,7 @@ where
                 world.tick_safe_mode = true;
                 world.order_mutation_started = false;
                 let retry = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                    run_one_tick_inner(world, tick_index, &mut observer);
+                    run_one_tick_inner(world, tick_index, &mut observer, &mut bot_observer);
                 }));
                 world.tick_safe_mode = false;
                 world.order_mutation_started = false;
@@ -159,9 +180,14 @@ fn run_observed_stage<F, H>(
     observer(stage, TickStagePhase::End);
 }
 
-fn run_one_tick_inner<F>(world: &mut World, tick_index: u64, observer: &mut F)
-where
+fn run_one_tick_inner<F, B>(
+    world: &mut World,
+    tick_index: u64,
+    observer: &mut F,
+    bot_observer: &mut B,
+) where
     F: FnMut(DeadlineStage, TickStagePhase),
+    B: FnMut(BotStage, TickStagePhase),
 {
     world.inventory.ensure_owner_index();
     let tick_ms = world.rules.tick_ms.max(1);
@@ -175,7 +201,9 @@ where
         w.on_venues_tick(tick_end_ms);
     });
     run_observed_stage(world, tick_index, observer, DeadlineStage::Bots, |w| {
-        w.on_sim_bots_actions(tick_end_ms);
+        w.on_sim_bots_actions_observed(tick_end_ms, |stage, phase| {
+            bot_observer(stage, phase);
+        });
     });
     run_observed_stage(world, tick_index, observer, DeadlineStage::Vault, |w| {
         w.on_vault_tick(tick_end_ms);
@@ -253,11 +281,27 @@ pub fn advance_ticks_with_context(world: &mut World, ticks: u64, context: &SimCo
 pub fn advance_ticks_with_context_observed<F>(
     world: &mut World,
     ticks: u64,
-    _context: &SimContext,
-    mut observer: F,
+    context: &SimContext,
+    observer: F,
 ) -> SimDelta
 where
     F: FnMut(DeadlineStage, TickStagePhase),
+{
+    advance_ticks_with_context_observed_full(world, ticks, context, observer, |_, _| {})
+}
+
+/// Observed variant of [`advance_ticks_with_context`] that forwards both
+/// [`DeadlineStage`] and [`BotStage`] boundaries from the same tick run.
+pub fn advance_ticks_with_context_observed_full<F, B>(
+    world: &mut World,
+    ticks: u64,
+    _context: &SimContext,
+    mut observer: F,
+    mut bot_observer: B,
+) -> SimDelta
+where
+    F: FnMut(DeadlineStage, TickStagePhase),
+    B: FnMut(BotStage, TickStagePhase),
 {
     if ticks == 0 {
         return SimDelta::default();
@@ -277,7 +321,12 @@ where
                 .unwrap_or(i64::MAX)
                 .saturating_mul(tick_ms);
             world.world_time_ms = tick_end_ms;
-            run_one_tick_observed(world, tick_index, &mut observer);
+            run_one_tick_observed_with_bot_observer(
+                world,
+                tick_index,
+                &mut observer,
+                &mut bot_observer,
+            );
         }
         world.world_time_ms = batch_end_ms;
     }));

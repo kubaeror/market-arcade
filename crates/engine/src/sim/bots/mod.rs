@@ -50,6 +50,49 @@ pub use scheduler::{
 };
 pub use venues::games::GameDemandAction;
 
+/// One sequential substage of [`World::on_sim_bots_actions`] observed in
+/// deterministic execution order for the normal bot tick path.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum BotStage {
+    /// Rebuilds the per-tick order-book cache.
+    BookCacheInit,
+    /// Refreshes the public agent signal board.
+    SignalBoardRefresh,
+    /// Ensures the incremental active-agent scheduler index.
+    SchedulerIndex,
+    /// Scans bot opportunities for this tick.
+    Opportunities,
+    /// Prunes inactive NPC actors from games.
+    NpcPrune,
+    /// Runs the bounded scheduler tick (all bot actions for this tick).
+    SchedulerTick,
+}
+
+impl BotStage {
+    /// All substages in canonical execution order.
+    pub const ALL: [Self; 6] = [
+        Self::BookCacheInit,
+        Self::SignalBoardRefresh,
+        Self::SchedulerIndex,
+        Self::Opportunities,
+        Self::NpcPrune,
+        Self::SchedulerTick,
+    ];
+
+    /// Stable `snake_case` key used by observers and benchmarks.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::BookCacheInit => "book_cache_init",
+            Self::SignalBoardRefresh => "signal_board",
+            Self::SchedulerIndex => "scheduler_index",
+            Self::Opportunities => "opportunities",
+            Self::NpcPrune => "npc_prune",
+            Self::SchedulerTick => "scheduler_tick",
+        }
+    }
+}
+
 /// Maximum bot regime/index history points.
 pub const MAX_REGIME_HISTORY: usize = 600;
 /// Maximum whale alerts retained.
