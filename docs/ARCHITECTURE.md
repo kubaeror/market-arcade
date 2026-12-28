@@ -1587,9 +1587,12 @@ The implementation plan §0.3 and SDD ledger rulings apply across all tasks:
   checkpoint before the next logged command. Count/byte caps prune oldest
   entries deterministically by advancing the checkpoint with their patches;
   oversized single patches rebase the checkpoint instead. Replay validates
-  format/caps/checkpoint fingerprint/seq/revision chain/entry fingerprints,
-  applies retained patches and hydrates the world to an identical snapshot
-  fingerprint (`World` snapshot JSON FNV-1a 64-bit). Operator debug reads use
+  format/caps/checkpoint fingerprint and embedded tick/hydrated world metadata/
+  seq/revision/tick/world-time monotonicity/entry fingerprints/retained byte
+  total, applies retained patches and hydrates the world to an identical
+  snapshot fingerprint (`World` snapshot JSON FNV-1a 64-bit). `tick` replay
+  falls back to the checkpoint when all retained entries are later than the
+  requested checkpoint tick. Operator debug reads use
   `GET /api/operator/economy/trace` (operator bearer auth; filters,
   reconstruction by revision/tick, names/catalog names/USD, incremental
   projection, no raw deltas/secrets/cookies/session material) and the offline

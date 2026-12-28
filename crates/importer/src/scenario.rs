@@ -7,7 +7,7 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-use anyhow::{Context, bail};
+use anyhow::Context;
 use domain::content::{CONTENT_FILES, ContentBundle, parse_content};
 use engine::scenario::{
     ScenarioError, TELEMETRY_FORMAT_VERSION, TELEMETRY_REDACTION, parse_scenario_batch_json,
@@ -103,29 +103,19 @@ pub fn run_scenario_cli(options: &ScenarioCliOptions) -> anyhow::Result<String> 
     }
 }
 
-/// Fails with a clear message when the parsed content has scenario disabled.
-///
-/// # Errors
-///
-/// Returns an error naming `scenario_disabled` and the config key.
-pub fn ensure_scenario_enabled(enabled: bool) -> anyhow::Result<()> {
-    if enabled {
-        Ok(())
-    } else {
-        bail!("scenario_disabled: simulation.scenario.enabled is false")
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::{
-        ScenarioCliOptions, TELEMETRY_FORMAT_VERSION, TELEMETRY_REDACTION, ensure_scenario_enabled,
-        run_scenario_cli,
+        ScenarioCliOptions, TELEMETRY_FORMAT_VERSION, TELEMETRY_REDACTION, run_scenario_cli,
     };
     use domain::content::{CONTENT_FILES, parse_content};
     use std::path::Path;
 
-    fn copy_curated_fixture(dir: &Path) -> anyhow::Result<()> {
+    fn copy_curated_fixture(
+        dir: &Path,
+        scenario_enabled: bool,
+        telemetry_enabled: bool,
+    ) -> anyhow::Result<()> {
         let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../testdata/curated");
         std::fs::create_dir_all(dir.join("content"))?;
         std::fs::copy(source.join("catalog.json"), dir.join("catalog.json"))?;
@@ -143,7 +133,7 @@ mod tests {
                 simulation.insert(
                     "scenario".to_string(),
                     serde_json::json!({
-                        "enabled": true,
+                        "enabled": scenario_enabled,
                         "max_scenarios": 4,
                         "max_concurrent_runs": 1,
                         "max_days": 2,
@@ -153,7 +143,7 @@ mod tests {
                 simulation.insert(
                     "telemetry".to_string(),
                     serde_json::json!({
-                        "enabled": true,
+                        "enabled": telemetry_enabled,
                         "sample_interval_ticks": 1,
                         "max_events_per_tick": 50,
                         "retention_ticks": 1,
@@ -176,17 +166,72 @@ mod tests {
         Ok(())
     }
 
+    fn valid_scenario_json() -> &'static str {
+        r#"{"scenarios":[{"id":"cli","seed":9,"days":1,"population":{"enabled":true,"include_founders":false,"bands":{"market_maker":1,"flipper":1,"sniper":1,"collector_fund":1,"whale":1,"unboxer_alchemist":1,"casual_cohort":1,"analyst":1}},"rules":{"tick_ms":43200000}}]}"#
+    }
+
     #[test]
-    fn scenario_cli_gate_and_offline_metrics_and_telemetry() -> anyhow::Result<()> {
-        assert!(ensure_scenario_enabled(false).is_err());
-        assert!(ensure_scenario_enabled(true).is_ok());
+    fn scenario_cli_gate_invalid_input_and_telemetry_disabled_fail_structured() -> anyhow::Result<()>
+    {
         let temp = tempfile::tempdir()?;
-        copy_curated_fixture(temp.path())?;
-        let input = temp.path().join("scenarios.json");
+        let scenario_disabled_dir = temp.path().join("disabled");
+        copy_curated_fixture(&scenario_disabled_dir, false, false)?;
+        let telemetry_disabled_dir = temp.path().join("telemetry-disabled");
+        copy_curated_fixture(&telemetry_disabled_dir, true, false)?;
+        let valid_input = temp.path().join("valid.json");
+        std::fs::write(&valid_input, valid_scenario_json())?;
+        let invalid_json = temp.path().join("invalid-json.json");
+        std::fs::write(&invalid_json, "{not-json")?;
+        let unknown_field = temp.path().join("unknown-field.json");
         std::fs::write(
-            &input,
-            r#"{"scenarios":[{"id":"cli","seed":9,"days":1,"population":{"enabled":true,"include_founders":false,"bands":{"market_maker":1,"flipper":1,"sniper":1,"collector_fund":1,"whale":1,"unboxer_alchemist":1,"casual_cohort":1,"analyst":1}},"rules":{"tick_ms":43200000}}]}"#,
+            &unknown_field,
+            r#"{"scenarios":[{"id":"cli","seed":9,"days":1,"extra":true}]}"#,
         )?;
+
+        let err = run_scenario_cli(&ScenarioCliOptions {
+            data_dir: scenario_disabled_dir.clone(),
+            input: invalid_json,
+            telemetry: false,
+            pretty: false,
+        })
+        .expect_err("malformed input rejected");
+        assert!(err.to_string().contains("invalid_scenario"), "{err:#}");
+
+        let err = run_scenario_cli(&ScenarioCliOptions {
+            data_dir: scenario_disabled_dir.clone(),
+            input: unknown_field,
+            telemetry: false,
+            pretty: false,
+        })
+        .expect_err("unknown field rejected");
+        assert!(err.to_string().contains("invalid_scenario"), "{err:#}");
+
+        let err = run_scenario_cli(&ScenarioCliOptions {
+            data_dir: scenario_disabled_dir,
+            input: valid_input.clone(),
+            telemetry: false,
+            pretty: false,
+        })
+        .expect_err("disabled scenario gate rejected");
+        assert!(err.to_string().contains("scenario_disabled"), "{err:#}");
+
+        let err = run_scenario_cli(&ScenarioCliOptions {
+            data_dir: telemetry_disabled_dir,
+            input: valid_input,
+            telemetry: true,
+            pretty: false,
+        })
+        .expect_err("disabled telemetry gate rejected");
+        assert!(err.to_string().contains("telemetry_disabled"), "{err:#}");
+        Ok(())
+    }
+
+    #[test]
+    fn scenario_cli_outputs_offline_metrics_and_bounded_telemetry() -> anyhow::Result<()> {
+        let temp = tempfile::tempdir()?;
+        copy_curated_fixture(temp.path(), true, true)?;
+        let input = temp.path().join("scenarios.json");
+        std::fs::write(&input, valid_scenario_json())?;
         let output = run_scenario_cli(&ScenarioCliOptions {
             data_dir: temp.path().to_path_buf(),
             input: input.clone(),

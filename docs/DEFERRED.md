@@ -13,9 +13,15 @@ disabled/staged contracts where noted in [`docs/CONTENT.md`](CONTENT.md):
   contracts stay disabled by default).
 - **T44** equilibrium/demand-cycle/forecast-accuracy/hedging depth.
 - **T45** index baskets/event-linked derivatives/hedging instruments.
-- **T51** incremental event log and time-travel replay debugger.
-- **T52** multi-world sharding, telemetry export and offline scenario editor
-  (`telemetry`/`scenario` contracts stay disabled by default).
+- **T51** shipped: bounded structured command/event log, deterministic
+  checkpoint+log replay, redacted operator trace endpoint and offline replay
+  CLI (`docs/API.md`, `docs/ARCHITECTURE.md`). No longer deferred.
+- **T52** partially shipped: config-gated offline/operator multi-world
+  scenario runner, strict scenario override validation, capped/redacted
+  telemetry export routes and `vault730-importer scenario` CLI are shipped
+  (disabled by default via `simulation.scenario.enabled` /
+  `simulation.telemetry.enabled`). Still deferred: production multi-world
+  sharding and the optional web `ScenarioEditor.tsx` operator editor.
 - **T56** sponsorships, richer negotiation/analyst forecasts and prediction
   depth.
 - **T57** tournaments, narrative markets and legacy-hall extensions.

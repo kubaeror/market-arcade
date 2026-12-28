@@ -330,6 +330,30 @@ pub enum EventLogError {
         /// Current revision.
         current: u64,
     },
+    /// Entry tick is not monotonic relative to the checkpoint/previous entry.
+    #[error("event log tick is not monotonic: previous {previous}, current {current}")]
+    NonMonotonicTick {
+        /// Previous tick/checkpoint tick.
+        previous: u64,
+        /// Current entry tick.
+        current: u64,
+    },
+    /// Entry world time is not monotonic relative to the checkpoint/previous entry.
+    #[error("event log world_time_ms is not monotonic: previous {previous}, current {current}")]
+    NonMonotonicWorldTime {
+        /// Previous world time/checkpoint world time.
+        previous: i64,
+        /// Current entry world time.
+        current: i64,
+    },
+    /// Stored retained-entry byte total disagrees with recomputed bytes.
+    #[error("event log total_bytes mismatch: stored {stored}, recomputed {recomputed}")]
+    ByteTotalMismatch {
+        /// Stored `total_bytes`.
+        stored: usize,
+        /// Recomputed serialized entry bytes.
+        recomputed: usize,
+    },
     /// Entry delta does not chain onto the previous revision.
     #[error("event log chain gap: expected base revision {expected}, got {actual}")]
     ChainGap {
@@ -404,6 +428,9 @@ impl EventLogError {
             | Self::CorruptLog { .. }
             | Self::NonMonotonicSeq { .. }
             | Self::NonMonotonicRevision { .. }
+            | Self::NonMonotonicTick { .. }
+            | Self::NonMonotonicWorldTime { .. }
+            | Self::ByteTotalMismatch { .. }
             | Self::ChainGap { .. }
             | Self::MissingDelta { .. }
             | Self::EntryFingerprintMismatch { .. }
@@ -853,6 +880,26 @@ impl ReplayLog {
                 message: "checkpoint schema_version disagrees with embedded snapshot".to_string(),
             });
         }
+        let embedded_tick = object
+            .get("ticks_processed")
+            .and_then(Value::as_u64)
+            .ok_or_else(|| EventLogError::CorruptCheckpoint {
+                message: "checkpoint snapshot is missing integer ticks_processed".to_string(),
+            })?;
+        if embedded_tick != self.checkpoint_tick {
+            return Err(EventLogError::CorruptCheckpoint {
+                message: format!(
+                    "checkpoint tick {} disagrees with embedded snapshot ticks_processed {embedded_tick}",
+                    self.checkpoint_tick
+                ),
+            });
+        }
+        let embedded_world_time = object
+            .get("world_time_ms")
+            .and_then(Value::as_i64)
+            .ok_or_else(|| EventLogError::CorruptCheckpoint {
+                message: "checkpoint snapshot is missing integer world_time_ms".to_string(),
+            })?;
         let actual_checkpoint = value_fingerprint(&self.checkpoint_value)?;
         if actual_checkpoint != self.checkpoint_fingerprint {
             return Err(EventLogError::CheckpointFingerprintMismatch {
@@ -860,9 +907,32 @@ impl ReplayLog {
                 actual: actual_checkpoint,
             });
         }
+        let checkpoint_world =
+            World::from_snapshot_value(self.checkpoint_value.clone()).map_err(|err| {
+                EventLogError::CorruptCheckpoint {
+                    message: format!("checkpoint hydration failed: {err}"),
+                }
+            })?;
+        if checkpoint_world.revision != self.checkpoint_revision
+            || checkpoint_world.schema_version != self.checkpoint_schema_version
+            || checkpoint_world.ticks_processed != self.checkpoint_tick
+            || checkpoint_world.world_time_ms != embedded_world_time
+        {
+            return Err(EventLogError::CorruptCheckpoint {
+                message: "hydrated checkpoint metadata disagrees with log header".to_string(),
+            });
+        }
+        let hydrated_checkpoint_fingerprint = world_fingerprint(&checkpoint_world)?;
+        if hydrated_checkpoint_fingerprint != self.checkpoint_fingerprint {
+            return Err(EventLogError::CheckpointFingerprintMismatch {
+                expected: self.checkpoint_fingerprint,
+                actual: hydrated_checkpoint_fingerprint,
+            });
+        }
         let mut previous_seq = 0u64;
         let mut expected_base = self.checkpoint_revision;
-        let mut total_bytes = 0usize;
+        let mut previous_tick = self.checkpoint_tick;
+        let mut previous_world_time = embedded_world_time;
         for entry in &self.entries {
             if entry.seq == 0 || (previous_seq != 0 && entry.seq <= previous_seq) {
                 return Err(EventLogError::NonMonotonicSeq {
@@ -877,6 +947,20 @@ impl ReplayLog {
                     current: entry.revision,
                 });
             }
+            if entry.tick < previous_tick {
+                return Err(EventLogError::NonMonotonicTick {
+                    previous: previous_tick,
+                    current: entry.tick,
+                });
+            }
+            previous_tick = entry.tick;
+            if entry.world_time_ms < previous_world_time {
+                return Err(EventLogError::NonMonotonicWorldTime {
+                    previous: previous_world_time,
+                    current: entry.world_time_ms,
+                });
+            }
+            previous_world_time = entry.world_time_ms;
             let delta = entry
                 .delta
                 .as_ref()
@@ -887,6 +971,10 @@ impl ReplayLog {
                     actual: delta.base_revision,
                 });
             }
+            expected_base = entry.revision;
+        }
+        let mut total_bytes = 0usize;
+        for entry in &self.entries {
             let actual_fingerprint = entry_fingerprint(entry)?;
             if actual_fingerprint != entry.fingerprint {
                 return Err(EventLogError::EntryFingerprintMismatch {
@@ -905,7 +993,12 @@ impl ReplayLog {
                     maximum: self.max_bytes,
                 });
             }
-            expected_base = entry.revision;
+        }
+        if total_bytes != self.total_bytes {
+            return Err(EventLogError::ByteTotalMismatch {
+                stored: self.total_bytes,
+                recomputed: total_bytes,
+            });
         }
         if expected_base != self.head_revision {
             return Err(EventLogError::ChainGap {
@@ -964,20 +1057,17 @@ impl ReplayLog {
     /// Returns [`EventLogError::TickUnavailable`] when no retained entry or
     /// checkpoint matches the requested tick, or any replay error.
     pub fn replay_to_tick(&self, target_tick: u64) -> Result<ReplayOutcome, EventLogError> {
-        if self.entries.is_empty() {
-            if self.checkpoint_tick == target_tick {
-                return self.replay_until(0);
-            }
-            return Err(EventLogError::TickUnavailable { tick: target_tick });
-        }
-        let Some(index) = self
+        if let Some(index) = self
             .entries
             .iter()
             .rposition(|entry| entry.tick <= target_tick)
-        else {
-            return Err(EventLogError::TickUnavailable { tick: target_tick });
-        };
-        self.replay_until(index + 1)
+        {
+            return self.replay_until(index + 1);
+        }
+        if self.checkpoint_tick == target_tick {
+            return self.replay_until(0);
+        }
+        Err(EventLogError::TickUnavailable { tick: target_tick })
     }
 
     fn replay_until(&self, count: usize) -> Result<ReplayOutcome, EventLogError> {
@@ -1226,7 +1316,29 @@ fn sanitize_refs(refs: &BTreeMap<String, String>) -> BTreeMap<String, String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{CommandLogMeta, MAX_EVENT_LOG_REF_FIELDS, sanitize_command, sanitize_refs};
+    use super::{
+        CommandLogMeta, EventLogError, MAX_EVENT_LOG_REF_FIELDS, ReplayLog, sanitize_command,
+        sanitize_refs, value_fingerprint,
+    };
+    use crate::world::World;
+    use serde_json::Value;
+
+    #[test]
+    fn from_json_bytes_rejects_corrupt_checkpoint_hydration_even_with_matching_fingerprint() {
+        let value: Value =
+            serde_json::from_str(include_str!("../tests/fixtures/snapshots/v2_current.json"))
+                .expect("fixture JSON");
+        let world = World::from_snapshot_value(value).expect("fixture world");
+        let mut log = ReplayLog::new(&world).expect("replay log");
+        log.checkpoint_value["profiles"] = serde_json::json!("not-an-array");
+        log.checkpoint_fingerprint = value_fingerprint(&log.checkpoint_value).expect("fingerprint");
+        let bytes = serde_json::to_vec(&log).expect("serialize corrupt log");
+        let err = ReplayLog::from_json_bytes(&bytes).expect_err("corrupt hydration rejected");
+        assert!(
+            matches!(err, EventLogError::CorruptCheckpoint { .. }),
+            "{err:?}"
+        );
+    }
 
     #[test]
     fn metadata_sanitization_redacts_secrets_and_bounds_fields() {

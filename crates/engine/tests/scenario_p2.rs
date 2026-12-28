@@ -60,7 +60,7 @@ fn spec_beta() -> ScenarioSpec {
         id: "beta".to_string(),
         seed: 12,
         days: 1,
-        speed: Some(5),
+        speed: Some(10),
         population: Some(ScenarioPopulationOverride {
             enabled: Some(true),
             include_founders: Some(false),
@@ -97,6 +97,7 @@ fn two_scenarios_are_deterministic_distinct_and_isolated() {
         content.config.simulation.telemetry.retention_ticks = 1;
         content.config.simulation.telemetry.max_events_per_tick = 100;
         content.config.simulation.telemetry.max_series = 16;
+        content.config.clock.default_speed = 5;
         (catalog, content)
     };
     let alpha = spec_alpha();
@@ -118,8 +119,8 @@ fn two_scenarios_are_deterministic_distinct_and_isolated() {
         first_alpha.metrics.population_bands,
         first_beta.metrics.population_bands
     );
-    assert_eq!(first_alpha.speed, 1);
-    assert_eq!(first_beta.speed, 5);
+    assert_eq!(first_alpha.speed, 5, "default speed comes from config");
+    assert_eq!(first_beta.speed, 10);
     assert_eq!(first_alpha.metrics.ticks_processed, 2);
     assert_eq!(first_beta.metrics.ticks_processed, 2);
     assert!(first_alpha.metrics.conservation_ok);
@@ -273,6 +274,17 @@ fn strict_validation_rejects_unknown_fields_bad_ranges_and_disabled_gate() {
         ..ScenarioVolatilityOverride::default()
     });
     assert!(validate_scenario(&bad_volatility, &content.config).is_err());
+
+    let mut bad_tick_divisor = alpha.clone();
+    bad_tick_divisor.rules = Some(ScenarioRulesOverride {
+        tick_ms: Some(7_000_000),
+        ..ScenarioRulesOverride::default()
+    });
+    assert!(validate_scenario(&bad_tick_divisor, &content.config).is_err());
+
+    let mut bad_default_speed_config = content.config.clone();
+    bad_default_speed_config.clock.default_speed = 999;
+    assert!(validate_scenario(&alpha, &bad_default_speed_config).is_err());
 
     let mut bad_rules = alpha.clone();
     bad_rules.rules = Some(ScenarioRulesOverride {

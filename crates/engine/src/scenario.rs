@@ -486,6 +486,15 @@ fn apply_overrides(spec: &ScenarioSpec, config: &mut GameConfig) -> Result<(), S
         .map_err(|err| ScenarioError::InvalidScenario(err.to_string()))
 }
 
+fn scenario_ticks_per_day(tick_ms: u64) -> Result<u64, ScenarioError> {
+    if tick_ms == 0 || !86_400_000u64.is_multiple_of(tick_ms) {
+        return Err(ScenarioError::InvalidScenario(
+            "clock.tick_ms must be positive and divide 86400000 ms (one game day)".to_string(),
+        ));
+    }
+    Ok(86_400_000 / tick_ms)
+}
+
 /// Validates one scenario spec against the loaded config and runner limits.
 ///
 /// # Errors
@@ -503,15 +512,24 @@ pub fn validate_scenario(spec: &ScenarioSpec, config: &GameConfig) -> Result<(),
             "days must be within 1..={max_days}"
         )));
     }
-    if let Some(speed) = spec.speed
-        && (speed == 0 || !config.clock.speed_presets.contains(&speed))
+    if !config
+        .clock
+        .speed_presets
+        .contains(&config.clock.default_speed)
     {
+        return Err(ScenarioError::InvalidScenario(
+            "clock.default_speed must be an allowed clock speed preset".to_string(),
+        ));
+    }
+    let effective_speed = spec.speed.unwrap_or(config.clock.default_speed);
+    if effective_speed == 0 || !config.clock.speed_presets.contains(&effective_speed) {
         return Err(ScenarioError::InvalidScenario(
             "speed must be an allowed clock speed preset".to_string(),
         ));
     }
     let mut candidate = config.clone();
     apply_overrides(spec, &mut candidate)?;
+    let _ = scenario_ticks_per_day(candidate.clock.tick_ms)?;
     Ok(())
 }
 
@@ -547,7 +565,9 @@ pub fn run_scenario(
         scenario_t0,
     )
     .map_err(world_error)?;
-    let speed = spec.speed.unwrap_or(1).max(1);
+    let speed = spec
+        .speed
+        .unwrap_or(scenario_content.config.clock.default_speed);
     world.speed = speed;
     if let Some(rules) = &spec.rules {
         if let Some(max_profiles) = rules.max_profiles {
@@ -563,9 +583,8 @@ pub fn run_scenario(
             world.rules.trade_lock_multiplier_default_bps = value;
         }
     }
-    let tick_ms = world.rules.tick_ms.max(1);
-    let ticks_per_day = 86_400_000u64 / u64::try_from(tick_ms).unwrap_or(300_000).max(1);
-    let total_ticks = u64::from(spec.days).saturating_mul(ticks_per_day.max(1));
+    let ticks_per_day = scenario_ticks_per_day(scenario_content.config.clock.tick_ms)?;
+    let total_ticks = u64::from(spec.days).saturating_mul(ticks_per_day);
     let telemetry_cfg = &scenario_content.config.simulation.telemetry;
     let telemetry_enabled = telemetry_cfg.enabled;
     let sample_interval = u64::from(telemetry_cfg.sample_interval_ticks.max(1));

@@ -203,16 +203,22 @@ conserved money/supply, indexed books, account-backed liquidity, all-SKU
 dynamics, bounded scheduler/deadlines, compact snapshot + COW journal,
 paginated reads/caches, operator metrics/controls/dashboard, news/rivalry,
 seasonality, NPC game demand, credit/interbank/insurance and the UI flows
-through T33/T50. The following P1/P2 backlog tasks were explicitly deferred
-from this release and remain unshipped (not documented as active features):
-`T38` advanced order/friction profile, `T39` RFQ/dark-pool/streaming/SOR,
-`T44` equilibrium/forecast hedging depth, `T45` index baskets/event
-derivatives, `T51` event-log/time-travel replay debugger, `T52` multi-world
-sharding/telemetry export/scenario editor, `T56` sponsorships/richer
-negotiation/prediction depth, `T57` tournaments/narrative markets, `T62`
-nightly extended chaos/restore drills, `T63` fuzz/mutation/cross-platform
-replay analytics. Their config schemas exist only as disabled/staged
-contracts where noted in `docs/CONTENT.md`. The 1k/2k snapshot budgets are
-measured on the curated fixture; full-catalog 1k/2k extrapolation remains a
-documented pre-release risk. See [`docs/DEFERRED.md`](DEFERRED.md) for the
-maintained backlog inventory.
+through T33/T50 plus T51 and the config-gated T52 tooling. `T51` shipped the
+bounded structured event/command log, deterministic checkpoint+log replay,
+redacted operator trace endpoint and offline replay CLI. `T52` shipped the
+config-gated offline/operator multi-world scenario runner, strict override
+validation, capped/redacted telemetry export routes and
+`vault730-importer scenario` CLI (both `simulation.scenario.enabled` and
+`simulation.telemetry.enabled` remain disabled by default). The following
+P1/P2 backlog tasks were explicitly deferred from this release and remain
+unshipped (not documented as active features): `T38` advanced order/friction
+profile, `T39` RFQ/dark-pool/streaming/SOR, `T44` equilibrium/forecast hedging
+depth, `T45` index baskets/event derivatives, `T52` production multi-world
+sharding and optional web scenario editor (engine/CLI/operator routes only),
+`T56` sponsorships/richer negotiation/prediction depth, `T57`
+tournaments/narrative markets, `T62` nightly extended chaos/restore drills,
+`T63` fuzz/mutation/cross-platform replay analytics. Their config schemas
+exist only as disabled/staged contracts where noted in `docs/CONTENT.md`. The
+1k/2k snapshot budgets are measured on the curated fixture; full-catalog 1k/2k
+extrapolation remains a documented pre-release risk. See
+[`docs/DEFERRED.md`](DEFERRED.md) for the maintained backlog inventory.

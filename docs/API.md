@@ -2425,17 +2425,29 @@ serialized bytes (default 24 MiB, max 64 MiB, checkpoint excluded); when caps
 are exceeded the oldest entries are pruned deterministically, their patches
 advance the embedded checkpoint, and an entry whose patch alone exceeds the
 cap deterministically rebases the checkpoint instead of retaining an oversized
-patch. T47 journal/snapshot durability remains unchanged.
+patch. T47 journal/snapshot durability remains unchanged. Server capture derives
+account deltas from newly appended ledger rows; `venue` from an explicit route
+metadata hint or inferred from changed world partitions; `agent_id` when a
+profile/account or new tape actor resolves to an autonomous agent; SKU refs
+from new tape prints and explicit operator/player command metadata (for example
+`market.order.create` records `sku`, catalog-enriched `base_id`, kind/side and
+integer-cent amount); optional fields may be absent for commands that do not
+have them. Log validation checks checkpoint revision/schema/fingerprint,
+checkpoint tick vs embedded `ticks_processed`, hydrated checkpoint invariant
+validity, entry seq/revision/tick/world-time monotonicity, delta chain, entry
+fingerprints, retained byte total and caps.
 
 Query parameters (`BTreeMap` query parsing through the shared pagination
 helpers): `limit` (default 50, cap 200), offset `cursor` (`p:<offset>`),
 `command` exact case-insensitive filter, `venue`, `profile_id`, and exactly
 one of `revision` or `tick` for reconstruction (`revision=<n>` reconstructs the
 exact retained/checkpoint revision; `tick=<n>` replays to the last retained
-entry with `tick <= n`). Both `revision` and `tick` together or malformed
-numbers return `400 invalid_request`; unavailable reconstruction targets return
-`404 trace_revision_unavailable` or `404 trace_tick_unavailable`; corrupt or
-invalid logs return `400 invalid_event_log`. The response is read-only and
+entry with `tick <= n`, falling back to the checkpoint outcome when no retained
+entry has `tick <= n` and `n == checkpoint_tick`). Both `revision` and `tick`
+together or malformed numbers return `400 invalid_request`; unavailable
+reconstruction targets return `404 trace_revision_unavailable` or
+`404 trace_tick_unavailable`; corrupt or invalid logs return
+`400 invalid_event_log`. The response is read-only and
 operator-auth (`auth_class: "operator_bearer"`,
 `redaction: "aggregate_trace_no_secrets"`) with:
 
@@ -2483,8 +2495,12 @@ single-writer. Request body is a strict `ScenarioBatch` JSON object
 `{ "scenarios": [ScenarioSpec, ...] }` with `deny_unknown_fields` at every
 level: `ScenarioSpec { id, seed, days, speed?, population?, volatility?,
 rules? }`. `id` is 1..=64 safe ASCII chars and unique per batch; `days` is
-1..=`simulation.scenario.max_days` (hard cap 365); `speed` must be an allowed
-`clock.speed_presets` entry; `population` overrides `enabled`,
+1..=`simulation.scenario.max_days` (hard cap 365); effective `speed`
+(`speed` override or `clock.default_speed`) must be an allowed
+`clock.speed_presets` entry and `clock.default_speed` itself must also be an
+allowed preset; effective `clock.tick_ms` (including a `rules.tick_ms`
+override) must be positive and divide `86,400,000` ms (one game day) exactly
+(no floor rounding); `population` overrides `enabled`,
 `include_founders`, `bands` (canonical archetype keys, positive counts merged
 over defaults), `stress_multiplier_bps`, `max_active`, `max_archived`;
 `volatility` overrides `daily_drift_max_bps`, `daily_mean_reversion_bps`,
@@ -2520,8 +2536,12 @@ Config-gated telemetry export (T52) mounted only when both
 otherwise the route is absent (404). Request body has the same strict
 `ScenarioBatch` schema and validation as `scenarios/run`. Each scenario runs in
 an isolated world and returns a bounded, redacted telemetry document. Sampling
-uses `simulation.telemetry.{sample_interval_ticks, retention_ticks,
-max_events_per_tick, max_series}` and at most 512 samples; older samples are
+uses `simulation.telemetry.{sample_interval_ticks, retention_ticks}`: one
+aggregate sample at most per sampled tick (so `max_events_per_tick >= 1` is
+respected with the fixed 11-field aggregate series schema; `max_series` remains
+a validated upper bound for future wider series and does not shrink this fixed
+schema), retained samples are `retention_ticks / sample_interval_ticks` capped
+at 512 and by `simulation.scenario.max_events_per_run`; older samples are
 dropped deterministically when retention is exceeded (`samples_total`,
 `samples_retained`, `truncated`). Each export has fixed field ordering and
 only aggregate integer fields: `format_version: 1`, `redaction:
