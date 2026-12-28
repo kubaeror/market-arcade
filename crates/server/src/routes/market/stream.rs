@@ -191,6 +191,7 @@ fn live_stream(state: BookStreamState) -> impl Stream<Item = Result<Event, Infal
 /// # Errors
 ///
 /// Returns structured disabled/SKU/query errors.
+#[allow(clippy::too_many_lines)]
 pub async fn book_stream(
     State(state): State<AppState>,
     headers: HeaderMap,

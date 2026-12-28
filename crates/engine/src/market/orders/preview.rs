@@ -281,18 +281,18 @@ impl crate::world::World {
             0
         };
         let escrow_required_cents = if parsed.side == OrderSide::Buy {
-            sim.gross_cents.saturating_add(
-                if matches!(
-                    parsed.kind,
-                    RequestOrderKind::Market
-                        | RequestOrderKind::Stop
-                        | RequestOrderKind::TrailingStop
-                ) {
-                    0
-                } else {
-                    resting_notional_cents
-                },
-            )
+            let resting_required = if matches!(
+                parsed.kind,
+                RequestOrderKind::Market | RequestOrderKind::Stop | RequestOrderKind::TrailingStop
+            ) {
+                0
+            } else {
+                resting_notional_cents
+                    .saturating_add(self.maker_fee_reserve_cents(resting_notional_cents))
+            };
+            sim.gross_cents
+                .saturating_add(buyer_fee_cents)
+                .saturating_add(resting_required)
         } else {
             0
         };

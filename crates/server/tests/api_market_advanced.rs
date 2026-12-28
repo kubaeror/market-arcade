@@ -217,4 +217,27 @@ async fn enabled_stop_limit_and_pegged_orders_preview_place_list_and_cancel() {
     assert_eq!(trail.json["order"]["kind"], "trailing_stop");
     assert_eq!(trail.json["order"]["trail_offset_bps"], 500);
     assert_eq!(trail.json["order"]["trail_extreme_cents"], 1000);
+
+    // realism_7d selector: /api/me lock_rules and order-profile report the
+    // active 7-day duration rather than the legacy 30-minute default.
+    {
+        let mut world = state.world.lock().await;
+        let profile = &mut world.rules.simulation.order_profile;
+        profile.trade_hold_profile = "realism_7d".to_string();
+        profile.realism_trade_hold_ms = 604_800_000;
+    }
+    let me = send_json(
+        &app,
+        Method::GET,
+        "/api/me",
+        &[("Cookie", cookie.as_str())],
+        None,
+    )
+    .await;
+    assert_eq!(me.status, StatusCode::OK, "{:?}", me.json);
+    assert_eq!(me.json["lock_rules"]["purchase_lock_ms"], 604_800_000);
+    let profile = get(&app, "/api/market/order-profile").await;
+    assert_eq!(profile.status, StatusCode::OK);
+    assert_eq!(profile.json["trade_hold_profile"], "realism_7d");
+    assert_eq!(profile.json["trade_hold_ms"], 604_800_000);
 }

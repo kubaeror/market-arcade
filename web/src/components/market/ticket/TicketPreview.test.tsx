@@ -9,6 +9,7 @@ import type {
   OrderPreviewResponse,
   PlaceOrderResponse,
 } from '../../../api/types'
+import { DEFAULT_MARKET_ORDER_PROFILE } from '../../../lib/marketProfile'
 import { ToastProvider } from '../../ui/ToastProvider'
 import { OrderTicket } from './OrderTicket'
 import { LadderPreviewSummary, OrderPreviewSummary, SellAvailabilityHint } from './TicketParts'
@@ -326,6 +327,54 @@ describe('OrderTicket preview -> submit flow', () => {
       quote_id: null,
     })
     unmount()
+  })
+
+  it('clamps a deep-linked advanced ticket mode when the profile disables advanced orders', () => {
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+    })
+    render(
+      <QueryClientProvider client={queryClient}>
+        <ToastProvider>
+          <OrderTicket
+            item={item}
+            bestBidCents={950}
+            bestAskCents={1200}
+            lastCents={null}
+            initialMode="advanced"
+          />
+        </ToastProvider>
+      </QueryClientProvider>,
+    )
+    expect(screen.getByLabelText('Limit price')).toBeInTheDocument()
+    expect(screen.queryByLabelText('Advanced order type')).not.toBeInTheDocument()
+  })
+
+  it('opens the advanced ticket tab for an enabled profile deep link', () => {
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+    })
+    render(
+      <QueryClientProvider client={queryClient}>
+        <ToastProvider>
+          <OrderTicket
+            item={{
+              ...item,
+              order_profile: {
+                ...DEFAULT_MARKET_ORDER_PROFILE,
+                advanced_orders_enabled: true,
+                stop_orders_enabled: true,
+              },
+            }}
+            bestBidCents={950}
+            bestAskCents={1200}
+            lastCents={null}
+            initialMode="advanced"
+          />
+        </ToastProvider>
+      </QueryClientProvider>,
+    )
+    expect(screen.getByLabelText('Advanced order type')).toBeInTheDocument()
   })
 
   it('shows a stale quote conflict and resets the preview so the user can revalidate', async () => {

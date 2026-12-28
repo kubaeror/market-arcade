@@ -1663,9 +1663,12 @@ rows include `read` (server-persisted) and `read_at_ms` (real UTC ms or
 `null`); `trade_lock_expired` rows additionally include optional `lock_scope`
 (`market|non_market|both`), omitted for unrelated kinds. `contacts` is keyed
 by the twelve fixed contact ids. `lock_rules` are
-the active game-time lock durations (purchase 30 game minutes, reward 6 game
-hours, offer expiry 12 game hours) plus the default trade-lock multiplier in
-bps.
+the active game-time lock durations: `purchase_lock_ms` is the effective
+selected trade-hold duration from `world.purchase_lock_ms()` (30 game minutes
+for default `game_30m`, or `realism_trade_hold_ms` / 7 days when
+`trade_hold_profile` is `realism_7d`, including the active trade-lock
+multiplier), plus reward 6 game hours, offer expiry 12 game hours and the
+default trade-lock multiplier in bps.
 
 **Errors:** `401 unauthorized`; `409 no_active_session`, `409
 session_mismatch`, `409 profile_retired`.
@@ -3481,6 +3484,10 @@ unchanged. When `advanced_orders_enabled` is true:
   `maker_rebate_bps` is paid to the maker from collected house fees, conserving
   cash with non-negative house net fee. Trade views add `buyer_fee_cents`,
   `seller_fee_cents`, `maker_rebate_cents` (`fee_cents` keeps seller fee).
+  Previews include immediate buyer taker fees and the resting-buy maker-fee
+  reserve in `escrow_required_cents`; placement requires that available cash,
+  and the maker fee is checked before any fill mutation so insufficient buyer
+  fee leaves the resting order/escrow untouched.
 - Deterministic submission latency queues limit orders for `latency_ticks`
   (bounded by `max_latency_ticks`, `max_queue_depth_per_level` queue cap,
   `queue_ttl_ticks` expiry with escrow release) before they enter the book.
@@ -3490,22 +3497,31 @@ unchanged. When `advanced_orders_enabled` is true:
 - `GET /api/market/orders` returns persisted trigger/peg/pending metadata on
   `OrderView` (`trigger_price_cents`, `trigger_reference`, `trail_offset_bps`,
   `trail_extreme_cents`, `triggered`, `activated_order_id`, `peg_offset_bps`,
-  `pending_until_tick`; `status` can be `triggered`).
+  `pending_until_tick`; `status` can be `triggered`). Cancelling a pending/
+  stop/pegged order clears its persisted advanced-order metadata entry;
+  triggered/filled terminal history entries are pruned with order history.
 
 ### `GET /api/market/items/{sku}/book/stream` (T39, config-gated SSE)
 
 Disabled config returns `404 stream_disabled`. When `simulation.stream.enabled`
 is true this SSE endpoint (optional `depth` 1..=20) reuses the global
-`<epoch>-<seq>` event ids, bounded replay ring, `Last-Event-ID` replay/resync
-and coalescing semantics. It emits named `book_snapshot` frames
-(`type:"book_snapshot"`, `sku`, `revision`, `world_time_ms`, `depth`, bounded
-`bids`/`asks` levels `{price_cents, qty, order_count}`, `truncated`, `resync`,
-`resumed`), `book_delta` frames (`type:"book_delta"`, changed/removed level
-lists, `resync_required:false`) and `resync_required` frames (`reason`,
-`current_event_id`, `revision`) followed by a fresh snapshot when the
-`Last-Event-ID` is malformed/from another epoch/evicted or the client lags.
-Deltas reconstruct the full snapshot exactly; oversized change sets fall back
-to a full snapshot; payloads are bounded (`depth` ≤ 20).
+`<epoch>-<seq>` event ids, bounded replay ring and coalescing semantics. It
+emits named `book_snapshot` frames (`type:"book_snapshot"`, `sku`, `revision`,
+`world_time_ms`, `depth`, bounded `bids`/`asks` levels `{price_cents, qty,
+order_count}`, `truncated`, `resync`, `resumed`), `book_delta` frames
+(`type:"book_delta"`, changed/removed level lists, `resync_required:false`,
+`truncated`), and `resync_required` frames (`reason`, `current_event_id`,
+`revision`) followed by a fresh snapshot when the `Last-Event-ID` is
+malformed/from another epoch/evicted or the client lags. `Last-Event-ID`
+resume semantics are snapshot-resume, not historical delta replay: a valid
+same-epoch id within the hub ring (or the latest id) produces a fresh bounded
+snapshot marked `resumed:true` and advances the cursor boundary (the hub
+records replay classification/metrics), while invalid/evicted/other-epoch ids
+emit `resync_required`. Per-SKU historical deltas are not retained. Deltas
+reconstruct the full snapshot exactly (including `truncated`); truncation-state
+changes, changes over the bounded delta budget (`depth*2`, capped by
+`stream.max_queue_events`) or oversized/backpressured bursts fall back to a
+full snapshot; payloads are bounded (`depth` ≤ 20).
 
 ### RFQ / dark pool (T39, config-gated)
 
@@ -3515,29 +3531,41 @@ fields.
 
 - `POST /api/market/rfq/requests` — body `{sku, side, qty, price_cents,
   client_request_id?}`; validates tradable SKU, qty min/max, exposure cap and
-  open-request cap; idempotent by `client_request_id` and `X-Idempotency-Key`.
-  Returns `{revision, world_time_ms, request}`.
+  open-request cap; idempotent by trimmed `client_request_id` and
+  `X-Idempotency-Key`. Replay lookup runs before expiry/status/cap/market
+  validation so retries stay stable after reference moves, cap changes or a
+  filled request (same key + matching body returns the existing request; a
+  different body returns `400 invalid_rfq_request`). Returns `{revision,
+  world_time_ms, request}`.
 - `POST /api/market/rfq/requests/{id}/cancel` — requester cancels and releases
   all open quotes' escrow.
 - `POST /api/market/rfq/requests/{id}/quotes` — provider submits body
   `{price_cents, qty?, client_quote_id?}`; side is opposite the request, price
   respects the request limit and `price_improvement_cap_bps` reference band,
   qty matches request, and the provider's side is escrowed upfront (items for
-  sells, Market cash for buys). Returns `{revision, world_time_ms, quote}`.
+  sells, Market cash for buys). Idempotency by trimmed `client_quote_id` and
+  `X-Idempotency-Key` resolves before request-status/reference-band/cap checks
+  so retries after reference moves or request fills return the existing quote.
+  Returns `{revision, world_time_ms, quote}`.
 - `POST /api/market/rfq/quotes/{id}/cancel` — provider cancels and releases
   escrow.
 - `POST /api/market/rfq/quotes/{id}/accept` — requester executes atomically
   (`X-Idempotency-Key` supported); settles via the fill pipeline, consumes
-  escrow, updates supply ledger and tape, and returns `{revision,
-  world_time_ms, trade, fill}`. Executed trades print to the Global Tape under
-  venue `otc` with related ids `rfq_request:<id>`, `rfq_quote:<id>`,
-  `rfq_trade:<id>` and receipt `attribution: "otc_tape_rfq_receipt"`; quote
-  price/provider stay dark to unrelated accounts until execution.
+  escrow, releases every sibling open quote for the request with terminal
+  `cancelled` status and full provider escrow refund, updates supply ledger
+  and tape, and returns `{revision, world_time_ms, trade, fill}`. Executed
+  trades print to the Global Tape under venue `otc` with related ids
+  `rfq_request:<id>`, `rfq_quote:<id>`, `rfq_trade:<id>` and receipt
+  `attribution: "otc_tape_rfq_receipt"`; quote price/provider stay dark to
+  unrelated accounts until execution.
 - `GET /api/market/rfq` — viewer-scoped `{enabled, requests, quotes, trades,
   revision, world_time_ms}`; open requests are visible as a board, quotes only
   to the requester and provider, receipts only to buyer/seller; all lists are
-  bounded to 100 entries. Expired open requests/quotes are released
-  deterministically on tick/operation.
+  bounded to 100 entries. Persisted state is bounded too: oldest terminal
+  requests (and their terminal quotes), terminal quotes and executed trades are
+  pruned to `MAX_RFQ_REQUESTS=32`, `MAX_RFQ_QUOTES=64` and
+  `MAX_RFQ_TRADES=32`; open/escrowed records are never pruned. Expired open
+  requests/quotes are released deterministically on tick/operation.
 
 ### `POST /api/market/sor/preview`
 

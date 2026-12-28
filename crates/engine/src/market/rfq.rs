@@ -26,6 +26,13 @@ pub const MAX_RFQ_VIEW_REQUESTS: usize = 100;
 pub const MAX_RFQ_VIEW_QUOTES: usize = 100;
 /// Maximum executed trades returned in one RFQ view payload.
 pub const MAX_RFQ_VIEW_TRADES: usize = 100;
+/// Retention cap on persisted RFQ requests (open requests are never pruned;
+/// oldest terminal requests and their terminal quotes are evicted first).
+pub const MAX_RFQ_REQUESTS: usize = 32;
+/// Retention cap on persisted RFQ quotes (open/escrowed quotes preserved).
+pub const MAX_RFQ_QUOTES: usize = 64;
+/// Retention cap on persisted executed RFQ trade receipts (oldest evicted).
+pub const MAX_RFQ_TRADES: usize = 32;
 
 const fn serial_one() -> u64 {
     1
@@ -428,6 +435,7 @@ impl crate::world::World {
     pub fn rfq_view(&mut self, viewer_id: &str, now_ms: i64) -> Result<RfqView, WorldError> {
         self.ensure_rfq_enabled()?;
         self.expire_rfq(now_ms);
+        self.prune_rfq_state();
         let mut requests: Vec<&RfqRequest> = self.rfq.requests.values().collect();
         requests.sort_by(|a, b| {
             b.created_at_ms
@@ -497,11 +505,35 @@ impl crate::world::World {
         &mut self,
         requester_id: &str,
         input: &RfqRequestInput,
-        _now_ms: i64,
+        now_ms: i64,
     ) -> Result<RfqRequestView, WorldError> {
         self.ensure_rfq_enabled()?;
         self.ensure_actor_can_act(requester_id)?;
-        self.expire_rfq(_now_ms);
+        let client_key = input
+            .client_request_id
+            .as_deref()
+            .map(str::trim)
+            .filter(|key| !key.is_empty());
+        self.expire_rfq(now_ms);
+        // Idempotent replay is resolved before status/cap/market validation
+        // so retries remain stable after state or market changes.
+        if let Some(key) = client_key
+            && let Some(existing) = self.rfq.requests.values().find(|request| {
+                request.requester_id == requester_id
+                    && request.client_request_id.as_deref() == Some(key)
+            })
+        {
+            let same_sku = existing.sku == input.sku.trim();
+            let same_side = OrderSide::parse(&input.side).is_ok_and(|side| side == existing.side);
+            let same_qty = input.qty > 0 && u64::try_from(input.qty).ok() == Some(existing.qty);
+            let same_price = input.price_cents == Some(existing.price_cents);
+            if same_sku && same_side && same_qty && same_price {
+                return Ok(self.rfq_request_view(existing, requester_id));
+            }
+            return Err(WorldError::RfqRuleViolation(
+                "client_request_id reused with different request".to_string(),
+            ));
+        }
         let cfg = self.rules.simulation.rfq.clone();
         let sku = input.sku.trim().to_string();
         if sku.is_empty() {
@@ -539,27 +571,6 @@ impl crate::world::World {
                 cfg.exposure_cap_cents
             )));
         }
-        // Idempotent replay by client_request_id.
-        if let Some(key) = input
-            .client_request_id
-            .as_deref()
-            .filter(|key| !key.is_empty())
-            && let Some(existing) = self.rfq.requests.values().find(|request| {
-                request.requester_id == requester_id
-                    && request.client_request_id.as_deref() == Some(key)
-            })
-        {
-            if existing.sku == sku
-                && existing.side == side
-                && existing.qty == qty
-                && existing.price_cents == price
-            {
-                return Ok(self.rfq_request_view(existing, requester_id));
-            }
-            return Err(WorldError::RfqRuleViolation(
-                "client_request_id reused with different request".to_string(),
-            ));
-        }
         let open_requests = self
             .rfq
             .requests
@@ -592,12 +603,7 @@ impl crate::world::World {
             side,
             qty,
             price_cents: price,
-            client_request_id: input
-                .client_request_id
-                .as_deref()
-                .map(str::trim)
-                .filter(|key| !key.is_empty())
-                .map(str::to_string),
+            client_request_id: client_key.map(str::to_string),
             created_at_ms,
             expires_at_ms: created_at_ms.saturating_add(ttl_ms),
             status: "open".to_string(),
@@ -606,6 +612,7 @@ impl crate::world::World {
         };
         let view = self.rfq_request_view(&request, requester_id);
         self.rfq.requests.insert(id, request);
+        self.prune_rfq_state();
         self.revision = self.revision.saturating_add(1);
         Ok(view)
     }
@@ -646,6 +653,7 @@ impl crate::world::World {
         if let Some(stored) = self.rfq.requests.get_mut(request_id) {
             stored.status = "cancelled".to_string();
         }
+        self.prune_rfq_state();
         self.revision = self.revision.saturating_add(1);
         let request = self
             .rfq
@@ -673,10 +681,39 @@ impl crate::world::World {
         self.ensure_rfq_enabled()?;
         self.ensure_actor_can_act(provider_id)?;
         self.expire_rfq(now_ms);
-        let cfg = self.rules.simulation.rfq.clone();
         let Some(request) = self.rfq.requests.get(request_id).cloned() else {
             return Err(WorldError::RfqRequestNotFound);
         };
+        let client_key = input
+            .client_quote_id
+            .as_deref()
+            .map(str::trim)
+            .filter(|key| !key.is_empty());
+        // Idempotent replay resolves before request-status/market/cap checks
+        // and accepts trimmed keys so retries remain stable after fills or
+        // reference moves.
+        if let Some(key) = client_key
+            && let Some(existing) = self.rfq.quotes.values().find(|quote| {
+                quote.request_id == request_id
+                    && quote.provider_id == provider_id
+                    && quote.client_quote_id.as_deref() == Some(key)
+            })
+        {
+            let same_sku = existing.sku == request.sku;
+            let same_side = existing.side == request.side.opposite();
+            let same_qty = match input.qty {
+                Some(raw) => raw > 0 && u64::try_from(raw).ok() == Some(existing.qty),
+                None => existing.qty == request.qty,
+            };
+            let same_price = input.price_cents == Some(existing.price_cents);
+            if same_sku && same_side && same_qty && same_price {
+                return Ok(self.rfq_quote_view(existing, provider_id));
+            }
+            return Err(WorldError::RfqRuleViolation(
+                "client_quote_id reused with different quote".to_string(),
+            ));
+        }
+        let cfg = self.rules.simulation.rfq.clone();
         if request.status != "open" {
             return Err(WorldError::RfqNotOpen);
         }
@@ -751,28 +788,6 @@ impl crate::world::World {
                 "quote price must stay within {min_price}..={max_price} cents around reference"
             )));
         }
-        // Idempotent replay by client_quote_id.
-        if let Some(key) = input
-            .client_quote_id
-            .as_deref()
-            .filter(|key| !key.is_empty())
-            && let Some(existing) = self.rfq.quotes.values().find(|quote| {
-                quote.request_id == request_id
-                    && quote.provider_id == provider_id
-                    && quote.client_quote_id.as_deref() == Some(key)
-            })
-        {
-            if existing.sku == request.sku
-                && existing.side == quote_side
-                && existing.qty == qty
-                && existing.price_cents == price
-            {
-                return Ok(self.rfq_quote_view(existing, provider_id));
-            }
-            return Err(WorldError::RfqRuleViolation(
-                "client_quote_id reused with different quote".to_string(),
-            ));
-        }
         if self.rfq.quotes.values().any(|quote| {
             quote.request_id == request_id
                 && quote.provider_id == provider_id
@@ -846,12 +861,7 @@ impl crate::world::World {
             side: quote_side,
             qty,
             price_cents: price,
-            client_quote_id: input
-                .client_quote_id
-                .as_deref()
-                .map(str::trim)
-                .filter(|key| !key.is_empty())
-                .map(str::to_string),
+            client_quote_id: client_key.map(str::to_string),
             created_at_ms,
             expires_at_ms: request.expires_at_ms,
             status: "open".to_string(),
@@ -860,6 +870,7 @@ impl crate::world::World {
         };
         let view = self.rfq_quote_view(&quote, provider_id);
         self.rfq.quotes.insert(quote_id, quote);
+        self.prune_rfq_state();
         self.revision = self.revision.saturating_add(1);
         Ok(view)
     }
@@ -888,6 +899,7 @@ impl crate::world::World {
             return Err(WorldError::RfqNotOpen);
         }
         self.release_rfq_quote(quote_id, "cancelled", now_ms);
+        self.prune_rfq_state();
         self.revision = self.revision.saturating_add(1);
         let quote = self
             .rfq
@@ -967,6 +979,81 @@ impl crate::world::World {
             .collect();
         for quote_id in expired_quotes {
             self.release_rfq_quote(&quote_id, "expired", now_ms);
+        }
+        self.prune_rfq_state();
+    }
+
+    /// Deterministically prunes oldest terminal RFQ records to bounded
+    /// retention caps while preserving open requests/quotes and escrow refs.
+    pub fn prune_rfq_state(&mut self) {
+        let excess_requests = self.rfq.requests.len().saturating_sub(MAX_RFQ_REQUESTS);
+        if excess_requests > 0 {
+            let open_quote_requests: std::collections::BTreeSet<String> = self
+                .rfq
+                .quotes
+                .values()
+                .filter(|quote| quote.status == "open")
+                .map(|quote| quote.request_id.clone())
+                .collect();
+            let mut terminal: Vec<(i64, String)> = self
+                .rfq
+                .requests
+                .values()
+                .filter(|request| {
+                    request.status != "open" && !open_quote_requests.contains(&request.id)
+                })
+                .map(|request| (request.created_at_ms, request.id.clone()))
+                .collect();
+            terminal.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.cmp(&b.1)));
+            let mut removed_requests = Vec::new();
+            for (_, id) in terminal.into_iter().take(excess_requests) {
+                if self.rfq.requests.remove(&id).is_some() {
+                    removed_requests.push(id);
+                }
+            }
+            if !removed_requests.is_empty() {
+                let removable_quotes: Vec<String> = self
+                    .rfq
+                    .quotes
+                    .values()
+                    .filter(|quote| {
+                        removed_requests.contains(&quote.request_id)
+                            && quote.status != "open"
+                            && quote.escrow.is_empty()
+                    })
+                    .map(|quote| quote.id.clone())
+                    .collect();
+                for quote_id in removable_quotes {
+                    self.rfq.quotes.remove(&quote_id);
+                }
+            }
+        }
+        let excess_quotes = self.rfq.quotes.len().saturating_sub(MAX_RFQ_QUOTES);
+        if excess_quotes > 0 {
+            let mut terminal: Vec<(i64, String)> = self
+                .rfq
+                .quotes
+                .values()
+                .filter(|quote| quote.status != "open" && quote.escrow.is_empty())
+                .map(|quote| (quote.created_at_ms, quote.id.clone()))
+                .collect();
+            terminal.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.cmp(&b.1)));
+            for (_, id) in terminal.into_iter().take(excess_quotes) {
+                self.rfq.quotes.remove(&id);
+            }
+        }
+        let excess_trades = self.rfq.trades.len().saturating_sub(MAX_RFQ_TRADES);
+        if excess_trades > 0 {
+            let mut oldest: Vec<(i64, String)> = self
+                .rfq
+                .trades
+                .values()
+                .map(|trade| (trade.executed_at_ms, trade.id.clone()))
+                .collect();
+            oldest.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.cmp(&b.1)));
+            for (_, id) in oldest.into_iter().take(excess_trades) {
+                self.rfq.trades.remove(&id);
+            }
         }
     }
 
@@ -1081,6 +1168,20 @@ impl crate::world::World {
             },
             sold_units,
         )?;
+        // Release every sibling open quote for this request atomically so its
+        // provider escrow cannot remain stranded after another quote fills.
+        let sibling_quote_ids: Vec<String> = self
+            .rfq
+            .quotes
+            .values()
+            .filter(|quote| {
+                quote.request_id == request.id && quote.id != quote_id && quote.status == "open"
+            })
+            .map(|quote| quote.id.clone())
+            .collect();
+        for sibling_id in sibling_quote_ids {
+            self.release_rfq_quote(&sibling_id, "cancelled", now_ms);
+        }
         // Mark request/quote terminal and clear escrow bookkeeping.
         if let Some(stored_request) = self.rfq.requests.get_mut(&request.id) {
             stored_request.status = "filled".to_string();
@@ -1112,6 +1213,7 @@ impl crate::world::World {
         };
         let trade_view = self.rfq_trade_view(&trade);
         self.rfq.trades.insert(rfq_trade_id, trade);
+        self.prune_rfq_state();
         Ok(RfqExecutionOutcome {
             trade: trade_view,
             fill,

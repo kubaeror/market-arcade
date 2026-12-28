@@ -77,6 +77,23 @@ impl crate::world::World {
             .max(0)
     }
 
+    /// Maker-fee reserve in integer cents required in addition to notional for
+    /// a resting buy order under the active advanced fee schedule (half-up).
+    #[must_use]
+    pub fn maker_fee_reserve_cents(&self, resting_notional_cents: i64) -> i64 {
+        let profile = &self.rules.simulation.order_profile;
+        if !profile.advanced_fees_active() || resting_notional_cents <= 0 {
+            return 0;
+        }
+        domain::money::mul_div_half_up(
+            resting_notional_cents,
+            i64::try_from(profile.maker_fee_bps).unwrap_or(0),
+            10_000,
+        )
+        .unwrap_or(0)
+        .max(0)
+    }
+
     /// Available cash (Market Balance for profiles, actor cash for bots).
     #[must_use]
     pub fn owner_available_cash(&self, owner_id: &str) -> i64 {

@@ -74,7 +74,10 @@ fn validate_required_cash(
                 .price_cents
                 .unwrap_or(0)
                 .saturating_mul(i64::try_from(sim.remaining_qty).unwrap_or(i64::MAX));
-            sim.gross_cents.saturating_add(rest_notional)
+            let rest_fee_reserve = world.maker_fee_reserve_cents(rest_notional);
+            sim.gross_cents
+                .saturating_add(rest_notional)
+                .saturating_add(rest_fee_reserve)
         }
     };
     let available = world.owner_available_cash(owner_id);
@@ -221,11 +224,11 @@ impl crate::world::World {
             }
             return result;
         }
-        if self.liquidity_executable_enabled() && self.request_may_fill_derived(owner_id, request) {
-            // Account-backed derived fills can touch multiple desks, wallets,
-            // inventory and supply ledger entries; commit the complete order
-            // placement atomically on a trial clone so any failure leaves zero
-            // partial mint/settlement/escrow mutation.
+        if self.request_may_match(owner_id, request) {
+            // Matching orders (real book or account-backed derived liquidity)
+            // can touch multiple makers, wallets, inventory and supply ledger
+            // entries; commit the complete placement atomically on a trial
+            // clone so any failure leaves zero partial mutation.
             let mut trial = self.clone();
             trial.order_mutation_started = false;
             let result = trial.place_order_internal_inner(
@@ -263,9 +266,10 @@ impl crate::world::World {
         result
     }
 
-    /// Cheap pre-check so orders that cannot touch derived liquidity skip the
-    /// trial-clone transaction path (resting/non-crossing bot orders).
-    fn request_may_fill_derived(&self, owner_id: &str, request: &OrderRequest) -> bool {
+    /// Cheap pre-check so resting/non-crossing orders skip the trial-clone
+    /// transaction path while any potentially matching order is committed
+    /// atomically.
+    fn request_may_match(&self, owner_id: &str, request: &OrderRequest) -> bool {
         let Ok(parsed) = self.parse_order_request(request) else {
             return false;
         };
@@ -285,9 +289,7 @@ impl crate::world::World {
             false,
             parsed.quote_id.as_deref(),
         );
-        sim.fills
-            .iter()
-            .any(|fill| crate::market::is_liquidity_quote_id(&fill.maker_order_id))
+        !sim.fills.is_empty()
     }
 
     #[allow(clippy::too_many_lines)]
@@ -757,6 +759,31 @@ impl crate::world::World {
             ));
         };
         let maker_buy = maker_snapshot.side == OrderSide::Buy;
+        let (buyer_id_pre, seller_id_pre) = if maker_buy {
+            (maker_snapshot.owner_id.clone(), taker.owner_id.clone())
+        } else {
+            (taker.owner_id.clone(), maker_snapshot.owner_id.clone())
+        };
+        let (buyer_fee_pre, _seller_fee_pre, _rebate_pre) =
+            self.compute_market_fill_fees(gross_cents, taker.side, &seller_id_pre);
+        let required_pre = if maker_buy {
+            buyer_fee_pre
+        } else {
+            gross_cents.saturating_add(buyer_fee_pre)
+        };
+        let available_pre = self.owner_available_cash(&buyer_id_pre);
+        if available_pre < required_pre {
+            return Err(WorldError::InsufficientFunds {
+                required_cents: required_pre,
+                available_cents: available_pre,
+            });
+        }
+        if maker_buy && maker_snapshot.escrow.cash_cents < gross_cents {
+            return Err(WorldError::InsufficientFunds {
+                required_cents: gross_cents,
+                available_cents: maker_snapshot.escrow.cash_cents,
+            });
+        }
         let sold_units = if maker_buy {
             consume_sell_escrow(&mut taker.escrow, fill_qty)?
         } else {

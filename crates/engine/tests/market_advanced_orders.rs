@@ -209,6 +209,8 @@ fn stop_limit_triggers_only_on_condition_and_settles_atomically() {
     assert!(cancelled.cancelled);
     assert_eq!(cancelled.released_cents, 1000);
     assert_eq!(world.profile(&bob).unwrap().balances.market_cents, before2);
+    // Cancellation clears persisted stop/peg/pending metadata entry.
+    assert!(!world.market.stop_orders.contains_key(&placed2.order.id));
 }
 
 #[test]
@@ -347,6 +349,29 @@ fn trailing_stop_updates_extreme_and_fills_within_slippage_bound() {
         .expect("cancel");
     assert_eq!(cancelled.released_units, 2);
     assert_eq!(world.available_units(&alice, STACK, true), 4);
+    assert!(!world.market.stop_orders.contains_key(&placed2.order.id));
+
+    // Failed stop activation (no bid liquidity) marks the stop triggered and
+    // releases escrowed units with no stranded escrow or partial mutation.
+    let mut trail3 = order("trailing_stop", "sell", STACK, None, 1);
+    trail3.trail_offset_bps = Some(1000);
+    trail3.trigger_on = Some("last".into());
+    let placed3 = world
+        .place_order(&alice, &trail3, T0)
+        .expect("place trail3");
+    assert_eq!(world.available_units(&alice, STACK, true), 3);
+    set_last_price(&mut world, STACK, 800);
+    world.process_advanced_orders_tick(T0);
+    let triggered = &world.market.orders[&placed3.order.id];
+    assert_eq!(triggered.status, OrderStatus::Triggered);
+    assert!(triggered.escrow.is_empty());
+    assert!(
+        world.market.stop_orders[&placed3.order.id]
+            .activated_order_id
+            .is_none()
+    );
+    assert_eq!(world.available_units(&alice, STACK, true), 4);
+    engine::invariants::assert_world_sampled(&world).expect("failed stop invariants");
 }
 
 #[test]
@@ -420,6 +445,129 @@ fn pegged_quote_repositions_within_bounds_and_escrow_conserves() {
         before + 8_910
     );
     assert_eq!(world.profile(&bob).unwrap().escrow.market_cents, 0);
+    assert!(!world.market.peg_orders.contains_key(&placed.order.id));
+
+    // Pegged sell repositions off the observed reference while keeping units
+    // escrowed, then cancel returns them.
+    world
+        .mint_stack(&bob, STACK, 2, 0, "test", None, None)
+        .expect("mint peg sell");
+    let mut sell_peg = order("pegged", "sell", STACK, None, 2);
+    sell_peg.peg_offset_bps = Some(100); // 1% above current reference 900 = 909
+    let sell_placed = world.place_order(&bob, &sell_peg, T0).expect("pegged sell");
+    assert_eq!(sell_placed.order.price_cents, Some(909));
+    assert_eq!(world.available_units(&bob, STACK, true), 0);
+    {
+        let state = world.market.ensure_state(STACK).expect("state");
+        state.reference_price_cents = 1200;
+        state.reference_anchor_cents = 1200;
+        state.seed_price_cents = 1200;
+    }
+    world.process_advanced_orders_tick(T0);
+    assert_eq!(
+        world.market.orders[&sell_placed.order.id].price_cents,
+        Some(1212)
+    );
+    assert_eq!(world.available_units(&bob, STACK, true), 0);
+    let cancelled_sell = world
+        .cancel_order(&bob, &sell_placed.order.id, T0)
+        .expect("cancel pegged sell");
+    assert_eq!(cancelled_sell.released_units, 2);
+    assert_eq!(world.available_units(&bob, STACK, true), 2);
+    assert!(!world.market.peg_orders.contains_key(&sell_placed.order.id));
+    engine::invariants::assert_world_sampled(&world).expect("peg cancel invariants");
+}
+
+#[test]
+fn maker_fee_failure_leaves_resting_buy_untouched_and_preview_includes_fee() {
+    let (mut world, _) = common::market_world(T0);
+    world.rules.simulation.order_profile.advanced_orders_enabled = true;
+    world.rules.simulation.order_profile.maker_fee_bps = 500; // 5%
+    world.rules.simulation.order_profile.taker_fee_bps = 300; // 3%
+    let seller = profile(&mut world, "Seller", Difficulty::Casual);
+    let buyer = profile(&mut world, "Buyer", Difficulty::Casual);
+    world
+        .mint_stack(&seller, STACK, 5, 0, "test", None, None)
+        .expect("mint");
+
+    // Preview includes the resting maker-fee reserve alongside notional.
+    let preview = world
+        .preview_order(&buyer, &order("limit", "buy", STACK, Some(1000), 1))
+        .expect("preview");
+    assert_eq!(preview.escrow_required_cents, 1050);
+
+    // Buyer rests a bid at 1,000 (escrow locks notional 1,000).
+    let bid = world
+        .place_order(&buyer, &order("limit", "buy", STACK, Some(1000), 1), T0)
+        .expect("bid");
+    assert_eq!(world.profile(&buyer).unwrap().escrow.market_cents, 1000);
+    // Buyer then transfers all remaining wallet cash away; maker fee (50) now
+    // lacks funds when the seller hits the bid. (Conserved profile transfer.)
+    let buyer_rest = world.profile(&buyer).unwrap().balances.market_cents;
+    engine::economy::post_transfer(
+        &mut world,
+        &buyer,
+        &seller,
+        Wallet::Market,
+        buyer_rest,
+        engine::ledger::LedgerKind::MarketSettlement,
+        None,
+        "test drain available cash",
+        T0,
+    )
+    .expect("drain buyer available cash");
+    assert_eq!(world.profile(&buyer).unwrap().balances.market_cents, 0);
+    let seller_before = world.available_units(&seller, STACK, true);
+    let failed = world
+        .place_order(&seller, &market_price("sell", STACK, 1, 1000), T0)
+        .unwrap_err();
+    assert!(
+        matches!(failed, WorldError::InsufficientFunds { .. }),
+        "{failed:?}"
+    );
+    // Failed taker sell rolls back atomically: maker order/escrow untouched,
+    // seller items untouched, no tape print/trade.
+    let stored = &world.market.orders[&bid.order.id];
+    assert_eq!(stored.status, OrderStatus::Open);
+    assert_eq!(stored.remaining_qty, 1);
+    assert_eq!(stored.escrow.cash_cents, 1000);
+    assert_eq!(world.profile(&buyer).unwrap().escrow.market_cents, 1000);
+    assert_eq!(world.available_units(&seller, STACK, true), seller_before);
+    assert!(world.tape.entries.is_empty());
+    engine::invariants::assert_world_sampled(&world).expect("invariants after rejected fill");
+
+    // Funding the fee (conserved transfer back) lets the fill settle cleanly.
+    engine::economy::post_transfer(
+        &mut world,
+        &seller,
+        &buyer,
+        Wallet::Market,
+        50,
+        engine::ledger::LedgerKind::MarketSettlement,
+        None,
+        "test fund fee",
+        T0,
+    )
+    .expect("fund buyer fee");
+    let house_before =
+        world.venue_balance(engine::vault::state::HOUSE_TREASURY_ACTOR, Wallet::Vault);
+    let filled = world
+        .place_order(&seller, &market_price("sell", STACK, 1, 1000), T0)
+        .expect("sell into bid");
+    assert_eq!(filled.trades.len(), 1);
+    assert_eq!(filled.trades[0].buyer_fee_cents, 50);
+    assert_eq!(filled.trades[0].seller_fee_cents, 30);
+    assert_eq!(
+        world.market.orders[&bid.order.id].status,
+        OrderStatus::Filled
+    );
+    assert_eq!(world.profile(&buyer).unwrap().escrow.market_cents, 0);
+    assert_eq!(world.profile(&buyer).unwrap().balances.market_cents, 0);
+    assert_eq!(
+        world.venue_balance(engine::vault::state::HOUSE_TREASURY_ACTOR, Wallet::Vault)
+            - house_before,
+        80
+    );
 }
 
 #[test]
@@ -592,6 +740,9 @@ fn trade_hold_profiles_select_matching_durations_across_consumers() {
     profile_cfg.realism_trade_hold_ms = 604_800_000;
     world.rules.simulation.order_profile = profile_cfg;
     assert_eq!(world.purchase_lock_ms(), 604_800_000);
+    world
+        .validate_invariants()
+        .expect("realism profile snapshot invariants");
     let preview_seven_day = world
         .preview_order(&bob, &order("limit", "buy", STACK, Some(1000), 1))
         .expect("preview 7d");

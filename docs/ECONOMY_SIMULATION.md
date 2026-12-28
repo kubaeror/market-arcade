@@ -209,7 +209,11 @@ latency queues and `game_30m`/`realism_7d` trade-hold selectors) and the T39
 config-gated RFQ/dark pool, bounded SSE book snapshot/delta stream and
 deterministic fee-net SOR preview, plus the UI flows through T33/T50. All T38
 and T39 surfaces default disabled (except the read-only order-profile/SOR
-preview endpoints) and preserve legacy orders/fees/locks when off. The
+preview endpoints) and preserve legacy orders/fees/locks when off. Trade-hold
+selection is reflected consistently in `/api/me` `lock_rules`
+(`purchase_lock_ms = world.purchase_lock_ms()`) and `/api/market/order-profile`
+`trade_hold_ms`; RFQ/dark-pool retention caps bound terminal requests/quotes/
+trades without pruning open escrowed state. The
 following P1/P2 backlog tasks were explicitly deferred from this release and
 remain unshipped (not documented as active features):
 `T44` equilibrium/forecast hedging depth, `T45` index baskets/event

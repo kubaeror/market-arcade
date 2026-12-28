@@ -11,7 +11,9 @@ mod common;
 use domain::enums::{Difficulty, Venue, Wallet};
 use engine::WorldError;
 use engine::market::requests::OrderRequest;
-use engine::market::rfq::{RfqQuoteInput, RfqRequestInput};
+use engine::market::rfq::{
+    MAX_RFQ_QUOTES, MAX_RFQ_REQUESTS, MAX_RFQ_TRADES, RfqQuoteInput, RfqRequestInput,
+};
 use engine::market::sor::SorRequest;
 use engine::market::state::OrderSide;
 use engine::market::stream::{BookStreamLevel, MAX_BOOK_STREAM_LEVELS};
@@ -587,6 +589,246 @@ fn rfq_unique_instance_quote_escrow_transfer_and_cancel() {
 }
 
 #[test]
+fn rfq_accept_releases_sibling_quotes_and_keeps_idempotent_replays() {
+    let (mut world, _) = common::market_world(T0);
+    enable_rfq(&mut world);
+    set_reference(&mut world, STACK, 1000);
+    let requester = profile(&mut world, "Requester", Difficulty::Casual);
+    let provider_a = profile(&mut world, "Provider A", Difficulty::Casual);
+    let provider_b = profile(&mut world, "Provider B", Difficulty::Casual);
+    world
+        .mint_stack(&provider_a, STACK, 5, 0, "test", None, None)
+        .expect("mint a");
+    world
+        .mint_stack(&provider_b, STACK, 5, 0, "test", None, None)
+        .expect("mint b");
+
+    let request_input = RfqRequestInput {
+        sku: STACK.into(),
+        side: "buy".into(),
+        qty: 1,
+        price_cents: Some(1100),
+        client_request_id: Some(" req-1 ".into()),
+    };
+    let request = world
+        .create_rfq_request(&requester, &request_input, T0)
+        .expect("request");
+    // Replay survives market/cap changes and whitespace-normalized keys.
+    let mut cap_changed = world.rules.simulation.rfq.clone();
+    cap_changed.max_quote_size_units = 0;
+    cap_changed.exposure_cap_cents = 1;
+    world.rules.simulation.rfq = cap_changed;
+    set_reference(&mut world, STACK, 5000);
+    let request_replay = world
+        .create_rfq_request(&requester, &request_input, T0)
+        .expect("idempotent request replay after market/cap change");
+    assert_eq!(request_replay.id, request.id);
+    assert_eq!(world.rfq.requests.len(), 1);
+    enable_rfq(&mut world);
+    set_reference(&mut world, STACK, 1000);
+
+    let quote_a = world
+        .submit_rfq_quote(
+            &provider_a,
+            &request.id,
+            &RfqQuoteInput {
+                price_cents: Some(1000),
+                qty: Some(1),
+                client_quote_id: Some(" q-a ".into()),
+            },
+            T0,
+        )
+        .expect("quote a");
+    let quote_b = world
+        .submit_rfq_quote(
+            &provider_b,
+            &request.id,
+            &RfqQuoteInput {
+                price_cents: Some(1000),
+                qty: Some(1),
+                client_quote_id: Some(" q-b ".into()),
+            },
+            T0,
+        )
+        .expect("quote b");
+    assert_eq!(total_stack_units(&world, &provider_b, STACK), 4);
+    // Quote replay after reference move (outside band) and trimmed key.
+    set_reference(&mut world, STACK, 1500);
+    let quote_a_replay = world
+        .submit_rfq_quote(
+            &provider_a,
+            &request.id,
+            &RfqQuoteInput {
+                price_cents: Some(1000),
+                qty: Some(1),
+                client_quote_id: Some("q-a".into()),
+            },
+            T0,
+        )
+        .expect("idempotent quote replay after reference move");
+    assert_eq!(quote_a_replay.id, quote_a.id);
+    assert_eq!(world.rfq.quotes.len(), 2);
+
+    let outcome = world
+        .accept_rfq_quote(&requester, &quote_a.id, T0)
+        .expect("accept a");
+    assert_eq!(outcome.trade.quote_id, quote_a.id);
+    // Sibling quote escrow released and quote marked terminal.
+    assert_eq!(world.rfq.quotes[&quote_b.id].status, "cancelled");
+    assert!(world.rfq.quotes[&quote_b.id].escrow.is_empty());
+    assert_eq!(total_stack_units(&world, &provider_b, STACK), 5);
+    assert_eq!(world.profile(&provider_b).unwrap().escrow.market_cents, 0);
+    engine::invariants::assert_world_sampled(&world).expect("sibling release invariants");
+    world.validate_supply_ledger().expect("supply ledger");
+
+    // Request/quote idempotent replays remain stable after the request filled.
+    let request_replay = world
+        .create_rfq_request(&requester, &request_input, T0)
+        .expect("request replay after fill");
+    assert_eq!(request_replay.id, request.id);
+    assert_eq!(world.rfq.requests.len(), 1);
+    let quote_replay = world
+        .submit_rfq_quote(
+            &provider_a,
+            &request.id,
+            &RfqQuoteInput {
+                price_cents: Some(1000),
+                qty: Some(1),
+                client_quote_id: Some(" q-a ".into()),
+            },
+            T0,
+        )
+        .expect("quote replay after fill");
+    assert_eq!(quote_replay.id, quote_a.id);
+    assert_eq!(world.rfq.quotes.len(), 2);
+}
+
+#[test]
+fn rfq_terminal_state_is_bounded_while_open_state_is_preserved() {
+    let (mut world, _) = common::market_world(T0);
+    enable_rfq(&mut world);
+    set_reference(&mut world, STACK, 1000);
+    world.rules.simulation.rfq.max_open_requests_per_agent = 50;
+    world.rules.simulation.rfq.max_quotes_per_request = 100;
+    let requester = profile(&mut world, "Requester", Difficulty::Casual);
+    let provider = profile(&mut world, "Provider", Difficulty::Casual);
+    world
+        .mint_stack(&provider, STACK, 64, 0, "test", None, None)
+        .expect("mint");
+
+    // > MAX_RFQ_REQUESTS terminal requests prune oldest first.
+    for index in 0..(MAX_RFQ_REQUESTS + 8) {
+        let request = world
+            .create_rfq_request(
+                &requester,
+                &RfqRequestInput {
+                    sku: STACK.into(),
+                    side: "buy".into(),
+                    qty: 1,
+                    price_cents: Some(1100),
+                    client_request_id: Some(format!("req-{index}")),
+                },
+                T0,
+            )
+            .expect("request");
+        world
+            .cancel_rfq_request(&requester, &request.id, T0)
+            .expect("cancel");
+        assert!(world.rfq.requests.len() <= MAX_RFQ_REQUESTS);
+    }
+
+    // > MAX_RFQ_QUOTES terminal quotes prune without touching open ones.
+    let request = world
+        .create_rfq_request(
+            &requester,
+            &RfqRequestInput {
+                sku: STACK.into(),
+                side: "buy".into(),
+                qty: 1,
+                price_cents: Some(1100),
+                client_request_id: Some("open-req".into()),
+            },
+            T0,
+        )
+        .expect("open request");
+    for index in 0..(MAX_RFQ_QUOTES + 6) {
+        let quote = world
+            .submit_rfq_quote(
+                &provider,
+                &request.id,
+                &RfqQuoteInput {
+                    price_cents: Some(1000),
+                    qty: Some(1),
+                    client_quote_id: Some(format!("quote-{index}")),
+                },
+                T0,
+            )
+            .expect("quote");
+        world
+            .cancel_rfq_quote(&provider, &quote.id, T0)
+            .expect("cancel quote");
+        assert!(world.rfq.quotes.len() <= MAX_RFQ_QUOTES);
+    }
+    let open_quote = world
+        .submit_rfq_quote(
+            &provider,
+            &request.id,
+            &RfqQuoteInput {
+                price_cents: Some(1000),
+                qty: Some(1),
+                client_quote_id: Some("open-quote".into()),
+            },
+            T0,
+        )
+        .expect("open quote");
+    assert!(world.rfq.requests.contains_key(&request.id));
+    assert!(world.rfq.quotes.contains_key(&open_quote.id));
+    assert!(world.rfq.quotes.len() <= MAX_RFQ_QUOTES);
+    assert!(world.rfq.requests.len() <= MAX_RFQ_REQUESTS);
+
+    // Executed trades are bounded while the live open quote/request remain.
+    for index in 0..(MAX_RFQ_TRADES + 4) {
+        let trade_request = world
+            .create_rfq_request(
+                &requester,
+                &RfqRequestInput {
+                    sku: STACK.into(),
+                    side: "buy".into(),
+                    qty: 1,
+                    price_cents: Some(1100),
+                    client_request_id: Some(format!("trade-req-{index}")),
+                },
+                T0,
+            )
+            .expect("trade request");
+        let quote = world
+            .submit_rfq_quote(
+                &provider,
+                &trade_request.id,
+                &RfqQuoteInput {
+                    price_cents: Some(1000),
+                    qty: Some(1),
+                    client_quote_id: Some(format!("trade-quote-{index}")),
+                },
+                T0,
+            )
+            .expect("trade quote");
+        world
+            .accept_rfq_quote(&requester, &quote.id, T0)
+            .expect("trade accept");
+        assert!(world.rfq.trades.len() <= MAX_RFQ_TRADES);
+    }
+    assert!(world.rfq.requests.contains_key(&request.id));
+    assert!(world.rfq.quotes.contains_key(&open_quote.id));
+    assert_eq!(world.rfq.quotes[&open_quote.id].status, "open");
+    assert!(!world.rfq.quotes[&open_quote.id].escrow.is_empty());
+    engine::invariants::assert_world_sampled(&world).expect("retention invariants");
+    world
+        .validate_supply_ledger()
+        .expect("supply ledger after retention");
+}
+
+#[test]
 fn sor_picks_best_fee_net_route_and_respects_ownership_and_limits() {
     let (mut world, _) = common::market_world(T0);
     let seller1 = profile(&mut world, "Seller One", Difficulty::Standard);
@@ -739,8 +981,16 @@ fn book_stream_snapshot_delta_reconstructs_and_respects_bounds() {
     let snap1 = world.book_stream_snapshot(STACK, 2).expect("snapshot1");
     let delta = World::book_stream_delta(&snap0, &snap1, 8);
     assert!(!delta.resync_required);
+    assert_eq!(delta.truncated, snap1.truncated);
     let reconstructed = World::apply_book_stream_delta(&snap0, &delta).expect("reconstruct");
     assert_eq!(reconstructed, snap1);
+    // A truncation-state change forces a snapshot resync instead of a delta.
+    let mut truncation_changed = snap1.clone();
+    truncation_changed.truncated = !snap1.truncated;
+    let forced = World::book_stream_delta(&snap1, &truncation_changed, 100);
+    assert!(forced.resync_required);
+    assert_eq!(forced.truncated, truncation_changed.truncated);
+    assert!(World::apply_book_stream_delta(&snap1, &forced).is_none());
     let delta_json = serde_json::to_string(&delta).expect("serialize");
     assert!(delta_json.len() < 4096, "bounded delta payload");
 

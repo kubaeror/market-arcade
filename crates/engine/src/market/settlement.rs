@@ -61,6 +61,40 @@ struct SkuTradeUpdate<'a> {
 }
 
 impl crate::world::World {
+    /// Computes `(buyer_fee, seller_fee, maker_rebate)` in integer cents for a
+    /// Market fill under the active fee schedule (legacy seller-tier fee when
+    /// the advanced fee schedule is inactive). Used by settlement and by
+    /// pre-mutation affordability checks.
+    #[must_use]
+    pub(crate) fn compute_market_fill_fees(
+        &self,
+        gross_cents: i64,
+        taker_side: OrderSide,
+        seller_id: &str,
+    ) -> (i64, i64, i64) {
+        if self.rules.simulation.order_profile.advanced_fees_active() {
+            let profile = &self.rules.simulation.order_profile;
+            let taker_is_buyer = taker_side == OrderSide::Buy;
+            let taker_bps = i64::try_from(profile.taker_fee_bps).unwrap_or(0);
+            let maker_bps = i64::try_from(profile.maker_fee_bps).unwrap_or(0);
+            let rebate_bps = i64::try_from(profile.maker_rebate_bps).unwrap_or(0);
+            let buyer_bps = if taker_is_buyer { taker_bps } else { maker_bps };
+            let seller_bps = if taker_is_buyer { maker_bps } else { taker_bps };
+            let buyer_fee = domain::money::mul_div_half_up(gross_cents, buyer_bps, 10_000)
+                .unwrap_or(0)
+                .max(0);
+            let seller_fee = domain::money::mul_div_half_up(gross_cents, seller_bps, 10_000)
+                .unwrap_or(0)
+                .max(0);
+            let rebate = domain::money::mul_div_half_up(gross_cents, rebate_bps, 10_000)
+                .unwrap_or(0)
+                .max(0);
+            (buyer_fee, seller_fee, rebate)
+        } else {
+            (0, self.seller_fee_cents(seller_id, gross_cents), 0)
+        }
+    }
+
     #[allow(clippy::too_many_lines)]
     fn transfer_sold_units(
         &mut self,
@@ -200,31 +234,8 @@ impl crate::world::World {
         sold_units: SoldUnits,
     ) -> Result<TradeView, WorldError> {
         let advanced = self.rules.simulation.order_profile.advanced_fees_active();
-        let (buyer_fee_cents, seller_fee_cents, maker_rebate_cents) = if advanced {
-            let profile = &self.rules.simulation.order_profile;
-            let taker_is_buyer = params.side == OrderSide::Buy;
-            let taker_bps = i64::try_from(profile.taker_fee_bps).unwrap_or(0);
-            let maker_bps = i64::try_from(profile.maker_fee_bps).unwrap_or(0);
-            let rebate_bps = i64::try_from(profile.maker_rebate_bps).unwrap_or(0);
-            let buyer_bps = if taker_is_buyer { taker_bps } else { maker_bps };
-            let seller_bps = if taker_is_buyer { maker_bps } else { taker_bps };
-            let buyer_fee = domain::money::mul_div_half_up(params.gross_cents, buyer_bps, 10_000)
-                .unwrap_or(0)
-                .max(0);
-            let seller_fee = domain::money::mul_div_half_up(params.gross_cents, seller_bps, 10_000)
-                .unwrap_or(0)
-                .max(0);
-            let rebate = domain::money::mul_div_half_up(params.gross_cents, rebate_bps, 10_000)
-                .unwrap_or(0)
-                .max(0);
-            (buyer_fee, seller_fee, rebate)
-        } else {
-            (
-                0,
-                self.seller_fee_cents(params.seller_id, params.gross_cents),
-                0,
-            )
-        };
+        let (buyer_fee_cents, seller_fee_cents, maker_rebate_cents) =
+            self.compute_market_fill_fees(params.gross_cents, params.side, params.seller_id);
         if buyer_fee_cents > 0 {
             let needed = if params.maker_buy {
                 0

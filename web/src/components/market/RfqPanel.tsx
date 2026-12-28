@@ -4,10 +4,21 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { formatApiError } from '../../api/client'
 import { marketApi } from '../../api/endpoints'
 import type { MarketOrderProfile, OrderSide } from '../../api/types'
+import { useMe } from '../../hooks/queries'
 import { formatUsd, parseUsdToCents } from '../../lib/format'
 import { Badge } from '../ui/Badge'
 import { Button } from '../ui/Button'
 import { parsePositiveInt } from './ticket/validation'
+
+let rfqKeySerial = 0
+
+function newRfqKey(prefix: string): string {
+  rfqKeySerial += 1
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    return `${prefix}-${crypto.randomUUID()}`
+  }
+  return `${prefix}-${rfqKeySerial}`
+}
 
 export function RfqPanel({
   sku,
@@ -17,6 +28,8 @@ export function RfqPanel({
   profile: MarketOrderProfile
 }) {
   const queryClient = useQueryClient()
+  const meQuery = useMe(profile.rfq_enabled)
+  const authenticated = Boolean(meQuery.data?.id)
   const [side, setSide] = useState<OrderSide>('buy')
   const [qty, setQty] = useState('1')
   const [price, setPrice] = useState('')
@@ -28,7 +41,7 @@ export function RfqPanel({
   const viewQuery = useQuery({
     queryKey: ['market', 'rfq'],
     queryFn: marketApi.rfq,
-    enabled: profile.rfq_enabled,
+    enabled: profile.rfq_enabled && authenticated,
     retry: false,
   })
 
@@ -40,8 +53,13 @@ export function RfqPanel({
   }
 
   const createRequest = useMutation({
-    mutationFn: (body: { sku: string; side: OrderSide; qty: number; price_cents: number }) =>
-      marketApi.createRfqRequest(body),
+    mutationFn: (body: {
+      sku: string
+      side: OrderSide
+      qty: number
+      price_cents: number
+      client_request_id: string
+    }) => marketApi.createRfqRequest(body, body.client_request_id),
     onSuccess: () => {
       setPrice('')
       setFormError(null)
@@ -53,8 +71,21 @@ export function RfqPanel({
     onSuccess: invalidate,
   })
   const submitQuote = useMutation({
-    mutationFn: (args: { id: string; price_cents: number; qty: number }) =>
-      marketApi.submitRfqQuote(args.id, { price_cents: args.price_cents, qty: args.qty }),
+    mutationFn: (args: {
+      id: string
+      price_cents: number
+      qty: number
+      client_quote_id: string
+    }) =>
+      marketApi.submitRfqQuote(
+        args.id,
+        {
+          price_cents: args.price_cents,
+          qty: args.qty,
+          client_quote_id: args.client_quote_id,
+        },
+        args.client_quote_id,
+      ),
     onSuccess: () => {
       setActiveRequestId(null)
       setQuotePrice('')
@@ -67,7 +98,7 @@ export function RfqPanel({
     onSuccess: invalidate,
   })
   const acceptQuote = useMutation({
-    mutationFn: (id: string) => marketApi.acceptRfqQuote(id),
+    mutationFn: (id: string) => marketApi.acceptRfqQuote(id, newRfqKey('rfq-accept')),
     onSuccess: invalidate,
   })
 
@@ -78,7 +109,7 @@ export function RfqPanel({
   const activeRequest = requests.find((request) => request.id === activeRequestId) ?? null
   const requestMine = new Set(requests.filter((request) => request.mine).map((request) => request.id))
 
-  if (!profile.rfq_enabled) {
+  if (!profile.rfq_enabled || !authenticated) {
     return null
   }
 
@@ -94,7 +125,14 @@ export function RfqPanel({
       return
     }
     setFormError(null)
-    createRequest.mutate({ sku, side, qty: parsedQty, price_cents: parsedPrice })
+    const clientRequestId = newRfqKey('rfq-req')
+    createRequest.mutate({
+      sku,
+      side,
+      qty: parsedQty,
+      price_cents: parsedPrice,
+      client_request_id: clientRequestId,
+    })
   }
 
   const submitProviderQuote = () => {
@@ -108,7 +146,12 @@ export function RfqPanel({
       return
     }
     setFormError(null)
-    submitQuote.mutate({ id: activeRequest.id, price_cents: parsedPrice, qty: parsedQty })
+    submitQuote.mutate({
+      id: activeRequest.id,
+      price_cents: parsedPrice,
+      qty: parsedQty,
+      client_quote_id: newRfqKey('rfq-quote'),
+    })
   }
 
   const mutationError =

@@ -38,16 +38,22 @@ export function OrderTicket({
   worldTimeMs?: number
   prefill?: TicketPrefill | null
 }) {
-  const [mode, setMode] = useState<TicketMode>(
-    prefill ? 'limit' : (initialMode ?? 'limit'),
+  const profile = item.order_profile ?? DEFAULT_MARKET_ORDER_PROFILE
+  const advancedKinds = advancedTicketKinds(profile)
+  const clampMode = (candidate: TicketMode | undefined): TicketMode =>
+    candidate === 'advanced' && advancedKinds.length === 0
+      ? 'limit'
+      : (candidate ?? 'limit')
+  const [mode, setMode] = useState<TicketMode>(() =>
+    prefill ? 'limit' : clampMode(initialMode),
   )
+  const activeMode: TicketMode =
+    mode === 'advanced' && advancedKinds.length === 0 ? 'limit' : mode
   const [side, setSide] = useState<OrderSide>(
     prefill?.side ?? initialSide ?? 'buy',
   )
   const [selectedIds, setSelectedIds] = useState<string[]>([])
   const owned = useOwnedInventory(item.sku, side === 'sell', worldTimeMs)
-  const profile = item.order_profile ?? DEFAULT_MARKET_ORDER_PROFILE
-  const advancedKinds = advancedTicketKinds(profile)
 
   useResetOnChange(`${item.sku}:${side}`, () => {
     setSelectedIds([])
@@ -119,7 +125,7 @@ export function OrderTicket({
           variant="segment"
           size="sm"
           fullWidth
-          value={mode}
+          value={activeMode}
           onChange={(value) => setMode(value as TicketMode)}
           items={[
             {
@@ -170,25 +176,25 @@ export function OrderTicket({
           className="rounded-control border border-line bg-canvas/50 p-1"
         />
 
-        {mode === 'limit' && (
+        {activeMode === 'limit' && (
           <LimitTicket
             key={`limit-${side}-${item.sku}-${prefill?.nonce ?? 0}`}
             {...common}
           />
         )}
-        {mode === 'market' && (
+        {activeMode === 'market' && (
           <MarketTicket
             key={`market-${side}-${item.sku}-${prefill?.nonce ?? 0}`}
             {...common}
           />
         )}
-        {mode === 'ladder' && (
+        {activeMode === 'ladder' && (
           <LadderTicket key={`ladder-${side}-${item.sku}`} {...common} />
         )}
-        {mode === 'iceberg' && (
+        {activeMode === 'iceberg' && (
           <IcebergTicket key={`iceberg-${side}-${item.sku}`} {...common} />
         )}
-        {mode === 'advanced' && advancedKinds.length > 0 && (
+        {activeMode === 'advanced' && advancedKinds.length > 0 && (
           <AdvancedTicket
             key={`advanced-${side}-${item.sku}`}
             {...common}

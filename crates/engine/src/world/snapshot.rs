@@ -544,6 +544,26 @@ impl World {
                 "snapshot lock/offer durations must be positive".to_string(),
             ));
         }
+        let order_profile = &self.rules.simulation.order_profile;
+        if order_profile.active_trade_hold_ms() == 0 {
+            return Err(WorldError::Snapshot(
+                "snapshot active trade-hold duration must be positive".to_string(),
+            ));
+        }
+        if order_profile.trade_hold_profile == "game_30m"
+            && order_profile.trade_hold_ms != self.rules.purchase_lock_ms
+        {
+            return Err(WorldError::Snapshot(
+                "snapshot game_30m trade_hold_ms must equal rules.purchase_lock_ms".to_string(),
+            ));
+        }
+        if order_profile.trade_hold_profile == "realism_7d"
+            && order_profile.realism_trade_hold_ms <= self.rules.purchase_lock_ms
+        {
+            return Err(WorldError::Snapshot(
+                "snapshot realism_7d duration must exceed rules.purchase_lock_ms".to_string(),
+            ));
+        }
         for difficulty in Difficulty::ALL {
             if !self.rules.difficulties.contains_key(difficulty.as_str()) {
                 return Err(WorldError::Snapshot(format!(

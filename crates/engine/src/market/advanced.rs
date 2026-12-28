@@ -232,6 +232,12 @@ impl crate::world::World {
             .ok_or_else(|| WorldError::InvalidPrice("order escrow overflows".to_string()))?;
 
         // Full pre-validation before any mutation.
+        let required_cash_with_fee =
+            required_cash.saturating_add(if parsed.side == OrderSide::Buy {
+                self.maker_fee_reserve_cents(required_cash)
+            } else {
+                0
+            });
         let sell_plan = if parsed.side == OrderSide::Sell {
             Some(self.plan_sell_for(
                 TradePlatform::Market,
@@ -242,9 +248,9 @@ impl crate::world::World {
                 parsed.instance_ids.as_deref(),
             )?)
         } else {
-            if self.owner_available_cash(owner_id) < required_cash {
+            if self.owner_available_cash(owner_id) < required_cash_with_fee {
                 return Err(WorldError::InsufficientFunds {
-                    required_cents: required_cash,
+                    required_cents: required_cash_with_fee,
                     available_cents: self.owner_available_cash(owner_id),
                 });
             }
@@ -714,10 +720,11 @@ impl crate::world::World {
         }
     }
 
-    /// Cancels a pending/triggered advanced order metadata entry when the
-    /// underlying order is cancelled.
+    /// Clears persisted advanced-order metadata (stop/peg/pending) when the
+    /// underlying order is cancelled so metadata maps never retain stale
+    /// terminal entries.
     pub(crate) fn clear_advanced_order_on_cancel(&mut self, order_id: &str) {
-        self.market.pending_orders.remove(order_id);
+        self.market.clear_advanced_meta(order_id);
     }
 
     /// Refreshes an order view with advanced metadata from the market maps.
@@ -783,7 +790,7 @@ impl crate::world::World {
         let qty = parsed.qty;
         let resting_notional = stored_price.saturating_mul(i64::try_from(qty).unwrap_or(i64::MAX));
         let escrow_required_cents = if parsed.side == OrderSide::Buy {
-            resting_notional
+            resting_notional.saturating_add(self.maker_fee_reserve_cents(resting_notional))
         } else {
             0
         };

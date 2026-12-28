@@ -432,27 +432,39 @@ export const marketApi = {
   sorPreview: (body: SorRequest) =>
     api.post<MarketSorPreviewResponse>('/market/sor/preview', body),
   rfq: () => api.get<MarketRfqViewResponse>('/market/rfq'),
-  createRfqRequest: (body: RfqRequestInput) =>
-    api.post<MarketRfqRequestResponse>('/market/rfq/requests', body),
+  createRfqRequest: (body: RfqRequestInput, idempotencyKey?: string) =>
+    request<MarketRfqRequestResponse>('/market/rfq/requests', {
+      method: 'POST',
+      body,
+      ...(idempotencyKey ? { headers: { 'X-Idempotency-Key': idempotencyKey } } : {}),
+    }),
   cancelRfqRequest: (id: string) =>
     api.post<MarketRfqRequestResponse>(
       `/market/rfq/requests/${encodeURIComponent(id)}/cancel`,
       {},
     ),
-  submitRfqQuote: (requestId: string, body: RfqQuoteInput) =>
-    api.post<MarketRfqQuoteResponse>(
+  submitRfqQuote: (requestId: string, body: RfqQuoteInput, idempotencyKey?: string) =>
+    request<MarketRfqQuoteResponse>(
       `/market/rfq/requests/${encodeURIComponent(requestId)}/quotes`,
-      body,
+      {
+        method: 'POST',
+        body,
+        ...(idempotencyKey ? { headers: { 'X-Idempotency-Key': idempotencyKey } } : {}),
+      },
     ),
   cancelRfqQuote: (id: string) =>
     api.post<MarketRfqQuoteResponse>(
       `/market/rfq/quotes/${encodeURIComponent(id)}/cancel`,
       {},
     ),
-  acceptRfqQuote: (id: string) =>
-    api.post<MarketRfqAcceptResponse>(
+  acceptRfqQuote: (id: string, idempotencyKey?: string) =>
+    request<MarketRfqAcceptResponse>(
       `/market/rfq/quotes/${encodeURIComponent(id)}/accept`,
-      {},
+      {
+        method: 'POST',
+        body: {},
+        ...(idempotencyKey ? { headers: { 'X-Idempotency-Key': idempotencyKey } } : {}),
+      },
     ),
 }
 

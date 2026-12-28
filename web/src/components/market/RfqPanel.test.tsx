@@ -48,13 +48,33 @@ describe('RfqPanel', () => {
     expect(container).toBeEmptyDOMElement()
   })
 
+  it('is hidden when authentication is missing', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () =>
+        jsonResponse({ error: { code: 'unauthorized', message: 'Sign in first' } }, 401),
+      ),
+    )
+    const { container } = renderWithQuery(
+      <RfqPanel sku="sku_1" profile={rfqProfile} />,
+    )
+    await waitFor(() => expect(container).toBeEmptyDOMElement())
+  })
+
   it('posts a request, validates fields and shows accessible errors', async () => {
-    const calls: Array<{ url: string; body: unknown }> = []
+    const calls: Array<{ url: string; body: unknown; headers: unknown }> = []
     vi.stubGlobal(
       'fetch',
       vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
         const url = String(input)
-        calls.push({ url, body: init?.body ? JSON.parse(String(init.body)) : undefined })
+        calls.push({
+          url,
+          body: init?.body ? JSON.parse(String(init.body)) : undefined,
+          headers: init?.headers,
+        })
+        if (url.endsWith('/api/me')) {
+          return jsonResponse({ id: 'p_1' })
+        }
         if (url.endsWith('/api/market/rfq') && (!init || !init.method || init.method === 'GET')) {
           return jsonResponse(emptyRfqView)
         }
@@ -87,6 +107,14 @@ describe('RfqPanel', () => {
     expect(screen.getByLabelText('RFQ limit price')).toBeInTheDocument()
     await user.clear(screen.getByLabelText('RFQ quantity'))
     await user.type(screen.getByLabelText('RFQ quantity'), '2')
+    // Invalid price shows an accessible inline error and does not post.
+    await user.type(screen.getByLabelText('RFQ limit price'), 'abc')
+    await user.click(screen.getByRole('button', { name: 'Post RFQ' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      /limit price greater than \$0\.00/i,
+    )
+    expect(calls.some((call) => call.url.endsWith('/api/market/rfq/requests'))).toBe(false)
+    await user.clear(screen.getByLabelText('RFQ limit price'))
     await user.type(screen.getByLabelText('RFQ limit price'), '10.00')
     await user.click(screen.getByRole('button', { name: 'Post RFQ' }))
     await waitFor(() =>
@@ -94,21 +122,56 @@ describe('RfqPanel', () => {
         calls.some((call) => call.url.endsWith('/api/market/rfq/requests')),
       ).toBe(true),
     )
-    expect(calls.find((call) => call.url.endsWith('/api/market/rfq/requests'))?.body).toEqual({
+    const createCall = calls.find((call) => call.url.endsWith('/api/market/rfq/requests'))
+    expect(createCall?.body).toMatchObject({
       sku: 'sku_1',
       side: 'buy',
       qty: 2,
       price_cents: 1000,
     })
+    const body = createCall?.body as { client_request_id: string }
+    expect(body.client_request_id).toMatch(/^rfq-req-/)
+    expect(createCall?.headers).toMatchObject({
+      'X-Idempotency-Key': body.client_request_id,
+    })
   })
 
-  it('shows quote acceptance controls only for the request owner', async () => {
-    const calls: Array<{ url: string; body: unknown }> = []
+  it('shows quote acceptance controls only for the request owner and signs quote replays', async () => {
+    const calls: Array<{ url: string; body: unknown; headers: unknown }> = []
     vi.stubGlobal(
       'fetch',
       vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
         const url = String(input)
-        calls.push({ url, body: init?.body ? JSON.parse(String(init.body)) : undefined })
+        calls.push({
+          url,
+          body: init?.body ? JSON.parse(String(init.body)) : undefined,
+          headers: init?.headers,
+        })
+        if (url.endsWith('/api/me')) {
+          return jsonResponse({ id: 'p_1' })
+        }
+        if (url.endsWith('/api/market/rfq/requests/rfq_000002/quotes')) {
+          return jsonResponse({
+            revision: 3,
+            world_time_ms: 1000,
+            quote: {
+              id: 'q_2',
+              request_id: 'rfq_000002',
+              sku: 'sku_1',
+              side: 'sell',
+              qty: 1,
+              price_cents: 1100,
+              status: 'open',
+              provider_label: 'Alice',
+              requester_label: 'Bob',
+              mine: true,
+              created_at_ms: 1000,
+              expires_at_ms: 9999,
+              escrow_cash_cents: 0,
+              escrow_units: 1,
+            },
+          })
+        }
         if (url.endsWith('/api/market/rfq/quotes/q_1/accept')) {
           return jsonResponse({
             revision: 3,
@@ -166,6 +229,19 @@ describe('RfqPanel', () => {
               created_at_ms: 1000,
               expires_at_ms: 9999,
             },
+            {
+              id: 'rfq_000002',
+              sku: 'sku_1',
+              side: 'sell',
+              qty: 1,
+              price_cents: 1000,
+              status: 'open',
+              requester_label: 'Bob',
+              mine: false,
+              quote_count: 0,
+              created_at_ms: 1000,
+              expires_at_ms: 9999,
+            },
           ],
           quotes: [
             {
@@ -195,10 +271,32 @@ describe('RfqPanel', () => {
     renderWithQuery(<RfqPanel sku="sku_1" profile={rfqProfile} />)
     const accept = await screen.findByRole('button', { name: 'Accept RFQ quote q_1' })
     expect(screen.getByText(/Offer \$10\.00/)).toBeInTheDocument()
+    // Provider quote submission carries client_quote_id + X-Idempotency-Key.
+    await user.click(screen.getByRole('button', { name: 'Quote RFQ request rfq_000002' }))
+    await user.type(screen.getByLabelText('RFQ quote price'), '11.00')
+    await user.click(screen.getByRole('button', { name: 'Submit quote' }))
+    await waitFor(() =>
+      expect(
+        calls.some((call) => call.url.endsWith('/api/market/rfq/requests/rfq_000002/quotes')),
+      ).toBe(true),
+    )
+    const quoteCall = calls.find((call) =>
+      call.url.endsWith('/api/market/rfq/requests/rfq_000002/quotes'),
+    )
+    const quoteBody = quoteCall?.body as { client_quote_id: string; price_cents: number; qty: number }
+    expect(quoteBody).toMatchObject({ price_cents: 1100, qty: 1 })
+    expect(quoteBody.client_quote_id).toMatch(/^rfq-quote-/)
+    expect(quoteCall?.headers).toMatchObject({
+      'X-Idempotency-Key': quoteBody.client_quote_id,
+    })
     await user.click(accept)
     await waitFor(() =>
       expect(calls.some((call) => call.url.endsWith('/quotes/q_1/accept'))).toBe(true),
     )
+    const acceptCall = calls.find((call) => call.url.endsWith('/quotes/q_1/accept'))
+    expect(acceptCall?.headers).toMatchObject({
+      'X-Idempotency-Key': expect.stringMatching(/^rfq-accept-/),
+    })
   })
 })
 

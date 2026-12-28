@@ -65,6 +65,10 @@ pub struct BookStreamDelta {
     /// Whether the change exceeded the bounded delta budget and a full
     /// snapshot resync is required instead.
     pub resync_required: bool,
+    /// Whether the underlying bounded depth is truncated (client view is
+    /// partial); a truncation-state change forces a snapshot resync.
+    #[serde(default)]
+    pub truncated: bool,
 }
 
 fn level_count_u64(count: usize) -> u64 {
@@ -181,8 +185,13 @@ impl crate::world::World {
             asks_changed: Vec::new(),
             asks_removed: Vec::new(),
             resync_required: true,
+            truncated: next.truncated,
         };
-        if prev.sku != next.sku || prev.depth != next.depth || max_changes == 0 {
+        if prev.sku != next.sku
+            || prev.depth != next.depth
+            || prev.truncated != next.truncated
+            || max_changes == 0
+        {
             return empty();
         }
         let (bids_changed, bids_removed) = diff_stream_side(&prev.bids, &next.bids);
@@ -204,6 +213,7 @@ impl crate::world::World {
             asks_changed,
             asks_removed,
             resync_required: false,
+            truncated: next.truncated,
         }
     }
 
@@ -225,7 +235,7 @@ impl crate::world::World {
             depth: base.depth,
             bids: apply_stream_side(&base.bids, &delta.bids_changed, &delta.bids_removed, true),
             asks: apply_stream_side(&base.asks, &delta.asks_changed, &delta.asks_removed, false),
-            truncated: base.truncated,
+            truncated: delta.truncated,
         })
     }
 
