@@ -168,11 +168,15 @@ The full typed schema and all defaults live in
   archetypes must be present with positive counts, and both the band total
   and stress-scaled total must fit within `max_active` (`total > max_active`
   is rejected).
-- `scheduler`, `liquidity`, `volatility`, `agent_models`, `fundamentals`,
-  `news_diffusion`, `rivalry`, `calendar`, `narratives_enabled=true` and
-  `agent_business` (disabled by default) are validated identically by domain
-  and importer. `game_demand` and optional `rfq`/`stream`/`telemetry`/
-  `scenario`/advanced-order contracts stay disabled by default.
+- `scheduler`, `liquidity`, `volatility`, `agent_models`, `fundamentals`
+  (with optional T44 `demand_cycles_enabled`/`forecast_tracking_enabled`,
+  default false), `news_diffusion`, `rivalry`, `calendar`,
+  `narratives_enabled=true`, `agent_business` (disabled by default) and
+  optional `instruments` (T45, disabled by default and omitted from serialized
+  defaults) are validated identically by domain and importer. `game_demand`
+  and optional `rfq`/`stream`/`telemetry`/`scenario`/advanced-order contracts
+  stay disabled by default. T44/T45 runtime state is bounded and omitted while
+  empty; both are engine-only APIs (no HTTP/web surface in this release).
 - Content/catalog counts at release: 17,969 base items, 38,330 SKUs, 473
   containers (unreleased 2026 capsules and excluded music kits removed).
 - Domain money fields are integer cents/bps with checked/saturating helpers;
@@ -216,24 +220,27 @@ paginated reads/caches, operator metrics/controls/dashboard, news/rivalry,
 seasonality, NPC game demand, credit/interbank/insurance, the T38
 config-gated advanced order/friction profile (stops, stop-limits, trailing
 stops, pegged quotes, maker/taker fees with house-funded rebates, bounded
-latency queues and `game_30m`/`realism_7d` trade-hold selectors) and the T39
+latency queues and `game_30m`/`realism_7d` trade-hold selectors), the T39
 config-gated RFQ/dark pool, bounded SSE book snapshot/delta stream and
-deterministic fee-net SOR preview, plus the UI flows through T33/T50. All T38
-and T39 surfaces default disabled (except the read-only order-profile/SOR
-preview endpoints) and preserve legacy orders/fees/locks when off. Trade-hold
-selection is reflected consistently in `/api/me` `lock_rules`
-(`purchase_lock_ms = world.purchase_lock_ms()`) and `/api/market/order-profile`
-`trade_hold_ms`; RFQ/dark-pool retention caps bound terminal requests/quotes/
-trades without pruning open escrowed state. The
-following P1/P2 backlog tasks were explicitly deferred from this release and
-remain unshipped (not documented as active features):
-`T44` equilibrium/forecast hedging depth, `T45` index baskets/event
-derivatives, `T51` event-log/time-travel replay debugger, `T52` multi-world
-sharding/telemetry export/scenario editor, `T56` sponsorships/richer
-negotiation/prediction depth, `T57` tournaments/narrative markets. Their
-config schemas exist only as disabled/staged contracts where noted in
-`docs/CONTENT.md`. The 1k/2k snapshot budgets are measured on the curated
-fixture; full-catalog 1k/2k extrapolation remains a documented pre-release
-risk. T62/T63 operations/quality gates are implemented and documented in
-[`docs/RUNBOOKS.md`](RUNBOOKS.md) and [`docs/ANALYTICS.md`](ANALYTICS.md).
-See [`docs/DEFERRED.md`](DEFERRED.md) for the maintained backlog inventory.
+deterministic fee-net SOR preview, T44 deep fundamentals (demand cycles/shocks,
+forecast accuracy tracking, bounded portfolio hedging), T45 config-gated
+index-basket/event-linked derivative instruments (engine-only, omitted from
+serialized defaults while empty), and the UI flows through T33/T50. All
+T38/T39/T44/T45 surfaces default disabled (except the read-only
+order-profile/SOR preview endpoints) and preserve legacy orders/fees/locks
+when off. Trade-hold selection is reflected consistently in `/api/me`
+`lock_rules` (`purchase_lock_ms = world.purchase_lock_ms()`) and
+`/api/market/order-profile` `trade_hold_ms`; RFQ/dark-pool retention caps
+bound terminal requests/quotes/trades without pruning open escrowed state.
+The remaining P1/P2 backlog tasks were explicitly deferred from this release
+and remain unshipped (not documented as active features): `T51` event-log/
+time-travel replay debugger, `T52` multi-world sharding/telemetry export/
+scenario editor, `T56` sponsorships/richer negotiation/prediction depth,
+`T57` tournaments/narrative markets (including public analyst track-record
+presentation and T45/T57 content hooks). Their config schemas exist only as
+disabled/staged contracts where noted in `docs/CONTENT.md`. The 1k/2k snapshot
+budgets are measured on the curated fixture; full-catalog 1k/2k extrapolation
+remains a documented pre-release risk. T62/T63 operations/quality gates are
+implemented and documented in [`docs/RUNBOOKS.md`](RUNBOOKS.md) and
+[`docs/ANALYTICS.md`](ANALYTICS.md). See [`docs/DEFERRED.md`](DEFERRED.md) for
+the maintained backlog inventory.

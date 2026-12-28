@@ -614,6 +614,18 @@ pub enum WorldError {
     /// Prediction market trading is closed (past `close_at` or resolved).
     #[error("prediction market is closed for trading")]
     MarketClosed,
+    /// Config-gated derivative instruments are disabled.
+    #[error("derivative instruments are disabled")]
+    InstrumentDisabled,
+    /// Instrument id does not exist.
+    #[error("instrument not found: {0}")]
+    InstrumentNotFound(String),
+    /// Instrument request/definition violates validation rules.
+    #[error("invalid instrument: {0}")]
+    InstrumentRuleViolation(String),
+    /// Instrument exposure, pool, payout or position cap exceeded.
+    #[error("instrument cap exceeded: {0}")]
+    InstrumentCapExceeded(String),
     /// Actor does not hold enough outcome shares to sell.
     #[error("insufficient outcome shares: requested {requested}, available {available}")]
     InsufficientShares {
@@ -898,6 +910,10 @@ impl WorldError {
             Self::InvalidLot(_) => "invalid_lot",
             Self::PredictionMarketNotFound(_) => "prediction_market_not_found",
             Self::MarketClosed => "market_closed",
+            Self::InstrumentDisabled => "instrument_disabled",
+            Self::InstrumentNotFound(_) => "instrument_not_found",
+            Self::InstrumentRuleViolation(_) => "invalid_instrument",
+            Self::InstrumentCapExceeded(_) => "instrument_cap_exceeded",
             Self::InsufficientShares { .. } => "insufficient_shares",
             Self::PredictionCapExceeded(_) => "prediction_cap_exceeded",
             Self::InvalidPrediction(_) => "invalid_prediction",

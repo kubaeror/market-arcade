@@ -81,6 +81,7 @@ pub struct SimulationConfig {
     /// Bounded agent traits, attention, memory and learning (T43).
     pub agent_models: SimulationAgentModelsConfig,
     /// Demand cycles, forecasts, hedging and EV inputs (T42/T44).
+    #[serde(default)]
     pub fundamentals: SimulationFundamentalsConfig,
     /// News/analyst signal delivery and attention caps (T53/T56).
     pub news_diffusion: SimulationNewsDiffusionConfig,
@@ -105,6 +106,13 @@ pub struct SimulationConfig {
     /// Agent operating costs, payroll, dividends and external investors
     /// (Task T14; disabled by default).
     pub agent_business: SimulationAgentBusinessConfig,
+    /// Config-gated index-basket and event-linked derivative instruments
+    /// (Task T45; disabled by default and omitted from serialized defaults).
+    #[serde(
+        default,
+        skip_serializing_if = "SimulationInstrumentsConfig::is_default"
+    )]
+    pub instruments: SimulationInstrumentsConfig,
 }
 
 impl Default for SimulationConfig {
@@ -127,6 +135,7 @@ impl Default for SimulationConfig {
             telemetry: SimulationTelemetryConfig::default(),
             scenario: SimulationScenarioConfig::default(),
             agent_business: SimulationAgentBusinessConfig::default(),
+            instruments: SimulationInstrumentsConfig::default(),
         }
     }
 }
@@ -157,6 +166,7 @@ impl SimulationConfig {
         self.telemetry.validate()?;
         self.scenario.validate()?;
         self.agent_business.validate()?;
+        self.instruments.validate()?;
         if self.population.enabled {
             if self.liquidity.allow_legacy_anonymous_quotes {
                 return Err(invalid_config(
@@ -715,6 +725,7 @@ impl SimulationAgentModelsConfig {
 }
 
 /// Demand cycle, forecast, hedging and EV-input settings (T42/T44).
+#[allow(clippy::struct_excessive_bools)]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct SimulationFundamentalsConfig {
@@ -746,6 +757,14 @@ pub struct SimulationFundamentalsConfig {
     pub demand_sensitivity_bps: u64,
     /// Supply-pressure weight in bps.
     pub supply_pressure_weight_bps: u64,
+    /// Enables T44 demand cycles and recorded demand shocks in fundamental
+    /// anchors (default false keeps legacy T42 anchors/dynamics untouched).
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub demand_cycles_enabled: bool,
+    /// Enables automatic T44 analyst forecast tracking on analyst ticks
+    /// (default false keeps snapshots free of forecast state).
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub forecast_tracking_enabled: bool,
 }
 
 impl Default for SimulationFundamentalsConfig {
@@ -764,7 +783,113 @@ impl Default for SimulationFundamentalsConfig {
             scarcity_weight_bps: 2_000,
             demand_sensitivity_bps: 2_500,
             supply_pressure_weight_bps: 2_000,
+            demand_cycles_enabled: false,
+            forecast_tracking_enabled: false,
         }
+    }
+}
+
+#[allow(clippy::trivially_copy_pass_by_ref)]
+const fn is_false(value: &bool) -> bool {
+    !*value
+}
+
+/// `simulation.instruments` config: config-gated index-basket and event-linked
+/// derivative contracts with real escrow, bounded state and deterministic
+/// settlement (Task T45). Disabled by default and omitted from serialized
+/// defaults.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct SimulationInstrumentsConfig {
+    /// Enables instrument creation, trading and deterministic settlement.
+    pub enabled: bool,
+    /// Maximum retained instrument records.
+    pub max_instruments: u32,
+    /// Maximum legs in one index-basket instrument.
+    pub max_basket_legs: u8,
+    /// Maximum notional cost per actor per instrument in cents.
+    pub max_position_cents: i64,
+    /// Maximum total escrow (issuer collateral + pool cash) per instrument.
+    pub max_pool_cents: i64,
+    /// Maximum aggregate payout/outstanding shares per instrument in cents.
+    pub max_payout_cents: i64,
+    /// Trading fee in bps routed to the House Treasury.
+    pub fee_bps: u64,
+    /// Minimum displayed YES price in cents (1..=99).
+    pub price_min_cents: u8,
+    /// Maximum displayed YES price in cents (1..=99).
+    pub price_max_cents: u8,
+}
+
+impl Default for SimulationInstrumentsConfig {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            max_instruments: 16,
+            max_basket_legs: 8,
+            max_position_cents: 1_000_000,
+            max_pool_cents: 10_000_000,
+            max_payout_cents: 10_000_000,
+            fee_bps: 100,
+            price_min_cents: 1,
+            price_max_cents: 99,
+        }
+    }
+}
+
+impl SimulationInstrumentsConfig {
+    /// Whether the section matches its disabled default.
+    #[must_use]
+    pub fn is_default(&self) -> bool {
+        *self == Self::default()
+    }
+
+    /// Validates instrument retention, leg, cap, fee and price bounds.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::InvalidConfig`] naming the first invalid bound.
+    pub fn validate(&self) -> Result<(), DomainError> {
+        if self.max_instruments == 0 || self.max_instruments > 1_024 {
+            return Err(invalid_config(
+                "simulation.instruments.max_instruments must be within 1..=1024",
+            ));
+        }
+        if self.max_basket_legs == 0 || self.max_basket_legs > 32 {
+            return Err(invalid_config(
+                "simulation.instruments.max_basket_legs must be within 1..=32",
+            ));
+        }
+        for (label, value) in [
+            ("max_position_cents", self.max_position_cents),
+            ("max_pool_cents", self.max_pool_cents),
+            ("max_payout_cents", self.max_payout_cents),
+        ] {
+            if value <= 0 || value > 1_000_000_000_000 {
+                return Err(invalid_config(format!(
+                    "simulation.instruments.{label} must be positive and <= 1000000000000"
+                )));
+            }
+        }
+        if self.max_position_cents > self.max_payout_cents {
+            return Err(invalid_config(
+                "simulation.instruments.max_position_cents must be <= max_payout_cents",
+            ));
+        }
+        if self.fee_bps > 10_000 {
+            return Err(invalid_config(
+                "simulation.instruments.fee_bps must be <= 10000",
+            ));
+        }
+        if self.price_min_cents == 0
+            || self.price_max_cents < self.price_min_cents
+            || self.price_max_cents > 99
+        {
+            return Err(invalid_config(
+                "simulation.instruments price bounds must satisfy 1 <= min <= max <= 99",
+            ));
+        }
+        Ok(())
     }
 }
 

@@ -119,6 +119,8 @@ impl World {
             })?;
         }
         self.hydrate_agent_models();
+        self.hydrate_forecasts();
+        self.hydrate_instruments();
         self.hydrate_agent_realism();
         self.rebuild_agent_indexes();
         self.hydrate_narratives();

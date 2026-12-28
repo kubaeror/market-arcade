@@ -85,7 +85,8 @@ impl From<WorldError> for ApiError {
                 | WorldError::InvalidWantedAd(_) | WorldError::OtcPriceOutOfRange
                 | WorldError::OtcMinTicket | WorldError::InvalidQuietDeal(_)
                 | WorldError::LotSelfBid | WorldError::InvalidLot(_)
-                | WorldError::InvalidPrediction(_) | WorldError::InvalidCollateral(_)
+                | WorldError::InvalidPrediction(_) | WorldError::InstrumentRuleViolation(_)
+                | WorldError::InvalidCollateral(_)
                 | WorldError::InvalidCreditAmount(_)
                 | WorldError::InterbankRuleViolation(_)
                 | WorldError::InsuranceRuleViolation(_)
@@ -124,6 +125,7 @@ impl From<WorldError> for ApiError {
                 | WorldError::AgentNotFound(_)
                 | WorldError::RivalNotFound(_) | WorldError::ChallengeNotFound(_)
                 | WorldError::PredictionMarketNotFound(_)
+                | WorldError::InstrumentNotFound(_)
                 | WorldError::InterbankOfferNotFound
                 | WorldError::InterbankLoanNotFound
                 | WorldError::InsurancePolicyNotFound
@@ -154,7 +156,10 @@ impl From<WorldError> for ApiError {
                 | WorldError::LotNotOpen | WorldError::LotHasBids
                 | WorldError::ChallengeNotAvailable(_) | WorldError::AlreadyInLeague
                 | WorldError::NotInLeague | WorldError::MarketClosed
-                | WorldError::PredictionCapExceeded(_) | WorldError::CreditNoLoan
+                | WorldError::PredictionCapExceeded(_)
+                | WorldError::InstrumentDisabled
+                | WorldError::InstrumentCapExceeded(_)
+                | WorldError::CreditNoLoan
                 | WorldError::CreditLoanExists
                 | WorldError::GameCaseUnavailableSeason(_)
                 | WorldError::GameCaseUnavailableEvent(_)

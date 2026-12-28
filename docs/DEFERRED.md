@@ -5,14 +5,16 @@
 The P0 economy-depth release and full 1,000-agent simulation shipped with the
 following explicitly deferred P1/P2 plan tasks. They were not implemented or
 documented as active features; their configuration schemas exist only as
-disabled/staged contracts where noted in [`docs/CONTENT.md`](CONTENT.md):
+disabled/staged contracts where noted in [`docs/CONTENT.md`](CONTENT.md).
+T44 deep fundamentals (demand cycles/shocks, forecast accuracy, hedging) and
+T45 config-gated index-basket/event-linked derivative instruments are
+implemented engine-only with disabled/neutral defaults; their public UI/API
+presentation and T57 event content remain later backlog items:
 
 - **T38** advanced order/friction profile (stops, pegged quotes, maker-taker,
   latency/trade-hold realism; `simulation.order_profile` contract only).
 - **T39** RFQ/dark pool/streaming/SOR extensions (`rfq`/`stream` config
   contracts stay disabled by default).
-- **T44** equilibrium/demand-cycle/forecast-accuracy/hedging depth.
-- **T45** index baskets/event-linked derivatives/hedging instruments.
 - **T51** incremental event log and time-travel replay debugger.
 - **T52** multi-world sharding, telemetry export and offline scenario editor
   (`telemetry`/`scenario` contracts stay disabled by default).

@@ -43,11 +43,11 @@ pub use simulation_config::{
     CALENDAR_VENUE_IDS, DEFAULT_POPULATION_BANDS, MAX_CALENDAR_MULTIPLIER_BPS,
     MAX_CALENDAR_MULTIPLIER_KEYS, SimulationAgentBusinessConfig, SimulationAgentModelsConfig,
     SimulationCalendarConfig, SimulationConfig, SimulationFundamentalsConfig,
-    SimulationGameDemandConfig, SimulationLiquidityConfig, SimulationNewsDiffusionConfig,
-    SimulationOrderProfileConfig, SimulationPopulationConfig, SimulationRfqConfig,
-    SimulationRivalryConfig, SimulationScenarioConfig, SimulationSchedulerConfig,
-    SimulationStreamConfig, SimulationTelemetryConfig, SimulationVolatilityConfig,
-    TRADE_HOLD_PROFILES, default_population_bands,
+    SimulationGameDemandConfig, SimulationInstrumentsConfig, SimulationLiquidityConfig,
+    SimulationNewsDiffusionConfig, SimulationOrderProfileConfig, SimulationPopulationConfig,
+    SimulationRfqConfig, SimulationRivalryConfig, SimulationScenarioConfig,
+    SimulationSchedulerConfig, SimulationStreamConfig, SimulationTelemetryConfig,
+    SimulationVolatilityConfig, TRADE_HOLD_PROFILES, default_population_bands,
 };
 
 #[path = "world_config.rs"]
