@@ -418,6 +418,7 @@ async fn fresh_full_world_battle_quote_reports_insufficient_bots_until_bots_init
     )
     .await
     .expect("bootstrap full app");
+    common::align_fresh_world_clock(&state).await;
     let app = build_router(state.clone());
     let boot = send_json(&app, Method::GET, "/api/bootstrap", &[], None).await;
     assert_eq!(boot.status, StatusCode::OK, "{:?}", boot.json);
