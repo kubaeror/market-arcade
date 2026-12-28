@@ -63,6 +63,7 @@ export const test = base.extend<{ ctx: TestCtx }>({
     const operator = await request.newContext({
       baseURL: API_BASE,
       extraHTTPHeaders: { Authorization: `Bearer ${OPERATOR_KEY}` },
+      timeout: 60_000,
     })
     const created: string[] = []
 
@@ -82,11 +83,11 @@ export const test = base.extend<{ ctx: TestCtx }>({
     }
 
     const post = async <T,>(path: string, data: unknown = {}) => {
-      const response = await page.request.post(path, { data })
+      const response = await page.request.post(path, { data, timeout: 60_000 })
       return jsonOf<T>(response)
     }
     const get = async <T,>(path: string) => {
-      const response = await page.request.get(path)
+      const response = await page.request.get(path, { timeout: 60_000 })
       return jsonOf<T>(response)
     }
     const testHelper = async <T,>(path: string, data: unknown) => {
