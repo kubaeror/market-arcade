@@ -507,8 +507,8 @@ was **~678.6 s** (11m19s), so this test stays ignored for routine runs.
   snapshot on every boundary; at high speed (~250 ms ticker) that approaches
   four full JSONB writes per second. Tick-only saves now coalesce through a
   single-flight, latest-wins worker at `TICK_PERSIST_INTERVAL_MS` (default
-  **1500 ms**), reducing steady-state high-speed tick write attempts by up to
-  ~6× and bounding them to one save per interval with O(1) pending memory.
+  **15000 ms**), reducing steady-state high-speed tick write attempts by up to
+  ~60× and bounding them to one save per interval with O(1) pending memory.
   Mutations, idle-session end, operator reset, catch-up checkpoints (every 200
   ticks), catch-up completion and shutdown remain immediately durable; a hard
   crash can lose at most the tick-only interval window. Failed coalesced tick

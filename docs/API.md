@@ -390,7 +390,7 @@ parentheses; all validated at startup by the server):
   watch toggles and ack-without-offline-report return without saving or
   flushing pending volatile clock/heartbeat changes. Tick-boundary saves are
   coalesced: a single-flight latest-wins worker flushes at most once per
-  `TICK_PERSIST_INTERVAL_MS` (env, default 1500 ms), so the tick save rate is
+  `TICK_PERSIST_INTERVAL_MS` (env, default 15000 ms), so the tick save rate is
   bounded and pending memory is O(1); mutations, idle-session end, catch-up
   checkpoints (every 200 ticks), catch-up completion, operator reset and
   shutdown still persist immediately. A failed coalesced tick save marks

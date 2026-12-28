@@ -591,7 +591,7 @@ mod tests {
     use super::{MAX_TICKS_PER_TICK_SLICE, idle_check_once, tick_once};
     use crate::bootstrap::{ServerConfig, bootstrap_with_store};
     use crate::hardening::HardeningConfig;
-    use crate::state::{PersistOutcome, now_ms};
+    use crate::state::{DEFAULT_TICK_PERSIST_INTERVAL_MS, PersistOutcome, now_ms};
 
     fn test_data_dir() -> std::path::PathBuf {
         std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../testdata/curated")
@@ -615,6 +615,13 @@ mod tests {
         bootstrap_with_store(config, Arc::new(MemoryWorldStore::new()))
             .await
             .expect("test state")
+    }
+
+    #[tokio::test]
+    async fn default_tick_persist_interval_bootstraps_to_15_seconds() {
+        let state = test_state().await;
+        assert_eq!(DEFAULT_TICK_PERSIST_INTERVAL_MS, 15_000);
+        assert_eq!(state.tick_persist_interval_ms, 15_000);
     }
 
     #[tokio::test]

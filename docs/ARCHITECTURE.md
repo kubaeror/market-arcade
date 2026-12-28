@@ -130,7 +130,7 @@ server  (Axum REST/SSE, sessions, CLI/admin, thin transport)
    channel), optional `PgPool`, allowlisted image names, operator/session
    secrets, commit/save lock, last-saved revision/fingerprint, last-persistence-
    failed flag (readiness), lock-free persistence stats, the coalesced tick
-   persistence control (`TICK_PERSIST_INTERVAL_MS`, default 1500 ms), the
+   persistence control (`TICK_PERSIST_INTERVAL_MS`, default 15000 ms), the
    shared cooperative `CancelToken` shutdown signal, the chunked catch-up task
    slot (empty session token for startup/restart recovery), the runtime
    hardening limits state and a conditional-GET read-model build counter.
@@ -793,7 +793,7 @@ Snapshot save/load and tick performance are measured in release mode by
   catch-up completion all persist immediately and fail as before. Only
   background tick-boundary snapshots are coalesced: `tick_once` marks one
   latest-wins pending flag and a single worker flushes at most once per
-  `TICK_PERSIST_INTERVAL_MS` (env, default 1500 ms). The worker holds no
+  `TICK_PERSIST_INTERVAL_MS` (env, default 15000 ms). The worker holds no
   queued snapshot copy; each flush captures the latest world under lock, so
   pending memory is O(1) and no saves overlap. A crash can therefore lose at
   most the tick-only interval window, while commands/session state remain
@@ -901,7 +901,7 @@ Snapshot save/load and tick performance are measured in release mode by
    pool; the save lock still prevents concurrent mutations/ticks from
    interleaving with the trial. Background tick-boundary saves are coalesced
    through the latest-wins worker at `TICK_PERSIST_INTERVAL_MS` (default
-   1500 ms); idle-session end, catch-up checkpoints/final save and shutdown
+   15000 ms); idle-session end, catch-up checkpoints/final save and shutdown
    use immediate `AppState::persist_world()` with the same lock and
    fingerprint bump path (see *Snapshot persistence pipeline, cadence and
    stats*). Operator reset uses `WorldStore::replace`, a single atomic
@@ -1061,7 +1061,7 @@ Snapshot save/load and tick performance are measured in release mode by
   not catching up it advances `world_time_ms` by elapsed real time × speed via
   `World::advance_online_to`, requests a coalesced snapshot when tick
   boundaries crossed and emits a throttled `tick` event. Coalesced tick saves
-  flush at most every `TICK_PERSIST_INTERVAL_MS` (default 1500 ms) via a
+  flush at most every `TICK_PERSIST_INTERVAL_MS` (default 15000 ms) via a
   single-flight latest-wins worker, so high-speed ticks do not serialize and
   write the whole snapshot on every tick. Tick mutations take `save_lock` so
   they cannot race a committed mutation's trial/swap. The idle watchdog runs

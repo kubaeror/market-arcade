@@ -99,7 +99,12 @@ impl CancelToken {
 use crate::catalog_index::CatalogIndex;
 
 /// Default coalesced tick persistence interval (`TICK_PERSIST_INTERVAL_MS`).
-pub const DEFAULT_TICK_PERSIST_INTERVAL_MS: u64 = 1500;
+///
+/// 15 s trades a wider tick-only crash window (RPO) for far less `save_lock`
+/// saturation under high-speed ticks. Only background tick snapshots are
+/// coalesced; mutations, session commands, catch-up checkpoints and shutdown
+/// remain immediately durable.
+pub const DEFAULT_TICK_PERSIST_INTERVAL_MS: u64 = 15_000;
 /// Upper bound for exponential backoff between failed coalesced tick saves.
 pub const MAX_TICK_PERSIST_RETRY_BACKOFF_MS: u64 = 30_000;
 use crate::error::ApiError;
