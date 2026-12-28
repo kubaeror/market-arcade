@@ -20,9 +20,18 @@ impl crate::world::World {
     }
 
     /// Effective purchase lock duration in game milliseconds.
+    ///
+    /// Selects the `realism_7d` duration when that profile is active; the
+    /// default `game_30m` profile preserves the legacy `purchase_lock_ms`
+    /// anchor (validated equal to `trade_hold_ms` at config load).
     #[must_use]
     pub fn purchase_lock_ms(&self) -> i64 {
-        let base = i64::try_from(self.rules.purchase_lock_ms).unwrap_or(1_800_000);
+        let order_profile = &self.rules.simulation.order_profile;
+        let base = if order_profile.uses_realism_trade_hold() {
+            i64::try_from(order_profile.active_trade_hold_ms()).unwrap_or(1_800_000)
+        } else {
+            i64::try_from(self.rules.purchase_lock_ms).unwrap_or(1_800_000)
+        };
         valuation::mul_div_sat(base, self.trade_lock_multiplier_bps(), 10_000)
     }
 
@@ -66,6 +75,23 @@ impl crate::world::World {
             .apply_i64(gross_cents)
             .unwrap_or(0)
             .max(0)
+    }
+
+    /// Maker-fee reserve in integer cents required in addition to notional for
+    /// a resting buy order under the active advanced fee schedule (half-up).
+    #[must_use]
+    pub fn maker_fee_reserve_cents(&self, resting_notional_cents: i64) -> i64 {
+        let profile = &self.rules.simulation.order_profile;
+        if !profile.advanced_fees_active() || resting_notional_cents <= 0 {
+            return 0;
+        }
+        domain::money::mul_div_half_up(
+            resting_notional_cents,
+            i64::try_from(profile.maker_fee_bps).unwrap_or(0),
+            10_000,
+        )
+        .unwrap_or(0)
+        .max(0)
     }
 
     /// Available cash (Market Balance for profiles, actor cash for bots).

@@ -98,6 +98,15 @@ import type {
   MarketDataStatusResponse,
   MarketFacetsResponse,
   MarketMoversResponse,
+  MarketOrderProfile,
+  MarketRfqAcceptResponse,
+  MarketRfqQuoteResponse,
+  MarketRfqRequestResponse,
+  MarketRfqViewResponse,
+  MarketSorPreviewResponse,
+  RfqQuoteInput,
+  RfqRequestInput,
+  SorRequest,
   NotificationReadResponse,
   CancelLadderResponse,
   CancelOrderResponse,
@@ -419,6 +428,44 @@ export const marketApi = {
   },
   facets: () => api.get<MarketFacetsResponse>('/market/facets'),
   movers: (limit = 6) => api.get<MarketMoversResponse>('/market/movers', { limit }),
+  orderProfile: () => api.get<MarketOrderProfile>('/market/order-profile'),
+  sorPreview: (body: SorRequest) =>
+    api.post<MarketSorPreviewResponse>('/market/sor/preview', body),
+  rfq: () => api.get<MarketRfqViewResponse>('/market/rfq'),
+  createRfqRequest: (body: RfqRequestInput, idempotencyKey?: string) =>
+    request<MarketRfqRequestResponse>('/market/rfq/requests', {
+      method: 'POST',
+      body,
+      ...(idempotencyKey ? { headers: { 'X-Idempotency-Key': idempotencyKey } } : {}),
+    }),
+  cancelRfqRequest: (id: string) =>
+    api.post<MarketRfqRequestResponse>(
+      `/market/rfq/requests/${encodeURIComponent(id)}/cancel`,
+      {},
+    ),
+  submitRfqQuote: (requestId: string, body: RfqQuoteInput, idempotencyKey?: string) =>
+    request<MarketRfqQuoteResponse>(
+      `/market/rfq/requests/${encodeURIComponent(requestId)}/quotes`,
+      {
+        method: 'POST',
+        body,
+        ...(idempotencyKey ? { headers: { 'X-Idempotency-Key': idempotencyKey } } : {}),
+      },
+    ),
+  cancelRfqQuote: (id: string) =>
+    api.post<MarketRfqQuoteResponse>(
+      `/market/rfq/quotes/${encodeURIComponent(id)}/cancel`,
+      {},
+    ),
+  acceptRfqQuote: (id: string, idempotencyKey?: string) =>
+    request<MarketRfqAcceptResponse>(
+      `/market/rfq/quotes/${encodeURIComponent(id)}/accept`,
+      {
+        method: 'POST',
+        body: {},
+        ...(idempotencyKey ? { headers: { 'X-Idempotency-Key': idempotencyKey } } : {}),
+      },
+    ),
 }
 
 export const collectionsApi = {

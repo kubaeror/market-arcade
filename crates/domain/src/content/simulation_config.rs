@@ -1232,6 +1232,36 @@ impl Default for SimulationOrderProfileConfig {
 }
 
 impl SimulationOrderProfileConfig {
+    /// Selected trade-hold duration in game milliseconds for the active
+    /// `trade_hold_profile` id. Consumers must always call this helper rather
+    /// than reading either duration field directly.
+    #[must_use]
+    pub fn active_trade_hold_ms(&self) -> u64 {
+        if self.trade_hold_profile.as_str() == "realism_7d" {
+            self.realism_trade_hold_ms
+        } else {
+            self.trade_hold_ms
+        }
+    }
+
+    /// Whether the realism (7-day) trade-hold profile is selected.
+    #[must_use]
+    pub fn uses_realism_trade_hold(&self) -> bool {
+        self.trade_hold_profile.as_str() == "realism_7d"
+    }
+
+    /// Whether the advanced maker/taker fee/rebate schedule is active.
+    /// Defaults (`advanced_orders_enabled=false`, maker fee/rebate 0, taker
+    /// fee 300) keep the legacy seller-fee schedule untouched; any explicit
+    /// fee/rebate override or enabling the advanced profile activates it.
+    #[must_use]
+    pub fn advanced_fees_active(&self) -> bool {
+        self.advanced_orders_enabled
+            || self.maker_fee_bps != 0
+            || self.maker_rebate_bps != 0
+            || self.taker_fee_bps != 300
+    }
+
     fn validate(&self) -> Result<(), DomainError> {
         if self.maker_fee_bps > 10_000 || self.maker_rebate_bps > 10_000 {
             return Err(invalid_config(
@@ -1269,6 +1299,11 @@ impl SimulationOrderProfileConfig {
         if self.trade_hold_ms == 0 || self.realism_trade_hold_ms == 0 {
             return Err(invalid_config(
                 "simulation.order_profile trade-hold durations must be positive",
+            ));
+        }
+        if self.realism_trade_hold_ms <= self.trade_hold_ms {
+            return Err(invalid_config(
+                "simulation.order_profile.realism_trade_hold_ms must exceed trade_hold_ms",
             ));
         }
         if self.max_pegged_offset_bps > 10_000 {

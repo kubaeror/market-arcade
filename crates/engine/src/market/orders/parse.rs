@@ -4,7 +4,7 @@ use domain::content::config::MarketConfig;
 
 use crate::error::WorldError;
 use crate::market::requests::{MarketOrderSelection, OrderRequest, RequestOrderKind};
-use crate::market::state::{OrderKind, OrderSide};
+use crate::market::state::{OrderKind, OrderSide, TriggerReference};
 
 /// Parsed and basic-validated order request.
 #[derive(Debug, Clone)]
@@ -23,6 +23,25 @@ pub(crate) struct ParsedOrder {
     pub(crate) max_slippage_bps: Option<i64>,
     pub(crate) max_price_cents: Option<i64>,
     pub(crate) min_price_cents: Option<i64>,
+    pub(crate) trigger_price_cents: Option<i64>,
+    pub(crate) trigger_reference: TriggerReference,
+    pub(crate) trail_offset_bps: Option<u32>,
+    pub(crate) peg_offset_bps: Option<i64>,
+    pub(crate) pegged_price_cents: Option<i64>,
+}
+
+/// Computes a pegged price in integer cents from the reference price and a
+/// signed offset in bps, bounded by `max_offset_bps`.
+#[must_use]
+pub(crate) fn compute_pegged_price_cents(
+    reference_cents: i64,
+    offset_bps: i64,
+    max_offset_bps: i64,
+) -> i64 {
+    let cap = max_offset_bps.abs().clamp(0, 10_000);
+    let clamped = offset_bps.clamp(-cap, cap);
+    let factor = 10_000i64.saturating_add(clamped).clamp(1, 20_000);
+    crate::valuation::mul_div_sat(reference_cents.max(1), factor, 10_000).max(1)
 }
 
 /// Resolves the effective price limit incorporating optional selection caps.
@@ -62,7 +81,11 @@ pub(crate) fn order_price_limit(
     require_confirm: bool,
 ) -> Result<Option<i64>, WorldError> {
     match parsed.kind {
-        RequestOrderKind::Limit | RequestOrderKind::Iceberg => Ok(parsed.price_cents),
+        RequestOrderKind::Limit
+        | RequestOrderKind::Iceberg
+        | RequestOrderKind::StopLimit
+        | RequestOrderKind::Pegged => Ok(parsed.price_cents),
+        RequestOrderKind::Stop | RequestOrderKind::TrailingStop => Ok(None),
         RequestOrderKind::Market => {
             let (confirm, field) = match parsed.side {
                 OrderSide::Buy => (parsed.max_price_per_unit_cents, "max_price_per_unit_cents"),
@@ -170,6 +193,37 @@ impl crate::world::World {
         }
         let seed = self.market.require_seed(&sku)?;
         self.ensure_sku_tradable(&sku)?;
+        let order_profile = &self.rules.simulation.order_profile;
+        match kind {
+            RequestOrderKind::Stop | RequestOrderKind::StopLimit => {
+                if !(order_profile.advanced_orders_enabled && order_profile.stop_orders_enabled) {
+                    return Err(WorldError::InvalidOrderKind(format!(
+                        "{} (disabled)",
+                        kind.as_str()
+                    )));
+                }
+            }
+            RequestOrderKind::TrailingStop => {
+                if !(order_profile.advanced_orders_enabled
+                    && order_profile.stop_orders_enabled
+                    && order_profile.trailing_stop_enabled)
+                {
+                    return Err(WorldError::InvalidOrderKind(format!(
+                        "{} (disabled)",
+                        kind.as_str()
+                    )));
+                }
+            }
+            RequestOrderKind::Pegged => {
+                if !(order_profile.advanced_orders_enabled && order_profile.pegged_orders_enabled) {
+                    return Err(WorldError::InvalidOrderKind(format!(
+                        "{} (disabled)",
+                        kind.as_str()
+                    )));
+                }
+            }
+            RequestOrderKind::Limit | RequestOrderKind::Market | RequestOrderKind::Iceberg => {}
+        }
         if request.qty <= 0 {
             return Err(WorldError::InvalidQty(
                 "quantity must be positive".to_string(),
@@ -184,10 +238,10 @@ impl crate::world::World {
             )));
         }
         let price_cents = match kind {
-            RequestOrderKind::Limit | RequestOrderKind::Iceberg => {
+            RequestOrderKind::Limit | RequestOrderKind::Iceberg | RequestOrderKind::StopLimit => {
                 Some(validate_limit_price(request.price_cents, qty)?)
             }
-            RequestOrderKind::Market => {
+            RequestOrderKind::Market | RequestOrderKind::Stop | RequestOrderKind::TrailingStop => {
                 if request.price_cents.is_some_and(|price| price < 0) {
                     return Err(WorldError::InvalidPrice(
                         "price_cents must not be negative".to_string(),
@@ -195,6 +249,109 @@ impl crate::world::World {
                 }
                 None
             }
+            RequestOrderKind::Pegged => {
+                if request.price_cents.is_some_and(|price| price < 0) {
+                    return Err(WorldError::InvalidPrice(
+                        "price_cents must not be negative".to_string(),
+                    ));
+                }
+                None
+            }
+        };
+        let trigger_reference =
+            TriggerReference::parse(request.trigger_on.as_deref().unwrap_or(""))?;
+        let trigger_price_cents = match kind {
+            RequestOrderKind::Stop | RequestOrderKind::StopLimit => {
+                let trigger = request.trigger_price_cents.ok_or_else(|| {
+                    WorldError::InvalidPrice("trigger_price_cents is required".to_string())
+                })?;
+                if trigger <= 0 {
+                    return Err(WorldError::InvalidPrice(
+                        "trigger_price_cents must be positive".to_string(),
+                    ));
+                }
+                if trigger
+                    .checked_mul(i64::try_from(qty).unwrap_or(i64::MAX))
+                    .is_none()
+                {
+                    return Err(WorldError::InvalidPrice(
+                        "trigger price times quantity overflows".to_string(),
+                    ));
+                }
+                Some(trigger)
+            }
+            _ => {
+                if request.trigger_price_cents.is_some() {
+                    return Err(WorldError::InvalidPrice(
+                        "trigger_price_cents is only valid for stop orders".to_string(),
+                    ));
+                }
+                None
+            }
+        };
+        let trail_offset_bps = if kind == RequestOrderKind::TrailingStop {
+            let raw = request.trail_offset_bps.ok_or_else(|| {
+                WorldError::InvalidPrice("trail_offset_bps is required".to_string())
+            })?;
+            if !(1..=10_000).contains(&raw) {
+                return Err(WorldError::InvalidPrice(
+                    "trail_offset_bps must be within 1..=10000".to_string(),
+                ));
+            }
+            Some(u32::try_from(raw).unwrap_or(10_000))
+        } else {
+            if request.trail_offset_bps.is_some() {
+                return Err(WorldError::InvalidPrice(
+                    "trail_offset_bps is only valid for trailing stops".to_string(),
+                ));
+            }
+            None
+        };
+        let peg_offset_bps = if kind == RequestOrderKind::Pegged {
+            let offset = request.peg_offset_bps.ok_or_else(|| {
+                WorldError::InvalidPrice("peg_offset_bps is required".to_string())
+            })?;
+            let cap = i64::try_from(order_profile.max_pegged_offset_bps).unwrap_or(10_000);
+            if offset.abs() > cap {
+                return Err(WorldError::InvalidPrice(format!(
+                    "peg_offset_bps must be within -{cap}..={cap}"
+                )));
+            }
+            Some(offset)
+        } else {
+            if request.peg_offset_bps.is_some() {
+                return Err(WorldError::InvalidPrice(
+                    "peg_offset_bps is only valid for pegged orders".to_string(),
+                ));
+            }
+            None
+        };
+        let pegged_price_cents = if kind == RequestOrderKind::Pegged {
+            let reference = self
+                .derived_market_state(&sku)
+                .map_or(seed.seed_price_cents, |state| state.reference_cents);
+            let price = self
+                .bounded_pegged_price_cents(
+                    &sku,
+                    side,
+                    reference,
+                    peg_offset_bps.unwrap_or(0),
+                    i64::try_from(order_profile.max_pegged_offset_bps).unwrap_or(10_000),
+                )
+                .ok_or_else(|| {
+                    WorldError::InvalidPrice(
+                        "pegged price cannot be placed within offset bounds without crossing the book"
+                            .to_string(),
+                    )
+                })?;
+            Some(price)
+        } else {
+            None
+        };
+        let price_cents = if kind == RequestOrderKind::Pegged {
+            pegged_price_cents
+        } else {
+            price_cents
         };
         if request.max_price_per_unit_cents.is_some_and(|v| v <= 0)
             || request.min_price_per_unit_cents.is_some_and(|v| v <= 0)
@@ -272,6 +429,11 @@ impl crate::world::World {
             max_slippage_bps: selection.max_slippage_bps,
             max_price_cents: selection.max_price_cents,
             min_price_cents: selection.min_price_cents,
+            trigger_price_cents,
+            trigger_reference,
+            trail_offset_bps,
+            peg_offset_bps,
+            pegged_price_cents,
         })
     }
 

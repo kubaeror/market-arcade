@@ -287,6 +287,128 @@ export function validateLadderTicket(args: {
   }
 }
 
+export type AdvancedOrderKind = 'stop' | 'stop_limit' | 'trailing_stop' | 'pegged'
+
+function parseSignedInt(input: string): number | null {
+  const trimmed = input.trim()
+  if (!/^-?\d+$/.test(trimmed)) {
+    return null
+  }
+  const value = Number.parseInt(trimmed, 10)
+  return Number.isSafeInteger(value) ? value : null
+}
+
+export function validateAdvancedTicket(args: {
+  sku: string
+  side: OrderSide
+  kind: AdvancedOrderKind
+  price: string
+  triggerPrice: string
+  triggerOn: 'reference' | 'last' | 'trade'
+  trailOffsetBps: string
+  pegOffsetBps: string
+  maxPeggedOffsetBps: number
+  qty: string
+  unique: boolean
+  selectedIds: string[]
+  availableStack: number | null
+  availableStackReason?: string | null
+}): ValidationOutcome<OrderRequest> {
+  const errors: Record<string, string> = {}
+  let priceCents: number | null | undefined = null
+  if (args.kind === 'stop_limit') {
+    priceCents = parseUsdToCents(args.price)
+    if (priceCents == null) {
+      errors.price = 'Enter a limit price greater than $0.00 (max 2 decimals).'
+    }
+  }
+  let triggerCents: number | null = null
+  if (args.kind === 'stop' || args.kind === 'stop_limit') {
+    triggerCents = parseUsdToCents(args.triggerPrice)
+    if (triggerCents == null) {
+      errors.triggerPrice = 'Enter a trigger price greater than $0.00 (max 2 decimals).'
+    }
+  }
+  let trailOffset: number | null = null
+  if (args.kind === 'trailing_stop') {
+    trailOffset = parsePositiveInt(args.trailOffsetBps)
+    if (trailOffset == null || trailOffset > 10_000) {
+      errors.trailOffsetBps = 'Enter a trailing distance in bps from 1 to 10000.'
+    }
+  }
+  let pegOffset: number | null = null
+  if (args.kind === 'pegged') {
+    pegOffset = parseSignedInt(args.pegOffsetBps)
+    const limit = Math.abs(Math.trunc(args.maxPeggedOffsetBps))
+    if (pegOffset == null) {
+      errors.pegOffsetBps = 'Enter a signed whole offset in bps (for example -100).'
+    } else if (Math.abs(pegOffset) > limit) {
+      errors.pegOffsetBps = `Offset must be within ±${limit} bps of the reference price.`
+    }
+  }
+  const selection = validateSellSelection(
+    args.side,
+    args.unique,
+    args.sku,
+    args.selectedIds,
+    args.availableStack,
+    args.qty,
+    errors,
+    args.availableStackReason,
+  )
+  if (Object.keys(errors).length > 0 || !selection) {
+    return { errors, valid: false, request: null }
+  }
+  let request: OrderRequest
+  switch (args.kind) {
+    case 'stop':
+      request = {
+        kind: 'stop',
+        side: args.side,
+        sku: args.sku,
+        qty: selection.qty,
+        trigger_price_cents: triggerCents,
+        trigger_on: args.triggerOn,
+        instance_ids: selection.instanceIds ?? null,
+      }
+      break
+    case 'stop_limit':
+      request = {
+        kind: 'stop_limit',
+        side: args.side,
+        sku: args.sku,
+        price_cents: priceCents,
+        qty: selection.qty,
+        trigger_price_cents: triggerCents,
+        trigger_on: args.triggerOn,
+        instance_ids: selection.instanceIds ?? null,
+      }
+      break
+    case 'trailing_stop':
+      request = {
+        kind: 'trailing_stop',
+        side: args.side,
+        sku: args.sku,
+        qty: selection.qty,
+        trail_offset_bps: trailOffset,
+        trigger_on: args.triggerOn,
+        instance_ids: selection.instanceIds ?? null,
+      }
+      break
+    case 'pegged':
+      request = {
+        kind: 'pegged',
+        side: args.side,
+        sku: args.sku,
+        qty: selection.qty,
+        peg_offset_bps: pegOffset,
+        instance_ids: selection.instanceIds ?? null,
+      }
+      break
+  }
+  return { errors: {}, valid: true, request }
+}
+
 /** Builds the order request sent to `POST /api/market/orders` from a market preview. */
 export function withMarketConfirm(result: OrderRequest, confirmPriceCents: number | null): OrderRequest {
   if (result.kind !== 'market') {

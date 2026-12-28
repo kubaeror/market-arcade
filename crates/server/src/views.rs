@@ -196,7 +196,7 @@ pub fn notification_dto(notification: &engine::profile::Notification) -> Notific
 #[must_use]
 pub fn lock_rules(world: &World) -> LockRulesDto {
     LockRulesDto {
-        purchase_lock_ms: world.rules.purchase_lock_ms,
+        purchase_lock_ms: u64::try_from(world.purchase_lock_ms().max(0)).unwrap_or(0),
         reward_lock_ms: world.rules.reward_lock_ms,
         offer_expiry_ms: world.rules.offer_expiry_ms,
         trade_lock_multiplier_default_bps: world.rules.trade_lock_multiplier_default_bps,

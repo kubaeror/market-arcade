@@ -23,7 +23,23 @@ impl crate::world::World {
                 Ok((order, Some(iceberg_view(&group))))
             }
             RequestOrderKind::Limit => Ok((self.finalize_limit(taker, now_ms)?, None)),
+            RequestOrderKind::Pegged => {
+                let offset = taker.peg_offset_bps.unwrap_or(0);
+                let order = self.finalize_limit(taker, now_ms)?;
+                if order.status.is_open() {
+                    self.market.set_peg_meta(
+                        &order.id,
+                        crate::market::state::PegMeta { offset_bps: offset },
+                    );
+                }
+                Ok((order, None))
+            }
             RequestOrderKind::Market => Ok((self.finalize_market(&mut taker), None)),
+            RequestOrderKind::Stop
+            | RequestOrderKind::StopLimit
+            | RequestOrderKind::TrailingStop => Err(WorldError::InvalidOrderKind(
+                "advanced order must be placed off-book".to_string(),
+            )),
         }
     }
 

@@ -1318,6 +1318,7 @@ impl World {
             .map_err(WorldError::from)
     }
 
+    #[allow(clippy::too_many_lines)]
     fn derive_supply_from_storage(&self) -> Result<ActualWorldSupply, SupplyLedgerError> {
         let mut actual = ActualWorldSupply::default();
         let registered_agents: BTreeSet<&str> = self
@@ -1399,6 +1400,19 @@ impl World {
             };
             let bucket = self.classify_supply_owner(&deal.profile_id, &registered_agents);
             for lot in &escrow.stack_lots {
+                if lot.qty == 0 {
+                    continue;
+                }
+                actual
+                    .skus
+                    .entry(lot.sku.clone())
+                    .or_default()
+                    .add_stack(bucket, lot.qty)?;
+            }
+        }
+        for quote in self.rfq.quotes.values() {
+            let bucket = self.classify_supply_owner(&quote.provider_id, &registered_agents);
+            for lot in &quote.escrow.stack_lots {
                 if lot.qty == 0 {
                     continue;
                 }
@@ -1795,6 +1809,17 @@ impl World {
                 }
             }
         }
+        for quote in self.rfq.quotes.values() {
+            for lot in &quote.escrow.stack_lots {
+                if lot.sku != sku || lot.qty == 0 {
+                    continue;
+                }
+                escrowed = escrowed.saturating_add(lot.qty);
+                if lot.unlock_at_ms.is_some_and(|until| until > now) {
+                    locked = locked.saturating_add(lot.qty);
+                }
+            }
+        }
         (escrowed, locked, collateral)
     }
 
@@ -1881,6 +1906,16 @@ impl World {
                 let lock = u64::from(lot.unlock_at_ms.is_some_and(|until| until > now))
                     .saturating_mul(lot.qty);
                 add(&lot.sku, lot.qty, lock, coll);
+            }
+        }
+        for quote in self.rfq.quotes.values() {
+            for lot in &quote.escrow.stack_lots {
+                if lot.qty == 0 {
+                    continue;
+                }
+                let lock = u64::from(lot.unlock_at_ms.is_some_and(|until| until > now))
+                    .saturating_mul(lot.qty);
+                add(&lot.sku, lot.qty, lock, 0);
             }
         }
         out

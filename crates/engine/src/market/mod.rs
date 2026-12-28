@@ -1,6 +1,7 @@
 //! Deterministic Market subsystem: order books, matching, advanced orders
 //! (ladder, iceberg, basket), valuation hooks, candles and public queries.
 
+pub mod advanced;
 pub mod backed;
 pub mod basket;
 pub mod book;
@@ -19,9 +20,12 @@ pub mod pricebook;
 pub mod queries;
 pub mod query_views;
 pub mod requests;
+pub mod rfq;
 pub mod seed;
 pub mod settlement;
+pub mod sor;
 pub mod state;
+pub mod stream;
 pub mod tick;
 pub mod views;
 
@@ -57,6 +61,7 @@ pub use requests::{
 pub use state::{
     Candle, Iceberg, IcebergStatus, Ladder, LadderDistribution, MAX_INDEX_UNIVERSE,
     MAX_TOUCHED_SKU_STATES, MarketState, Order, OrderEscrow, OrderKind, OrderSide, OrderStatus,
-    RecentTrade, SeedInfo, SeedMap, SkuMarketState,
+    PegMeta, PendingOrderMeta, RecentTrade, SeedInfo, SeedMap, SkuMarketState, StopTriggerMeta,
+    TriggerReference,
 };
 pub use views::*;

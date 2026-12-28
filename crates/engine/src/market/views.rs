@@ -4,7 +4,9 @@ use serde::{Deserialize, Serialize};
 
 use crate::error::EngineErrorInfo;
 use crate::market::Order;
-use crate::market::state::{IcebergStatus, LadderDistribution, OrderKind, OrderSide, OrderStatus};
+use crate::market::state::{
+    IcebergStatus, LadderDistribution, OrderKind, OrderSide, OrderStatus, TriggerReference,
+};
 
 /// Public order view (no internal escrow maps exposed).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -54,6 +56,30 @@ pub struct OrderView {
     /// Whether the order belongs to the backed Market Maker venue.
     #[serde(default)]
     pub is_market_maker: bool,
+    /// Stop/trailing trigger price in cents (T38).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub trigger_price_cents: Option<i64>,
+    /// Trigger observation source.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub trigger_reference: Option<TriggerReference>,
+    /// Trailing distance in bps.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub trail_offset_bps: Option<u32>,
+    /// Trailing observed extreme in cents.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub trail_extreme_cents: Option<i64>,
+    /// Whether a stop/trailing trigger has fired.
+    #[serde(default)]
+    pub triggered: bool,
+    /// Activated child order id after a stop trigger.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub activated_order_id: Option<String>,
+    /// Signed pegged offset from reference in bps.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub peg_offset_bps: Option<i64>,
+    /// Pending latency activation tick.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pending_until_tick: Option<u64>,
 }
 
 /// Broad owner category classification used by order read models.
@@ -100,6 +126,14 @@ impl From<&Order> for OrderView {
             average_fill_price_cents: order.average_fill_price_cents(),
             owner_kind: owner_kind_for(&order.owner_id).to_string(),
             is_market_maker: order.owner_id == crate::market::MARKET_MAKER_ACTOR_ID,
+            trigger_price_cents: None,
+            trigger_reference: None,
+            trail_offset_bps: None,
+            trail_extreme_cents: None,
+            triggered: false,
+            activated_order_id: None,
+            peg_offset_bps: None,
+            pending_until_tick: None,
         }
     }
 }
@@ -177,6 +211,15 @@ pub struct TradeView {
     pub big_print: bool,
     /// Purchase lock expiry applied to buyer items.
     pub unlock_at_ms: i64,
+    /// Buyer fee charged on this fill in cents (T38 profile; 0 legacy).
+    #[serde(default)]
+    pub buyer_fee_cents: i64,
+    /// Seller fee charged on this fill in cents.
+    #[serde(default)]
+    pub seller_fee_cents: i64,
+    /// Maker rebate paid from collected fees in cents (T38 profile).
+    #[serde(default)]
+    pub maker_rebate_cents: i64,
 }
 
 /// Result of placing an order.
@@ -305,6 +348,45 @@ pub struct OrderPreview {
     /// Executable book source tag (`liquidity_desk` / `order_book`).
     #[serde(default)]
     pub book_source: String,
+    /// Stop/trailing trigger price echoed from the request.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub trigger_price_cents: Option<i64>,
+    /// Trigger observation source echoed from the request.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub trigger_reference: Option<TriggerReference>,
+    /// Trailing distance in bps echoed from the request.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub trail_offset_bps: Option<u32>,
+    /// Signed pegged offset in bps echoed from the request.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub peg_offset_bps: Option<i64>,
+    /// Derived pegged price in cents at preview time.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pegged_price_cents: Option<i64>,
+    /// Deterministic submission latency in ticks for this order.
+    #[serde(default)]
+    pub latency_ticks: u32,
+    /// Max queue TTL in ticks.
+    #[serde(default)]
+    pub queue_ttl_ticks: u32,
+    /// Buyer fee charged on immediate fills (T38 profile; 0 legacy).
+    #[serde(default)]
+    pub buyer_fee_cents: i64,
+    /// Taker fee rate in bps active for preview.
+    #[serde(default)]
+    pub taker_fee_bps: u64,
+    /// Maker fee rate in bps active for preview.
+    #[serde(default)]
+    pub maker_fee_bps: u64,
+    /// Maker rebate rate in bps active for preview.
+    #[serde(default)]
+    pub maker_rebate_bps: u64,
+    /// Active trade-hold profile id (`game_30m` or `realism_7d`).
+    #[serde(default)]
+    pub trade_hold_profile: String,
+    /// Active trade-hold duration in game milliseconds.
+    #[serde(default)]
+    pub trade_hold_ms: i64,
 }
 
 /// Ladder child order view with progress.

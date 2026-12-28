@@ -7,7 +7,16 @@
 export type Difficulty = 'casual' | 'standard' | 'hardcore'
 export type Wallet = 'market' | 'vault'
 export type OrderSide = 'buy' | 'sell'
-export type OrderKind = 'limit' | 'market' | 'iceberg'
+export type OrderKind =
+  | 'limit'
+  | 'market'
+  | 'iceberg'
+  | 'stop'
+  | 'stop_limit'
+  | 'trailing_stop'
+  | 'pegged'
+
+export type TriggerReference = 'reference' | 'last' | 'trade'
 export type CandleInterval = '5m' | '1h' | '1d'
 export type MarketSort =
   | 'best_price'
@@ -1248,6 +1257,8 @@ export interface MarketItemSummary {
   ask_level_count?: number
   /** Number of executable offers visible in the capped top depth. */
   offer_count?: number
+  /** T38/T39 order profile flags/fees (item detail response only). */
+  order_profile?: MarketOrderProfile
 }
 
 export interface MarketItemsResponse {
@@ -1496,6 +1507,14 @@ export interface OrderView {
   average_fill_price_cents: number | null
   owner_kind?: string
   is_market_maker?: boolean
+  trigger_price_cents?: number | null
+  trigger_reference?: TriggerReference | null
+  trail_offset_bps?: number | null
+  trail_extreme_cents?: number | null
+  triggered?: boolean
+  activated_order_id?: string | null
+  peg_offset_bps?: number | null
+  pending_until_tick?: number | null
 }
 
 export interface OrderBookResponse {
@@ -1560,6 +1579,10 @@ export interface OrderRequest {
   max_slippage_bps?: number | null
   max_price_cents?: number | null
   min_price_cents?: number | null
+  trigger_price_cents?: number | null
+  trigger_on?: TriggerReference | null
+  trail_offset_bps?: number | null
+  peg_offset_bps?: number | null
 }
 
 export interface OrderPreviewLevel {
@@ -1605,6 +1628,19 @@ export interface OrderPreview {
   selected_quote_id?: string | null
   quote_generation?: number
   book_source?: string
+  trigger_price_cents?: number | null
+  trigger_reference?: TriggerReference | null
+  trail_offset_bps?: number | null
+  peg_offset_bps?: number | null
+  pegged_price_cents?: number | null
+  latency_ticks?: number
+  queue_ttl_ticks?: number
+  buyer_fee_cents?: number
+  taker_fee_bps?: number
+  maker_fee_bps?: number
+  maker_rebate_bps?: number
+  trade_hold_profile?: string
+  trade_hold_ms?: number
 }
 
 export interface OrderPreviewResponse extends OrderPreview {
@@ -1630,6 +1666,189 @@ export interface TradeView {
   maker_order_id: string | null
   big_print: boolean
   unlock_at_ms: number | null
+  buyer_fee_cents?: number
+  seller_fee_cents?: number
+  maker_rebate_cents?: number
+}
+
+export interface MarketRfqConfigView {
+  max_open_requests_per_agent: number
+  request_ttl_ticks: number
+  min_quote_size_units: number
+  max_quote_size_units: number
+  max_quotes_per_request: number
+  price_improvement_cap_bps: number
+  exposure_cap_cents: number
+}
+
+export interface MarketStreamConfigView {
+  max_queue_events: number
+  event_ttl_ticks: number
+  max_events_per_tick: number
+  heartbeat_ticks: number
+}
+
+export interface RfqRequestInput {
+  sku: string
+  side: OrderSide
+  qty: number
+  price_cents: number
+  client_request_id?: string | null
+}
+
+export interface RfqQuoteInput {
+  price_cents: number
+  qty?: number | null
+  client_quote_id?: string | null
+}
+
+export interface RfqRequestView {
+  id: string
+  sku: string
+  side: OrderSide
+  qty: number
+  price_cents: number
+  status: string
+  requester_label: string
+  mine: boolean
+  quote_count: number
+  created_at_ms: number
+  expires_at_ms: number
+}
+
+export interface RfqQuoteView {
+  id: string
+  request_id: string
+  sku: string
+  side: OrderSide
+  qty: number
+  price_cents: number
+  status: string
+  provider_label: string
+  requester_label: string
+  mine: boolean
+  created_at_ms: number
+  expires_at_ms: number
+  escrow_cash_cents: number
+  escrow_units: number
+}
+
+export interface RfqTradeView {
+  id: string
+  request_id: string
+  quote_id: string
+  sku: string
+  qty: number
+  price_cents: number
+  gross_cents: number
+  buyer_label: string
+  seller_label: string
+  buyer_fee_cents: number
+  seller_fee_cents: number
+  maker_rebate_cents: number
+  tape_id: number
+  trade_id: number
+  executed_at_ms: number
+  attribution: string
+}
+
+export interface MarketRfqViewResponse {
+  enabled: boolean
+  requests: RfqRequestView[]
+  quotes: RfqQuoteView[]
+  trades: RfqTradeView[]
+  revision: number
+  world_time_ms: number
+}
+
+export interface MarketRfqRequestResponse {
+  revision: number
+  world_time_ms: number
+  request: RfqRequestView
+}
+
+export interface MarketRfqQuoteResponse {
+  revision: number
+  world_time_ms: number
+  quote: RfqQuoteView
+}
+
+export interface MarketRfqAcceptResponse {
+  revision: number
+  world_time_ms: number
+  trade: RfqTradeView
+  fill: TradeView
+}
+
+export interface SorRequest {
+  sku: string
+  side: OrderSide
+  qty: number
+  limit_price_cents?: number | null
+  fee_bps?: number | null
+  exclude_owner_id?: string | null
+  include_derived?: boolean
+}
+
+export interface SorLevel {
+  price_cents: number
+  qty: number
+  gross_cents: number
+  fee_cents: number
+  net_cents: number
+  sources: string[]
+  owner_labels: string[]
+  quote_ids: string[]
+}
+
+export interface SorPreview {
+  sku: string
+  side: OrderSide
+  qty_requested: number
+  qty_filled: number
+  qty_unfilled: number
+  fee_bps: number
+  gross_cents: number
+  fee_cents: number
+  net_cents: number
+  average_price_cents: number | null
+  average_net_price_cents: number | null
+  limit_price_cents: number | null
+  levels: SorLevel[]
+  sources: string[]
+  fully_routed: boolean
+  ownership_excluded: boolean
+  derived_included: boolean
+}
+
+export interface MarketSorPreviewResponse {
+  revision: number
+  world_time_ms: number
+  preview: SorPreview
+}
+
+export interface MarketOrderProfile {
+  advanced_orders_enabled: boolean
+  pegged_orders_enabled: boolean
+  stop_orders_enabled: boolean
+  trailing_stop_enabled: boolean
+  maker_fee_bps: number
+  taker_fee_bps: number
+  maker_rebate_bps: number
+  latency_ticks: number
+  max_latency_ticks: number
+  max_working_orders_per_agent: number
+  max_queue_depth_per_level: number
+  queue_ttl_ticks: number
+  trade_hold_profile: string
+  trade_hold_ms: number
+  max_pegged_offset_bps: number
+  max_stop_slippage_bps: number
+  trigger_check_interval_ticks: number
+  rfq_enabled: boolean
+  stream_enabled: boolean
+  rfq: MarketRfqConfigView
+  stream: MarketStreamConfigView
 }
 
 export interface IcebergView {

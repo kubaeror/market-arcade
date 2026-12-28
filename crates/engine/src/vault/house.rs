@@ -54,6 +54,15 @@ impl crate::world::World {
         treasury.realized_pnl_cents = treasury.realized_pnl_cents.saturating_add(fee);
     }
 
+    /// Removes a house-funded maker rebate from net fee/PNL accounting. The
+    /// cash leg is moved separately from the Treasury reserve to the maker.
+    pub fn house_record_rebate(&mut self, rebate_cents: i64) {
+        let rebate = rebate_cents.max(0);
+        let treasury = &mut self.vault.house.treasury;
+        treasury.fees_cents = treasury.fees_cents.saturating_sub(rebate).max(0);
+        treasury.realized_pnl_cents = treasury.realized_pnl_cents.saturating_sub(rebate);
+    }
+
     /// Credits the Trade Desk Book loop back from its working cash (used by
     /// Task 7 settlement hooks); never goes negative.
     pub fn trade_desk_credit(&mut self, amount_cents: i64) {

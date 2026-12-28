@@ -17,4 +17,5 @@ pub(crate) struct TakerState {
     pub(crate) filled_qty: u64,
     pub(crate) filled_notional_cents: i64,
     pub(crate) escrow: OrderEscrow,
+    pub(crate) peg_offset_bps: Option<i64>,
 }

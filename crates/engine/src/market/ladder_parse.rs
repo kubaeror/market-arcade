@@ -284,5 +284,6 @@ pub(crate) fn step_request(
         max_price_per_unit_cents: None,
         min_price_per_unit_cents: None,
         quote_id: None,
+        ..OrderRequest::default()
     }
 }

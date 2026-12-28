@@ -1,7 +1,6 @@
 //! Order cancellation and owner-wide cancellation (retirement hook).
 
 use crate::error::WorldError;
-use crate::market::book::order_view;
 use crate::market::state::{OrderEscrow, OrderSide, OrderStatus};
 use crate::market::views::CancelOrderOutcome;
 
@@ -94,13 +93,14 @@ impl crate::world::World {
             return Err(WorldError::OrderNotFound);
         };
         self.market.sync_order_index(&order);
+        self.clear_advanced_order_on_cancel(order_id);
         self.prune_terminal_orders();
         if bump_revision {
             self.revision = self.revision.saturating_add(1);
         }
         self.refresh_agent_accounting_if_bot(&order.owner_id);
         Ok(CancelOrderOutcome {
-            order: order_view(&cancelled),
+            order: self.enriched_order_view(&cancelled),
             cancelled: true,
             released_cents,
             released_units,
