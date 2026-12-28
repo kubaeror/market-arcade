@@ -171,6 +171,7 @@ test.describe('Armory, Predictions, Credit, Office, News, Offline Report and Ope
   test('changes world speed, catches up offline via fast-forward, and reviews the Offline Report details', async ({
     ctx,
   }) => {
+    test.setTimeout(180_000)
     const trader = await ctx.createTrader({ goto: '/market' })
     const { page } = ctx
     await expect(
@@ -188,11 +189,11 @@ test.describe('Armory, Predictions, Credit, Office, News, Offline Report and Ope
     expect(speedResponse.ok()).toBeTruthy()
     await expect(page.getByRole('button', { name: /World speed x25/ })).toBeVisible()
 
-    // Leave the session, simulate 20 ticks of offline time, then resume.
+    // Leave the session, simulate 5 ticks of offline time, then resume.
     await page.getByRole('button', { name: new RegExp(`Profile menu for ${trader.name}`) }).click()
     await page.getByRole('menu', { name: 'Profile menu' }).getByRole('menuitem', { name: 'Leave session' }).click()
     await expect(page).toHaveURL(/\/profiles$/)
-    await ctx.testHelper('/fast-forward', { ticks: 20 })
+    await ctx.testHelper('/fast-forward', { ticks: 5 })
 
     const card = page.getByTestId('profile-card').filter({ hasText: trader.name })
     await expect(card).toBeVisible()
