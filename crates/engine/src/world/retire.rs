@@ -31,6 +31,8 @@
 
 use std::collections::BTreeSet;
 
+use domain::enums::Wallet;
+
 use crate::error::WorldError;
 use crate::exchange::OfferStatus;
 use crate::ledger::LedgerKind;
@@ -161,7 +163,7 @@ impl World {
         if !blockers.is_empty() {
             return Err(WorldError::ProfileDeleteBlocked { blockers });
         }
-        trial.purge_profile_state(profile_id);
+        trial.purge_profile_state(profile_id, cleanup_now);
         trial.revision = trial.revision.saturating_add(1);
         *self = trial;
         Ok(removed)
@@ -265,7 +267,7 @@ impl World {
         if self.profile_has_open_references(profile_id) {
             return false;
         }
-        self.purge_profile_state(profile_id);
+        self.purge_profile_state(profile_id, cleanup_now);
         self.revision = self.revision.saturating_add(1);
         true
     }
@@ -707,7 +709,29 @@ impl World {
     /// vault intake quotas, idempotency entries, MIB signals and per-profile
     /// notifications) is removed.
     #[allow(clippy::too_many_lines)]
-    fn purge_profile_state(&mut self, profile_id: &str) {
+    fn purge_profile_state(&mut self, profile_id: &str, now_ms: i64) {
+        // Deleting the wallet row removes its balances from the money supply;
+        // return the residual to the external sector so conservation stays
+        // exact (same tracked-remittance contract as retire/buyback flows).
+        let (market_cents, vault_cents) = self.profile(profile_id).map_or((0, 0), |profile| {
+            (
+                profile.balances.market_cents.max(0),
+                profile.balances.vault_cents.max(0),
+            )
+        });
+        for (wallet, amount_cents) in [(Wallet::Market, market_cents), (Wallet::Vault, vault_cents)]
+        {
+            if amount_cents > 0 {
+                let _ = crate::economy::remit_to_external(
+                    self,
+                    profile_id,
+                    wallet,
+                    amount_cents,
+                    "profile purge residual balance remitted to external sector",
+                    now_ms,
+                );
+            }
+        }
         let mut removed_item_ids: BTreeSet<String> = BTreeSet::new();
         // Inventory owned by the purged profile.
         let instance_ids: Vec<String> = self
