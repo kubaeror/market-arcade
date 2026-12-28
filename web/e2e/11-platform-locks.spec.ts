@@ -292,7 +292,24 @@ test.describe('Platform-scoped trade locks (Market vs Vault/Trade)', () => {
       qty: 1,
     })
     expect(fill.trades.length).toBeGreaterThan(0)
-    await acquireOnVault(ctx, BANANA_SKU)
+    const vaultPage = await ctx.get<{
+      items: Array<{
+        sku: string
+        stackable: boolean
+        in_stock: boolean
+        stock_units: number
+        promo_purchase: boolean
+      }>
+    }>('/api/vault/items?in_stock=true&sort=price_asc&per_page=50')
+    const vaultLockSku = vaultPage.items.find(
+      (item) =>
+        item.stackable && item.stock_units > 0 && !item.promo_purchase,
+    )?.sku
+    expect(vaultLockSku, 'expected a non-promo Vault stack').toBeTruthy()
+    if (!vaultLockSku) {
+      return
+    }
+    await acquireOnVault(ctx, vaultLockSku)
 
     const { page } = ctx
     const shopPage = await ctx.get<{
@@ -333,7 +350,7 @@ test.describe('Platform-scoped trade locks (Market vs Vault/Trade)', () => {
     await page.goto('/games/upgrader')
     await waitForRouteReady(page)
     const bananaRow = page
-      .locator(`[data-testid="upgrader-inventory-item"][data-sku="${BANANA_SKU}"]`)
+      .locator(`[data-testid="upgrader-inventory-item"][data-sku="${vaultLockSku}"]`)
       .first()
     const highStickerRow = page
       .locator(`[data-testid="upgrader-inventory-item"][data-sku="${HIGH_STICKER_SKU}"]`)
