@@ -13,7 +13,7 @@ use std::collections::BTreeMap;
 use std::hint::black_box;
 use std::time::{Duration, Instant};
 
-use domain::enums::Difficulty;
+use domain::enums::{Difficulty, TradePlatform};
 use engine::sim::{
     BotStage, BotVenue, DeadlineStage, SchedulerStep, SimContext, TickStagePhase,
     advance_ticks_with_context_observed, advance_ticks_with_context_observed_full,
@@ -55,6 +55,31 @@ fn mean_ms(slice: &[Duration]) -> f64 {
     let total_ms: f64 = slice.iter().map(|duration| to_ms(*duration)).sum();
     let count = f64::from(u32::try_from(slice.len()).unwrap_or(u32::MAX).max(1));
     total_ms / count
+}
+
+fn report_component_times(name: &str, durations: &[Duration], extra: &str) {
+    assert!(!durations.is_empty(), "component {name} has no samples");
+    let mut sorted = durations.to_vec();
+    sorted.sort_unstable();
+    let mean = mean_ms(durations);
+    let p50 = percentile(&sorted, 50);
+    let p95 = percentile(&sorted, 95);
+    let max = sorted.last().copied().unwrap_or_default();
+    assert!(mean.is_finite() && mean >= 0.0, "invalid mean for {name}");
+    for duration in durations {
+        let elapsed_ms = to_ms(*duration);
+        assert!(
+            elapsed_ms.is_finite() && elapsed_ms >= 0.0,
+            "invalid duration for {name}: {elapsed_ms}"
+        );
+    }
+    println!(
+        "perf_stage_a_vault: component={name} count={} mean_ms={mean:.4} p50_ms={:.4} p95_ms={:.4} max_ms={:.4} {extra}",
+        durations.len(),
+        to_ms(p50),
+        to_ms(p95),
+        to_ms(max),
+    );
 }
 
 fn report_snapshot(world: &World, ticks: usize) {
@@ -957,4 +982,183 @@ fn perf_stage_a_accounting_cost_200_ticks() {
         "perf_stage_a_accounting: total_elapsed_ms={:.3}",
         to_ms(elapsed)
     );
+}
+
+#[test]
+#[ignore = "release performance benchmark; run with --ignored --nocapture"]
+#[allow(clippy::too_many_lines)]
+fn perf_stage_a_vault_components_200_ticks() {
+    const VAULT_TICKS: usize = 200;
+    const QUOTE_CALLS: usize = 500;
+    const PREVIEW_CALLS: usize = 200;
+    const BUYBACK_CALLS: usize = 100;
+
+    let overall_start = Instant::now();
+    let mut world = load_world();
+    let active_agents = world.active_agent_count();
+    assert!(
+        active_agents >= 1_000,
+        "seed 730 full config should seed at least 1000 active agents, got {active_agents}"
+    );
+    let profile = world
+        .create_profile("Stage A Trader", Difficulty::Standard, None, T0)
+        .expect("profile");
+    world.last_clock_real_ms = T0;
+    world
+        .select_session(&profile.id, false, T0)
+        .expect("active session");
+    println!("perf_stage_a_vault: seed=730 active_agents={active_agents} ticks={VAULT_TICKS}");
+
+    let ticks_before = world.ticks_processed;
+    for tick in 0..VAULT_TICKS {
+        let summary = world.advance_ticks(1);
+        assert_eq!(summary.ticks, 1, "tick {tick}");
+    }
+    assert_eq!(
+        world.ticks_processed,
+        ticks_before.saturating_add(u64::try_from(VAULT_TICKS).unwrap_or(u64::MAX)),
+        "all {VAULT_TICKS} ticks must be processed"
+    );
+
+    let (bot_id, actor_id) = world
+        .bots
+        .bots
+        .iter()
+        .find(|(_, bot)| bot.is_active())
+        .map(|(bot_id, bot)| (bot_id.clone(), bot.actor_id.clone()))
+        .expect("expected at least one active bot");
+    let sku = world
+        .catalog
+        .skus
+        .iter()
+        .find_map(|(sku, meta)| {
+            if !meta.stackable
+                || meta.category == "cases_capsules"
+                || meta.category == "keys"
+                || !world.is_sku_tradable(sku)
+            {
+                return None;
+            }
+            let quote = engine::vault::pricing::sku_quote(&world, sku, None).ok()?;
+            (quote.sale_cents > 0).then(|| sku.clone())
+        })
+        .expect("expected at least one tradable stackable SKU with a positive quote");
+    println!(
+        "perf_stage_a_vault: selected_bot_id={bot_id} selected_actor_id={actor_id} selected_sku={sku}"
+    );
+
+    let mut quote_durations: Vec<Duration> = Vec::with_capacity(QUOTE_CALLS);
+    let mut last_quote_sale_cents = 0_i64;
+    for call in 0..QUOTE_CALLS {
+        let start = Instant::now();
+        let result = engine::vault::pricing::sku_quote(&world, &sku, None);
+        let elapsed = start.elapsed();
+        let quote = black_box(result)
+            .unwrap_or_else(|err| panic!("sku_quote failed for {sku} call {call}: {err:?}"));
+        last_quote_sale_cents = quote.sale_cents;
+        quote_durations.push(elapsed);
+    }
+    assert!(
+        last_quote_sale_cents > 0,
+        "sku_quote sale_cents must stay positive for {sku}"
+    );
+    report_component_times("sku_quote", &quote_durations, &format!("sku={sku}"));
+
+    let checkout_request = engine::vault::CheckoutRequest {
+        items: vec![engine::vault::CheckoutLineRequest {
+            instance_id: None,
+            sku: Some(sku.clone()),
+            qty: Some(1),
+            expected_unit_price_cents: None,
+        }],
+        expected_total_cents: None,
+        accept_changed: true,
+    };
+    let mut preview_durations: Vec<Duration> = Vec::with_capacity(PREVIEW_CALLS);
+    let mut preview_ok = 0_usize;
+    let mut preview_error: Option<String> = None;
+    for _call in 0..PREVIEW_CALLS {
+        let start = Instant::now();
+        let result = world.preview_checkout(&actor_id, &checkout_request);
+        let elapsed = start.elapsed();
+        match black_box(result) {
+            Ok(preview) => {
+                preview_ok += 1;
+                black_box(preview);
+            }
+            Err(err) => {
+                if preview_error.is_none() {
+                    preview_error = Some(format!("{err:?}"));
+                }
+            }
+        }
+        preview_durations.push(elapsed);
+    }
+    assert!(
+        preview_ok > 0,
+        "preview_checkout returned Err for all {PREVIEW_CALLS} calls: {}",
+        preview_error.unwrap_or_default()
+    );
+    report_component_times(
+        "preview_checkout",
+        &preview_durations,
+        &format!("actor={actor_id} sku={sku} ok_count={preview_ok}"),
+    );
+
+    let buyback_stack_sku = world
+        .inventory
+        .stacks
+        .values()
+        .find(|stack| {
+            stack.owner_id == actor_id
+                && stack.qty > 0
+                && !stack.is_collateral()
+                && !stack.is_locked_for(world.world_time_ms, TradePlatform::NonMarket)
+        })
+        .map(|stack| stack.sku.clone());
+    if let Some(stack_sku) = buyback_stack_sku {
+        let buyback_request = engine::vault::BuybackRequest {
+            items: vec![engine::vault::BuybackLineRequest {
+                instance_id: None,
+                sku: Some(stack_sku.clone()),
+                qty: Some(1),
+                stack_id: None,
+            }],
+        };
+        let mut buyback_durations: Vec<Duration> = Vec::with_capacity(BUYBACK_CALLS);
+        let mut buyback_ok = 0_usize;
+        let mut buyback_error: Option<String> = None;
+        for _call in 0..BUYBACK_CALLS {
+            let start = Instant::now();
+            let result = world.preview_buyback(&actor_id, &buyback_request);
+            let elapsed = start.elapsed();
+            match black_box(result) {
+                Ok(preview) => {
+                    buyback_ok += 1;
+                    black_box(preview);
+                }
+                Err(err) => {
+                    if buyback_error.is_none() {
+                        buyback_error = Some(format!("{err:?}"));
+                    }
+                }
+            }
+            buyback_durations.push(elapsed);
+        }
+        report_component_times(
+            "preview_buyback",
+            &buyback_durations,
+            &format!(
+                "actor={actor_id} stack_sku={stack_sku} ok_count={buyback_ok} first_err={}",
+                buyback_error.as_deref().unwrap_or("none")
+            ),
+        );
+    } else {
+        println!(
+            "perf_stage_a_vault: component=preview_buyback skipped=no_owned_unlocked_stack actor={actor_id}"
+        );
+    }
+
+    let elapsed = overall_start.elapsed();
+    println!("perf_stage_a_vault: total_elapsed_ms={:.3}", to_ms(elapsed));
 }
