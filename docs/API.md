@@ -3532,23 +3532,29 @@ fields.
 - `POST /api/market/rfq/requests` — body `{sku, side, qty, price_cents,
   client_request_id?}`; validates tradable SKU, qty min/max, exposure cap and
   open-request cap; idempotent by trimmed `client_request_id` and
-  `X-Idempotency-Key`. Replay lookup runs before expiry/status/cap/market
-  validation so retries stay stable after reference moves, cap changes or a
-  filled request (same key + matching body returns the existing request; a
-  different body returns `400 invalid_rfq_request`). Returns `{revision,
-  world_time_ms, request}`.
+  `X-Idempotency-Key`. Expiry/prune runs first; replay lookup then resolves
+  before status/cap/market validation so retries stay stable after reference
+  moves, cap changes or a filled request while the keyed record is still
+  retained (same key + matching body returns the existing request; a different
+  body returns `400 invalid_rfq_request`). If expiry or bounded retention has
+  already evicted the record, normal create validation applies instead.
+  Returns `{revision, world_time_ms, request}`.
 - `POST /api/market/rfq/requests/{id}/cancel` — requester cancels and releases
-  all open quotes' escrow.
+  all open quotes' escrow; returns the cancelled request view even when the
+  just-cancelled terminal record is immediately evicted by retention pruning.
 - `POST /api/market/rfq/requests/{id}/quotes` — provider submits body
   `{price_cents, qty?, client_quote_id?}`; side is opposite the request, price
   respects the request limit and `price_improvement_cap_bps` reference band,
   qty matches request, and the provider's side is escrowed upfront (items for
   sells, Market cash for buys). Idempotency by trimmed `client_quote_id` and
-  `X-Idempotency-Key` resolves before request-status/reference-band/cap checks
-  so retries after reference moves or request fills return the existing quote.
-  Returns `{revision, world_time_ms, quote}`.
+  `X-Idempotency-Key` resolves after expiry/prune but before
+  request-status/reference-band/cap checks so retries after reference moves or
+  request fills return the existing quote while it remains retained; if expiry
+  or bounded retention already evicted it, normal validation applies. Returns
+  `{revision, world_time_ms, quote}`.
 - `POST /api/market/rfq/quotes/{id}/cancel` — provider cancels and releases
-  escrow.
+  escrow; returns the cancelled quote view even when retention pruning evicts
+  the newly terminal quote immediately.
 - `POST /api/market/rfq/quotes/{id}/accept` — requester executes atomically
   (`X-Idempotency-Key` supported); settles via the fill pipeline, consumes
   escrow, releases every sibling open quote for the request with terminal

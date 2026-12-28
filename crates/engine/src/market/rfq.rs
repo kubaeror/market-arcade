@@ -653,15 +653,18 @@ impl crate::world::World {
         if let Some(stored) = self.rfq.requests.get_mut(request_id) {
             stored.status = "cancelled".to_string();
         }
-        self.prune_rfq_state();
-        self.revision = self.revision.saturating_add(1);
+        // Build the response view before pruning: the just-cancelled terminal
+        // request may itself be evicted when terminal retention is over cap.
         let request = self
             .rfq
             .requests
             .get(request_id)
             .cloned()
             .ok_or(WorldError::RfqRequestNotFound)?;
-        Ok(self.rfq_request_view(&request, requester_id))
+        let view = self.rfq_request_view(&request, requester_id);
+        self.prune_rfq_state();
+        self.revision = self.revision.saturating_add(1);
+        Ok(view)
     }
 
     /// Submits a dark quote for an open RFQ request, escrowing the provider's
@@ -899,15 +902,18 @@ impl crate::world::World {
             return Err(WorldError::RfqNotOpen);
         }
         self.release_rfq_quote(quote_id, "cancelled", now_ms);
-        self.prune_rfq_state();
-        self.revision = self.revision.saturating_add(1);
+        // Build the response view before pruning: the just-cancelled terminal
+        // quote may itself be evicted when terminal retention is over cap.
         let quote = self
             .rfq
             .quotes
             .get(quote_id)
             .cloned()
             .ok_or(WorldError::RfqQuoteNotFound)?;
-        Ok(self.rfq_quote_view(&quote, provider_id))
+        let view = self.rfq_quote_view(&quote, provider_id);
+        self.prune_rfq_state();
+        self.revision = self.revision.saturating_add(1);
+        Ok(view)
     }
 
     fn release_rfq_quote(&mut self, quote_id: &str, status: &str, now_ms: i64) {

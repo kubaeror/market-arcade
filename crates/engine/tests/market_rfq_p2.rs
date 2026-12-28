@@ -829,6 +829,90 @@ fn rfq_terminal_state_is_bounded_while_open_state_is_preserved() {
 }
 
 #[test]
+fn rfq_cancel_returns_view_when_just_cancelled_record_is_pruned_at_cap() {
+    let (mut world, _) = common::market_world(T0);
+    enable_rfq(&mut world);
+    set_reference(&mut world, STACK, 1000);
+    world.rules.simulation.rfq.max_open_requests_per_agent = 100;
+    world.rules.simulation.rfq.max_quotes_per_request = 100;
+    let requester = profile(&mut world, "Requester", Difficulty::Casual);
+    let provider = profile(&mut world, "Provider", Difficulty::Casual);
+    world
+        .mint_stack(&provider, STACK, 70, 0, "test", None, None)
+        .expect("mint");
+
+    // Exceed both request and quote retention caps with open records: open
+    // state must be preserved, so the maps stay over cap until a cancellation.
+    let mut request_ids = Vec::new();
+    let mut quote_ids = Vec::new();
+    for index in 0..=MAX_RFQ_QUOTES {
+        let request = world
+            .create_rfq_request(
+                &requester,
+                &RfqRequestInput {
+                    sku: STACK.into(),
+                    side: "buy".into(),
+                    qty: 1,
+                    price_cents: Some(1100),
+                    client_request_id: Some(format!("cap-req-{index}")),
+                },
+                T0,
+            )
+            .expect("open request beyond request cap");
+        let quote = world
+            .submit_rfq_quote(
+                &provider,
+                &request.id,
+                &RfqQuoteInput {
+                    price_cents: Some(1000),
+                    qty: Some(1),
+                    client_quote_id: Some(format!("cap-quote-{index}")),
+                },
+                T0,
+            )
+            .expect("open quote beyond quote cap");
+        request_ids.push(request.id);
+        quote_ids.push(quote.id);
+    }
+    assert_eq!(world.rfq.requests.len(), MAX_RFQ_QUOTES + 1);
+    assert_eq!(world.rfq.quotes.len(), MAX_RFQ_QUOTES + 1);
+
+    // Cancelling the oldest quote makes it the oldest terminal quote; pruning
+    // evicts it, yet the cancel response still returns its cancelled view.
+    let cancelled_quote = world
+        .cancel_rfq_quote(&provider, &quote_ids[0], T0)
+        .expect("cancel response is returned even when pruned");
+    assert_eq!(cancelled_quote.id, quote_ids[0]);
+    assert_eq!(cancelled_quote.status, "cancelled");
+    assert_eq!(cancelled_quote.escrow_units, 0);
+    assert!(!world.rfq.quotes.contains_key(&quote_ids[0]));
+    assert_eq!(world.rfq.quotes.len(), MAX_RFQ_QUOTES);
+
+    // Cancelling the oldest open request prunes it (oldest terminal record),
+    // but still returns the cancelled request view.
+    let cancelled_request = world
+        .cancel_rfq_request(&requester, &request_ids[0], T0)
+        .expect("cancel response is returned even when pruned");
+    assert_eq!(cancelled_request.id, request_ids[0]);
+    assert_eq!(cancelled_request.status, "cancelled");
+    assert_eq!(cancelled_request.quote_count, 0);
+    assert!(!world.rfq.requests.contains_key(&request_ids[0]));
+    assert_eq!(
+        world
+            .rfq
+            .requests
+            .values()
+            .filter(|request| request.status == "open")
+            .count(),
+        MAX_RFQ_QUOTES
+    );
+    engine::invariants::assert_world_sampled(&world).expect("cap cancel invariants");
+    world
+        .validate_supply_ledger()
+        .expect("supply ledger after cap cancels");
+}
+
+#[test]
 fn sor_picks_best_fee_net_route_and_respects_ownership_and_limits() {
     let (mut world, _) = common::market_world(T0);
     let seller1 = profile(&mut world, "Seller One", Difficulty::Standard);
