@@ -113,6 +113,20 @@ pub struct SimulationConfig {
         skip_serializing_if = "SimulationInstrumentsConfig::is_default"
     )]
     pub instruments: SimulationInstrumentsConfig,
+    /// Config-gated P1 realism systems: sponsorships/ownership flows, public
+    /// analyst track records and rumor cycles, negotiation/auction depth and
+    /// cross-archetype prediction participation (Task T56; disabled by default
+    /// and omitted from serialized defaults).
+    #[serde(default, skip_serializing_if = "SimulationRealismConfig::is_default")]
+    pub realism: SimulationRealismConfig,
+    /// Config-gated P2 narrative/regulatory/esports tournament event markets
+    /// linked to predictions and T45 instruments (Task T57; disabled by default
+    /// and omitted from serialized defaults).
+    #[serde(
+        default,
+        skip_serializing_if = "SimulationMarketEventsConfig::is_default"
+    )]
+    pub market_events: SimulationMarketEventsConfig,
 }
 
 impl Default for SimulationConfig {
@@ -136,6 +150,8 @@ impl Default for SimulationConfig {
             scenario: SimulationScenarioConfig::default(),
             agent_business: SimulationAgentBusinessConfig::default(),
             instruments: SimulationInstrumentsConfig::default(),
+            realism: SimulationRealismConfig::default(),
+            market_events: SimulationMarketEventsConfig::default(),
         }
     }
 }
@@ -167,6 +183,8 @@ impl SimulationConfig {
         self.scenario.validate()?;
         self.agent_business.validate()?;
         self.instruments.validate()?;
+        self.realism.validate()?;
+        self.market_events.validate()?;
         if self.population.enabled {
             if self.liquidity.allow_legacy_anonymous_quotes {
                 return Err(invalid_config(
@@ -887,6 +905,292 @@ impl SimulationInstrumentsConfig {
         {
             return Err(invalid_config(
                 "simulation.instruments price bounds must satisfy 1 <= min <= max <= 99",
+            ));
+        }
+        Ok(())
+    }
+}
+
+/// `simulation.realism` config: sponsorships/ownership contracts, public
+/// analyst track records and rumor cycles, negotiation/auction depth and
+/// cross-archetype prediction participation (Task T56). Disabled by default and
+/// omitted from serialized defaults so legacy worlds stay byte-clean.
+#[allow(clippy::struct_excessive_bools)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct SimulationRealismConfig {
+    /// Master switch for all T56 realism systems.
+    pub enabled: bool,
+    /// Enables sponsor/ownership/league-prize contracts.
+    pub sponsorships_enabled: bool,
+    /// Enables public rumor cycles driven by T44 forecast track records.
+    pub rumor_cycles_enabled: bool,
+    /// Enables negotiation round caps and Wanted counteroffers.
+    pub negotiation_depth_enabled: bool,
+    /// Enables auction sniping/bid-shading strategy events.
+    pub auction_strategy_enabled: bool,
+    /// Enables cross-archetype prediction participation/information scoring.
+    pub prediction_depth_enabled: bool,
+    /// Maximum retained sponsor contracts.
+    pub max_sponsor_contracts: u32,
+    /// Maximum retained sponsor payment records.
+    pub max_sponsor_payments: u32,
+    /// Maximum retained sponsor/league story records.
+    pub max_sponsor_stories: u32,
+    /// Maximum single sponsor payment/contract amount in cents.
+    pub max_sponsor_payment_cents: i64,
+    /// Maximum sponsor contract duration in game ticks.
+    pub max_sponsor_duration_ticks: u64,
+    /// Maximum negotiation/counteroffer rounds per thread.
+    pub max_negotiation_rounds: u8,
+    /// Maximum retained negotiation records.
+    pub max_negotiation_records: u32,
+    /// Maximum retained auction strategy events.
+    pub max_auction_events: u32,
+    /// Maximum bid-shading discount below the bot's reservation bid in bps.
+    pub auction_snipe_shade_bps: u64,
+    /// Maximum retained prediction participation records.
+    pub max_prediction_participation_records: u32,
+    /// Maximum information-score bonus in bps.
+    pub prediction_information_bonus_cap_bps: u64,
+    /// Ticks between automatic rumor cycle openings.
+    pub rumor_cycle_interval_ticks: u64,
+    /// Lifetime of one rumor cycle in game ticks.
+    pub rumor_cycle_ttl_ticks: u64,
+    /// Maximum concurrently open rumor cycles.
+    pub max_active_rumor_cycles: u8,
+    /// Maximum retained rumor cycle records.
+    pub max_rumor_cycles: u32,
+}
+
+impl Default for SimulationRealismConfig {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            sponsorships_enabled: true,
+            rumor_cycles_enabled: true,
+            negotiation_depth_enabled: true,
+            auction_strategy_enabled: true,
+            prediction_depth_enabled: true,
+            max_sponsor_contracts: 32,
+            max_sponsor_payments: 128,
+            max_sponsor_stories: 32,
+            max_sponsor_payment_cents: 1_000_000,
+            max_sponsor_duration_ticks: 4_032,
+            max_negotiation_rounds: 3,
+            max_negotiation_records: 128,
+            max_auction_events: 32,
+            auction_snipe_shade_bps: 250,
+            max_prediction_participation_records: 64,
+            prediction_information_bonus_cap_bps: 500,
+            rumor_cycle_interval_ticks: 288,
+            rumor_cycle_ttl_ticks: 288,
+            max_active_rumor_cycles: 4,
+            max_rumor_cycles: 32,
+        }
+    }
+}
+
+impl SimulationRealismConfig {
+    /// Whether the section matches its disabled default.
+    #[must_use]
+    pub fn is_default(&self) -> bool {
+        *self == Self::default()
+    }
+
+    /// Validates caps/cadence/duration bounds.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::InvalidConfig`] naming the first invalid bound.
+    pub fn validate(&self) -> Result<(), DomainError> {
+        for (label, value, max) in [
+            ("max_sponsor_contracts", self.max_sponsor_contracts, 512),
+            ("max_sponsor_payments", self.max_sponsor_payments, 2_048),
+            ("max_sponsor_stories", self.max_sponsor_stories, 256),
+            (
+                "max_negotiation_records",
+                self.max_negotiation_records,
+                2_048,
+            ),
+            ("max_auction_events", self.max_auction_events, 512),
+            (
+                "max_prediction_participation_records",
+                self.max_prediction_participation_records,
+                2_048,
+            ),
+            ("max_rumor_cycles", self.max_rumor_cycles, 2_048),
+        ] {
+            if value == 0 || value > max {
+                return Err(invalid_config(format!(
+                    "simulation.realism.{label} must be within 1..={max}"
+                )));
+            }
+        }
+        if self.max_sponsor_payment_cents <= 0 || self.max_sponsor_payment_cents > 1_000_000_000_000
+        {
+            return Err(invalid_config(
+                "simulation.realism.max_sponsor_payment_cents must be positive and <= 1000000000000",
+            ));
+        }
+        if self.max_sponsor_duration_ticks == 0 || self.max_sponsor_duration_ticks > 100_000 {
+            return Err(invalid_config(
+                "simulation.realism.max_sponsor_duration_ticks must be within 1..=100000",
+            ));
+        }
+        if self.max_negotiation_rounds == 0 || self.max_negotiation_rounds > 16 {
+            return Err(invalid_config(
+                "simulation.realism.max_negotiation_rounds must be within 1..=16",
+            ));
+        }
+        if self.auction_snipe_shade_bps > 1_000 {
+            return Err(invalid_config(
+                "simulation.realism.auction_snipe_shade_bps must be <= 1000",
+            ));
+        }
+        if self.prediction_information_bonus_cap_bps > 10_000 {
+            return Err(invalid_config(
+                "simulation.realism.prediction_information_bonus_cap_bps must be <= 10000",
+            ));
+        }
+        if self.rumor_cycle_interval_ticks == 0
+            || self.rumor_cycle_interval_ticks > 100_000
+            || self.rumor_cycle_ttl_ticks == 0
+            || self.rumor_cycle_ttl_ticks > 100_000
+        {
+            return Err(invalid_config(
+                "simulation.realism rumor cycle interval/ttl must be within 1..=100000",
+            ));
+        }
+        if self.max_active_rumor_cycles == 0
+            || self.max_active_rumor_cycles > 32
+            || u32::from(self.max_active_rumor_cycles) > self.max_rumor_cycles
+        {
+            return Err(invalid_config(
+                "simulation.realism.max_active_rumor_cycles must be 1..=32 and <= max_rumor_cycles",
+            ));
+        }
+        Ok(())
+    }
+}
+
+/// `simulation.market_events` config: config-gated P2 narrative, regulatory
+/// and esports-tournament event markets linked to predictions/T45 instruments
+/// (Task T57). Disabled by default and omitted from serialized defaults.
+#[allow(clippy::struct_excessive_bools)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct SimulationMarketEventsConfig {
+    /// Master switch for T57 event-market scheduling/effects/resolution.
+    pub enabled: bool,
+    /// Enables tournament/esports templates.
+    pub tournament_enabled: bool,
+    /// Enables regulatory templates.
+    pub regulatory_enabled: bool,
+    /// Enables narrative/scandal templates.
+    pub narrative_enabled: bool,
+    /// Game ticks between automatic template scheduling.
+    pub schedule_interval_ticks: u64,
+    /// Game ticks between schedule and event start.
+    pub lead_ticks: u64,
+    /// Minimum event duration in game ticks.
+    pub min_duration_ticks: u64,
+    /// Maximum event duration in game ticks.
+    pub max_duration_ticks: u64,
+    /// Maximum concurrently scheduled/active events.
+    pub max_active_events: u8,
+    /// Maximum retained resolved event history records.
+    pub max_history_events: u32,
+    /// Maximum target SKUs per event effect.
+    pub max_target_skus: u8,
+    /// Maximum absolute demand shock in bps.
+    pub max_demand_shock_bps: u64,
+    /// Maximum absolute supply/reference shock in bps.
+    pub max_supply_shock_bps: u64,
+    /// Maximum attention shock in bps.
+    pub max_attention_bps: u64,
+}
+
+impl Default for SimulationMarketEventsConfig {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            tournament_enabled: true,
+            regulatory_enabled: true,
+            narrative_enabled: true,
+            schedule_interval_ticks: 288,
+            lead_ticks: 0,
+            min_duration_ticks: 2,
+            max_duration_ticks: 144,
+            max_active_events: 4,
+            max_history_events: 32,
+            max_target_skus: 4,
+            max_demand_shock_bps: 1_500,
+            max_supply_shock_bps: 500,
+            max_attention_bps: 2_500,
+        }
+    }
+}
+
+impl SimulationMarketEventsConfig {
+    /// Whether the section matches its disabled default.
+    #[must_use]
+    pub fn is_default(&self) -> bool {
+        *self == Self::default()
+    }
+
+    /// Validates schedule/cap/shock bounds.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::InvalidConfig`] naming the first invalid bound.
+    pub fn validate(&self) -> Result<(), DomainError> {
+        if self.schedule_interval_ticks == 0 || self.schedule_interval_ticks > 100_000 {
+            return Err(invalid_config(
+                "simulation.market_events.schedule_interval_ticks must be within 1..=100000",
+            ));
+        }
+        if self.lead_ticks > 100_000 {
+            return Err(invalid_config(
+                "simulation.market_events.lead_ticks must be <= 100000",
+            ));
+        }
+        if self.min_duration_ticks == 0
+            || self.max_duration_ticks < self.min_duration_ticks
+            || self.max_duration_ticks > 100_000
+        {
+            return Err(invalid_config(
+                "simulation.market_events durations must satisfy 1 <= min <= max <= 100000",
+            ));
+        }
+        if self.max_active_events == 0 || self.max_active_events > 16 {
+            return Err(invalid_config(
+                "simulation.market_events.max_active_events must be within 1..=16",
+            ));
+        }
+        if self.max_history_events == 0 || self.max_history_events > 128 {
+            return Err(invalid_config(
+                "simulation.market_events.max_history_events must be within 1..=128",
+            ));
+        }
+        if self.max_target_skus == 0 || self.max_target_skus > 8 {
+            return Err(invalid_config(
+                "simulation.market_events.max_target_skus must be within 1..=8",
+            ));
+        }
+        if self.max_demand_shock_bps == 0 || self.max_demand_shock_bps > 5_000 {
+            return Err(invalid_config(
+                "simulation.market_events.max_demand_shock_bps must be within 1..=5000",
+            ));
+        }
+        if self.max_supply_shock_bps == 0 || self.max_supply_shock_bps > 5_000 {
+            return Err(invalid_config(
+                "simulation.market_events.max_supply_shock_bps must be within 1..=5000",
+            ));
+        }
+        if self.max_attention_bps == 0 || self.max_attention_bps > 10_000 {
+            return Err(invalid_config(
+                "simulation.market_events.max_attention_bps must be within 1..=10000",
             ));
         }
         Ok(())

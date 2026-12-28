@@ -157,6 +157,13 @@ pub struct AgentPublicProfileView {
     /// Narrative faction display name when narratives are enabled.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub faction_name: Option<String>,
+    /// T56 sponsor/ownership/league-prize contracts involving this firm.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub sponsorships: Vec<crate::realism::SponsorContractView>,
+    /// T56 public analyst forecast track record (analyst firms with tracked
+    /// T44 forecasts).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub analyst_track_record: Option<crate::realism::AnalystTrackRecordView>,
 }
 
 /// Public agent directory query parameters.
@@ -736,6 +743,15 @@ impl World {
                 (strategy_style, risk_tolerance_bps, horizon_ticks)
             };
         let (faction_id, faction_name) = self.firm_faction_metadata(&profile.id);
+        let sponsorships = self.sponsor_contracts_for_firm(&profile.id);
+        let analyst_track_record = if self.realism_enabled() {
+            self.analyst_track_records_view()
+                .records
+                .into_iter()
+                .find(|record| record.firm_id == profile.id)
+        } else {
+            None
+        };
         Some(AgentPublicProfileView {
             id: profile.id.clone(),
             slug,
@@ -775,6 +791,8 @@ impl World {
             npc_challenges: self.npc_challenges_for_firm(&profile.id, 6),
             faction_id,
             faction_name,
+            sponsorships,
+            analyst_track_record,
         })
     }
 

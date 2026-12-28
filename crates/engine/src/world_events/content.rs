@@ -19,7 +19,8 @@ pub use boom::BoomEventTemplate;
 pub use campaign::PromoCampaignTemplate;
 pub use events::{
     ChallengeObjective, ChallengeReward, CredibilityTier, EventsContent, FlashEventTemplate,
-    MacroEventTemplate, RivalChallengeTemplate, RumorTemplate, WorldEventTemplate,
+    MacroEventTemplate, MarketEventTemplate, RivalChallengeTemplate, RumorTemplate,
+    WorldEventTemplate,
 };
 pub use firms::{
     AnalystPersona, ArchetypeDef, DivisionRewardTier, ExternalFlowRule, FirmProfile, FirmsContent,

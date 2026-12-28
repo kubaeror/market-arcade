@@ -356,6 +356,7 @@ export const agentsApi = {
     api.get<AgentPublicProfileResponse>(`/agents/${encodeURIComponent(id)}`),
   narratives: () => api.get<NarrativesResponse>('/narratives'),
   legacyHall: () => api.get<LegacyHallResponse>('/legacy-hall'),
+  eventMarkets: () => api.get<import('./types').MarketEventsResponse>('/event-markets'),
 }
 
 export interface VaultIntakeQuery extends QueryParams {

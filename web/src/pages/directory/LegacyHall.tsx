@@ -1,7 +1,13 @@
 import { Link } from 'react-router-dom'
 import { Building2, Crown, Landmark, ScrollText, Swords, Users } from 'lucide-react'
 
-import type { FactionView, LegacyHallEntryView, NarrativeArcView } from '../../api/types'
+import type {
+  FactionView,
+  LegacyHallEntryView,
+  MarketEventView,
+  NarrativeArcView,
+  SeasonChampionView,
+} from '../../api/types'
 import { DirectoryTabs } from '../../components/agents/DirectoryTabs'
 import { AgentStatusBadge } from '../../components/agents/AgentStatusBadge'
 import { PageHeader } from '../../components/layout/PageHeader'
@@ -89,6 +95,44 @@ function FactionCard({ faction }: { faction: FactionView }) {
   )
 }
 
+function ChampionCard({ champion }: { champion: SeasonChampionView }) {
+  return (
+    <article className="rounded-card border border-line bg-bg/40 px-3 py-2.5 text-[11px]">
+      <div className="flex flex-wrap items-center gap-1.5">
+        <Badge tone="lavender">Season {champion.season_index + 1}</Badge>
+        <span className="font-display text-xs font-semibold text-text">{champion.name}</span>
+      </div>
+      <p className="mt-1 text-text2">
+        {champion.season_title || `Season ${champion.season_index + 1}`} · {humanizeKey(champion.division_id)}
+      </p>
+      <p className="mt-1 text-[10px] text-text3">
+        {formatUsd(champion.points_cents)} points
+        {champion.rotation ? ` · ${champion.rotation}` : ''}
+      </p>
+    </article>
+  )
+}
+
+function EventMarketCard({ event }: { event: MarketEventView }) {
+  const targets = event.target_names.length > 0 ? event.target_names : event.targets
+  return (
+    <article className="rounded-card border border-line bg-bg/40 px-3 py-2.5 text-[11px]">
+      <div className="flex flex-wrap items-center gap-1.5">
+        <Badge tone="neutral">{humanizeKey(event.family)}</Badge>
+        <span className="font-display text-xs font-semibold text-text">{event.name}</span>
+        <Badge tone={event.outcome_yes ? 'info' : 'warn'}>
+          {event.outcome_yes == null ? humanizeKey(event.status) : event.outcome_yes ? 'YES' : 'NO'}
+        </Badge>
+      </div>
+      <p className="mt-1 text-text2">{event.description}</p>
+      <p className="mt-1 text-[10px] text-text3">
+        {event.resolved_at_ms != null ? `Resolved ${formatWorldTime(event.resolved_at_ms)}` : `Resolves ${formatWorldTime(event.resolves_at_ms)}`}
+        {targets.length > 0 ? ` · ${targets.slice(0, 2).join(', ')}` : ''}
+      </p>
+    </article>
+  )
+}
+
 function ArchivedEntryRow({ entry }: { entry: LegacyHallEntryView }) {
   return (
     <TR>
@@ -156,12 +200,16 @@ export function LegacyHall() {
   const entries = hall?.entries ?? []
   const arcs = hall?.seasonal_arcs ?? []
   const obituaries = hall?.obituaries ?? []
+  const champions = hall?.season_champions ?? []
+  const eventHistory = hall?.narrative_event_history ?? []
   const factions = narratives?.factions ?? []
   const flows = narratives?.inter_faction_flows ?? []
   const empty =
     entries.length === 0 &&
     arcs.length === 0 &&
     obituaries.length === 0 &&
+    champions.length === 0 &&
+    eventHistory.length === 0 &&
     factions.length === 0 &&
     flows.length === 0
 
@@ -236,6 +284,32 @@ export function LegacyHall() {
                 <div className="grid gap-2 md:grid-cols-2">
                   {arcs.slice(0, 4).map((arc) => (
                     <ArcCard key={arc.id} arc={arc} />
+                  ))}
+                </div>
+              </section>
+            )}
+
+            {champions.length > 0 && (
+              <section aria-label="League season champions">
+                <p className="micro-label mb-2 flex items-center gap-1.5 text-text3">
+                  <Crown className="size-3.5" aria-hidden /> League season champions
+                </p>
+                <div className="grid gap-2 md:grid-cols-2 xl:grid-cols-3">
+                  {champions.slice(0, 6).map((champion) => (
+                    <ChampionCard key={`${champion.season_index}-${champion.division_id}`} champion={champion} />
+                  ))}
+                </div>
+              </section>
+            )}
+
+            {eventHistory.length > 0 && (
+              <section aria-label="Narrative event market history">
+                <p className="micro-label mb-2 flex items-center gap-1.5 text-text3">
+                  <Landmark className="size-3.5" aria-hidden /> Narrative event markets
+                </p>
+                <div className="grid gap-2 md:grid-cols-2 xl:grid-cols-3">
+                  {eventHistory.slice(0, 6).map((event) => (
+                    <EventMarketCard key={event.id} event={event} />
                   ))}
                 </div>
               </section>

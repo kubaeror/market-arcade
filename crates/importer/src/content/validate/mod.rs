@@ -78,6 +78,7 @@ pub struct ContentSummary {
     pub titles: usize,
     pub prediction_templates: usize,
     pub rival_challenges: usize,
+    pub market_events: usize,
     pub office_themes: usize,
     pub office_items: usize,
     pub firms: BTreeMap<String, usize>,
@@ -258,6 +259,9 @@ fn build_summary(bundle: &ContentBundle, quests: &quests::QuestContext) -> Conte
         titles: bundle.events.payload.titles.len(),
         prediction_templates: bundle.events.payload.predictions.len(),
         rival_challenges: bundle.events.payload.rival_challenges.len(),
+        market_events: bundle.events.payload.tournament_events.len()
+            + bundle.events.payload.regulatory_events.len()
+            + bundle.events.payload.narrative_events.len(),
         office_themes: bundle.office.payload.themes.len(),
         office_items: bundle.office.payload.furniture.len() + bundle.office.payload.decor.len(),
         firms: firm_counts,

@@ -205,6 +205,22 @@ pub struct World {
         skip_serializing_if = "crate::instruments::InstrumentsState::is_empty"
     )]
     pub instruments: CowSlot<crate::instruments::InstrumentsState>,
+    /// Sparse bounded T56 realism state (sponsorships, analyst track records/
+    /// rumor cycles, negotiation, auction strategy and prediction depth;
+    /// omitted while empty so disabled/legacy snapshots stay unchanged).
+    #[serde(
+        default,
+        skip_serializing_if = "crate::realism::RealismState::is_empty"
+    )]
+    pub realism: CowSlot<crate::realism::RealismState>,
+    /// Sparse bounded T57 event-market state (narrative/regulatory/tournament
+    /// market events; omitted while empty so disabled/legacy snapshots stay
+    /// unchanged).
+    #[serde(
+        default,
+        skip_serializing_if = "crate::market_events::MarketEventsState::is_empty"
+    )]
+    pub market_events: CowSlot<crate::market_events::MarketEventsState>,
     /// Transient sparse membership cache of the current Armory rotation offers
     /// (never serialized; rebuilt at init/hydration and rotation rollover).
     #[serde(skip, default)]
@@ -456,6 +472,16 @@ impl World {
         {
             leagues.remove("narratives");
         }
+        if !self.realism_enabled()
+            && let Some(object) = value.as_object_mut()
+        {
+            object.remove("realism");
+        }
+        if !self.market_events_enabled()
+            && let Some(object) = value.as_object_mut()
+        {
+            object.remove("market_events");
+        }
         Ok(value)
     }
 
@@ -474,6 +500,8 @@ impl World {
         world.hydrate_agent_models();
         world.hydrate_agent_realism();
         world.hydrate_narratives();
+        world.hydrate_realism();
+        world.hydrate_market_events();
         world.rebuild_market_book_index();
         world.validate_invariants()?;
         world.validate_hydrated_money_conservation()?;

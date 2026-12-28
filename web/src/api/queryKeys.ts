@@ -143,6 +143,7 @@ export const queryKeys = {
   consensusAll: ['analyst', 'consensus', 'all'] as const,
   consensusMovers: ['analyst', 'consensus', 'movers'] as const,
   sentiment: ['analyst', 'sentiment'] as const,
+  analystTrackRecords: ['analyst', 'track-records'] as const,
   rivals: ['rivals'] as const,
   rival: (id: string) => ['rivals', id] as const,
   challenges: ['challenges'] as const,

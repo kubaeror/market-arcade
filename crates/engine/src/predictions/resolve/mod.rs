@@ -244,11 +244,24 @@ impl World {
         }
     }
 
+    fn resolver_market_event_outcome(&self, market: &PredictionMarket) -> Resolution {
+        let Some(family) = market.params.event_kind.as_deref() else {
+            return Resolution::Void("missing event kind".to_string());
+        };
+        let as_of = market.resolve_at_ms.max(self.world_time_ms);
+        match self.market_event_family_outcome(family, market.created_at_ms, as_of) {
+            Some(true) => Resolution::Yes,
+            Some(false) => Resolution::No,
+            None => Resolution::Void("no resolved event-market outcome in window".to_string()),
+        }
+    }
+
     /// Computes the deterministic outcome for `market` at the current world
     /// state (does not mutate).
     #[must_use]
     pub fn resolve_prediction_outcome(&self, market: &PredictionMarket) -> Resolution {
         match market.resolve_kind.as_str() {
+            "market_event_outcome" => self.resolver_market_event_outcome(market),
             "category_intake_state" => self.resolver_intake_state(market),
             "intake_reopen_before" => Self::resolver_intake_reopen(market),
             "reference_price_above" => self.resolver_reference_above(market),

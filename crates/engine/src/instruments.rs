@@ -1440,6 +1440,15 @@ impl World {
                 let Some(kind) = instrument.event_kind.as_deref() else {
                     return InstrumentResolution::Void("missing event kind".to_string());
                 };
+                if let Some(outcome) =
+                    self.market_event_outcome_for_kind(kind, instrument.created_at_ms, as_of_ms)
+                {
+                    return if outcome {
+                        InstrumentResolution::Yes
+                    } else {
+                        InstrumentResolution::No
+                    };
+                }
                 let occurred = self.world_events.events.iter().any(|event| {
                     event.kind == kind
                         && event.start_at_ms >= instrument.created_at_ms

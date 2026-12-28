@@ -725,6 +725,144 @@ export interface AgentPublicProfileView {
   npc_challenges?: NpcChallengeView[]
   faction_id?: string | null
   faction_name?: string | null
+  sponsorships?: SponsorContractView[]
+  analyst_track_record?: AnalystTrackRecordView | null
+}
+
+export interface SponsorContractView {
+  id: string
+  sponsor_label: string
+  recipient_label: string
+  kind: string
+  amount_cents: number
+  payments_total: number
+  payments_made: number
+  total_paid_cents: number
+  started_at_ms: number
+  next_payment_at_ms: number
+  ends_at_ms: number
+  status: string
+  season_index?: number | null
+}
+
+export interface SponsorStoryView {
+  id: number
+  contract_id: string
+  kind: string
+  sponsor_label: string
+  recipient_label: string
+  summary: string
+  season_index?: number | null
+  at_ms: number
+}
+
+export interface AnalystTrackRecordView {
+  firm_id: string
+  name: string
+  issued: number
+  updates: number
+  evaluated: number
+  correct: number
+  accuracy_bps: number
+  score_bps: number
+  bias_bps: number
+  last_evaluated_tick?: number | null
+}
+
+export interface ForecastMetricsView {
+  pending: number
+  tracked_firms: number
+  total_issued: number
+  total_updates: number
+  total_evaluated: number
+  total_correct: number
+  aggregate_score_bps: number
+  aggregate_bias_bps: number
+}
+
+export interface RumorCycleRecord {
+  id: string
+  rumor_id?: string | null
+  analyst_id?: string | null
+  template_id: string
+  topic: string
+  target_sku?: string | null
+  credibility_bps: number
+  status: string
+  opened_at_ms: number
+  resolves_at_ms: number
+  resolved_at_ms?: number | null
+  outcome_bps: number
+}
+
+export interface NegotiationView {
+  id: string
+  venue: string
+  root_id: string
+  round: number
+  actor_label: string
+  counterparty_label: string
+  price_per_unit_cents?: number | null
+  quantity?: number | null
+  status: string
+  created_at_ms: number
+  updated_at_ms: number
+}
+
+export interface AuctionStrategyEventView {
+  id: number
+  lot_id: string
+  actor_label: string
+  archetype: string
+  strategy: string
+  bid_cents: number
+  min_bid_cents: number
+  shade_bps: number
+  snipe_window: boolean
+  at_ms: number
+}
+
+export interface PredictionParticipationView {
+  market_id: string
+  archetype: string
+  trades: number
+  volume_cents: number
+  unique_actors: number
+  information_score_bps: number
+  last_trade_ms: number
+}
+
+export interface PredictionDepthView {
+  enabled: boolean
+  records: PredictionParticipationView[]
+  tracked_archetypes: number
+  total_trades: number
+  total_volume_cents: number
+}
+
+export interface RealismOverviewResponse {
+  enabled: boolean
+  sponsor_contracts: SponsorContractView[]
+  sponsor_stories: SponsorStoryView[]
+  total_sponsor_paid_cents: number
+  total_external_sponsor_cents: number
+  track_records: AnalystTrackRecordsResponse
+  rumor_cycles: RumorCycleRecord[]
+  negotiations: NegotiationView[]
+  negotiation_rounds: number
+  auction_events: AuctionStrategyEventView[]
+  prediction_depth: PredictionDepthView
+  revision: number
+  world_time_ms: number
+}
+
+export interface AnalystTrackRecordsResponse {
+  enabled: boolean
+  records: AnalystTrackRecordView[]
+  metrics: ForecastMetricsView
+  rumor_cycles: RumorCycleRecord[]
+  revision: number
+  world_time_ms: number
 }
 
 export interface AgentCareerEvent {
@@ -850,11 +988,62 @@ export interface LegacyHallObituary {
   note?: string
 }
 
+export interface SeasonChampionView {
+  season_index: number
+  season_title: string
+  rotation: string
+  theme: string
+  division_id: string
+  participant_id: string
+  participant_type: string
+  name: string
+  points_cents: number
+}
+
+export interface MarketEventView {
+  id: string
+  template_id: string
+  family: string
+  name: string
+  description: string
+  outcome_event_kind: string
+  linked_prediction_template: string
+  target_categories: string[]
+  targets: string[]
+  target_names: string[]
+  starts_at_ms: number
+  resolves_at_ms: number
+  duration_ticks: number
+  demand_shock_bps: number
+  supply_shock_bps: number
+  attention_bps: number
+  effects_applied: boolean
+  status: string
+  outcome_yes: boolean | null
+  resolved_at_ms: number | null
+  season_index: number | null
+}
+
+export interface MarketEventsResponse {
+  enabled: boolean
+  scheduled: MarketEventView[]
+  history: MarketEventView[]
+  total_scheduled: number
+  total_resolved: number
+  total_yes: number
+  total_no: number
+  effects_applied_count: number
+  revision: number
+  world_time_ms: number
+}
+
 export interface LegacyHallResponse {
   enabled: boolean
   entries: LegacyHallEntryView[]
   obituaries: LegacyHallObituary[]
   seasonal_arcs: NarrativeArcView[]
+  season_champions?: SeasonChampionView[]
+  narrative_event_history?: MarketEventView[]
   generated_at_ms: number
   revision: number
   world_time_ms: number

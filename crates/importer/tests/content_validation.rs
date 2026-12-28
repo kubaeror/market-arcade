@@ -58,6 +58,8 @@ fn committed_content_validates_with_required_counts() {
     assert_eq!(summary.boom_events, 9);
     assert!(summary.titles >= 15);
     assert!(summary.prediction_templates >= 6);
+    assert_eq!(summary.prediction_templates, 12);
+    assert_eq!(summary.market_events, 6);
     assert!(summary.rival_challenges >= 4);
     assert!(summary.office_themes >= 6);
     assert!(summary.analysts >= 4);
@@ -174,6 +176,64 @@ fn simulation_config_section_is_validated_by_content_validator() {
     bundle.config.payload.simulation.instruments.enabled = true;
     bundle.config.payload.simulation.instruments.max_instruments = 0;
     assert_invalid(&catalog, &bundle, "max_instruments");
+
+    let (catalog, mut bundle) = committed();
+    bundle.config.payload.simulation.realism.enabled = true;
+    bundle
+        .config
+        .payload
+        .simulation
+        .realism
+        .max_negotiation_rounds = 0;
+    assert_invalid(&catalog, &bundle, "max_negotiation_rounds");
+
+    let (catalog, mut bundle) = committed();
+    bundle.config.payload.simulation.market_events.enabled = true;
+    bundle
+        .config
+        .payload
+        .simulation
+        .market_events
+        .max_active_events = 0;
+    assert_invalid(&catalog, &bundle, "max_active_events");
+}
+
+#[test]
+fn market_event_templates_validate_links_categories_and_bounds() {
+    let (catalog, mut bundle) = committed();
+    bundle.events.payload.tournament_events[0].linked_prediction_template =
+        "missing_pred".to_owned();
+    assert_invalid(&catalog, &bundle, "missing prediction template");
+
+    let (catalog, mut bundle) = committed();
+    bundle.events.payload.regulatory_events[0].target_categories =
+        vec!["not_a_category".to_owned()];
+    assert_invalid(&catalog, &bundle, "unknown category");
+
+    let (catalog, mut bundle) = committed();
+    bundle.events.payload.narrative_events[0].demand_shock_bps = 9_999;
+    assert_invalid(&catalog, &bundle, "max_demand_shock_bps");
+
+    let (catalog, mut bundle) = committed();
+    bundle.events.payload.tournament_events[0].outcome_event_kind =
+        bundle.events.payload.regulatory_events[0]
+            .outcome_event_kind
+            .clone();
+    assert_invalid(&catalog, &bundle, "reuses outcome_event_kind");
+
+    let (catalog, mut bundle) = committed();
+    let pred = bundle
+        .events
+        .payload
+        .predictions
+        .iter_mut()
+        .find(|prediction| prediction.id == "pred_regulatory_outcome")
+        .expect("regulatory prediction template");
+    pred.resolve_params.insert(
+        "event_kind".to_owned(),
+        importer::content::Param::text("tournament"),
+    );
+    assert_invalid(&catalog, &bundle, "resolve_params.event_kind");
 }
 
 #[test]

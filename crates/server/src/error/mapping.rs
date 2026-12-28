@@ -91,6 +91,8 @@ impl From<WorldError> for ApiError {
                 | WorldError::InterbankRuleViolation(_)
                 | WorldError::InsuranceRuleViolation(_)
                 | WorldError::BusinessRuleViolation(_)
+                | WorldError::RealismRuleViolation(_)
+                | WorldError::MarketEventsRuleViolation(_)
                 | WorldError::InvalidOfficeLayout(_)
                 | WorldError::InvalidTradeJournal(_)
                 | WorldError::InvalidGameRequest(_)
@@ -167,6 +169,8 @@ impl From<WorldError> for ApiError {
                 | WorldError::InsuranceDisabled
                 | WorldError::InsuranceInsolvent
                 | WorldError::BusinessDisabled
+                | WorldError::RealismDisabled
+                | WorldError::MarketEventsDisabled
                 | WorldError::RfqDisabled
                 | WorldError::RfqNotOpen
                 | WorldError::StaleSeasonClaim => CONFLICT;

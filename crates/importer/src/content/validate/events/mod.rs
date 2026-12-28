@@ -9,6 +9,7 @@ mod boom;
 mod challenges;
 mod flash;
 mod macro_events;
+mod market_events;
 mod news;
 mod predictions;
 mod rumors;
@@ -30,6 +31,7 @@ use boom::{check_boom_events, check_promo_campaigns};
 use challenges::check_challenges;
 use flash::check_flash_events;
 use macro_events::check_macro_events;
+use market_events::check_market_events;
 use news::check_news;
 use predictions::check_predictions;
 use rumors::check_rumors;
@@ -62,6 +64,7 @@ pub(crate) fn validate(
     check_rumors(events, &event_kinds)?;
     let title_ids = check_titles(events)?;
     check_predictions(events)?;
+    check_market_events(catalog, events, config)?;
     check_challenges(catalog, events, contact_ids, &title_ids)?;
     Ok(EventsContext {
         title_ids,

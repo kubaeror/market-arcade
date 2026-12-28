@@ -37,6 +37,7 @@ pub mod profile_preferences;
 pub mod profiles;
 pub mod quests;
 pub mod quiet;
+pub mod realism;
 pub mod rivals;
 pub mod scenario;
 pub mod screener;

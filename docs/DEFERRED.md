@@ -10,14 +10,14 @@ Shipped in the backlog follow-up (all config-gated/default-disabled where applic
 - **T45** config-gated index-basket/event-linked derivative instruments with real collateral escrow/CPMM/settlement (engine-only).
 - **T51** bounded structured event/command log, deterministic checkpoint+log replay, redacted operator trace endpoint and offline replay CLI.
 - **T52 (partial)** config-gated offline/operator scenario runner, strict override validation, capped/redacted telemetry export routes and `vault730-importer scenario` CLI.
+- **T56** realism systems: sponsorships/ownership/league prizes, public analyst forecast track records and rumor cycles, negotiation/counteroffers/auction/prediction depth, `/api/realism/overview`, `/api/analyst/track-records` and profile/analyst web panels.
+- **T57** narrative/regulatory/tournament event markets: `events.json` templates, `/api/event-markets`, T45/prediction settlement linkage and legacy-hall extension.
 - **T62** nightly extended soak/chaos/restore drills and runbooks (`docs/RUNBOOKS.md`).
 - **T63** bounded fuzz/mutation suite, cross-platform replay parity CI and simulation analytics (`docs/ANALYTICS.md`).
 
 Still deferred after this pass:
 
 - **T52 (remaining)** production multi-world sharding and the optional web `ScenarioEditor.tsx` operator editor.
-- **T56** sponsorships, richer negotiation, public analyst forecast track-record presentation and prediction depth.
-- **T57** tournaments, narrative/regulatory markets and legacy-hall extensions.
 - **T59 deferred matrix** exhaustive new Playwright E2E matrix beyond the existing suite and focused coverage.
 
 Known release boundaries: the curated test fixture keeps

@@ -101,6 +101,14 @@ export function useSentiment() {
   })
 }
 
+export function useAnalystTrackRecords() {
+  return useQuery({
+    queryKey: queryKeys.analystTrackRecords,
+    queryFn: analystApi.trackRecords,
+    staleTime: QUERY_STALE_MS.reference,
+  })
+}
+
 export interface FirmReportRow extends GazetteFirmReport {
   issue_number: number
   published_at_ms: number

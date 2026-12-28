@@ -314,6 +314,8 @@ export function makeLegacyHall(overrides: Partial<LegacyHallResponse> = {}): Leg
     ],
     obituaries: [],
     seasonal_arcs: [makeNarrativeArc()],
+    season_champions: [],
+    narrative_event_history: [],
     generated_at_ms: 1_700_100_000_000,
     revision: 5,
     world_time_ms: 1_700_100_000_000,

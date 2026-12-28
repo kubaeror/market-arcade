@@ -32,7 +32,8 @@ pub use calendar::{
 };
 pub use content::{
     BoomEventTemplate, EventsContent, FirmsContent, FlashEventTemplate, MacroEventTemplate,
-    PromoCampaignTemplate, WorldEventTemplate, parse_events_content, parse_firms_content,
+    MarketEventTemplate, PromoCampaignTemplate, WorldEventTemplate, parse_events_content,
+    parse_firms_content,
 };
 pub use director::MAX_FEE_CUT_BPS;
 pub use news::{format_pct_bps, format_usd, sanitize_plain};
@@ -45,8 +46,8 @@ pub use state::{
     MacroState, NarrativeArcRecord, NarrativeArcView, NarrativesState, NarrativesView, NewsArticle,
     NpcChallengeRecord, NpcChallengeView, NpcRivalryDailyGuard, NpcRivalryRecord,
     NpcRivalrySnapshot, NpcRivalryStats, NpcRivalryView, ObituaryRecord, RumorRecord,
-    SentimentPoll, SignalBoardOverview, SignalBoardState, SignalDelivery, SignalRecord,
-    SignalStream, SignalView, WeekSnapshot, WireEntry, WorldEvent, WorldEventsState,
+    SeasonChampionView, SentimentPoll, SignalBoardOverview, SignalBoardState, SignalDelivery,
+    SignalRecord, SignalStream, SignalView, WeekSnapshot, WireEntry, WorldEvent, WorldEventsState,
 };
 
 use crate::world::World;
