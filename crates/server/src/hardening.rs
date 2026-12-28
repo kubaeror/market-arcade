@@ -546,6 +546,23 @@ fn original_path(request: &Request) -> String {
     )
 }
 
+/// Matches long-lived SSE routes: the global event stream and the bounded
+/// per-SKU order-book stream. These must never be cut by the read timeout.
+fn is_sse_stream_path(path: &str) -> bool {
+    let path = path.strip_prefix("/api").unwrap_or(path);
+    let path = path.trim_start_matches('/');
+    if path == "events" {
+        return true;
+    }
+    let parts: Vec<&str> = path.split('/').collect();
+    parts.len() == 5
+        && parts[0] == "market"
+        && parts[1] == "items"
+        && !parts[2].is_empty()
+        && parts[3] == "book"
+        && parts[4] == "stream"
+}
+
 /// Matches the public lazy-activation read `GET /api/items/{instance_id}/pedigree`,
 /// which commits and persists provenance on first eligible read. Timeout
 /// cancellation must not drop that commit mid-save; all other GET/HEAD
@@ -565,8 +582,9 @@ fn is_lazy_mutating_get_path(path: &str) -> bool {
 /// snapshot commit/save could leave the store and live world inconsistent;
 /// database/store timeouts bound those commands instead. The
 /// lazy-activating `GET /api/items/{instance_id}/pedigree` read is also
-/// exempt for the same reason. SSE (`/api/events`) is explicitly exempt
-/// because it is long-lived.
+/// exempt for the same reason. SSE routes (`/api/events` and
+/// `/api/market/items/{sku}/book/stream`) are explicitly exempt because they
+/// are long-lived.
 pub async fn request_timeout(
     State(state): State<AppState>,
     request: Request,
@@ -581,9 +599,8 @@ pub async fn request_timeout(
     }
     let full_path = original_path(&request);
     let stripped_path = request.uri().path();
-    if full_path == "/api/events"
-        || full_path == "/events"
-        || stripped_path == "/events"
+    if is_sse_stream_path(&full_path)
+        || is_sse_stream_path(stripped_path)
         || is_lazy_mutating_get_path(&full_path)
         || is_lazy_mutating_get_path(stripped_path)
     {
@@ -612,7 +629,7 @@ mod tests {
 
     use super::{
         FixedWindowLimiter, HardeningConfig, HardeningState, LimitDecision, client_key,
-        is_lazy_mutating_get_path,
+        is_lazy_mutating_get_path, is_sse_stream_path,
     };
 
     #[test]
@@ -767,6 +784,22 @@ mod tests {
             "/api/items/inst_1/stickers/apply"
         ));
         assert!(!is_lazy_mutating_get_path("/api/world/status"));
+    }
+
+    #[test]
+    fn sse_path_matcher_covers_events_and_book_stream_only() {
+        assert!(is_sse_stream_path("/api/events"));
+        assert!(is_sse_stream_path("/events"));
+        assert!(is_sse_stream_path(
+            "/api/market/items/sticker-34_stack/book/stream"
+        ));
+        assert!(is_sse_stream_path("/market/items/sku/book/stream"));
+        assert!(!is_sse_stream_path("/api/market/items//book/stream"));
+        assert!(!is_sse_stream_path(
+            "/api/market/items/sku/book/stream/extra"
+        ));
+        assert!(!is_sse_stream_path("/api/market/items/sku/book"));
+        assert!(!is_sse_stream_path("/api/world/status"));
     }
 
     #[test]

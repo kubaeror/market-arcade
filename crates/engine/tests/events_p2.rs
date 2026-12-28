@@ -199,6 +199,49 @@ fn disabled_market_events_leave_content_state_templates_and_snapshot_clean() {
 }
 
 #[test]
+fn reenabling_market_events_restores_filtered_prediction_templates() {
+    let (catalog, content) = common::load_catalog_and_content(&common::curated_data_dir());
+    let mut world = disabled_world(762);
+    assert!(
+        world
+            .predictions
+            .templates
+            .iter()
+            .all(|template| template.resolve_kind != "market_event_outcome")
+    );
+    world.rules.simulation.market_events.enabled = true;
+    world.hydrate_predictions_content(&content);
+    assert!(
+        world
+            .predictions
+            .templates
+            .iter()
+            .any(|template| template.resolve_kind == "market_event_outcome")
+    );
+    // Disabled hydration filters again; re-enabling restores the content
+    // templates from the loaded bundle instead of keeping a stale filtered list.
+    world.rules.simulation.market_events.enabled = false;
+    world.hydrate_predictions_content(&content);
+    assert!(
+        world
+            .predictions
+            .templates
+            .iter()
+            .all(|template| template.resolve_kind != "market_event_outcome")
+    );
+    world.rules.simulation.market_events.enabled = true;
+    world.hydrate_predictions_content(&content);
+    assert!(
+        world
+            .predictions
+            .templates
+            .iter()
+            .any(|template| template.resolve_kind == "market_event_outcome")
+    );
+    let _ = (catalog, content);
+}
+
+#[test]
 fn scheduled_fixture_event_applies_bounded_effects_and_resolves_linked_contracts() {
     let mut world = market_world(761, fixture_config);
     assert!(

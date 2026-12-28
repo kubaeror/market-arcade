@@ -240,4 +240,23 @@ async fn enabled_stop_limit_and_pegged_orders_preview_place_list_and_cancel() {
     assert_eq!(profile.status, StatusCode::OK);
     assert_eq!(profile.json["trade_hold_profile"], "realism_7d");
     assert_eq!(profile.json["trade_hold_ms"], 604_800_000);
+
+    // Macro trade-lock multiplier applies to both /api/me and order-profile.
+    {
+        let mut world = state.world.lock().await;
+        world.active_trade_lock_multiplier_bps = Some(20_000);
+    }
+    let me = send_json(
+        &app,
+        Method::GET,
+        "/api/me",
+        &[("Cookie", cookie.as_str())],
+        None,
+    )
+    .await;
+    assert_eq!(me.status, StatusCode::OK, "{:?}", me.json);
+    assert_eq!(me.json["lock_rules"]["purchase_lock_ms"], 1_209_600_000);
+    let profile = get(&app, "/api/market/order-profile").await;
+    assert_eq!(profile.status, StatusCode::OK);
+    assert_eq!(profile.json["trade_hold_ms"], 1_209_600_000);
 }

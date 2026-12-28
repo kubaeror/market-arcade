@@ -1237,10 +1237,12 @@ omitted while empty.
 T44 adds two optional boolean keys under `simulation.fundamentals`
 (`demand_cycles_enabled`, `forecast_tracking_enabled`) and T45 adds the optional
 `simulation.instruments` section; all default off/false and are omitted from
-serialized defaults, so committed `config.json`, content/config fingerprints and
-golden snapshots stay byte-identical. Domain/importer validation covers both
-(including instrument cap/fee/price bounds); `data/content/config.json` accepts
-the explicit sections when an operator opts in. Runtime state
+serialized defaults, so T44/T45 themselves add no committed `config.json`,
+fingerprint or golden-snapshot change (the separate T57 event-content addition
+refreshes `content_fingerprint` and the golden snapshot fixture as noted under
+T28a). Domain/importer validation covers both (including instrument
+cap/fee/price bounds); `data/content/config.json` accepts the explicit
+sections when an operator opts in. Runtime state
 (`ForecastState`, `InstrumentsState`, demand shocks/hedge cadence) is
 serde-defaulted and omitted while empty; T44/T45 are engine-only (no HTTP/web
 routes in this release).

@@ -33,7 +33,7 @@ pub async fn rfq_view(
     let claims = mutation_claims(&state, &headers)?;
     let now = now_ms();
     let (view, revision, world_time_ms) = {
-        let mut world = state.world.lock().await;
+        let world = state.world.lock().await;
         let viewer = verified_read_owner(&world, &claims)?;
         let view = world.rfq_view(&viewer, now).map_err(ApiError::from)?;
         (view, world.revision, world.world_time_ms)

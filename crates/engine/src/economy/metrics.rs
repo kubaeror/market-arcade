@@ -182,6 +182,20 @@ pub fn money_supply(world: &World) -> MoneySupplySnapshot {
         }
     }
 
+    // Non-profile RFQ buy-quote cash is debited from the finite actor/venue
+    // wallet and held in quote escrow until cancel/expiry/execution.
+    for quote in world.rfq.quotes.values() {
+        if quote.status == "open"
+            && quote.escrow.cash_cents > 0
+            && world.profile(&quote.provider_id).is_none()
+        {
+            let cash = quote.escrow.cash_cents;
+            market_cents = market_cents.saturating_add(cash);
+            agents_cents = agents_cents.saturating_add(cash);
+            escrow_cents = escrow_cents.saturating_add(cash);
+        }
+    }
+
     let mut prediction_pools_cents = 0i64;
     for market in world.predictions.markets.values() {
         let pool = market.pool_cash_cents.max(0);

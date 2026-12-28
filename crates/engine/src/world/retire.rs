@@ -518,6 +518,12 @@ impl World {
             changed = true;
         }
 
+        // 9b. RFQ requests/quotes: cancel/release every open obligation so
+        // withdrawal/refund is never double-counted later by expiry/accept.
+        if self.cleanup_rfq_for_profile(profile_id, now_ms) {
+            changed = true;
+        }
+
         // 10. Profile-scoped transient state and residual escrow safety.
         if let Some(profile) = self.profile_mut(profile_id) {
             if !profile.watchlist.is_empty()
@@ -597,6 +603,7 @@ impl World {
     /// Returns stable blocker tags for every open/actionable reference that
     /// would make purging `profile_id` unsafe. Empty when quiesced.
     #[must_use]
+    #[allow(clippy::too_many_lines)]
     pub fn profile_purge_blockers(&self, profile_id: &str) -> Vec<&'static str> {
         let mut blockers = Vec::new();
         if self
@@ -695,6 +702,9 @@ impl World {
             .is_some_and(|profile| profile.escrow != crate::profile::Balances::default())
         {
             blockers.push("escrow_balance");
+        }
+        if self.has_open_rfq_for_profile(profile_id) {
+            blockers.push("rfq_open");
         }
         blockers
     }
@@ -870,6 +880,7 @@ impl World {
         }
         self.trade_journal.profiles.remove(profile_id);
         self.auto_buy.profiles.remove(profile_id);
+        self.purge_rfq_profile_state(profile_id);
         self.offline_reports.remove(profile_id);
         for code in self.codes.values_mut() {
             code.redeemed_by.retain(|id| id != profile_id);

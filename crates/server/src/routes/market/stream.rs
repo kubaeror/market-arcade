@@ -4,6 +4,8 @@
 
 use std::collections::{BTreeMap, VecDeque};
 use std::convert::Infallible;
+use std::pin::Pin;
+use std::task::{Context, Poll};
 use std::time::Duration;
 
 use axum::extract::{Path, Query, State};
@@ -18,6 +20,7 @@ use engine::market::stream::{BookStreamDelta, BookStreamSnapshot, MAX_BOOK_STREA
 use engine::world::World;
 
 use crate::error::ApiError;
+use crate::hardening::SsePermit;
 use crate::routes::market::{query_u64, sku_not_found};
 use crate::sse::{EventId, StampedEvent, SubscriptionPlan, parse_event_id};
 use crate::state::AppState;
@@ -178,6 +181,20 @@ impl BookStreamState {
     }
 }
 
+/// Holds the SSE subscriber permit for the full lifetime of the book stream.
+struct GuardedStream<S> {
+    inner: Pin<Box<S>>,
+    _permit: SsePermit,
+}
+
+impl<S: Stream> Stream for GuardedStream<S> {
+    type Item = S::Item;
+
+    fn poll_next(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<Self::Item>> {
+        self.get_mut().inner.as_mut().poll_next(cx)
+    }
+}
+
 fn live_stream(state: BookStreamState) -> impl Stream<Item = Result<Event, Infallible>> {
     stream::unfold(state, |mut state| async move {
         let frame = state.next_frame().await;
@@ -218,6 +235,14 @@ pub async fn book_stream(
             .clamp(1, max_depth),
     )
     .unwrap_or(1);
+    let Some(permit) = state.hardening.try_acquire_sse() else {
+        return Err(ApiError::new(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "sse_unavailable",
+            "Maximum concurrent event subscribers reached",
+        ));
+    };
+    state.event_hub.record_connection();
     let (last_event_id, malformed) = parse_last_event_id(&headers);
     let had_last_event_id = last_event_id.is_some();
     let plan = state.event_hub.subscribe_plan(last_event_id, malformed);
@@ -292,7 +317,11 @@ pub async fn book_stream(
         pending: VecDeque::new(),
     };
     let stream = stream::iter(initial).chain(live_stream(stream_state));
-    Ok(Sse::new(stream)
+    let guarded = GuardedStream {
+        inner: Box::pin(stream),
+        _permit: permit,
+    };
+    Ok(Sse::new(guarded)
         .keep_alive(
             KeepAlive::new()
                 .interval(Duration::from_secs(10))

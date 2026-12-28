@@ -19,27 +19,27 @@ impl World {
     /// Parses prediction templates from `events.json` when the world was
     /// loaded from an older snapshot or freshly initialized.
     pub fn hydrate_predictions_content(&mut self, content: &ContentBundle) {
-        if !self.predictions.templates.is_empty() {
-            self.filter_prediction_templates_for_config();
-            return;
-        }
-        let Some(events) = content.raw("events") else {
-            return;
-        };
-        let Some(array) = events.get("predictions").and_then(Value::as_array) else {
-            return;
-        };
-        let mut templates = Vec::new();
-        for item in array {
-            if let Ok(template) = serde_json::from_value::<PredictionTemplate>(item.clone())
-                && !template.id.is_empty()
-                && !template.resolve_kind.is_empty()
-            {
-                templates.push(template);
+        if let Some(events) = content.raw("events")
+            && let Some(array) = events.get("predictions").and_then(Value::as_array)
+        {
+            let mut by_id: BTreeMap<String, PredictionTemplate> = self
+                .predictions
+                .templates
+                .drain(..)
+                .map(|template| (template.id.clone(), template))
+                .collect();
+            for item in array {
+                if let Ok(template) = serde_json::from_value::<PredictionTemplate>(item.clone())
+                    && !template.id.is_empty()
+                    && !template.resolve_kind.is_empty()
+                {
+                    by_id.insert(template.id.clone(), template);
+                }
             }
+            let mut templates: Vec<PredictionTemplate> = by_id.into_values().collect();
+            templates.sort_by(|a, b| a.id.cmp(&b.id));
+            self.predictions.templates = templates;
         }
-        templates.sort_by(|a, b| a.id.cmp(&b.id));
-        self.predictions.templates = templates;
         self.filter_prediction_templates_for_config();
     }
 

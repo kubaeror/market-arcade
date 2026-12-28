@@ -220,6 +220,11 @@ fn escrow_cash_cents(world: &World, actor_id: &str, is_profile: bool) -> i64 {
             escrow = escrow.saturating_add(quiet_escrow.locked_cash_cents.max(0));
         }
     }
+    for quote in world.rfq.quotes.values() {
+        if quote.status == "open" && quote.provider_id == actor_id {
+            escrow = escrow.saturating_add(quote.escrow.cash_cents.max(0));
+        }
+    }
     escrow
 }
 

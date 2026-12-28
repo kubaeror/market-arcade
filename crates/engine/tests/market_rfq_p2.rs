@@ -6,6 +6,9 @@ mod common;
 
 use domain::enums::{Difficulty, Venue, Wallet};
 use engine::WorldError;
+use engine::economy::{
+    ExternalFundingKind, fund_external_contribution, money_supply, open_venue_account,
+};
 use engine::market::requests::OrderRequest;
 use engine::market::rfq::{
     MAX_RFQ_QUOTES, MAX_RFQ_REQUESTS, MAX_RFQ_TRADES, RfqQuoteInput, RfqRequestInput,
@@ -697,6 +700,140 @@ fn rfq_accept_releases_sibling_quotes_and_keeps_idempotent_replays() {
         .expect("quote replay after fill");
     assert_eq!(quote_replay.id, quote_a.id);
     assert_eq!(world.rfq.quotes.len(), 2);
+}
+
+#[test]
+fn rfq_retire_purge_and_non_profile_escrow_conserve_money() {
+    let (mut world, _) = common::market_world(T0);
+    enable_rfq(&mut world);
+    set_reference(&mut world, STACK, 1000);
+    let seller = profile(&mut world, "Seller", Difficulty::Casual);
+    let buyer = profile(&mut world, "Buyer", Difficulty::Casual);
+    let sell_request = RfqRequestInput {
+        sku: STACK.into(),
+        side: "sell".into(),
+        qty: 1,
+        price_cents: Some(1000),
+        client_request_id: None,
+    };
+    let request = world
+        .create_rfq_request(&seller, &sell_request, T0)
+        .expect("sell request");
+    let quote = world
+        .submit_rfq_quote(
+            &buyer,
+            &request.id,
+            &RfqQuoteInput {
+                price_cents: Some(1000),
+                qty: Some(1),
+                client_quote_id: None,
+            },
+            T0,
+        )
+        .expect("buy quote");
+    assert_eq!(world.profile(&buyer).unwrap().escrow.market_cents, 1000);
+    assert_eq!(money_supply(&world).conservation_residual_cents, 0);
+
+    // Retiring the requester releases the provider escrow exactly once.
+    world
+        .retire_profile(&seller, T0 + 10)
+        .expect("retire requester");
+    assert_eq!(world.rfq.requests[&request.id].status, "cancelled");
+    assert_eq!(world.rfq.quotes[&quote.id].status, "cancelled");
+    assert!(world.rfq.quotes[&quote.id].escrow.is_empty());
+    assert_eq!(world.profile(&buyer).unwrap().escrow.market_cents, 0);
+    let buyer_balance = world.profile(&buyer).unwrap().balances.market_cents;
+    world.world_time_ms = T0 + 100_000;
+    world.expire_rfq(T0 + 100_000);
+    assert_eq!(
+        world.profile(&buyer).unwrap().balances.market_cents,
+        buyer_balance
+    );
+    assert_eq!(money_supply(&world).conservation_residual_cents, 0);
+    // Deleting the retired requester removes private RFQ references.
+    world
+        .delete_profile(&seller, T0 + 20)
+        .expect("delete requester");
+    assert!(!world.rfq.requests.contains_key(&request.id));
+    assert!(!world.rfq.quotes.contains_key(&quote.id));
+    assert_eq!(money_supply(&world).conservation_residual_cents, 0);
+
+    // Retiring a quoting provider refunds its locked cash without a later
+    // double release on expiry.
+    let seller2 = profile(&mut world, "Seller Two", Difficulty::Casual);
+    let provider = profile(&mut world, "Provider", Difficulty::Casual);
+    let request2 = world
+        .create_rfq_request(&seller2, &sell_request, T0 + 30)
+        .expect("sell request 2");
+    let quote2 = world
+        .submit_rfq_quote(
+            &provider,
+            &request2.id,
+            &RfqQuoteInput {
+                price_cents: Some(1000),
+                qty: Some(1),
+                client_quote_id: None,
+            },
+            T0 + 30,
+        )
+        .expect("provider buy quote");
+    let provider_balance = world.profile(&provider).unwrap().balances.market_cents;
+    assert_eq!(world.profile(&provider).unwrap().escrow.market_cents, 1000);
+    world
+        .retire_profile(&provider, T0 + 40)
+        .expect("retire provider");
+    assert_eq!(world.rfq.quotes[&quote2.id].status, "cancelled");
+    assert_eq!(world.profile(&provider).unwrap().escrow.market_cents, 0);
+    assert_eq!(
+        world.profile(&provider).unwrap().balances.market_cents,
+        provider_balance + 1000
+    );
+    world
+        .delete_profile(&provider, T0 + 50)
+        .expect("delete provider");
+    assert!(!world.rfq.quotes.contains_key(&quote2.id));
+    assert_eq!(money_supply(&world).conservation_residual_cents, 0);
+
+    // Non-profile RFQ provider cash escrow is counted by money supply and
+    // accounted as escrow in non-profile financials.
+    let provider_actor = "venue_rfq_buyer";
+    open_venue_account(&mut world, provider_actor).expect("open provider account");
+    fund_external_contribution(
+        &mut world,
+        provider_actor,
+        Wallet::Market,
+        5_000,
+        ExternalFundingKind::EntrantCapital,
+        Some("rfq test funding".to_string()),
+        "rfq test funding",
+        T0 + 60,
+    )
+    .expect("fund provider");
+    let request3 = world
+        .create_rfq_request(&seller2, &sell_request, T0 + 60)
+        .expect("sell request 3");
+    let quote3 = world
+        .submit_rfq_quote(
+            provider_actor,
+            &request3.id,
+            &RfqQuoteInput {
+                price_cents: Some(1000),
+                qty: Some(1),
+                client_quote_id: None,
+            },
+            T0 + 60,
+        )
+        .expect("non-profile buy quote");
+    assert_eq!(world.rfq.quotes[&quote3.id].escrow.cash_cents, 1000);
+    assert_eq!(world.venue_balance(provider_actor, Wallet::Market), 4_000);
+    let supply = money_supply(&world);
+    assert_eq!(supply.conservation_residual_cents, 0);
+    assert!(supply.escrow_cents >= 1000);
+    world
+        .cancel_rfq_quote(provider_actor, &quote3.id, T0 + 70)
+        .expect("cancel non-profile quote");
+    assert_eq!(world.venue_balance(provider_actor, Wallet::Market), 5_000);
+    assert_eq!(money_supply(&world).conservation_residual_cents, 0);
 }
 
 #[test]

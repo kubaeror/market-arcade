@@ -426,7 +426,7 @@ pub(crate) fn order_profile_response(world: &engine::world::World) -> MarketOrde
         max_queue_depth_per_level: profile.max_queue_depth_per_level,
         queue_ttl_ticks: profile.queue_ttl_ticks,
         trade_hold_profile: profile.trade_hold_profile.clone(),
-        trade_hold_ms: profile.active_trade_hold_ms(),
+        trade_hold_ms: u64::try_from(world.purchase_lock_ms().max(1)).unwrap_or(1_800_000),
         max_pegged_offset_bps: profile.max_pegged_offset_bps,
         max_stop_slippage_bps: profile.max_stop_slippage_bps,
         trigger_check_interval_ticks: profile.trigger_check_interval_ticks,

@@ -432,10 +432,8 @@ impl crate::world::World {
     /// # Errors
     ///
     /// Returns [`WorldError::RfqDisabled`] when disabled.
-    pub fn rfq_view(&mut self, viewer_id: &str, now_ms: i64) -> Result<RfqView, WorldError> {
+    pub fn rfq_view(&self, viewer_id: &str, _now_ms: i64) -> Result<RfqView, WorldError> {
         self.ensure_rfq_enabled()?;
-        self.expire_rfq(now_ms);
-        self.prune_rfq_state();
         let mut requests: Vec<&RfqRequest> = self.rfq.requests.values().collect();
         requests.sort_by(|a, b| {
             b.created_at_ms
@@ -916,7 +914,87 @@ impl crate::world::World {
         Ok(view)
     }
 
-    fn release_rfq_quote(&mut self, quote_id: &str, status: &str, now_ms: i64) {
+    /// Cancels/releases every open RFQ request or quote involving `profile_id`
+    /// before retirement/purge so escrow cannot be double-released or stranded.
+    pub(crate) fn cleanup_rfq_for_profile(&mut self, profile_id: &str, now_ms: i64) -> bool {
+        let mut changed = false;
+        let provider_quotes: Vec<String> = self
+            .rfq
+            .quotes
+            .values()
+            .filter(|quote| quote.provider_id == profile_id && quote.status == "open")
+            .map(|quote| quote.id.clone())
+            .collect();
+        for quote_id in provider_quotes {
+            self.release_rfq_quote(&quote_id, "cancelled", now_ms);
+            changed = true;
+        }
+        let request_ids: Vec<String> = self
+            .rfq
+            .requests
+            .values()
+            .filter(|request| request.requester_id == profile_id && request.status == "open")
+            .map(|request| request.id.clone())
+            .collect();
+        for request_id in request_ids {
+            let quote_ids: Vec<String> = self
+                .rfq
+                .quotes
+                .values()
+                .filter(|quote| quote.request_id == request_id && quote.status == "open")
+                .map(|quote| quote.id.clone())
+                .collect();
+            for quote_id in quote_ids {
+                self.release_rfq_quote(&quote_id, "cancelled", now_ms);
+            }
+            if let Some(request) = self.rfq.requests.get_mut(&request_id) {
+                request.status = "cancelled".to_string();
+            }
+            changed = true;
+        }
+        changed
+    }
+
+    /// Whether any open RFQ request/quote still references `profile_id`.
+    #[must_use]
+    pub(crate) fn has_open_rfq_for_profile(&self, profile_id: &str) -> bool {
+        self.rfq
+            .requests
+            .values()
+            .any(|request| request.requester_id == profile_id && request.status == "open")
+            || self.rfq.quotes.values().any(|quote| {
+                quote.status == "open"
+                    && (quote.provider_id == profile_id
+                        || self
+                            .rfq
+                            .requests
+                            .get(&quote.request_id)
+                            .is_some_and(|request| request.requester_id == profile_id))
+            })
+    }
+
+    /// Removes private RFQ records referencing a purged profile while keeping
+    /// unrelated participants' state intact.
+    pub(crate) fn purge_rfq_profile_state(&mut self, profile_id: &str) {
+        let request_ids: std::collections::BTreeSet<String> = self
+            .rfq
+            .requests
+            .values()
+            .filter(|request| request.requester_id == profile_id)
+            .map(|request| request.id.clone())
+            .collect();
+        self.rfq.quotes.retain(|_, quote| {
+            quote.provider_id != profile_id && !request_ids.contains(&quote.request_id)
+        });
+        self.rfq
+            .requests
+            .retain(|_, request| request.requester_id != profile_id);
+        self.rfq
+            .trades
+            .retain(|_, trade| trade.buyer_id != profile_id && trade.seller_id != profile_id);
+    }
+
+    pub(crate) fn release_rfq_quote(&mut self, quote_id: &str, status: &str, now_ms: i64) {
         let Some(mut quote) = self.rfq.quotes.get(quote_id).cloned() else {
             return;
         };

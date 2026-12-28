@@ -7820,6 +7820,9 @@ Endpoints:
   accuracy, evaluated, firm id and capped at 128. With
   `simulation.realism.enabled=false` returns `enabled:false` and empty
   records/cycles without mutating state.
+- T56 mutation APIs (`create_sponsor_contract`, `counter_wanted_ad`,
+  `respond_wanted_counter`, auction strategy) are engine-only manual APIs in
+  this release; the HTTP surfaces below are read-only views.
 - `GET /api/realism/overview` — public, read-only T56 overview:
   `{enabled, sponsor_contracts, sponsor_stories, total_sponsor_paid_cents,
   total_external_sponsor_cents, track_records, rumor_cycles, negotiations,

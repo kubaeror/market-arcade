@@ -117,6 +117,18 @@ fn skip_instruments(value: &crate::instruments::InstrumentsState) -> bool {
     value.is_empty()
 }
 
+fn skip_realism(value: &crate::realism::RealismState) -> bool {
+    value.is_empty()
+}
+
+fn skip_market_events(value: &crate::market_events::MarketEventsState) -> bool {
+    value.is_empty()
+}
+
+fn skip_rfq(value: &crate::market::rfq::RfqState) -> bool {
+    value.is_empty()
+}
+
 fn skip_economy(value: &crate::economy::EconomyState) -> bool {
     value.is_default()
 }
@@ -154,6 +166,8 @@ macro_rules! with_persisted_cow_partitions {
             (fundamentals, skip_fundamentals),
             (forecasts, skip_forecasts),
             (instruments, skip_instruments),
+            (realism, skip_realism),
+            (market_events, skip_market_events),
             (mib, always_skip),
             (exchange, always_skip),
             (otc, always_skip),
@@ -162,6 +176,7 @@ macro_rules! with_persisted_cow_partitions {
             (lots, always_skip),
             (venue_accounts, always_skip),
             (economy, skip_economy),
+            (rfq, skip_rfq),
             (progression, always_skip),
             (world_events, always_skip),
             (leagues, always_skip),
@@ -622,6 +637,8 @@ impl World {
 #[cfg(test)]
 mod tests {
     use super::World;
+    use crate::market::rfq::RfqRequest;
+    use crate::market::state::OrderSide;
     use serde_json::Value;
 
     #[test]
@@ -665,6 +682,60 @@ mod tests {
     }
 
     #[test]
+    fn rfq_partition_delta_roundtrip_sets_and_removes() {
+        let value: Value = serde_json::from_str(include_str!(
+            "../../tests/fixtures/snapshots/v2_current.json"
+        ))
+        .expect("fixture JSON");
+        let mut base = value;
+        let mut world = World::from_snapshot_value(base.clone()).expect("fixture decodes");
+        let marker = world.persistence_marker();
+        let saved_revision = world.revision;
+        world.rfq.requests.insert(
+            "rfq_000001".to_string(),
+            RfqRequest {
+                id: "rfq_000001".to_string(),
+                requester_id: "p_test".to_string(),
+                sku: "sticker-34_stack".to_string(),
+                side: OrderSide::Buy,
+                qty: 1,
+                price_cents: 1_000,
+                client_request_id: None,
+                created_at_ms: world.world_time_ms,
+                expires_at_ms: world.world_time_ms.saturating_add(60_000),
+                status: "open".to_string(),
+                accepted_quote_id: None,
+                executed_trade_id: None,
+            },
+        );
+        world.revision = world.revision.saturating_add(1);
+        let delta = world
+            .delta_since(&marker, saved_revision)
+            .expect("delta builds")
+            .expect("rfq change delta");
+        assert!(
+            delta.sets.contains_key("rfq"),
+            "delta must carry rfq partition"
+        );
+        World::apply_delta_value(&mut base, &delta).expect("apply rfq delta");
+        let decoded = World::from_snapshot_value(base.clone()).expect("decode delta base");
+        assert_eq!(decoded.rfq, world.rfq);
+
+        let marker = world.persistence_marker();
+        let saved_revision = world.revision;
+        world.rfq.requests.clear();
+        world.revision = world.revision.saturating_add(1);
+        let clear_delta = world
+            .delta_since(&marker, saved_revision)
+            .expect("delta builds")
+            .expect("empty rfq delta");
+        assert!(clear_delta.removes.iter().any(|name| name == "rfq"));
+        World::apply_delta_value(&mut base, &clear_delta).expect("apply rfq removal");
+        let decoded = World::from_snapshot_value(base).expect("decode cleared delta");
+        assert!(decoded.rfq.is_empty());
+    }
+
+    #[test]
     fn persisted_field_inventory_covers_fixture_and_skipped_fields() {
         let value: Value = serde_json::from_str(include_str!(
             "../../tests/fixtures/snapshots/v2_current.json"
@@ -684,6 +755,9 @@ mod tests {
             "applied_pricebook",
             "supply_ledger",
             "fundamentals",
+            "realism",
+            "market_events",
+            "rfq",
             "economy",
             "auto_buy",
             "games",
