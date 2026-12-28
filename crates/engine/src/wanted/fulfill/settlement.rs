@@ -47,12 +47,23 @@ impl crate::world::World {
         } = validate_fulfill_request(self, seller_id, &ad, request, now)?;
         let buyer_id = ad.poster_id.clone();
         // Preflight recipient accounts before any escrow/item mutation.
-        if !self.venue_account_exists(seller_id, Wallet::Vault)
-            || !self.venue_account_exists(crate::vault::state::HOUSE_TREASURY_ACTOR, Wallet::Vault)
+        if !self.venue_account_exists(crate::vault::state::HOUSE_TREASURY_ACTOR, Wallet::Vault)
             || !self.venue_account_exists(&buyer_id, Wallet::Vault)
         {
             return Err(WorldError::ProfileNotFound);
         }
+        // Non-profile sellers receive a zero-balance venue account (never
+        // funded) only after validation succeeded, so failed requests mutate
+        // nothing. Mark in-place tick mutation start for safe-mode replay.
+        if self.profile(seller_id).is_none()
+            && !self.venue_accounts.accounts.contains_key(seller_id)
+        {
+            self.venue_accounts.accounts.insert(
+                seller_id.to_string(),
+                crate::venues::ActorVenueAccount::default(),
+            );
+        }
+        self.order_mutation_started = true;
         let mut tape_ids = Vec::new();
         let mut basis_given = 0i64;
         let fill_serial = self.wanted.next_fill_serial;
