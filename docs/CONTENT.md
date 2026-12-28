@@ -1239,10 +1239,12 @@ seed 730, 2,000 stress); the domain serde fallback remains
 `population.enabled=false` for partial/legacy documents and the curated test
 fixture explicitly keeps it false to exercise the legacy 28-bot roster.
 `game_demand.enabled=false` and disabled `rfq`/`stream`/`telemetry`/`scenario`
-keep those optional surfaces off (T38 `order_profile` and T39 `rfq`/`stream`
-are consumed by their config-gated surfaces and remain default-disabled);
-P1/P2 backlog items T44, T45, T51, T52, T56, T57, T62 and T63 are not part of
-this release. `analyst` is a
+keep those optional surfaces off by default; T38 `order_profile` and T39
+`rfq`/`stream`, T44/T45 fundamentals/instruments, T51 event-log/replay debugger,
+T52 scenario runner/telemetry export and T62/T63 soak/fuzz/analytics tooling
+are shipped config-gated/default-disabled surfaces (T45 is engine-only).
+Remaining backlog items T52 production multi-world sharding/web editor, T56
+and T57 stay out of this release's committed defaults. `analyst` is a
 required eighth `AGENT_ARCHETYPES` label pool (committed
 `agent_identities.json` ships it) and template placeholders use the canonical
 `{name}`, `{archetype}`, `{label}`, `{category}`, `{trait}`, `{prefix}`,

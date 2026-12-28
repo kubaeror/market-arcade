@@ -651,34 +651,75 @@ impl AppState {
         (self.event_log_head_revision() != base_revision || !marker_matches).then(|| world.clone())
     }
 
-    #[allow(clippy::too_many_arguments)]
+    fn bot_actor_for_id(world: &World, id: &str) -> Option<String> {
+        world
+            .bots
+            .bots
+            .values()
+            .find(|bot| bot.actor_id == id || bot.id == id)
+            .map(|bot| bot.actor_id.clone())
+    }
+
+    fn infer_event_venue(delta: &WorldDelta) -> Option<&'static str> {
+        for (field, venue) in [
+            ("market", "market"),
+            ("vault", "vault"),
+            ("quiet", "quiet"),
+            ("exchange", "exchange"),
+            ("wanted", "wanted"),
+            ("lots", "lots"),
+            ("predictions", "predictions"),
+            ("credit", "credit"),
+            ("office", "office"),
+            ("games", "games"),
+            ("active_session", "session"),
+            ("speed", "session"),
+            ("operator_paused", "operator"),
+            ("profiles", "profiles"),
+            ("ledger", "economy"),
+        ] {
+            if delta.sets.contains_key(field) || delta.removes.iter().any(|key| key == field) {
+                return Some(venue);
+            }
+        }
+        None
+    }
+
+    #[allow(clippy::too_many_arguments, clippy::too_many_lines)]
     fn record_event_log_command(
         &self,
         command: &str,
+        explicit_meta: Option<&CommandLogMeta>,
         base_revision: u64,
         base_world: Option<&World>,
         base_next_ledger_id: u64,
+        base_next_tape_id: u64,
         delta: Option<&WorldDelta>,
         after_world: &World,
     ) {
         let Some(delta) = delta else {
             return;
         };
-        let account_deltas: Vec<AccountDelta> = after_world
-            .ledger
-            .iter()
-            .filter(|entry| entry.id >= base_next_ledger_id)
-            .take(MAX_EVENT_LOG_ACCOUNT_DELTAS)
-            .map(|entry| {
-                AccountDelta::new(
-                    &entry.profile_id,
-                    entry.wallet,
-                    entry.kind,
-                    entry.amount_cents,
-                    entry.balance_after_cents,
-                )
-            })
-            .collect();
+        let account_deltas: Vec<AccountDelta> =
+            if let Some(meta) = explicit_meta.filter(|meta| !meta.account_deltas.is_empty()) {
+                meta.account_deltas.clone()
+            } else {
+                after_world
+                    .ledger
+                    .iter()
+                    .filter(|entry| entry.id >= base_next_ledger_id)
+                    .take(MAX_EVENT_LOG_ACCOUNT_DELTAS)
+                    .map(|entry| {
+                        AccountDelta::new(
+                            &entry.profile_id,
+                            entry.wallet,
+                            entry.kind,
+                            entry.amount_cents,
+                            entry.balance_after_cents,
+                        )
+                    })
+                    .collect()
+            };
         let mut refs = BTreeMap::new();
         let mut fields: Vec<String> = delta
             .sets
@@ -694,12 +735,74 @@ impl AppState {
         if let Some(first) = account_deltas.first() {
             refs.insert("profile_id".to_string(), first.profile_id.clone());
         }
+        let mut account_id = explicit_meta
+            .and_then(|meta| meta.account_id.clone())
+            .or_else(|| account_deltas.first().map(|delta| delta.profile_id.clone()));
+        let mut agent_id = explicit_meta.and_then(|meta| meta.agent_id.clone());
+        if agent_id.is_none() {
+            for delta in &account_deltas {
+                if let Some(actor) = Self::bot_actor_for_id(after_world, &delta.profile_id) {
+                    agent_id = Some(actor);
+                    break;
+                }
+            }
+        }
+        let mut venue = explicit_meta
+            .and_then(|meta| meta.venue.clone())
+            .or_else(|| Self::infer_event_venue(delta).map(str::to_string));
+        let mut sku_slots = 0usize;
+        for tape in after_world
+            .tape
+            .entries
+            .iter()
+            .filter(|entry| entry.id >= base_next_tape_id)
+        {
+            if venue.is_none() {
+                venue = Some(tape.venue.as_str().to_string());
+            }
+            if account_id.is_none() {
+                account_id = (!tape.buyer_id.is_empty())
+                    .then(|| tape.buyer_id.clone())
+                    .or_else(|| (!tape.seller_id.is_empty()).then(|| tape.seller_id.clone()));
+            }
+            if agent_id.is_none() {
+                agent_id = Self::bot_actor_for_id(after_world, &tape.buyer_id)
+                    .or_else(|| Self::bot_actor_for_id(after_world, &tape.seller_id));
+            }
+            if sku_slots < 4 && !tape.sku.is_empty() {
+                let key = if sku_slots == 0 {
+                    "sku".to_string()
+                } else {
+                    format!("sku_{}", sku_slots + 1)
+                };
+                refs.entry(key).or_insert_with(|| tape.sku.clone());
+                sku_slots = sku_slots.saturating_add(1);
+            }
+        }
+        if let Some(meta) = explicit_meta {
+            for (key, value) in &meta.refs {
+                refs.insert(key.clone(), value.clone());
+            }
+        }
+        if !refs.contains_key("base_id")
+            && let Some((_, sku)) = refs
+                .iter()
+                .find(|(key, _)| key.as_str() == "sku" || key.starts_with("sku_"))
+            && let Some(meta) = after_world.catalog.sku(sku)
+            && !meta.base_id.is_empty()
+        {
+            refs.insert("base_id".to_string(), meta.base_id.clone());
+        }
+        let final_command = explicit_meta
+            .map(|meta| meta.command.trim())
+            .filter(|value| !value.is_empty())
+            .unwrap_or(command);
         let meta = CommandLogMeta {
-            command: command.to_string(),
-            agent_id: None,
-            account_id: account_deltas.first().map(|delta| delta.profile_id.clone()),
-            venue: None,
-            amount_cents: None,
+            command: final_command.to_string(),
+            agent_id,
+            account_id,
+            venue,
+            amount_cents: explicit_meta.and_then(|meta| meta.amount_cents),
             refs,
             account_deltas,
         };
@@ -1670,6 +1773,7 @@ impl AppState {
             let base_revision = world_guard.revision;
             let base_world_time = world_guard.world_time_ms;
             let base_next_ledger_id = world_guard.next_ledger_id;
+            let base_next_tape_id = world_guard.tape.next_id;
             let base_log_world =
                 self.event_log_base_world(base_revision, &world_guard, &current_marker);
             self.persistence_stats
@@ -1745,9 +1849,11 @@ impl AppState {
                 let command_name = Self::log_command_name(command, Some(&delta)).to_string();
                 self.record_event_log_command(
                     &command_name,
+                    None,
                     base_revision,
                     base_log_world.as_ref(),
                     base_next_ledger_id,
+                    base_next_tape_id,
                     Some(&delta),
                     &trial,
                 );
@@ -1822,9 +1928,11 @@ impl AppState {
             let command_name = Self::log_command_name(command, log_delta.as_ref()).to_string();
             self.record_event_log_command(
                 &command_name,
+                None,
                 base_revision,
                 base_log_world.as_ref(),
                 base_next_ledger_id,
+                base_next_tape_id,
                 log_delta.as_ref(),
                 &trial,
             );
@@ -1859,7 +1967,7 @@ impl AppState {
     ///
     /// Propagates validation/command errors and returns generic `500` errors
     /// on serialization or store failure (with no in-memory mutation).
-    #[allow(clippy::too_many_arguments, clippy::too_many_lines)]
+    #[allow(clippy::too_many_arguments)]
     pub fn commit_idempotent_mutation<'a, T, V, F, B>(
         &'a self,
         profile_id: &'a str,
@@ -1870,6 +1978,75 @@ impl AppState {
         validate: V,
         apply: F,
         build: B,
+    ) -> impl Future<Output = Result<IdempotentCommit, ApiError>> + 'a
+    where
+        V: FnOnce(&World) -> Result<(), ApiError> + 'a,
+        F: FnOnce(&mut World) -> Result<T, ApiError> + 'a,
+        B: FnOnce(T, u64, i64) -> Result<Value, ApiError> + 'a,
+    {
+        self.commit_idempotent_mutation_inner(
+            profile_id,
+            scope,
+            key,
+            request_hash,
+            status,
+            validate,
+            apply,
+            build,
+            None,
+        )
+    }
+
+    /// Like [`AppState::commit_idempotent_mutation`] with explicit sanitized
+    /// structured command metadata (venue/refs/amount) for the event trace log.
+    ///
+    /// # Errors
+    ///
+    /// Propagates validation/command errors and returns generic `500` errors
+    /// on serialization or store failure (with no in-memory mutation).
+    #[allow(clippy::too_many_arguments)]
+    pub fn commit_idempotent_mutation_with_metadata<'a, T, V, F, B>(
+        &'a self,
+        profile_id: &'a str,
+        scope: &'a str,
+        key: Option<&'a str>,
+        request_hash: u64,
+        status: StatusCode,
+        validate: V,
+        apply: F,
+        build: B,
+        metadata: CommandLogMeta,
+    ) -> impl Future<Output = Result<IdempotentCommit, ApiError>> + 'a
+    where
+        V: FnOnce(&World) -> Result<(), ApiError> + 'a,
+        F: FnOnce(&mut World) -> Result<T, ApiError> + 'a,
+        B: FnOnce(T, u64, i64) -> Result<Value, ApiError> + 'a,
+    {
+        self.commit_idempotent_mutation_inner(
+            profile_id,
+            scope,
+            key,
+            request_hash,
+            status,
+            validate,
+            apply,
+            build,
+            Some(metadata),
+        )
+    }
+
+    #[allow(clippy::too_many_arguments, clippy::too_many_lines)]
+    fn commit_idempotent_mutation_inner<'a, T, V, F, B>(
+        &'a self,
+        profile_id: &'a str,
+        scope: &'a str,
+        key: Option<&'a str>,
+        request_hash: u64,
+        status: StatusCode,
+        validate: V,
+        apply: F,
+        build: B,
+        metadata: Option<CommandLogMeta>,
     ) -> impl Future<Output = Result<IdempotentCommit, ApiError>> + 'a
     where
         V: FnOnce(&World) -> Result<(), ApiError> + 'a,
@@ -1925,6 +2102,7 @@ impl AppState {
             let mut trial = world_guard.clone();
             let base_revision = world_guard.revision;
             let base_next_ledger_id = world_guard.next_ledger_id;
+            let base_next_tape_id = world_guard.tape.next_id;
             let base_log_world =
                 self.event_log_base_world(base_revision, &world_guard, &current_marker);
             self.persistence_stats
@@ -2053,9 +2231,11 @@ impl AppState {
                 let hold = Instant::now();
                 self.record_event_log_command(
                     scope,
+                    metadata.as_ref(),
                     base_revision,
                     base_log_world.as_ref(),
                     base_next_ledger_id,
+                    base_next_tape_id,
                     Some(&delta),
                     &trial,
                 );
@@ -2207,9 +2387,11 @@ impl AppState {
             let hold = Instant::now();
             self.record_event_log_command(
                 scope,
+                metadata.as_ref(),
                 base_revision,
                 base_log_world.as_ref(),
                 base_next_ledger_id,
+                base_next_tape_id,
                 log_delta.as_ref(),
                 &trial,
             );

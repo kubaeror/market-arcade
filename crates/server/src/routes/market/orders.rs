@@ -6,6 +6,7 @@ use axum::Json;
 use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::Response;
+use engine::event_log::CommandLogMeta;
 use engine::market::OrderStatusFilter;
 
 use crate::dto::market::{
@@ -59,8 +60,41 @@ pub async fn place_order(
     let key = idempotency_key(&headers)?;
     let request_hash = request_hash(&request)?;
     let now = now_ms();
+    let mut refs = BTreeMap::new();
+    if !request.order.sku.is_empty() {
+        refs.insert("sku".to_string(), request.order.sku.clone());
+        if let Some(sku_meta) = state
+            .catalog
+            .skus
+            .iter()
+            .find(|sku| sku.id == request.order.sku)
+            && !sku_meta.base_id.is_empty()
+        {
+            refs.insert("base_id".to_string(), sku_meta.base_id.clone());
+        }
+    }
+    if !request.order.kind.is_empty() {
+        refs.insert("kind".to_string(), request.order.kind.clone());
+    }
+    if !request.order.side.is_empty() {
+        refs.insert("side".to_string(), request.order.side.clone());
+    }
+    let amount_cents = request
+        .order
+        .price_cents
+        .zip((request.order.qty > 0).then_some(request.order.qty))
+        .and_then(|(price, qty)| (price > 0).then(|| price.saturating_mul(qty)));
+    let metadata = CommandLogMeta {
+        command: "market.order.create".to_string(),
+        agent_id: None,
+        account_id: Some(claims.profile_id.clone()),
+        venue: Some("market".to_string()),
+        amount_cents,
+        refs,
+        account_deltas: Vec::new(),
+    };
     let commit = state
-        .commit_idempotent_mutation(
+        .commit_idempotent_mutation_with_metadata(
             &claims.profile_id,
             "market.order.create",
             key.as_deref(),
@@ -83,6 +117,7 @@ pub async fn place_order(
                     outcome,
                 })
             },
+            metadata,
         )
         .await?;
     if !commit.replayed {

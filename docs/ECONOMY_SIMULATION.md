@@ -223,21 +223,23 @@ stops, pegged quotes, maker/taker fees with house-funded rebates, bounded
 latency queues and `game_30m`/`realism_7d` trade-hold selectors), the T39
 config-gated RFQ/dark pool, bounded SSE book snapshot/delta stream and
 deterministic fee-net SOR preview, T44 deep fundamentals (demand cycles/shocks,
-forecast accuracy tracking, bounded portfolio hedging), T45 config-gated
+forecast accuracy tracking, bounded manual portfolio hedging), T45 config-gated
 index-basket/event-linked derivative instruments (engine-only, omitted from
-serialized defaults while empty), and the UI flows through T33/T50. All
-T38/T39/T44/T45 surfaces default disabled (except the read-only
-order-profile/SOR preview endpoints) and preserve legacy orders/fees/locks
+serialized defaults while empty), T51 bounded structured event/command log +
+deterministic checkpoint+log replay + redacted operator trace endpoint and
+offline replay CLI, the config-gated T52 scenario runner/strict overrides/
+capped redacted telemetry export/`vault730-importer scenario` CLI, and the UI
+flows through T33/T50. All T38/T39/T44/T45/T51/T52 surfaces default disabled
+(except read-only profile/SOR/preview endpoints) and preserve legacy behavior
 when off. Trade-hold selection is reflected consistently in `/api/me`
 `lock_rules` (`purchase_lock_ms = world.purchase_lock_ms()`) and
 `/api/market/order-profile` `trade_hold_ms`; RFQ/dark-pool retention caps
 bound terminal requests/quotes/trades without pruning open escrowed state.
-The remaining P1/P2 backlog tasks were explicitly deferred from this release
-and remain unshipped (not documented as active features): `T51` event-log/
-time-travel replay debugger, `T52` multi-world sharding/telemetry export/
-scenario editor, `T56` sponsorships/richer negotiation/prediction depth,
-`T57` tournaments/narrative markets (including public analyst track-record
-presentation and T45/T57 content hooks). Their config schemas exist only as
+The remaining P1/P2 backlog tasks were explicitly deferred and remain
+unshipped: `T52` production multi-world sharding and optional web
+`ScenarioEditor.tsx`, `T56` sponsorships/richer negotiation/public analyst
+track-record presentation/prediction depth, and `T57` tournaments/narrative
+markets/legacy-hall extensions. Their config schemas exist only as
 disabled/staged contracts where noted in `docs/CONTENT.md`. The 1k/2k snapshot
 budgets are measured on the curated fixture; full-catalog 1k/2k extrapolation
 remains a documented pre-release risk. T62/T63 operations/quality gates are

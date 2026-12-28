@@ -150,6 +150,7 @@ fn checkpoint_plus_log_replays_identical_fingerprint_and_state() {
 }
 
 #[test]
+#[allow(clippy::too_many_lines)]
 fn invalid_non_monotonic_and_corrupt_logs_are_rejected_structured() {
     let mut world = world();
     let mut log = ReplayLog::new(&world).expect("log");
@@ -240,6 +241,37 @@ fn invalid_non_monotonic_and_corrupt_logs_are_rejected_structured() {
     assert!(matches!(
         oversized.validate_structure().unwrap_err(),
         EventLogError::TooLarge { .. }
+    ));
+
+    let mut total_mismatch = log.clone();
+    total_mismatch.total_bytes = total_mismatch.total_bytes.saturating_add(1);
+    assert!(matches!(
+        total_mismatch.validate_structure().unwrap_err(),
+        EventLogError::ByteTotalMismatch { .. }
+    ));
+
+    let mut checkpoint_tick_mismatch = log.clone();
+    checkpoint_tick_mismatch.checkpoint_tick =
+        checkpoint_tick_mismatch.checkpoint_tick.saturating_add(1);
+    assert!(matches!(
+        checkpoint_tick_mismatch.validate_structure().unwrap_err(),
+        EventLogError::CorruptCheckpoint { .. }
+    ));
+
+    let mut tick_regression = log.clone();
+    tick_regression.entries[0].tick = 5;
+    tick_regression.entries[1].tick = 4;
+    assert!(matches!(
+        tick_regression.validate_structure().unwrap_err(),
+        EventLogError::NonMonotonicTick { .. }
+    ));
+
+    let mut world_time_regression = log.clone();
+    world_time_regression.entries[0].world_time_ms = T0.saturating_add(10_000);
+    world_time_regression.entries[1].world_time_ms = T0;
+    assert!(matches!(
+        world_time_regression.validate_structure().unwrap_err(),
+        EventLogError::NonMonotonicWorldTime { .. }
     ));
 
     let mut bad_version = log.clone();
@@ -355,7 +387,10 @@ fn event_log_redacts_secret_refs_and_matches_projection_rebuild() {
     assert_eq!(entry.refs.get("sku").map(String::as_str), Some("sku-1"));
     assert_eq!(entry.amount_cents, Some(1234));
     assert_eq!(entry.account_deltas.len(), 1);
-    assert_eq!(entry.fingerprint, entry.fingerprint);
+    assert_ne!(entry.fingerprint, 0);
+    let decoded =
+        ReplayLog::from_json_bytes(&serde_json::to_vec(&log).expect("encode")).expect("decode");
+    assert_eq!(decoded.entries()[0].fingerprint, entry.fingerprint);
     let projection = log.projection();
     assert_eq!(projection.entry_count, 1);
     assert_eq!(projection.by_command.get("profile.create"), Some(&1));
@@ -365,4 +400,80 @@ fn event_log_redacts_secret_refs_and_matches_projection_rebuild() {
     assert_eq!(projection.account_delta_total_cents, 1234);
     assert_eq!(projection, &EventLogProjection::from_entries(log.entries()));
     replay_asserts_equal(&log, &world);
+}
+
+#[test]
+fn byte_cap_prunes_entries_even_when_entry_count_is_under_cap() {
+    let mut world = world();
+    let mut log = ReplayLog::with_caps(&world, 10, 1024 * 1024).expect("log");
+    record_delta(
+        &mut world,
+        &mut log,
+        &CommandLogMeta::new("operator.pause").with_venue("operator"),
+        |world| {
+            world.operator_paused = true;
+            world.revision = world.revision.saturating_add(1);
+        },
+    );
+    let entry_bytes = serde_json::to_vec(&log.entries()[0])
+        .expect("entry bytes")
+        .len();
+    assert!(entry_bytes > 0);
+    log.max_bytes = entry_bytes + entry_bytes / 2;
+    record_delta(
+        &mut world,
+        &mut log,
+        &CommandLogMeta::new("operator.resume").with_venue("operator"),
+        |world| {
+            world.operator_paused = false;
+            world.revision = world.revision.saturating_add(1);
+        },
+    );
+    record_delta(
+        &mut world,
+        &mut log,
+        &CommandLogMeta::new("operator.pause").with_venue("operator"),
+        |world| {
+            world.operator_paused = true;
+            world.revision = world.revision.saturating_add(1);
+        },
+    );
+    assert!(log.len() <= 2, "byte cap forces pruning below entry cap");
+    assert!(log.total_bytes <= log.max_bytes);
+    assert!(log.pruned_entries >= 1);
+    assert_ne!(log.len(), 0);
+    replay_asserts_equal(&log, &world);
+}
+
+#[test]
+fn replay_to_tick_falls_back_to_checkpoint_when_entries_are_later() {
+    let mut world = world();
+    let mut log = ReplayLog::new(&world).expect("log");
+    let checkpoint_revision = log.checkpoint_revision;
+    let checkpoint_tick = log.checkpoint_tick;
+    record_delta(
+        &mut world,
+        &mut log,
+        &CommandLogMeta::new("sim.bump_tick").with_venue("market"),
+        |world| {
+            world.ticks_processed = world.ticks_processed.saturating_add(3);
+            world.world_time_ms = world.world_time_ms.saturating_add(900_000);
+            world.revision = world.revision.saturating_add(1);
+        },
+    );
+    assert!(log.entries()[0].tick > checkpoint_tick);
+    let by_tick = log
+        .replay_to_tick(checkpoint_tick)
+        .expect("checkpoint tick replay");
+    assert_eq!(by_tick.revision, checkpoint_revision);
+    assert_eq!(by_tick.tick, checkpoint_tick);
+    assert_eq!(by_tick.entries_replayed, 0);
+    let by_revision = log
+        .replay_to_revision(checkpoint_revision)
+        .expect("checkpoint revision replay");
+    assert_eq!(by_tick.state_fingerprint, by_revision.state_fingerprint);
+    let later = log
+        .replay_to_tick(checkpoint_tick.saturating_add(1))
+        .unwrap_err();
+    assert!(matches!(later, EventLogError::TickUnavailable { .. }));
 }

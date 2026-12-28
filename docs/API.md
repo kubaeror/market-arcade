@@ -2419,6 +2419,173 @@ active_agents_before, active_agents_after, active_delta, by_archetype, warning
 }`. Broadcasts a `revision` SSE event with `reason:
 "operator_economy_population"` and logs an audit line.
 
+### `GET /api/operator/economy/trace`
+
+Operator-auth bounded event/command trace and time-travel replay debugger
+(T51). The engine records every committed mutation/operator command into a
+bounded structured log (`crates/engine/src/event_log.rs`): monotonic `seq`,
+`revision`, `tick`, `world_time_ms`, sanitized `command`, optional
+`agent_id`/`account_id`/`venue`/`amount_cents`, sanitized `refs` (sensitive
+keys such as tokens, cookies, sessions, secrets, passwords and keys are stored
+as `<redacted>`), per-command `account_deltas` from the new ledger rows,
+deterministic entry `fingerprint` and the deterministic top-level world patch
+used for replay. Entries are capped by count (default 512, max 4096) and
+serialized bytes (default 24 MiB, max 64 MiB, checkpoint excluded); when caps
+are exceeded the oldest entries are pruned deterministically, their patches
+advance the embedded checkpoint, and an entry whose patch alone exceeds the
+cap deterministically rebases the checkpoint instead of retaining an oversized
+patch. T47 journal/snapshot durability remains unchanged. Server capture derives
+account deltas from newly appended ledger rows; `venue` from an explicit route
+metadata hint or inferred from changed world partitions; `agent_id` when a
+profile/account or new tape actor resolves to an autonomous agent; SKU refs
+from new tape prints and explicit operator/player command metadata (for example
+`market.order.create` records `sku`, catalog-enriched `base_id`, kind/side and
+integer-cent amount); optional fields may be absent for commands that do not
+have them. Log validation checks checkpoint revision/schema/fingerprint,
+checkpoint tick vs embedded `ticks_processed`, hydrated checkpoint invariant
+validity, entry seq/revision/tick/world-time monotonicity, delta chain, entry
+fingerprints, retained byte total and caps.
+
+Query parameters (`BTreeMap` query parsing through the shared pagination
+helpers): `limit` (default 50, cap 200), offset `cursor` (`p:<offset>`),
+`command` exact case-insensitive filter, `venue`, `profile_id`, and exactly
+one of `revision` or `tick` for reconstruction (`revision=<n>` reconstructs the
+exact retained/checkpoint revision; `tick=<n>` replays to the last retained
+entry with `tick <= n`, falling back to the checkpoint outcome when no retained
+entry has `tick <= n` and `n == checkpoint_tick`). Both `revision` and `tick`
+together or malformed numbers return `400 invalid_request`; unavailable
+reconstruction targets return `404 trace_revision_unavailable` or
+`404 trace_tick_unavailable`; corrupt or invalid logs return
+`400 invalid_event_log`. The response is read-only and
+operator-auth (`auth_class: "operator_bearer"`,
+`redaction: "aggregate_trace_no_secrets"`) with:
+
+- `revision`, `world_time_ms`, `server_time_ms`, `total`, `limit`,
+  `next_cursor`, `has_more` and the incremental aggregate `projection`
+  (`entry_count`, `by_command`, `by_venue`, `total_amount_cents`,
+  `account_delta_count`, `account_delta_total_cents`, `last_seq`,
+  `last_revision`, `first_revision`).
+- `reconstruction`: `{ requested_revision, requested_tick, revision, tick,
+  world_time_ms, state_fingerprint, matches_live_world, entries_replayed }`;
+  `state_fingerprint` is the deterministic 16-hex FNV-1a snapshot fingerprint
+  of the reconstructed world and `matches_live_world` is true only when both
+  the fingerprint and revision equal the live world.
+- `items` newest-first: sanitized metadata, `account_name`/`agent_name`
+  resolved from profiles/firms, `refs` plus `resolved_refs` (SKU/base/container
+  catalog display names and profile/firm names), `amount_cents`/`amount_usd`
+  (`$` formatted USD) and `account_deltas` with `profile_id`, `profile_name`,
+  `wallet`, `kind`, `amount_cents`, `amount_usd`, `balance_after_cents`,
+  `balance_after_usd`. Raw world patches/deltas, cookies, session ids,
+  operator/session secrets and log checkpoint snapshots are never returned.
+
+Offline CLI debugging reads the same bounded log format:
+`vault730-server trace --log <replay-log.json> [--data-dir data] [--revision N]
+[--tick T] [--json]` replays the log deterministically, resolves names/USD and
+refuses invalid/non-monotonic/corrupt logs with a nonzero exit and structured
+error text. `cargo test -p engine --test replay_debugger` covers
+checkpoint+log identical fingerprints, invalid/non-monotonic/corrupt
+rejection, retention caps, redaction, incremental projections and 64-bit
+integer money.
+
+**Errors:** `400 invalid_request`, `400 invalid_event_log`,
+`404 trace_revision_unavailable`, `404 trace_tick_unavailable`,
+`401 unauthorized`, `403 forbidden`, `429 rate_limited`.
+
+### `POST /api/operator/economy/scenarios/run`
+
+Config-gated multi-world offline scenario runner (T52) mounted only when
+`simulation.scenario.enabled` is true in the loaded content config; without
+the flag the route is absent (404) and default API/state/metrics are
+unchanged. Each scenario builds an isolated deterministic in-memory world from
+the loaded catalog/content/config at a fixed scenario epoch and advances the
+requested days; the live production world and persistence store are never
+locked, mutated or saved (`live_world_untouched: true`), and production remains
+single-writer. Request body is a strict `ScenarioBatch` JSON object
+`{ "scenarios": [ScenarioSpec, ...] }` with `deny_unknown_fields` at every
+level: `ScenarioSpec { id, seed, days, speed?, population?, volatility?,
+rules? }`. `id` is 1..=64 safe ASCII chars and unique per batch; `days` is
+1..=`simulation.scenario.max_days` (hard cap 365); effective `speed`
+(`speed` override or `clock.default_speed`) must be an allowed
+`clock.speed_presets` entry and `clock.default_speed` itself must also be an
+allowed preset; effective `clock.tick_ms` (including a `rules.tick_ms`
+override) must be positive and divide `86,400,000` ms (one game day) exactly
+(no floor rounding); `population` overrides `enabled`,
+`include_founders`, `bands` (canonical archetype keys, positive counts merged
+over defaults), `stress_multiplier_bps`, `max_active`, `max_archived`;
+`volatility` overrides `daily_drift_max_bps`, `daily_mean_reversion_bps`,
+`tick_mean_reversion_bps`, `max_tick_move_bps`, `event_shock_max_bps`,
+`momentum_weight_bps`, `speed_amplification_max_bps`; `rules` overrides
+`tick_ms`, `max_profiles`, `max_order_units`, `max_pending_orders`,
+`trade_lock_multiplier_default_bps`. The effective cloned config must pass the
+full config validator (otherwise `400 invalid_scenario`). Batch limit is
+`simulation.scenario.max_scenarios` (exceeding returns `400
+scenario_limit_exceeded`); empty/duplicate ids/unknown fields/bad ranges/unknown
+archetypes return `400 invalid_scenario`. The runner is sequential/deterministic
+(offline `max_concurrent_runs` is a future concurrency cap; no shared worlds or
+threads are used).
+
+Response: `{ count, redaction: "aggregate_only_no_pii",
+live_world_untouched: true, results: [{ scenario_id, seed, days, speed,
+metrics }] }` in request order. `metrics` contains deterministic integer
+`ticks_processed`, `world_time_ms`, `active_agents`, `population_bands`,
+`total_money_cents`, `external_net_inflow_cents`,
+`conservation_residual_cents`, `conservation_ok`, `house_fees_cents`,
+`tape_fills`, `tape_volume_cents`, `predictions_resolved`, `volatility_bps`,
+`index_value_micros`, `index_change_24h_bps` and
+`metrics.state_fingerprint`. Telemetry is omitted from this response.
+
+**Errors:** `400 invalid_scenario`, `400 scenario_limit_exceeded`,
+`409 scenario_disabled` (defensive check if flag changes), `401 unauthorized`,
+`403 forbidden`, `429 rate_limited`, `500 internal_error`.
+
+### `POST /api/operator/economy/telemetry/export`
+
+Config-gated telemetry export (T52) mounted only when both
+`simulation.scenario.enabled` and `simulation.telemetry.enabled` are true;
+otherwise the route is absent (404). Request body has the same strict
+`ScenarioBatch` schema and validation as `scenarios/run`. Each scenario runs in
+an isolated world and returns a bounded, redacted telemetry document. Sampling
+uses `simulation.telemetry.{sample_interval_ticks, retention_ticks}`: one
+aggregate sample at most per sampled tick (so `max_events_per_tick >= 1` is
+respected with the fixed 11-field aggregate series schema; `max_series` remains
+a validated upper bound for future wider series and does not shrink this fixed
+schema), retained samples are `retention_ticks / sample_interval_ticks` capped
+at 512 and by `simulation.scenario.max_events_per_run`; older samples are
+dropped deterministically when retention is exceeded (`samples_total`,
+`samples_retained`, `truncated`). Each export has fixed field ordering and
+only aggregate integer fields: `format_version: 1`, `redaction:
+"aggregate_only_no_pii"`, `scenario_id`, `seed`, `days`, `speed`,
+`sample_interval_ticks`, `samples_total`, `samples_retained`, `truncated`,
+`state_fingerprint` and ascending-`tick` `samples` with `tick`,
+`world_time_ms`, `total_money_cents`, `external_net_inflow_cents`,
+`conservation_residual_cents`, `active_agents`, `tape_fills`,
+`tape_volume_cents`, `volatility_bps`, `index_value_micros`,
+`index_change_24h_bps`. No profile names/ids, accounts, labels, cookies,
+sessions, tokens, operator keys, raw actor ids or secrets are included.
+`TelemetryExport::to_json_string_bounded` deterministically drops the oldest
+samples until the JSON fits the 256 KiB per-export byte cap (or returns `500
+telemetry_export_too_large` if even metadata cannot fit). Response:
+`{ count, format_version: 1, redaction: "aggregate_only_no_pii", exports:
+[...] }` (maximum `max_scenarios` × per-export cap). Offline equivalent:
+`vault730-importer scenario --data-dir data --input scenarios.json
+[--telemetry] [--pretty]` prints the same metrics/telemetry JSON and fails
+with `scenario_disabled`/`telemetry_disabled`/`invalid_scenario` structured
+errors when the config gate is off or validation fails.
+
+**Scenario editor scope decision:** T52's optional web `ScenarioEditor.tsx`
+operator UI is intentionally not shipped (engine + CLI + operator routes only).
+Rationale: the feature is an offline/operator test tool disabled by default,
+must not change the default web bundle/routes, and the existing operator
+workflow already has authenticated HTTP/CLI access; adding a new frontend
+route and dependency surface for a config-gated P2 tool is outside the minimal
+risk scope. The strict schema/validation, deterministic runner, caps and
+redaction contracts above are the complete supported surface.
+
+**Errors:** `400 invalid_scenario`, `400 scenario_limit_exceeded`,
+`409 scenario_disabled`, `409 telemetry_disabled`,
+`500 telemetry_export_too_large`, `401 unauthorized`, `403 forbidden`,
+`429 rate_limited`, `500 internal_error`.
+
 ### `GET /api/operator/world`
 
 Operator summary of the single world.
