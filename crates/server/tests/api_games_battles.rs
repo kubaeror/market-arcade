@@ -15,13 +15,13 @@ use axum::http::{HeaderMap, Method, Request, StatusCode};
 use axum::response::IntoResponse;
 use common::{
     create_profile, send_json, session_cookie, test_app, test_app_full, test_config_full,
+    test_config_with_dir,
 };
 use domain::enums::Wallet;
 use engine::WorldError;
 use engine::games::BattleRequest;
 use engine::progression::time::{DAY_MS, week_index};
 use engine::sim::bots::BotFirm;
-use engine::venues::ActorVenueAccount;
 use engine::world::World;
 use http_body_util::BodyExt;
 use persistence::MemoryWorldStore;
@@ -100,11 +100,50 @@ async fn post_json_raw(
 }
 
 async fn full_app_with_store(seed: u64, store: Arc<MemoryWorldStore>) -> (Router, AppState) {
+    let fresh = store.peek().await.is_none();
     let state = bootstrap_with_store(test_config_full(seed), store)
         .await
         .expect("bootstrap full app");
+    if fresh {
+        common::align_fresh_world_clock(&state).await;
+    }
     let router = build_router(state.clone());
     (router, state)
+}
+
+fn temp_full_data_with_population_disabled() -> tempfile::TempDir {
+    let full = common::full_data_dir();
+    let dir = tempfile::tempdir().expect("tempdir");
+    for name in ["catalog.json", "pricebook.json", "games.json", "images"] {
+        let source = full.join(name);
+        if source.exists() {
+            std::os::unix::fs::symlink(&source, dir.path().join(name))
+                .unwrap_or_else(|err| panic!("symlink {name}: {err}"));
+        }
+    }
+    let content_source = full.join("content");
+    let content_target = dir.path().join("content");
+    fs::create_dir(&content_target).expect("create content dir");
+    for entry in fs::read_dir(&content_source).expect("read content dir") {
+        let entry = entry.expect("content entry");
+        let name = entry.file_name();
+        if name == "config.json" {
+            continue;
+        }
+        std::os::unix::fs::symlink(entry.path(), content_target.join(&name))
+            .unwrap_or_else(|err| panic!("symlink content {}: {err}", name.to_string_lossy()));
+    }
+    let mut config: Value = serde_json::from_str(
+        &fs::read_to_string(content_source.join("config.json")).expect("read config"),
+    )
+    .expect("parse config");
+    config["simulation"]["population"]["enabled"] = json!(false);
+    fs::write(
+        content_target.join("config.json"),
+        serde_json::to_vec_pretty(&config).expect("serialize config"),
+    )
+    .expect("write config");
+    dir
 }
 
 async fn world_snapshot(state: &AppState) -> Value {
@@ -115,8 +154,33 @@ async fn world_snapshot(state: &AppState) -> Value {
 async fn set_vault_balance(state: &AppState, profile_id: &str, cents: i64) {
     state
         .commit_mutation(|world| {
-            if let Some(profile) = world.profile_mut(profile_id) {
-                profile.balances.vault_cents = cents;
+            if world.profile(profile_id).is_none() {
+                return Ok(());
+            }
+            let now = world.world_time_ms;
+            let current = world
+                .profile(profile_id)
+                .map_or(0, |profile| profile.balances.vault_cents);
+            if cents > current {
+                engine::economy::fund_external_contribution(
+                    world,
+                    profile_id,
+                    Wallet::Vault,
+                    cents - current,
+                    engine::economy::ExternalFundingKind::ExternalTopUp,
+                    Some("test_set_vault_balance".to_string()),
+                    "test fund profile",
+                    now,
+                )?;
+            } else if cents < current {
+                engine::economy::remit_to_external(
+                    world,
+                    profile_id,
+                    Wallet::Vault,
+                    current - cents,
+                    "test fund profile",
+                    now,
+                )?;
             }
             Ok(())
         })
@@ -147,8 +211,22 @@ async fn seed_test_bots(state: &AppState, now_ms: i64) {
                     bot.week_index = week;
                     bot.status = "active".to_string();
                 }
-                let account = world.venue_accounts.accounts.entry(actor_id).or_default();
-                account.vault_cents = account.vault_cents.max(TEST_BOT_FUNDS_CENTS);
+                if !world.venue_account_exists(&actor_id, Wallet::Vault) {
+                    engine::economy::open_venue_account(world, &actor_id)?;
+                }
+                let current = world.venue_balance(&actor_id, Wallet::Vault);
+                if current < TEST_BOT_FUNDS_CENTS {
+                    engine::economy::fund_external_contribution(
+                        world,
+                        &actor_id,
+                        Wallet::Vault,
+                        TEST_BOT_FUNDS_CENTS - current,
+                        engine::economy::ExternalFundingKind::EntrantCapital,
+                        Some("test_bot_funding".to_string()),
+                        "test bot funding",
+                        now_ms,
+                    )?;
+                }
             }
             Ok(())
         })
@@ -176,6 +254,7 @@ async fn install_single_budget_bot(
             let firm_id = "firm_battle_budget".to_string();
             let actor_id = "bot_battle_budget".to_string();
             let week = week_index(world.world_time_ms);
+            let now = world.world_time_ms;
             world.bots.initialized = true;
             world.bots.bots.clear();
             world.bots.bots.insert(
@@ -196,13 +275,19 @@ async fn install_single_budget_bot(
                     ..BotFirm::default()
                 },
             );
-            world.venue_accounts.accounts.insert(
-                actor_id.clone(),
-                ActorVenueAccount {
-                    market_cents: 0,
-                    vault_cents,
-                },
-            );
+            if !world.venue_account_exists(&actor_id, Wallet::Vault) {
+                engine::economy::open_venue_account(world, &actor_id)?;
+            }
+            engine::economy::fund_external_contribution(
+                world,
+                &actor_id,
+                Wallet::Vault,
+                vault_cents,
+                engine::economy::ExternalFundingKind::EntrantCapital,
+                Some("test_budget_bot_funding".to_string()),
+                "test budget bot funding",
+                now,
+            )?;
             Ok((firm_id, actor_id))
         })
         .await
@@ -326,7 +411,15 @@ fn assert_no_favorite_fields(value: &Value, context: &str) {
 
 #[tokio::test]
 async fn fresh_full_world_battle_quote_reports_insufficient_bots_until_bots_initialized() {
-    let (app, state) = test_app_full(5101).await;
+    let data_dir = temp_full_data_with_population_disabled();
+    let state = bootstrap_with_store(
+        test_config_with_dir(5101, data_dir.path().to_path_buf()),
+        Arc::new(MemoryWorldStore::new()),
+    )
+    .await
+    .expect("bootstrap full app");
+    common::align_fresh_world_clock(&state).await;
+    let app = build_router(state.clone());
     let boot = send_json(&app, Method::GET, "/api/bootstrap", &[], None).await;
     assert_eq!(boot.status, StatusCode::OK, "{:?}", boot.json);
     assert_eq!(boot.json["games"]["available"], json!(true));

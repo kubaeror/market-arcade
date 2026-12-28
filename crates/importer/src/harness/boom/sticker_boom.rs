@@ -34,13 +34,6 @@ pub fn run_boom_scenario(
         .world_events
         .events
         .retain(|event| event.tier != "boom");
-    world.world_events.events.clear();
-    // Isolate the deterministic boom life cycle from unrelated scheduled
-    // flash/macro/world-event reference shocks so lifecycle bounds measure
-    // the boom unwind itself.
-    world.world_events.content.flash_events.clear();
-    world.world_events.content.macro_events.clear();
-    world.world_events.content.world_events.clear();
     world.world_events.boom_history.clear();
     world.world_events.last_boom_started_ms = None;
     world.world_events.next_boom_due_ms = None;
@@ -49,6 +42,21 @@ pub fn run_boom_scenario(
     world.rules.booms.cadence_ms = 10_000_000_000;
     world.rules.booms.bust_chance_bps = 0;
     world.sync_active_event_kinds(world.world_time_ms);
+    // Regression guard: the lifecycle scenario must keep the normal scheduled
+    // event mix (flash/macro/world templates and active events) rather than
+    // isolating itself by clearing events; report the live counts in notes.
+    let event_mix = (
+        world.world_events.content.flash_events.len(),
+        world.world_events.content.macro_events.len(),
+        world.world_events.content.world_events.len(),
+        world.world_events.events.len(),
+    );
+    if event_mix.0 == 0 || event_mix.1 == 0 || event_mix.2 == 0 {
+        return Err(format!(
+            "sticker boom scenario must preserve normal scheduled event mix, got {}:{}:{}:{}",
+            event_mix.0, event_mix.1, event_mix.2, event_mix.3
+        ));
+    }
     world.advance_ticks(12);
     let tape_before = world.tape.next_id;
     let actions_before = world.bots.total_actions;
@@ -199,8 +207,15 @@ pub fn run_boom_scenario(
         promo_campaign_active,
         promo_discount_max_bps,
         notes: format!(
-            "tick_ms={} boom_duration_ms={} mid_ticks={} end_demand={}",
-            world.rules.tick_ms, duration, mid_ticks, end_demand
+            "tick_ms={} boom_duration_ms={} mid_ticks={} end_demand={} event_mix={}:{}:{}:{}",
+            world.rules.tick_ms,
+            duration,
+            mid_ticks,
+            end_demand,
+            event_mix.0,
+            event_mix.1,
+            event_mix.2,
+            event_mix.3
         ),
         invariants,
     })

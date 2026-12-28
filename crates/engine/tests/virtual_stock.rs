@@ -539,6 +539,16 @@ fn virtual_category_caps_and_buyback_guards_match_tracked_supply() {
     });
     let world = &mut fixture.world;
     let stickers = "stickers";
+    // Virtual baseline stock tracks current market FVM for materialized SKUs
+    // and the catalog seed valuation for untouched virtual SKUs; `sku_fvm_cents`
+    // intentionally returns a live derived quote for all SKUs instead.
+    let tracked_unit_fvm = |sku: &domain::catalog::Sku| -> i64 {
+        world
+            .market
+            .skus
+            .get(&sku.id)
+            .map_or(sku.seed_price_cents.max(1), |state| state.fvm_cents.max(1))
+    };
     let expected_units: u64 = fixture
         .catalog
         .skus
@@ -554,7 +564,7 @@ fn virtual_category_caps_and_buyback_guards_match_tracked_supply() {
         .map(|sku| {
             i64::try_from(world.vault_stock_units(&sku.id))
                 .unwrap_or(i64::MAX)
-                .saturating_mul(world.sku_fvm_cents(&sku.id).max(1))
+                .saturating_mul(tracked_unit_fvm(sku))
         })
         .fold(0i64, i64::saturating_add);
     let total_tracked_fvm: i64 = fixture
@@ -564,7 +574,7 @@ fn virtual_category_caps_and_buyback_guards_match_tracked_supply() {
         .map(|sku| {
             i64::try_from(world.vault_stock_units(&sku.id))
                 .unwrap_or(i64::MAX)
-                .saturating_mul(world.sku_fvm_cents(&sku.id).max(1))
+                .saturating_mul(tracked_unit_fvm(sku))
         })
         .fold(0i64, i64::saturating_add);
     let sticker_skus = u64::try_from(

@@ -288,6 +288,9 @@ impl World {
         let tick_ms = self.rules.tick_ms.max(1);
         let tick_index = u64::try_from(now_ms.div_euclid(tick_ms)).unwrap_or(0);
         let runtimes = std::mem::take(&mut self.world_events.active_booms);
+        // Keep the active boom targets visible to sparse-market-map
+        // protection while each runtime below is processed/updated.
+        self.world_events.active_booms.clone_from(&runtimes);
         let books = if runtimes.is_empty() {
             std::collections::HashMap::new()
         } else {

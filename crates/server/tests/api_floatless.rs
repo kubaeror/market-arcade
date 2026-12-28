@@ -347,7 +347,8 @@ async fn floatless_metadata_suppresses_fake_floats_and_exposes_bulk_flags() {
     assert!(quiet_item["float_micro"].is_null());
     assert!(quiet_item["pattern_tier"].is_null());
 
-    // Hall of Fame excludes floatless from the float board and labels crafts.
+    // Hall of Fame excludes floatless from the float board and does not
+    // surface the legacy illegal sticker on a floatless knife as a craft.
     let hall = get(&app, "/api/hall-of-fame?limit=25", None).await;
     assert_eq!(hall.status, StatusCode::OK, "{:?}", hall.json);
     let museum = hall.json["float_museum"].as_array().expect("float museum");
@@ -358,13 +359,10 @@ async fn floatless_metadata_suppresses_fake_floats_and_exposes_bulk_flags() {
     assert!(hall.json["stats"]["best_float_micro"].is_null());
     assert!(hall.json["stats"]["best_float_percentile_bps"].is_null());
     let crafts = hall.json["top_crafts"].as_array().expect("top crafts");
-    let craft = crafts
-        .iter()
-        .find(|row| row["instance_id"] == owned_id.as_str())
-        .expect("floatless craft entry");
-    assert_eq!(craft["floatless"], true);
-    assert!(craft["float_micro"].is_null());
-    assert!(craft["pattern_label"].is_null());
-    assert!(craft["pattern_tier"].is_null());
-    assert!(craft["display_value_cents"].as_i64().unwrap_or(0) > 0);
+    assert!(
+        !crafts
+            .iter()
+            .any(|row| row["instance_id"] == owned_id.as_str()),
+        "illegal sticker on an ineligible floatless knife must not enter craft ranking: {crafts:?}"
+    );
 }

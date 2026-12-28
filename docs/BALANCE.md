@@ -580,3 +580,47 @@ bytes**, encode **10 ms**, decode **76 ms**, in-memory save+load **49 ms** —
 all within the release test budgets and consistent with the Task 12 table
 above (a concurrent-load run reported 11 911 ms / 2 158 ms; the idle run is
 the release evidence).
+
+## Economy-depth release measurements (T58/T60, full 38,330-SKU catalog)
+
+Measured on the final economy-depth branch with the committed release config
+(`population.enabled=true`, default 1,000 active agents, 2,000 stress) and
+seed 730. Full-catalog release harness short run (1 simulated day per
+difficulty, 15/15 invariant checks passing;
+`cargo test --locked --release -p importer --test full_harness
+machine_readable_harness_summary_serializes_invariant_matrix -- --ignored
+--nocapture`, `total_ms=489,156`):
+
+| Difficulty | `sim_ms` | Snapshot uncompressed | Snapshot compressed (stored) | Wealth participants / Gini / top1 / top10 | Supply growth |
+| --- | ---: | ---: | ---: | --- | ---: |
+| casual | 111,654 | 39,034,226 B | 3,239,921 B | 998 / 6,329 bps / 92 bps / 5,543 bps | 0 bps |
+| standard | 105,501 | 39,032,403 B | 3,238,566 B | 998 / 6,332 bps / 92 bps / 5,544 bps | 0 bps |
+| hardcore | 105,231 | 39,032,374 B | 3,238,882 B | 998 / 6,333 bps / 92 bps / 5,544 bps | 0 bps |
+
+Sticker Boom lifecycle with the normal scheduled event mix: 24 targets,
+reference 954 → peak 1,180 → end 932 cents (peak rise 2,369 bps, end move
+−231 bps), popularity 9,985 → 13,383 → 9,041 bps, demand 10,000 → 10,107 →
+10,255 bps, 6,735 tape prints, 10,195 bot actions, 23 supply injected, promo
+active (max discount 4,913 bps), event mix 19:6:5:0. Stress runs passed 30/30
+checks per difficulty (108,920 sampled checks each; corner entry/exit impact
+−35/2,000 bps, flood `full_reached=true` immediately with 0 units sold under
+the 1,000-agent starting world).
+
+Production verification after the P0 release + write-choke fix (seed 730,
+1,000 active agents, PostgreSQL single writer):
+
+- tick latency before round 2: 2,929 ms first tick; after performance round 2:
+  334 ms first tick, then 235 ms and 195 ms steady-state ticks (250 ms tick
+  deadline target; first tick remains above target at 334 ms);
+- screener cold read 2,634 ms before round 2 → 1,502 ms after, warm cache
+  50 ms;
+- snapshot checkpoint: 6,722,934 B serialized / ~657 KB stored compressed at
+  the release checkpoint (codec v2 zstd; 32 MiB stored-byte alert threshold);
+- world reset + seed 730 initialization: 2.76 s; `/api/health` catalog counts
+  17,969 base items / 38,330 SKUs / 473 containers; `/api/ready` writer lock
+  healthy.
+
+The 1k/2k scale snapshot budgets in T58 are measured on the curated fixture
+(full-catalog short harness snapshots above are ~39.0 MB uncompressed /
+~3.24 MB compressed); full-catalog 1k/2k extrapolation remains a documented
+risk for T62/follow-up, not silently claimed as measured.

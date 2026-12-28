@@ -463,6 +463,7 @@ export function UpgraderItemPicker({
                   key={entry.key}
                   data-testid="upgrader-inventory-item"
                   data-item-id={entry.itemId}
+                  data-sku={entry.sku}
                   data-kind={entry.kind}
                   data-selected={
                     entry.kind === 'instance' ? (isSelectedInstance ? 'true' : 'false') : selectedStackQty > 0 ? 'true' : 'false'

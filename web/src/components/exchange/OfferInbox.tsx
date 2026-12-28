@@ -134,20 +134,26 @@ export function OfferInbox({
   const stale = offersQuery.isFetching === true && Boolean(offersQuery.data)
 
   const mutation = useMutation({
-    mutationFn: async (state: NonNullable<ConfirmState>) => {
+    mutationFn: async ({
+      state,
+      declineReason,
+    }: {
+      state: NonNullable<ConfirmState>
+      declineReason: string
+    }) => {
       if (state.kind === 'accept') {
         return exchangeApi.acceptOffer(state.offer.id)
       }
       if (state.kind === 'decline') {
-        return exchangeApi.declineOffer(state.offer.id, declineReason.trim() || undefined)
+        return exchangeApi.declineOffer(state.offer.id, declineReason || undefined)
       }
       return exchangeApi.cancelOffer(state.offer.id)
     },
-    onMutate: (state) => {
+    onMutate: ({ state }) => {
       setBusyId(state.offer.id)
       setActionError(null)
     },
-    onSuccess: (offer, state) => {
+    onSuccess: (offer, { state }) => {
       invalidateVenues(queryClient)
       setConfirm(null)
       setBusyId(null)
@@ -163,7 +169,7 @@ export function OfferInbox({
         toast.info(`Offer ${shortRef(offer.id)} cancelled.`, 'Offer cancelled')
       }
     },
-    onError: (error, state) => {
+    onError: (error, { state }) => {
       setBusyId(null)
       setActionError(error)
       toast.error(errorMessage(error), state.kind === 'accept' ? 'Could not accept offer' : 'Action failed')
@@ -305,7 +311,7 @@ export function OfferInbox({
         loading={mutation.isPending}
         onConfirm={() => {
           if (confirm) {
-            mutation.mutate(confirm)
+            mutation.mutate({ state: confirm, declineReason: declineReason.trim() })
           }
         }}
       >

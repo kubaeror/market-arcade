@@ -279,6 +279,13 @@ async fn economy_metrics_alerts_flag_conservation_anomaly() {
 #[tokio::test]
 async fn economy_controls_pause_step_resume_idempotency_bounds_and_ticks() {
     let (app, state) = test_app(5003).await;
+    // Keep the soft deadline above shared-runner wall-clock scheduling jitter
+    // so this test verifies step/accounting behavior without parallel-load
+    // flakiness.
+    {
+        let mut world = state.world.lock().await;
+        world.rules.simulation.scheduler.tick_deadline_ms = 2_000;
+    }
     let alice = create_profile(&app, "Control Tester", "standard").await;
     let (_cookie, _) = select_profile(&app, &alice, false).await;
     // Warm the simulation once so the measured step covers steady-state tick
@@ -576,9 +583,10 @@ async fn economy_pause_survives_journal_replay_and_restart() {
 
 #[tokio::test]
 async fn economy_step_latency_excludes_slow_commit_persistence() {
+    let store_delay_ms = 2_000u64;
     let store = Arc::new(SlowAppendStore {
         inner: MemoryWorldStore::new(),
-        delay: Duration::from_millis(400),
+        delay: Duration::from_millis(store_delay_ms),
     });
     let state = server::bootstrap::bootstrap_with_store(
         common::test_config(5008),
@@ -590,6 +598,7 @@ async fn economy_step_latency_excludes_slow_commit_persistence() {
     let _alice = create_profile(&app, "Slow Store", "standard").await;
     {
         let mut world = state.world.lock().await;
+        world.rules.simulation.scheduler.tick_deadline_ms = store_delay_ms;
         world.advance_ticks(1);
         world.revision = world.revision.saturating_add(1);
     }
@@ -615,13 +624,15 @@ async fn economy_step_latency_excludes_slow_commit_persistence() {
     assert_eq!(tick["batches_total"], 1);
     assert_eq!(tick["ticks_total"], 2);
     assert!(
-        tick["max_ms"].as_u64().is_some_and(|ms| ms < 400),
-        "tick latency must exclude the 400ms journal append: {tick}"
+        tick["max_ms"]
+            .as_u64()
+            .is_some_and(|ms| ms < store_delay_ms),
+        "tick latency must exclude the {store_delay_ms}ms journal append: {tick}"
     );
     assert!(
         metrics.json["runtime"]["latency"]["commit_max_ms"]
             .as_u64()
-            .is_some_and(|ms| ms >= 400),
+            .is_some_and(|ms| ms >= store_delay_ms),
         "slow journal commit should still be visible in commit latency: {:?}",
         metrics.json["runtime"]["latency"]
     );

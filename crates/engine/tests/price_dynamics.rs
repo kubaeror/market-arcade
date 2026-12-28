@@ -636,6 +636,8 @@ fn multi_tick_delta_uses_sqrt_diffusion_and_stays_bounded() {
 #[test]
 fn derived_read_paths_move_untouched_skus_without_materializing_catalog() {
     let (catalog, content) = common::load_catalog_and_content(&common::repository_data_dir());
+    let mut content = content.clone();
+    content.config.simulation.population.enabled = false;
     let mut world =
         initialize_new_world(&catalog, &content, &content.config, 730, T0).expect("world");
     assert!(catalog.skus.len() >= 38_000);
@@ -729,6 +731,62 @@ fn derived_read_paths_move_untouched_skus_without_materializing_catalog() {
         let after = world.derived_market_state(sku).expect("derived");
         assert_eq!(after.reference_cents, previous.reference_cents);
         assert!(after.volatility_bps >= previous.volatility_bps);
+    }
+}
+
+#[test]
+fn active_boom_targets_survive_sparse_touched_eviction_and_prune() {
+    let (mut world, catalog) = common::market_world(T0);
+    world
+        .trigger_boom_template("boom_sticker_boom", "test", T0)
+        .expect("trigger sticker boom");
+    let targets: Vec<String> = world
+        .world_events
+        .active_booms
+        .iter()
+        .find(|boom| boom.kind == "sticker_boom")
+        .map(|boom| boom.targets.clone())
+        .expect("sticker boom runtime");
+    assert!(!targets.is_empty(), "boom targets required");
+    let mut others = catalog
+        .skus
+        .iter()
+        .map(|sku| sku.id.clone())
+        .filter(|id| !targets.contains(id));
+    for sku in others.by_ref().take(MAX_TOUCHED_SKU_STATES - 4) {
+        world.market.ensure_state(&sku).expect("prefill state");
+    }
+    // Boom shocks insert target states while the sparse map is hot; active
+    // boom targets must rank above ordinary book-indexed entries.
+    for sku in &targets {
+        world
+            .apply_reference_shock(sku, 1_000)
+            .expect("boom shock target");
+    }
+    assert!(
+        world.market.skus.len() <= MAX_TOUCHED_SKU_STATES,
+        "touched map must stay capped"
+    );
+    // Additional non-target touches through world hooks leave targets intact.
+    for sku in others.take(32) {
+        world
+            .set_vault_quote_hook(&sku, Some(123))
+            .expect("touch non-target");
+    }
+    assert_eq!(world.market.skus.len(), MAX_TOUCHED_SKU_STATES);
+    for sku in &targets {
+        assert!(
+            world.market.skus.contains_key(sku),
+            "active boom target {sku} evicted by ensure_state"
+        );
+    }
+    world.on_market_tick(T0 + TICK_MS);
+    assert_eq!(world.market.skus.len(), MAX_TOUCHED_SKU_STATES);
+    for sku in &targets {
+        assert!(
+            world.market.skus.contains_key(sku),
+            "active boom target {sku} evicted by market prune"
+        );
     }
 }
 

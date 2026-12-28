@@ -63,6 +63,7 @@ export const test = base.extend<{ ctx: TestCtx }>({
     const operator = await request.newContext({
       baseURL: API_BASE,
       extraHTTPHeaders: { Authorization: `Bearer ${OPERATOR_KEY}` },
+      timeout: 60_000,
     })
     const created: string[] = []
 
@@ -81,12 +82,25 @@ export const test = base.extend<{ ctx: TestCtx }>({
       // Best-effort cleanup; the freshly started server normally has no session.
     }
 
+    // API-only test setup can run for longer than the 30 s inactivity timeout
+    // on loaded CI runners before the browser page loads and starts its own
+    // heartbeat; keep the active session alive for the fixture lifetime.
+    let heartbeatTimer: ReturnType<typeof setInterval> | undefined
+    const startHeartbeat = () => {
+      if (heartbeatTimer) return
+      heartbeatTimer = setInterval(() => {
+        void page.request
+          .post('/api/session/heartbeat', { data: {}, timeout: 15_000 })
+          .catch(() => {})
+      }, 8_000)
+    }
+
     const post = async <T,>(path: string, data: unknown = {}) => {
-      const response = await page.request.post(path, { data })
+      const response = await page.request.post(path, { data, timeout: 60_000 })
       return jsonOf<T>(response)
     }
     const get = async <T,>(path: string) => {
-      const response = await page.request.get(path)
+      const response = await page.request.get(path, { timeout: 60_000 })
       return jsonOf<T>(response)
     }
     const testHelper = async <T,>(path: string, data: unknown) => {
@@ -109,6 +123,7 @@ export const test = base.extend<{ ctx: TestCtx }>({
       const profile = createdRes.profile
       created.push(profile.id)
       await post('/api/session/select', { profile_id: profile.id, replace: true })
+      startHeartbeat()
       if (opts.marketCents) {
         await testHelper('/funds', {
           profile_id: profile.id,
@@ -162,6 +177,7 @@ export const test = base.extend<{ ctx: TestCtx }>({
 
     await provide(ctx)
 
+    if (heartbeatTimer) clearInterval(heartbeatTimer)
     for (const id of created) {
       try {
         await operator.post(`/api/operator/profiles/${id}/retire`, { data: {} })

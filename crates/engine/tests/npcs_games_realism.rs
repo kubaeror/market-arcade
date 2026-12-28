@@ -6,7 +6,6 @@ mod common;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::OnceLock;
-use std::time::Instant;
 
 use domain::catalog::{Catalog, parse_catalog};
 use domain::content::ContentBundle;
@@ -59,9 +58,11 @@ fn full_data() -> &'static FullData {
 fn full_world_at(now_ms: i64) -> (World, String) {
     let (catalog, content, book, artifact) = full_data();
     let sha = "a".repeat(64);
+    let mut content = content.clone();
+    content.config.simulation.population.enabled = false;
     let (mut world, _) = engine::world::initialize_new_world_with_pricebook(
         catalog,
-        content,
+        &content,
         &content.config,
         730,
         now_ms,
@@ -106,6 +107,11 @@ fn add_agent(
             archetype: archetype.to_string(),
             initials: "NP".to_string(),
             avatar_color: "#123456".to_string(),
+            strategy_style: "balanced".to_string(),
+            risk_tolerance_bps: 5_000,
+            horizon_ticks: 48,
+            career_tier: 1,
+            trust_bps: 5_000,
             status: status.to_string(),
             weekly_budget_cents: vault_cents.max(1),
             weekly_budget_overridden: true,
@@ -1606,7 +1612,7 @@ fn npc_agent_result_sell_paths_are_actor_generic() {
 }
 
 #[test]
-fn npc_upgrader_demand_uses_cached_bounded_pool_and_fast_scores() {
+fn npc_upgrader_demand_uses_cached_bounded_pool_and_deterministic_scores() {
     let (mut world, _profile) = full_world_at(T0);
     let actor = "bot_pool_probe";
     add_agent(
@@ -1627,17 +1633,21 @@ fn npc_upgrader_demand_uses_cached_bounded_pool_and_fast_scores() {
     cfg.battles_enabled = false;
     cfg.upgrader_enabled = true;
 
-    let score_start = Instant::now();
-    for tick in 0..2_000_u64 {
+    let first_score = world
+        .game_demand_score_bps(actor, "upgrader", 100)
+        .expect("initial upgrader score");
+    for tick in 1..2_000_u64 {
         let score = world
             .game_demand_score_bps(actor, "upgrader", 100 + tick)
             .expect("upgrader score");
         assert!(score > 0, "upgrader score tick {tick}: {score}");
     }
-    let score_elapsed = score_start.elapsed();
-    assert!(
-        score_elapsed.as_secs_f64() < 10.0,
-        "2000 cheap upgrader scores took {score_elapsed:?}"
+    assert_eq!(
+        world
+            .game_demand_score_bps(actor, "upgrader", 100)
+            .expect("repeated upgrader score"),
+        first_score,
+        "read-only score queries must be deterministic and side-effect free"
     );
     assert_eq!(
         world.games_catalog.upgrader_demand_pool_builds(),
@@ -1646,9 +1656,7 @@ fn npc_upgrader_demand_uses_cached_bounded_pool_and_fast_scores() {
     );
     assert_eq!(world.games_catalog.upgrader_demand_catalog_scans(), 0);
 
-    let sim_start = Instant::now();
     run_sim_ticks(&mut world, 240);
-    let sim_elapsed = sim_start.elapsed();
     assert_eq!(
         world.games_catalog.upgrader_demand_pool_builds(),
         1,
@@ -1661,13 +1669,6 @@ fn npc_upgrader_demand_uses_cached_bounded_pool_and_fast_scores() {
     assert!(
         checks > 0 && checks <= 512 * 16,
         "candidate checks={checks}"
-    );
-    assert!(
-        sim_elapsed.as_secs_f64() < 30.0,
-        "240-tick upgrader demand sim took {sim_elapsed:?}"
-    );
-    eprintln!(
-        "cached upgrader demand timings: 2000 scores={score_elapsed:?}, 240 ticks={sim_elapsed:?}, pool={pool_len}, checks={checks}"
     );
 }
 

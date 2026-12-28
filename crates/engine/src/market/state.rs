@@ -557,6 +557,31 @@ impl MarketState {
     ///
     /// Returns [`WorldError::InvalidSku`] when unknown.
     pub fn ensure_state(&mut self, sku: &str) -> Result<&mut SkuMarketState, WorldError> {
+        self.ensure_state_inner(sku, None)
+    }
+
+    /// Same as [`Self::ensure_state`] while preserving active boom target
+    /// SKUs above ordinary book-indexed entries during eviction.
+    pub(crate) fn ensure_state_with_boom_protection(
+        &mut self,
+        sku: &str,
+        active_booms: &[crate::world_events::BoomRuntime],
+    ) -> Result<&mut SkuMarketState, WorldError> {
+        if self.skus.contains_key(sku) || self.skus.len() < MAX_TOUCHED_SKU_STATES {
+            return self.ensure_state_inner(sku, None);
+        }
+        let protected: std::collections::BTreeSet<&str> = active_booms
+            .iter()
+            .flat_map(|boom| boom.targets.iter().map(String::as_str))
+            .collect();
+        self.ensure_state_inner(sku, Some(&protected))
+    }
+
+    fn ensure_state_inner(
+        &mut self,
+        sku: &str,
+        protected: Option<&std::collections::BTreeSet<&str>>,
+    ) -> Result<&mut SkuMarketState, WorldError> {
         let seed_price = self.require_seed(sku)?.seed_price_cents;
         if !self.skus.contains_key(sku) && self.skus.len() >= MAX_TOUCHED_SKU_STATES {
             let keep: std::collections::BTreeSet<String> =
@@ -565,7 +590,10 @@ impl MarketState {
                 .skus
                 .iter()
                 .map(|(entry_sku, state)| {
-                    let preferred = u8::from(keep.contains(entry_sku));
+                    let boom_target =
+                        protected.is_some_and(|skus| skus.contains(entry_sku.as_str()));
+                    let book = keep.contains(entry_sku);
+                    let preferred = if boom_target { 2 } else { u8::from(book) };
                     (preferred, state.last_dynamics_tick, entry_sku.clone())
                 })
                 .collect();

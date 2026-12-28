@@ -2,10 +2,16 @@
 # VAULT730 post-deploy smoke test.
 #
 # Runs read-only checks (health, bootstrap, SPA shell/security headers, catalog,
-# catalog image, TEST_HELPERS disabled) and, unless SMOKE_READ_ONLY=1, a safe
+# catalog image, agent directory, account-backed market depth, TEST_HELPERS
+# disabled) and, unless SMOKE_READ_ONLY=1, a safe
 # mutation flow against a disposable profile: operator auth -> profile create
 # -> session select -> voucher code redeem -> Market limit order + cancel ->
 # VAULT730 purchase -> session leave -> profile retire -> profile purge.
+#
+# Checks release invariants: catalog counts 17,969/38,330/473, 1,000-agent
+# population/directory, account-backed executable market depth, operator
+# economy metrics/conservation, recipient credit deltas, and the existing
+# profile/trade/vault flows.
 #
 # Usage:
 #   BASE_URL=http://market.local OPERATOR_KEY=... scripts/post-deploy-smoke.sh
@@ -138,11 +144,14 @@ if [[ "$DB_STATE" != "ok" ]]; then
     fail "health database is '$DB_STATE' (expected 'ok')"
   fi
 fi
-BASE_ITEMS="$(jq -r '.catalog_counts.base_items // 0' "$BODY")"
+BASE_ITEMS="$(jq -er '.catalog_counts.base_items // 0' "$BODY")"
 SKUS="$(jq -er '.catalog_counts.skus // 0' "$BODY")"
+CONTAINERS="$(jq -er '.catalog_counts.containers // 0' "$BODY")"
 QUESTS="$(jq -er '.content_counts.quests // 0' "$BODY")"
-[[ "$BASE_ITEMS" -gt 0 && "$SKUS" -gt 0 && "$QUESTS" -gt 0 ]] || fail "health catalog/content counts are empty"
-echo "  ok: database=$DB_STATE base_items=$BASE_ITEMS skus=$SKUS quests=$QUESTS"
+[[ "$BASE_ITEMS" -eq 17969 && "$SKUS" -eq 38330 && "$CONTAINERS" -eq 473 ]] \
+  || fail "release catalog counts drift: base_items=$BASE_ITEMS skus=$SKUS containers=$CONTAINERS (expected 17969/38330/473)"
+[[ "$QUESTS" -gt 0 ]] || fail "health content quests count is empty"
+echo "  ok: database=$DB_STATE base_items=$BASE_ITEMS skus=$SKUS containers=$CONTAINERS quests=$QUESTS"
 
 step "ready"
 request GET /api/ready
@@ -177,8 +186,10 @@ step "catalog and image"
 request GET "/api/market/items?per_page=1&sort=best_price"
 expect_status 200 "market items"
 SKU="$(jq -er '.items[0].sku' "$BODY")"
+ITEM_NAME="$(jq -er '.items[0].name' "$BODY")"
 IMAGE="$(jq -er '.items[0].image' "$BODY")"
 REFERENCE_CENTS="$(jq -er '.items[0].reference_price_cents' "$BODY")"
+[[ -n "$ITEM_NAME" && "$ITEM_NAME" != "$SKU" ]] || fail "market item missing catalog display name"
 request GET "/images/$IMAGE"
 expect_status 200 "catalog image $IMAGE"
 if ! grep -qi '^content-type: *image/' "$HEADERS"; then
@@ -186,7 +197,24 @@ if ! grep -qi '^content-type: *image/' "$HEADERS"; then
 fi
 request GET "/images/does-not-exist-smoke.png"
 expect_status 404 "unknown image fallback"
-echo "  ok: sku=$SKU image=$IMAGE reference_cents=$REFERENCE_CENTS"
+echo "  ok: sku=$SKU name=$ITEM_NAME image=$IMAGE reference_cents=$REFERENCE_CENTS"
+
+step "release population and agent directory"
+request GET "/api/agents?limit=1"
+expect_status 200 "agents directory"
+AGENT_TOTAL="$(jq -er '.total' "$BODY")"
+[[ "$AGENT_TOTAL" -ge 1000 ]] || fail "release population must expose at least 1,000 agents (got $AGENT_TOTAL)"
+echo "  ok: agents_total=$AGENT_TOTAL"
+
+step "account-backed executable market depth"
+request GET "/api/market/items/$SKU/book?depth=5"
+expect_status 200 "market book"
+BOOK_BIDS="$(jq -er '.bids | length' "$BODY")"
+BOOK_ASKS="$(jq -er '.asks | length' "$BODY")"
+BOOK_MM_QTY="$(jq -er '([.bids[], .asks[]] | map(.market_maker_qty // 0) | add) // 0' "$BODY")"
+[[ "$BOOK_BIDS" -gt 0 && "$BOOK_ASKS" -gt 0 && "$BOOK_MM_QTY" -gt 0 ]] \
+  || fail "sample book missing account-backed bids/asks (bids=$BOOK_BIDS asks=$BOOK_ASKS mm_qty=$BOOK_MM_QTY)"
+echo "  ok: sku=$SKU bids=$BOOK_BIDS asks=$BOOK_ASKS market_maker_qty=$BOOK_MM_QTY"
 
 step "test helpers disabled"
 request GET /api/test/status
@@ -202,9 +230,14 @@ fi
 [[ -n "$OPERATOR_KEY" ]] || fail "OPERATOR_KEY is required (or set SMOKE_READ_ONLY=1)"
 
 # --- mutation flow on a disposable profile ---------------------------------
-step "operator auth"
+step "operator auth and economy metrics"
 request GET /api/operator/world "" --auth
 expect_status 200 "operator auth"
+request GET /api/operator/economy/metrics "" --auth
+expect_status 200 "economy metrics"
+jq -e '.money.conservation_ok == true and .population.agents.active >= 1000 and .market_quality.executable_skus > 0 and .runtime.deadlines.tick_deadline_ms == 250 and (.market_quality.volatility_bps | type) == "number"' "$BODY" >/dev/null \
+  || fail "operator economy metrics invariant check failed"
+echo "  ok: agents=$(jq -r '.population.agents.active' "$BODY") executable_skus=$(jq -r '.market_quality.executable_skus' "$BODY") conservation_ok=true"
 
 step "check no active session"
 request GET /api/profiles
@@ -239,7 +272,10 @@ if [[ "$CATCHING" == "true" ]]; then
   echo "  catch-up finished"
 fi
 
-step "redeem operator voucher code"
+step "redeem operator voucher code and verify recipient credit"
+request GET /api/me "" --cookie
+expect_status 200 "session profile"
+BALANCE_BEFORE="$(jq -er '.balances.market_cents' "$BODY")"
 request POST /api/operator/codes \
   '{"wallet":"market","amount_cents":500,"max_redemptions":1,"per_profile_once":true,"note":"post-deploy smoke"}' --auth
 expect_status 201 "create code"
@@ -248,8 +284,12 @@ request POST /api/codes/redeem "$(jq -cn --arg code "$SMOKE_CODE" '{code:$code}'
 expect_status 200 "redeem code"
 AMOUNT="$(jq -er '.amount_cents' "$BODY")"
 BALANCE="$(jq -er '.balance_cents' "$BODY")"
-[[ "$AMOUNT" == 500 && "$BALANCE" -ge 500 ]] || fail "code redeem credited unexpected amount"
-echo "  ok: wallet=market amount_cents=$AMOUNT balance_cents=$BALANCE"
+request GET /api/me "" --cookie
+expect_status 200 "session profile after redeem"
+BALANCE_AFTER="$(jq -er '.balances.market_cents' "$BODY")"
+[[ "$AMOUNT" == 500 && "$BALANCE" -ge 500 && "$BALANCE_AFTER" -eq $((BALANCE_BEFORE + 500)) ]] \
+  || fail "code redeem did not credit recipient by exactly 500 cents (before=$BALANCE_BEFORE after=$BALANCE_AFTER amount=$AMOUNT)"
+echo "  ok: wallet=market amount_cents=$AMOUNT balance_before=$BALANCE_BEFORE balance_after=$BALANCE_AFTER"
 
 step "Market limit order + cancel"
 BID_CENTS=$((REFERENCE_CENTS / 2))

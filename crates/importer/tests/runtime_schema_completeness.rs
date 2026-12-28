@@ -234,7 +234,7 @@ fn committed_content_matches_runtime_schema_and_counts() {
         imp_config.simulation.population.bands,
         rt_config.simulation.population.bands
     );
-    assert!(!imp_config.simulation.population.enabled);
+    assert!(imp_config.simulation.population.enabled);
     assert_eq!(
         imp_config.simulation.volatility.collar_min_bps,
         rt_config.simulation.volatility.collar_min_bps

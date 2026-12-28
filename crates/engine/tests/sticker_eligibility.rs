@@ -119,7 +119,7 @@ fn knife_glove_and_agent_reject_craft_and_seed_application() {
     world
         .mint_stack(&profile, STICKER_A, 6, 600, "test", None, None)
         .expect("sticker stack");
-    for sku in [KNIFE, GLOVE, AGENT_STACK] {
+    for sku in [KNIFE, GLOVE] {
         let id = mint_unique(&mut world, &profile, sku);
         let err = world
             .preview_sticker_craft(&profile, &id, &craft_one())
@@ -147,6 +147,43 @@ fn knife_glove_and_agent_reject_craft_and_seed_application() {
         assert!(stored.stickers.is_empty(), "{sku}");
         assert_eq!(stored.cost_basis_cents, before_basis, "{sku}");
     }
+    // Agents are stackable catalog items (zero sticker slots): they must not
+    // materialize as unique instances, and a stack id is not a valid craft
+    // target. This exercises the real rejection paths without bypassing the
+    // supply-ledger stackable/unique invariant.
+    let meta = world.catalog.sku(AGENT_STACK).expect("agent meta").clone();
+    let err = world
+        .mint_instance(
+            &profile,
+            AGENT_STACK,
+            100_000,
+            meta.wear.clone(),
+            meta.edition.clone(),
+            300,
+            "test",
+            None,
+            None,
+        )
+        .expect_err("stackable agent cannot be minted as a sticker instance");
+    assert!(matches!(err, engine::WorldError::InvalidQty(_)), "{err:?}");
+    world
+        .mint_stack(&profile, AGENT_STACK, 1, 300, "test", None, None)
+        .expect("agent stack");
+    let stack_id = world
+        .inventory
+        .stacks
+        .values()
+        .find(|stack| stack.owner_id == profile && stack.sku == AGENT_STACK)
+        .expect("agent stack exists")
+        .id
+        .clone();
+    let err = world
+        .preview_sticker_craft(&profile, &stack_id, &craft_one())
+        .expect_err("agent stack is not a craft target");
+    assert!(
+        matches!(err, engine::WorldError::InstanceNotFound { .. }),
+        "{err:?}"
+    );
 }
 
 #[test]

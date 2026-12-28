@@ -695,14 +695,16 @@ fn fixture() -> SourceBundle {
         ],
         vec![crate_item_from_skin(&skins, "skin-glove-0")],
     ));
-    crates.push(make_crate(
+    let mut empty_crate = make_crate(
         "crate-empty",
         "Empty Capsule",
         Some("Sticker Capsule"),
         "rarity_common_highlight",
         Vec::new(),
         Vec::new(),
-    ));
+    );
+    empty_crate.market_hash_name = Some("Empty Capsule".to_owned());
+    crates.push(empty_crate);
 
     let keys: Vec<SourceKey> = (0..5)
         .map(|i| SourceKey {

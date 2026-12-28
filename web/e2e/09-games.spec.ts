@@ -74,7 +74,17 @@ async function revealAllCaseOutcomes(page: Page, expected: number): Promise<void
   if (await skip.isVisible().catch(() => false)) {
     await skip.click()
   }
-  await expect(page.getByTestId('game-outcome')).toHaveCount(expected)
+  // Outcomes are SKU-grouped cards: singles render `game-outcome` (count 1),
+  // duplicates render `game-outcome-group` with their data-count.
+  await expect
+    .poll(async () =>
+      page.evaluate(() => {
+        const singles = document.querySelectorAll('[data-testid="game-outcome"]').length
+        const groups = Array.from(document.querySelectorAll('[data-testid="game-outcome-group"]'))
+        return singles + groups.reduce((sum, group) => sum + Number(group.getAttribute('data-count') ?? '0'), 0)
+      }),
+    )
+    .toBe(expected)
 }
 
 test.describe('VAULT730 Games Arcade full-catalog flows', () => {
@@ -191,11 +201,18 @@ test.describe('VAULT730 Games Arcade full-catalog flows', () => {
     await expect(page.getByTestId('game-open-result')).toBeVisible()
     await expect(page.getByTestId('game-open-result')).toContainText(`Opened 5 cases · ${CHEAP_CASE_NAME}`)
     await revealAllCaseOutcomes(page, 5)
+    for (const group of await page.getByTestId('game-outcome-expand').all()) {
+      await group.click()
+    }
     const renderedOutcomeSkus = await page
-      .getByTestId('game-outcome')
+      .locator('[data-testid="game-outcome"], [data-testid="game-outcome-detail"]')
       .evaluateAll((nodes) => nodes.map((node) => node.getAttribute('data-sku')))
-    expect(renderedOutcomeSkus).toEqual(openFiveBody.outcomes.map((outcome) => outcome.sku))
-    for (const outcome of await page.getByTestId('game-outcome').all()) {
+    expect(renderedOutcomeSkus.sort()).toEqual(
+      openFiveBody.outcomes.map((outcome) => outcome.sku).sort(),
+    )
+    for (const outcome of await page
+      .locator('[data-testid="game-outcome"], [data-testid="game-outcome-group"]')
+      .all()) {
       await expect(outcome.locator('p').first()).not.toBeEmpty()
       await expect(outcome.locator('img')).toHaveCount(1)
     }
@@ -224,13 +241,16 @@ test.describe('VAULT730 Games Arcade full-catalog flows', () => {
     const batchPreviewBody = (await batchPreviewResponse.json()) as {
       selected_count: number
       can_execute: boolean
-      lines: Array<{ selected: boolean }>
+      lines: Array<{ selected: boolean; sku?: string; item_id: string }>
     }
     expect(batchPreviewBody.lines).toHaveLength(5)
     expect(batchPreviewBody.selected_count).toBe(5)
     expect(batchPreviewBody.lines.every((line) => line.selected)).toBeTruthy()
     expect(batchPreviewBody.can_execute).toBeTruthy()
-    await expect(batchDialog.getByTestId('game-sell-line')).toHaveCount(5)
+    const batchGroupCount = new Set(
+      batchPreviewBody.lines.map((line) => line.sku || line.item_id),
+    ).size
+    await expect(batchDialog.getByTestId('game-sell-line')).toHaveCount(batchGroupCount)
     await expect(batchDialog.getByTestId('game-batch-sell-total')).toContainText('Total proceeds')
     const batchExecute = waitForPost(
       page,
@@ -385,7 +405,7 @@ test.describe('VAULT730 Games Arcade full-catalog flows', () => {
     await expect(page.getByTestId('upgrader-ladder-copy')).toContainText('forfeits the stake')
     await expect(page.getByTestId('upgrader-ladder-copy')).toContainText('There is no stop or cash-out')
 
-    const stackQty = page.getByLabel(`Stake quantity for Sticker | Banana (${BANANA_STACK})`)
+    const stackQty = page.getByLabel('Stake quantity for Sticker | Banana')
     await expect(stackQty).toBeVisible()
     await stackQty.fill('1')
     await expect(page.getByTestId('upgrader-stake-units')).toHaveText('1 / 20 units')

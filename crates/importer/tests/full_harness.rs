@@ -7,7 +7,8 @@ use std::time::Instant;
 use domain::content::config::GameConfig;
 use engine::world::initialize_new_world;
 use importer::harness::{
-    HARNESS_SEED, HarnessOptions, HarnessPopulation, load_data, run_boom_scenario, run_harness,
+    HARNESS_SEED, HarnessOptions, HarnessPopulation, check_harness_invariants_full, load_data,
+    run_boom_scenario, run_harness,
 };
 
 const T0: i64 = 1_700_006_400_000;
@@ -29,8 +30,21 @@ fn sticker_boom_lifecycle_bounds() {
             assert!((800..=8_500).contains(&metrics.peak_reference_rise_bps));
             assert!(metrics.end_reference_move_bps.abs() <= 1_000);
             assert!(metrics.supply_injected_qty > 0);
+            let event_mix = metrics
+                .notes
+                .split("event_mix=")
+                .nth(1)
+                .expect("boom metrics record live event-mix counts");
+            let counts: Vec<usize> = event_mix
+                .split(':')
+                .map(|value| value.parse::<usize>().expect("event-mix count"))
+                .collect();
+            assert!(
+                counts.len() == 4 && counts[..3].iter().all(|count| *count > 0),
+                "boom scenario must preserve scheduled flash/macro/world event templates: {event_mix}"
+            );
             eprintln!(
-                "boom ok: rise={} pre={} peak={} end={} fvm_peak={} supply={}",
+                "boom ok: rise={} pre={} peak={} end={} fvm_peak={} supply={} event_mix={event_mix}",
                 metrics.peak_reference_rise_bps,
                 metrics.pre_reference_cents,
                 metrics.peak_reference_cents,
@@ -74,6 +88,52 @@ fn machine_readable_harness_summary_serializes_invariant_matrix() {
     assert!(agent["snapshot_compressed_bytes"].as_u64().unwrap_or(0) > 0);
     assert!(agent["snapshot_uncompressed_bytes"].as_u64().unwrap_or(0) > 0);
     assert!(agent["deep"]["wealth_gini_bps"].as_i64().is_some());
+}
+
+#[test]
+#[ignore = "day 1 full-catalog all-tradable invariant sweep; run with --release -- --ignored"]
+fn full_catalog_all_tradable_invariant_sweep_covers_every_sku() {
+    let started = Instant::now();
+    let (catalog, content) = load_data(&data_dir()).expect("load full data");
+    let config = content.config.clone();
+    let mut world = initialize_new_world(&catalog, &content, &config, HARNESS_SEED, T0)
+        .expect("full catalog world");
+    world.advance_ticks(1);
+    let report = check_harness_invariants_full(&world).expect("full-catalog invariant sweep");
+    let elapsed_ms = started.elapsed().as_millis();
+    assert!(
+        report.passed(),
+        "all-tradable full-catalog invariant sweep failed"
+    );
+    assert_eq!(
+        report.checks_run,
+        engine::invariants::INVARIANT_REGISTRY.len()
+    );
+    assert!(
+        report.scope_skus > 1_000,
+        "full-catalog sweep must cover full tradable universe, got {}",
+        report.scope_skus
+    );
+    let budget_ms = if cfg!(debug_assertions) {
+        600_000
+    } else {
+        180_000
+    };
+    assert!(
+        elapsed_ms < budget_ms,
+        "full-catalog sweep took {elapsed_ms} ms (budget {budget_ms} ms)"
+    );
+    eprintln!(
+        "{}",
+        serde_json::json!({
+            "scenario": "full_catalog_all_tradable_sweep",
+            "scope_skus": report.scope_skus,
+            "checks_run": report.checks_run,
+            "checks_passed": report.checks_passed,
+            "total_samples": report.total_samples,
+            "elapsed_ms": elapsed_ms,
+        })
+    );
 }
 
 fn build_scale_world(stress: bool) -> (engine::world::World, Instant) {

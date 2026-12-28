@@ -31,28 +31,31 @@ no repository secrets (only the throwaway Postgres service credentials).
 
 Jobs:
 
-- **`rust-slow`** (90-minute job timeout): runs the ignored/release tests
-  sequentially against the Postgres service with `TEST_DATABASE_URL`:
-  1. `cargo test --locked --release -p persistence --test postgres_store -- --ignored --nocapture`
-  2. `cargo test --locked --release -p server --test postgres_bootstrap -- --ignored --nocapture`
-  3. `cargo test --locked --release -p server --test perf -- --ignored --nocapture`
+- **`rust-slow`** (60-minute job timeout; step timeout sum 50 minutes): runs
+  ignored/release tests sequentially against the Postgres service with
+  `TEST_DATABASE_URL`:
+  1. `cargo test --locked --release -p persistence --test postgres_store -- --ignored --nocapture` (step timeout 10m)
+  2. `cargo test --locked --release -p server --test postgres_bootstrap -- --ignored --nocapture` (step timeout 10m)
+  3. `cargo test --locked --release -p server --test perf -- --ignored --nocapture` (step timeout 20m)
   4. `cargo test --locked --release -p engine --test sim_flow -- --ignored --nocapture`
-     (30-day catch-up budget benchmark)
-  5. `cargo test --locked --release -p engine --test full_sim_invariants -- --nocapture`
-     (fast full-sim invariant matrix, step timeout 10m)
-  6. `cargo test --locked --release -p engine --test speed_fairness -- --nocapture`
-     (x1/x1000/chunked replay and deadline fairness, step timeout 15m)
-  7. `cargo test --locked --release -p engine --test full_sim_soak -- --ignored --nocapture --test-threads=1`
+     (30-day catch-up and throughput benchmarks; step timeout 10m)
+  Logs tee to `nightly-logs/*.log` and upload as artifact `nightly-rust-logs`
+  (14-day retention, also on failure).
+- **`rust-harness`** (60-minute job timeout; step timeout sum 50 minutes):
+  1. `cargo test --locked --release -p engine --test full_sim_invariants -- --nocapture`
+     (full-sim invariant matrix, step timeout 10m)
+  2. `cargo test --locked --release -p engine --test speed_fairness -- --nocapture`
+     (x1/x1000/chunked replay and deadline fairness, step timeout 10m)
+  3. `cargo test --locked --release -p engine --test full_sim_soak -- --ignored --nocapture --test-threads=1`
      (7-day week soak, 1k default/2k stress scale, x1000 replay/catch-up
-     equivalence; step timeout 25m)
-  8. `cargo test --locked --release -p importer --test full_harness -- --ignored --nocapture --test-threads=1`
-     (release boom lifecycle bounds, 1k/2k compressed+uncompressed snapshot
-     budgets and full-catalog machine-readable JSON matrix; step timeout 20m)
-  9. `cargo run --locked --release --quiet -p importer -- harness --json --data-dir data`
-     (full-catalog machine-readable short harness summary; step timeout 20m)
-  Each step has its own timeout, tees output to `nightly-logs/*.log`, and the
-  logs are uploaded as artifact `nightly-rust-logs` (14-day retention, also on
-  failure).
+     equivalence; step timeout 15m)
+  4. `cargo test --locked --release -p importer --test full_harness -- --ignored --nocapture --test-threads=1`
+     (release boom lifecycle bounds with normal event mix, full-catalog
+     all-tradable invariant sweep, 1k/2k compressed+uncompressed snapshot
+     budgets and full-catalog machine-readable JSON matrix; step timeout 15m)
+  The JSON matrix probe is the single full-catalog harness run; there is no
+  duplicate separate `harness --json` step. Logs upload as artifact
+  `nightly-harness-logs` (14-day retention).
 - **`harness-long`** (45-minute job timeout): `cargo run --locked --release
   -p importer -- harness --long --data-dir data` (2 simulated weeks per
   difficulty), step timeout 35 minutes, log artifact
@@ -79,8 +82,12 @@ per-check `invariant_matrix` plus 1k/2k compressed/uncompressed snapshot
 metrics, population bands, venue fills/volume and timings. Fully issued lazy
 desk ask ladders restock deterministically at the sparse requote boundary so
 two-sided account-owned coverage holds through multi-day runs while supply
-still materializes concretely per fill. Deep checks run on agent, stress, boom
-and promo-loop worlds; the promo-loop expiry probe
+still materializes concretely per fill. The 1k/2k scale and 7-day soak tests
+use the curated deterministic fixture for runtime feasibility; full-catalog
+coverage comes from the short release harness, its sampled per-scenario matrix
+and the ignored all-tradable sweep, so full-catalog 1k/2k snapshot
+extrapolation remains a documented T60/T61 pre-release risk. Deep checks run
+on agent, stress, boom and promo-loop worlds; the promo-loop expiry probe
 intentionally jumps projected time, so it still checks accounting/ledger/
 snapshot/archive/wealth and deadline stage-run/late-skip bounds while allowing
 the skipped-gap missed-tick counter (contiguous deadline exactness is enforced
@@ -101,15 +108,27 @@ cargo test --locked --release -p engine --test full_sim_soak -- --ignored --noca
 cargo test --locked --release -p importer --test full_harness -- --ignored --nocapture --test-threads=1
 ```
 
-`cargo test --workspace` contains no unmarked multi-day soak/1k/2k tests:
-all heavy soak/scale/snapshot-budget/full-catalog boom/JSON harness probes
-are `#[ignore]` and run only in the nightly release steps above with explicit
-timeouts inside the existing 90-minute Rust / 45-minute nightly budgets.
+Sticker Boom lifecycle bounds are calibrated under the full event mix: the
+scenario does not clear or replace scheduled flash/macro/world events and
+records live event-mix counts in `BoomMetrics.notes` for regression checks.
+The ignored release `full_harness` all-tradable probe runs
+`check_harness_invariants_full` over the committed 38k catalog after a tick and
+reports coverage/check samples/timing. `sim_flow` throughput benchmarks are
+`#[ignore]` release tests with hardware-calibrated budgets anchored to the
+shared-runner baseline at BASE `a4705dbb` and HEAD (x1000 day 8.1 s vs 15 s
+budget, 7-day catch-up 51 s vs 90 s, 30-day catch-up 233 s vs 420 s), keeping
+~1.8x headroom while preserving tick/invariant assertions.
+`cargo test --workspace` contains no unmarked multi-day soak/1k/2k or
+wall-clock benchmark assertions: all heavy soak/scale/snapshot-budget/
+full-catalog boom/all-tradable/JSON harness probes and throughput benchmarks
+are `#[ignore]` and run only in the bounded 60-minute `rust-harness` /
+`rust-slow` release jobs above (and the 45-minute `harness-long` job).
 
 The short CI harness runs in release mode against the full 38k catalog (debug
-mode exceeds the PR job budget); it runs in ~6 minutes once the release
-binary is built (measured 365.6 s locally with full deep invariant checks),
-within the 20-minute step limit.
+mode exceeds the PR job budget); it runs in ~8 minutes once the release
+binary is built (measured 489.2 s `total_ms` for the full-catalog JSON
+harness), well within the 20-minute CI step and 15-minute nightly probe
+limits.
 
 **Web E2E repeat is intentionally not duplicated nightly.** PR CI already runs
 the full Chromium E2E suite on every change; a nightly repeat-each run would
@@ -195,6 +214,12 @@ Gate wiring:
 
 Curated-vs-full isolation:
 
+- Curated tests (`testdata/curated`) use their own `content/config.json` copy
+  with `simulation.population.enabled=false` (other content files symlink to
+  `data/content`) so legacy 28-bot fallback tests stay deterministic and fast
+  while the committed generated `data/content/config.json` enables the
+  1,000-agent release population; full-catalog release/population tests load
+  `data/` directly and assert the enabled default (including seed-730 bands).
 - Curated tests (`testdata/curated`) never require or inherit
   `data/games.json`; without the artifact, public overview reports
   `available: false`, mutations/detail/progression return `503
@@ -206,6 +231,34 @@ Curated-vs-full isolation:
   catalog, content events and PriceBook. A present malformed/mismatched
   artifact fails bootstrap closed; a missing artifact is valid (fail-closed at
   the operation boundary). Docker and compose package `data/games.json`.
+
+## Economy-depth UI and release-flow verification (T59)
+
+The economy-depth UI flows are covered through the existing Vitest suites and
+the serial Playwright stack:
+
+- grouping/bulk/auto-sell: Inventory page/group tests, Trade page/grouping
+  tests, Vault `SellToVaultModal`/cart/buy-all tests, `BulkListMarketModal`
+  presets/CSV/templates tests, Games result/game-drop/auto-sell preference
+  tests;
+- naming/money: `nameHygiene`, `p1Naming`, `namingDisplay` and `format`
+  suites plus the shared USD parser/validation tests;
+- simulation surfaces: `AgentDirectoryPage`, `AgentProfileModal`,
+  `LegacyHall`, `EconomyDashboard`, `LedgerPage`, order-book/depth and
+  vault offer tests, paginated directory/portfolio tests;
+- T59 fixes covered by tests: `BulkImportExport` renders catalog display
+  names instead of raw SKU text, `SellCandidateList` keeps the rarity tint
+  fallback token outside inline hex-style guards, and the order-ticket
+  validation tests assert the stale-quote `quote_id` guard (null and
+  pass-through) for limit and market tickets.
+
+The exhaustive new Playwright spec matrix for every economy-depth page/flow is
+recorded as post-release backlog in [`docs/DEFERRED.md`](DEFERRED.md); the
+existing Chromium E2E suite and all web Vitest/coverage/typecheck/lint/build/
+bundle gates remain the release gates. CI runs the full web gate on every PR.
+Vitest `testTimeout` is 15 s (vs the 5 s default) so heavy jsdom interaction
+suites do not flake on loaded shared runners; assertions and coverage
+thresholds are unchanged.
 
 ## Web coverage baseline
 
@@ -229,17 +282,16 @@ not imported by tests, and excludes:
 There is no generated runtime code in `web/src/` today; if codegen is added
 later, exclude its output directory explicitly and document it here.
 
-Measured baseline on 2026-12-25 after final minor-polish (PB backend
-promo/preview fixes + PW web/UI/tests/E2E polish) on top of Phase E2, main PR
-#41 (VAULT730 Games Arcade), Phase D2a/D2b and the Phase E1 engine lock model:
-839 tests / 185 files.
+Measured baseline on 2026-12-28 after the economy-depth UI/release
+follow-through and T59 guard/name fixes: **1,185 tests / 234 files**
+(`npm --prefix web run test:coverage`, all passing).
 
 | Metric | Measured | CI threshold (`vite.config.ts`) |
 | --- | ---: | ---: |
-| Statements | 74.96% (11,016 / 14,694) | 66% |
-| Branches | 68.88% (12,126 / 17,602) | 60% |
-| Functions | 66.77% (2,990 / 4,478) | 58% |
-| Lines | 75.59% (10,447 / 13,819) | 67% |
+| Statements | 75.57% (14,814 / 19,602) | 66% |
+| Branches | 68.68% (16,199 / 23,585) | 60% |
+| Functions | 67.44% (3,964 / 5,877) | 58% |
+| Lines | 76.18% (14,078 / 18,478) | 67% |
 
 The thresholds keep ~9 points of headroom below the measured baseline so
 small coverage drift (e.g. a single statement) does not fail the gate. CI
@@ -322,16 +374,16 @@ job, so a regression fails the PR. The script prints every measured raw/gzip
 size against its budget and exits non-zero with an explicit list of exceeded
 budgets.
 
-Baseline and budgets on 2026-12-27 after the T25/T26 bulk presets, CSV
-transfer and basket-template UI chunks (no new runtime dependencies):
+Baseline and budgets on 2026-12-28 after the T59 guard/name-hygiene fixes
+(no new runtime dependencies):
 
 | Asset | Measured raw | Budget raw | Measured gzip | Budget gzip |
 | --- | ---: | ---: | ---: | ---: |
-| Total JS (all chunks) | 2,597,483 B | 2,626,000 B | 797,768 B | 806,000 B |
-| Total CSS (1 file) | 198,404 B | 207,000 B | 27,933 B | 29,000 B |
-| Largest JS chunk (`assets/index-DiJTLeWL.js`) | 480,283 B | 600,000 B | 147,902 B | 175,000 B |
-| Entry JS (`assets/index-DiJTLeWL.js`) | 480,283 B | 600,000 B | 147,902 B | 175,000 B |
-| Entry CSS (`assets/index-BAyQRaJu.css`) | 198,404 B | 207,000 B | 27,933 B | 29,000 B |
+| Total JS (all chunks) | 2,613,318 B | 2,626,000 B | 802,168 B | 806,000 B |
+| Total CSS (1 file) | 198,465 B | 207,000 B | 27,938 B | 29,000 B |
+| Largest JS chunk (`assets/index-Bx3iEJzR.js`) | 480,928 B | 600,000 B | 148,121 B | 175,000 B |
+| Entry JS (`assets/index-Bx3iEJzR.js`) | 480,928 B | 600,000 B | 148,121 B | 175,000 B |
+| Entry CSS (`assets/index-C-JvK5KW.css`) | 198,465 B | 207,000 B | 27,938 B | 29,000 B |
 
 Budgets carry ~1% headroom over the measured total JS baseline (~1.1% raw /
 ~1.0% gzip; CSS ~4.3% raw / ~3.8% gzip). Route/overlay code-splitting keeps
@@ -340,8 +392,9 @@ independently. The T25/T26 bulk preset/CSV/template components (mostly
 route-lazy chunks `BulkPresetBar`, `BulkListMarketModal` and
 `SellToVaultModal`) raised total JS above the previous 2,570,000 / 788,000 B
 budget, so the total-JS budget was raised deliberately to 2,626,000 /
-806,000 B (no new runtime dependencies); CSS and entry budgets stayed within
-existing limits. To update after an intentional size change:
+806,000 B (no new runtime dependencies); the T59 guard fixes moved the
+measured baseline slightly to 2,613,318 / 802,168 B within that same budget.
+CSS and entry budgets also remain within their existing limits. To update after an intentional size change:
 run the build and script, confirm the increase is expected/reviewed (e.g. a
 new dependency or route), then update `BUDGETS` in
 `web/scripts/check-bundle-size.mjs` and the table above in the same change.
@@ -385,8 +438,9 @@ Measured next step (after the nightly workflow has run green for a few days):
   and ignored-test coverage reporting are tracked separately.
 - **Rust coverage:** deferred as described above.
 - **Nightly artifact inspection:** if a nightly step fails, download the
-  `nightly-rust-logs` / `nightly-harness-long-logs` artifact and check the
-  captured output; local equivalents are the commands in the table below.
+  matching `nightly-rust-logs` / `nightly-harness-logs` /
+  `nightly-harness-long-logs` artifact and check the captured output; local
+  equivalents are the commands in the table below.
 
 ## Long-gate execution guidance
 

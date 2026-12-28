@@ -96,9 +96,30 @@ fn partner_candidates(world: &crate::world::World, viewer: Option<&str>) -> Vec<
             candidates.push((id.clone(), format!("{id} {} {}", profile.id, profile.name)));
         }
     }
-    candidates.sort_by(|a, b| a.0.cmp(&b.0));
+    // House trade desk, contacts, legacy venue bots and local profiles must
+    // stay visible in the default bounded page even with a 1,000-agent roster;
+    // generated/founder agents follow deterministically by id.
+    candidates.sort_by(|a, b| {
+        partner_priority(&a.0)
+            .cmp(&partner_priority(&b.0))
+            .then_with(|| a.0.cmp(&b.0))
+    });
     candidates.dedup_by(|a, b| a.0 == b.0);
     candidates
+}
+
+fn partner_priority(id: &str) -> u8 {
+    if id == TRADE_DESK_PARTNER_ID {
+        0
+    } else if id.starts_with("contact_") {
+        1
+    } else if crate::venues::LEGACY_VENUE_BOT_ACTORS.contains(&id) {
+        2
+    } else if id.starts_with(PROFILE_PREFIX) {
+        3
+    } else {
+        4
+    }
 }
 
 /// Deterministic bounded partner page with optional case-insensitive search
@@ -118,7 +139,7 @@ pub fn list_partners_page(
         .map(|value| value.trim().to_ascii_lowercase())
         .filter(|value| !value.is_empty());
     let cursor = cursor.map(str::trim).filter(|value| !value.is_empty());
-    let mut filtered: Vec<String> = partner_candidates(world, viewer)
+    let filtered: Vec<String> = partner_candidates(world, viewer)
         .into_iter()
         .filter(|(_, haystack)| {
             needle
@@ -127,12 +148,20 @@ pub fn list_partners_page(
         })
         .map(|(id, _)| id)
         .collect();
-    filtered.sort();
     let total = filtered.len();
-    let remaining: Vec<String> = filtered
-        .into_iter()
-        .filter(|id| cursor.is_none_or(|cursor| id.as_str() > cursor))
-        .collect();
+    let remaining: Vec<String> = match cursor {
+        Some(cursor) => {
+            if let Some(position) = filtered.iter().position(|id| id == cursor) {
+                filtered.into_iter().skip(position + 1).collect()
+            } else {
+                filtered
+                    .into_iter()
+                    .filter(|id| id.as_str() > cursor)
+                    .collect()
+            }
+        }
+        None => filtered,
+    };
     let has_more = remaining.len() > limit;
     let page_ids: Vec<String> = remaining.into_iter().take(limit).collect();
     let next_cursor = if has_more {

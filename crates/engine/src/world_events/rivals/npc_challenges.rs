@@ -167,6 +167,7 @@ impl World {
             created += 1;
         }
         Self::trim_npc_challenges(&mut challenges);
+        challenges.sort_by(|a, b| a.id.cmp(&b.id));
         self.leagues.npc_challenges = challenges;
     }
 
@@ -294,6 +295,7 @@ impl World {
             resolution: String::new(),
         };
         self.leagues.npc_challenges.push(record.clone());
+        self.leagues.npc_challenges.sort_by(|a, b| a.id.cmp(&b.id));
         self.revision = self.revision.saturating_add(1);
         Some(record)
     }

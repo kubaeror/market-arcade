@@ -39,6 +39,7 @@ fn full_catalog_small_world() -> (
     domain::content::ContentBundle,
 ) {
     let (catalog, mut content) = common::load_catalog_and_content(&common::repository_data_dir());
+    content.config.simulation.population.enabled = false;
     for counts in content.config.bots.counts.values_mut() {
         for count in counts.values_mut() {
             *count = 1;

@@ -4,6 +4,7 @@ import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import type { BasketLeg, BasketPreviewResponse, InventoryItem } from '../../api/types'
+import { resolveSkuName } from '../../lib/itemNames'
 import { ToastProvider } from '../ui/ToastProvider'
 import { BulkListMarketModal } from './BulkListMarketModal'
 
@@ -781,9 +782,9 @@ describe('BulkListMarketModal T25/T26 presets, CSV and templates', () => {
     expect(screen.getByLabelText('Group qty cap')).toHaveValue('2')
     await waitFor(() => {
       expect(within(rows[0]!).getByLabelText('Limit price')).toHaveValue('1.47')
-      const previewCall = fetchMock.mock.calls.find(([url]) =>
-        String(url).endsWith('/api/market/baskets/preview'),
-      )
+      const previewCall = fetchMock.mock.calls
+        .filter(([url]) => String(url).endsWith('/api/market/baskets/preview'))
+        .at(-1)
       expect(previewCall).toBeTruthy()
       const body = readBody(previewCall?.[1] as RequestInit) as { legs: BasketLeg[] }
       expect(body.legs).toEqual([
@@ -963,7 +964,7 @@ describe('BulkListMarketModal T25/T26 presets, CSV and templates', () => {
       const result = screen.getByTestId('template-run-result')
       expect(result).toHaveTextContent('executed 1 · failed 1 · skipped 1')
       expect(result).toHaveTextContent('Execute rejected second leg.')
-      expect(result).toHaveTextContent('skin-third_ft_normal · skipped')
+      expect(result).toHaveTextContent(`${resolveSkuName('skin-third_ft_normal')} · skipped`)
     })
     const executes = fetchMock.mock.calls.filter(([url]) =>
       String(url).endsWith('/api/market/baskets/execute'),

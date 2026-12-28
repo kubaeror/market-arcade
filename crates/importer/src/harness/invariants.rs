@@ -401,8 +401,56 @@ fn check_deep_invariants_inner(
     let reloaded_value = reloaded
         .to_snapshot_value()
         .map_err(|err| format!("{context}: snapshot_reload_serialize: {err}"))?;
-    if encoded != encoded_again || reloaded_value != snapshot_value {
-        return fail("snapshot_roundtrip equality/determinism mismatch".to_string());
+    if encoded != encoded_again {
+        return fail("snapshot encode determinism mismatch".to_string());
+    }
+    if reloaded_value != snapshot_value {
+        fn first_diff(
+            left: &serde_json::Value,
+            right: &serde_json::Value,
+            path: &str,
+        ) -> Option<String> {
+            if left == right {
+                return None;
+            }
+            match (left, right) {
+                (serde_json::Value::Object(a), serde_json::Value::Object(b)) => {
+                    for key in a.keys().chain(b.keys()) {
+                        let child = format!("{path}.{key}");
+                        match (a.get(key), b.get(key)) {
+                            (Some(x), Some(y)) => {
+                                if let Some(diff) = first_diff(x, y, &child) {
+                                    return Some(diff);
+                                }
+                            }
+                            (Some(x), None) => {
+                                return Some(format!("{child} missing in reload (original {x})"));
+                            }
+                            (None, Some(y)) => {
+                                return Some(format!("{child} missing in original (reload {y})"));
+                            }
+                            _ => {}
+                        }
+                    }
+                    None
+                }
+                (serde_json::Value::Array(a), serde_json::Value::Array(b)) => {
+                    if a.len() != b.len() {
+                        return Some(format!("{path} length {} != {}", a.len(), b.len()));
+                    }
+                    for (index, (x, y)) in a.iter().zip(b.iter()).enumerate() {
+                        if let Some(diff) = first_diff(x, y, &format!("{path}[{index}]")) {
+                            return Some(diff);
+                        }
+                    }
+                    None
+                }
+                _ => Some(format!("{path} original {left} reload {right}")),
+            }
+        }
+        let detail = first_diff(&snapshot_value, &reloaded_value, "$")
+            .unwrap_or_else(|| "values differ".to_string());
+        return fail(format!("snapshot_roundtrip equality mismatch: {detail}"));
     }
     if encoded.len()
         >= usize::try_from(persistence::SNAPSHOT_SIZE_TARGET_BYTES).unwrap_or(usize::MAX)
@@ -452,7 +500,7 @@ fn check_deep_invariants_inner(
             max_archived
         ));
     }
-    let frozen_limit = max_archived.saturating_mul(4).saturating_add(64);
+    let frozen_limit = engine::sim::bots::frozen_agent_cap(max_archived);
     if world.bots.frozen_agents.len() > frozen_limit {
         return fail(format!(
             "archive_cap frozen agents {} > configured {}",

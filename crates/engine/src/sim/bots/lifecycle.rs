@@ -17,7 +17,7 @@ use domain::content::agent::AGENT_ARCHETYPES;
 use super::init::SeedFirm;
 use super::{
     AgentStatus, BotFirm, BotMemory, FormerAgent, FrozenAgentMarker, PendingReplenish,
-    generate_agent_identity,
+    frozen_agent_cap, generate_agent_identity,
 };
 use crate::ledger::LedgerKind;
 use crate::valuation::mul_div_sat;
@@ -334,7 +334,7 @@ impl World {
     /// supply-owner ledger transfer) to the House Liquidation Desk so no
     /// retired actor state remains unbounded; frozen markers remain for guard
     /// and status resolution (founders are retained; generated markers prune
-    /// deterministically oldest-first at `max_archived * 4 + 64`).
+    /// deterministically oldest-first at [`frozen_agent_cap`]).
     fn prune_former_archive(&mut self, now_ms: i64) {
         let max_archived =
             usize::try_from(self.rules.simulation.population.max_archived).unwrap_or(usize::MAX);
@@ -360,7 +360,7 @@ impl World {
                 None => break,
             }
         }
-        let frozen_limit = max_archived.saturating_mul(4).saturating_add(64);
+        let frozen_limit = frozen_agent_cap(max_archived);
         while self.bots.frozen_agents.len() > frozen_limit {
             let victim = self
                 .bots

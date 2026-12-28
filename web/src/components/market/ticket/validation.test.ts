@@ -42,7 +42,14 @@ describe('validateLimitTicket', () => {
       price_cents: 1250,
       qty: 2,
       instance_ids: null,
+      quote_id: null,
     })
+  })
+
+  it('passes through the stale-quote guard id', () => {
+    const result = validateLimitTicket({ ...base, quoteId: 'quote-123' })
+    expect(result.valid).toBe(true)
+    expect(result.request?.quote_id).toBe('quote-123')
   })
 
   it('reports invalid price and quantity', () => {
@@ -127,7 +134,21 @@ describe('validateMarketTicket', () => {
       sku: 'sku_1',
       qty: 3,
       instance_ids: null,
+      quote_id: null,
     })
+  })
+
+  it('passes through the stale-quote guard id', () => {
+    const result = validateMarketTicket({
+      sku: 'sku_1',
+      side: 'buy',
+      qty: '1',
+      unique: false,
+      selectedIds: [],
+      availableStack: null,
+      quoteId: 'quote-456',
+    })
+    expect(result.request?.quote_id).toBe('quote-456')
   })
 
   it('fills the right IOC confirm cap for buys and sells', () => {

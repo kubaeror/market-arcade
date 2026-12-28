@@ -1345,7 +1345,7 @@ fn boost_until_profit(
 
 #[test]
 fn armory_and_liquidation_sourced_profit_cover_all_source_filtered_objectives() {
-    let now = T0 + 28 * DAY;
+    let mut now = T0 + 28 * DAY;
     let mut world = new_world_at(now);
     let alice = world
         .create_profile("Alice", Difficulty::Casual, None, now)
@@ -1368,58 +1368,71 @@ fn armory_and_liquidation_sourced_profit_cover_all_source_filtered_objectives() 
         .expect("state")
         .active_path = Some("signal".to_string());
 
-    // Real Armory flow: buy pass, earn XP, redeem an offer, boost price and sell.
-    armory::buy_armory_pass(&mut world, &alice, now).expect("pass");
+    // Real Armory flow: buy passes, earn XP, redeem the rotation offer, wait
+    // out reward locks, boost prices and sell. Realized profit objectives
+    // accumulate across sales, so redeem multiple copies before raising the
+    // reference to the collar while all receive the original basis.
+    for _ in 0..3 {
+        armory::buy_armory_pass(&mut world, &alice, now).expect("pass");
+    }
     armory::earn_profile_xp(&mut world, &alice, "quest", 5_000, now);
     let rotation = armory::current_rotation_index(&world);
-    let offers = armory::armory_offers(&world, rotation);
-    let offer = offers
-        .iter()
+    let offer = armory::armory_offers(&world, rotation)
+        .into_iter()
         .max_by_key(|offer| world.sku_fvm_cents(&offer.sku))
-        .cloned()
         .expect("offer");
-    let redeemed = armory::redeem_armory_offer(&mut world, &alice, &offer.id, now).expect("redeem");
-    // Wait out the 6h armory reward lock (72 ticks) then boost and sell.
+    let redemptions: Vec<_> = (0..3)
+        .map(|_| armory::redeem_armory_offer(&mut world, &alice, &offer.id, now).expect("redeem"))
+        .collect();
+    // Wait out the 6h armory reward locks (72 ticks) before selling.
     world.advance_ticks(80);
-    let request = if let Some(instance_id) = redeemed.redemption.instance_id.as_deref() {
-        let instance = world
-            .inventory
-            .instances
-            .get(instance_id)
-            .cloned()
-            .expect("instance");
-        assert_eq!(instance.effective_origin_source(), "armory");
-        engine::vault::BuybackRequest {
-            items: vec![engine::vault::BuybackLineRequest {
-                instance_id: Some(instance.id.clone()),
-                sku: None,
-                qty: Some(1),
-                stack_id: None,
-            }],
-        }
-    } else {
-        let stack = world
-            .inventory
-            .stacks
-            .get(redeemed.redemption.stack_id.as_deref().expect("stack"))
-            .cloned()
-            .expect("stack");
-        assert_eq!(stack.effective_origin_source(), "armory");
-        engine::vault::BuybackRequest {
-            items: vec![engine::vault::BuybackLineRequest {
-                instance_id: None,
-                sku: Some(stack.sku.clone()),
-                qty: Some(stack.qty),
-                stack_id: None,
-            }],
-        }
-    };
-    let cost_basis = redeemed.cost_basis_cents;
-    boost_until_profit(&mut world, &alice, &request, cost_basis, 25_000, 25);
-    let sale = world
-        .execute_buyback(&alice, &request, now)
-        .expect("armory buyback");
-    assert!(sale.total_cents - cost_basis >= 25_000);
+    now = world.world_time_ms;
+    let mut armory_profit = 0i64;
+    for redeemed in redemptions {
+        let request = if let Some(instance_id) = redeemed.redemption.instance_id.as_deref() {
+            let instance = world
+                .inventory
+                .instances
+                .get(instance_id)
+                .cloned()
+                .expect("instance");
+            assert_eq!(instance.effective_origin_source(), "armory");
+            engine::vault::BuybackRequest {
+                items: vec![engine::vault::BuybackLineRequest {
+                    instance_id: Some(instance.id.clone()),
+                    sku: None,
+                    qty: Some(1),
+                    stack_id: None,
+                }],
+            }
+        } else {
+            let stack = world
+                .inventory
+                .stacks
+                .get(redeemed.redemption.stack_id.as_deref().expect("stack"))
+                .cloned()
+                .expect("stack");
+            assert_eq!(stack.effective_origin_source(), "armory");
+            engine::vault::BuybackRequest {
+                items: vec![engine::vault::BuybackLineRequest {
+                    instance_id: None,
+                    sku: Some(stack.sku.clone()),
+                    qty: Some(stack.qty),
+                    stack_id: None,
+                }],
+            }
+        };
+        let cost_basis = redeemed.cost_basis_cents;
+        let remaining = 25_000i64.saturating_sub(armory_profit).max(1);
+        boost_until_profit(&mut world, &alice, &request, cost_basis, remaining, 25);
+        let sale = world
+            .execute_buyback(&alice, &request, now)
+            .expect("armory buyback");
+        let realized = sale.total_cents.saturating_sub(cost_basis);
+        assert!(realized > 0, "armory sale must realize positive profit");
+        armory_profit = armory_profit.saturating_add(realized);
+    }
+    assert!(armory_profit >= 25_000);
     for quest_id in armory_quests {
         let view = world.quest_view(&alice, quest_id).expect("view");
         assert_eq!(
