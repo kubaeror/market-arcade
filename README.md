@@ -135,6 +135,9 @@ controller performs the external GitHub push and Coolify deployment at
   scripts, retention, offsite hook, restore drills), [`docs/API.md`](docs/API.md) (every route, auth,
   error index, SSE reference, test helpers, idempotency/atomicity),
   [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md),
+  [`docs/ECONOMY_SIMULATION.md`](docs/ECONOMY_SIMULATION.md) (full-simulation
+  agents, money/supply, liquidity, scheduling, persistence, observability and
+  deferred backlog),
   [`docs/GAMES.md`](docs/GAMES.md) (generated Games Arcade odds, EV/RTP,
   intrinsic value, progression, leaderboards and idempotency rules),
   [`docs/BALANCE.md`](docs/BALANCE.md) (harness metrics and release perf),

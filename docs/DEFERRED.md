@@ -1,5 +1,41 @@
 # VAULT730 Known Issues & Deferred Inventory
 
+## Post-release economy-depth backlog (2026-12-27)
+
+The P0 economy-depth release and full 1,000-agent simulation shipped with the
+following explicitly deferred P1/P2 plan tasks. They were not implemented or
+documented as active features; their configuration schemas exist only as
+disabled/staged contracts where noted in [`docs/CONTENT.md`](CONTENT.md):
+
+- **T38** advanced order/friction profile (stops, pegged quotes, maker-taker,
+  latency/trade-hold realism; `simulation.order_profile` contract only).
+- **T39** RFQ/dark pool/streaming/SOR extensions (`rfq`/`stream` config
+  contracts stay disabled by default).
+- **T44** equilibrium/demand-cycle/forecast-accuracy/hedging depth.
+- **T45** index baskets/event-linked derivatives/hedging instruments.
+- **T51** incremental event log and time-travel replay debugger.
+- **T52** multi-world sharding, telemetry export and offline scenario editor
+  (`telemetry`/`scenario` contracts stay disabled by default).
+- **T56** sponsorships, richer negotiation/analyst forecasts and prediction
+  depth.
+- **T57** tournaments, narrative markets and legacy-hall extensions.
+- **T62** nightly extended chaos/restore/alert drills.
+- **T63** fuzz/mutation/cross-platform replay and simulation analytics
+  calibration.
+- **T59 deferred matrix:** the exhaustive new Playwright E2E matrix for every
+  economy-depth page/flow (grouping/bulk/directory/economy dashboard/order
+  book) beyond the existing suite and focused component/unit coverage.
+
+Known release boundaries: the curated test fixture keeps
+`population.enabled=false` (and its own `config.json`) to test legacy 28-bot
+fallback determinism while the committed generated `data/content/config.json`
+enables the 1,000-agent population; 1k/2k snapshot budgets are measured on the
+curated fixture and full-catalog 1k/2k extrapolation remains a documented risk;
+nightly extended chaos/restore drills (T62) and fuzz/analytics (T63) remain
+manual follow-ups. See [`docs/ECONOMY_SIMULATION.md`](ECONOMY_SIMULATION.md).
+
+## 2026-12-21/22 deferred-minor pass
+
 > Related docs: [`README.md`](../README.md) · [`docs/API.md`](API.md) · [`docs/ARCHITECTURE.md`](ARCHITECTURE.md) · [`docs/BALANCE.md`](BALANCE.md) · [`docs/CATALOG.md`](CATALOG.md) · [`docs/CONTENT.md`](CONTENT.md)
 
 This file is the single inventory of consciously accepted residual behavior

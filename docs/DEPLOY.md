@@ -390,7 +390,7 @@ curl -fsS --resolve market.local:80:127.0.0.1 http://market.local/api/health
    ```
 
    Expect `"status": "ok"`, `"database": "ok"`, `catalog_counts.base_items`
-   17969, `skus` 38330, and `content_counts.quests` 271. On `/api/ready` expect
+   17969, `skus` 38330, `containers` 473, and `content_counts.quests` 271. On `/api/ready` expect
    `"ready": true`, `"persistence": "ok"` and `"writer_lock": "ok"` for
    PostgreSQL (`"not_applicable"` in explicit memory mode). If `database` is
    `"unavailable"`, check `db` health/logs and `DATABASE_URL` /
@@ -408,15 +408,22 @@ curl -fsS --resolve market.local:80:127.0.0.1 http://market.local/api/health
    The script requires `bash`, `curl`, `jq`; it never prints secrets and
    passes the operator key to curl via a `0600` temp header file. It checks:
 
-   - `/api/health` status/database/counts;
+   - `/api/health` status/database and exact release catalog counts
+     (17,969 base items / 38,330 SKUs / 473 containers);
    - `/api/bootstrap` difficulties and categories;
    - SPA root + `/market` fallback HTML and CSP/security headers;
-   - catalog listing, a real catalog image (`Content-Type: image/*`), and
-     `404` for an unknown image;
+   - catalog listing (with display name distinct from raw SKU), a real catalog
+     image (`Content-Type: image/*`), and `404` for an unknown image;
+   - release population/agent directory (`/api/agents` total ≥ 1,000) and
+     account-backed executable sample book depth (bids/asks + market-maker
+     quantity) on the top Market SKU;
    - `/api/test/status` returns `404 not_found` (TEST_HELPERS disabled);
-   - operator auth, no active session, disposable `Smoke-*` profile creation,
-     session select (waiting for deferred catch-up if needed), operator
-     voucher create + redeem, Market limit buy order + cancel, VAULT730
+   - operator auth + `/api/operator/economy/metrics` invariant check
+     (conservation_ok, ≥ 1,000 active agents, executable SKUs > 0, 250 ms tick
+     deadline, numeric volatility sample), no active session, disposable
+     `Smoke-*` profile creation, session select (waiting for deferred catch-up
+     if needed), operator voucher create + redeem with exact recipient market
+     balance delta (+500 cents), Market limit buy order + cancel, VAULT730
      sticker purchase, session leave, operator retire cleanup and explicit
      purge of the disposable smoke profile.
 
@@ -629,6 +636,29 @@ docker compose -f compose.coolify.yaml up -d api
 `docker ps` and use the same `reset --confirm RESET` command against the
 `api` image after stopping the running `api` container.)
 
+#### Economy-depth release reset/wipe checklist (seed 730, 1,000 agents)
+
+1. Record the current revision and optional `pg_dump` backup (see Backups);
+   the full reset/wipe is destructive and irreversible.
+2. Stop the old `api` container/resource before starting the new image when
+   the release changes schema/runtime state: only one API writer may hold the
+   PostgreSQL advisory lock (key `6215342747066774320`). The new API fails
+   closed with the held-lock error if the old container is still running.
+3. Deploy the new API (and web if changed) from the release commit; wait for
+   `/api/ready` (`ready=true`, `writer_lock=ok`, `persistence=ok`).
+4. Reset to the release world: `POST /api/operator/world/reset` with
+   `{"confirm":"RESET","seed":730}` (or the stopped-CLI sequence above).
+   This wipes profiles/codes/ledger/journal state and seeds catalog/content
+   seed 730; the committed generated `data/content/config.json` enables the
+   1,000-agent population (`simulation.population.enabled=true`).
+5. Verify with `scripts/post-deploy-smoke.sh` (operator key required for the
+   full run) and `GET /api/operator/economy/metrics`: active agents ≥ 1,000,
+   conservation residual zero, executable market depth present, catalog
+   counts 17,969/38,330/473, and healthy runtime deadlines/persistence.
+6. Clean up temporary build/backup artifacts after verification; keep the
+   release Cargo target directory within the 250 GB budget documented in
+   [`docs/TESTING.md`](TESTING.md) and report cleanup sizes.
+
 ## Backups
 
 The canonical verified backup/restore tooling and runbook are
@@ -640,9 +670,12 @@ remain a fallback.
 Only the PostgreSQL database holds mutable world state (single `BYTEA`
 compressed snapshot row plus SQLx migrations); the catalog/content/images are
 committed under `data/` and mounted read-only, so they are reproducible from
-git. Secrets live in Coolify env and are not in the dump. The logical
-canonical world JSON snapshot is ~19–24 MB and the stored `V730SNAP` zstd
-envelope (`state BYTEA`) is smaller, so full `pg_dump` backups remain cheap.
+git. Secrets live in Coolify env and are not in the dump. Snapshot sizes are
+codec- and state-dependent: the compact `V730SNAP` zstd envelope (`state
+BYTEA`) is the stored representation; full-catalog release harness worlds
+measured ~37.9–38.8 MB logical JSON / ~2.3–2.4 MB compressed in T58 and the
+production seed-730 checkpoint measured ~6.7 MB serialized / ~0.66 MB stored
+(see [`docs/BALANCE.md`](BALANCE.md)), so full `pg_dump` backups remain cheap.
 
 1. Find the runtime `db` container name (Coolify resource → db container, or
    `docker ps --format '{{.Names}}\t{{.Label "com.docker.compose.service"}}'`):

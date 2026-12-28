@@ -1,6 +1,7 @@
 # VAULT730 Dependencies, Container Bases and CI Actions
 
-Audit date: **2026-12-21**; CI/security baseline extended **2026-12-22**.
+Audit date: **2026-12-21**; CI/security baseline extended **2026-12-22**;
+economy-depth release dependency review extended **2026-12-28**.
 Tool versions used: Rust `1.98.1` / Cargo `1.98.1`, Node `26.13.1` /
 npm `11.20.0`, Docker 29, Trivy `0.77.0`.
 
@@ -53,6 +54,7 @@ crates.io API on 2026-12-21.
 | `subtle` (server) | `2.6.1` | `2.6.1` | `2.6.1` | up to date |
 | `futures-util` (server) | `0.3` | `0.3.34` | `0.3.34` | up to date |
 | `tokio-stream` (server) | `0.1` | `0.1.19` | `0.1.19` | up to date |
+| `zstd` (persistence/importer, T46 codec v2) | `0.14.6` | `0.14.6` | `0.14.6` | added for compact snapshot compression (`zstd-safe` `8.5.0`, `zstd-sys` `2.2.1+zstd.1.6.0`); no unsafe code in workspace, pure-Rust/FFI C build via cc |
 
 The `brotli` feature on `ureq` (importer only, used by `import-pricebook`)
 pulls the transitive `brotli-decompressor` `5.0.3`, `alloc-no-stdlib`

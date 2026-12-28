@@ -14,9 +14,11 @@ images under `data/` are committed in git and rebuilt into the API image, and
 runtime secrets live in Coolify environment variables (they are not in the
 dump).
 
-The logical canonical world JSON snapshot is approximately **19–24 MB**;
-the zstd-compressed `BYTEA` envelope stored in PostgreSQL is smaller, so a
-compressed custom-format dump remains small and fast enough for a daily
+The snapshot size depends on the catalog/history and codec state: T58
+full-catalog harness worlds measured ~37.9–38.8 MB logical JSON / ~2.3–2.4 MB
+zstd compressed, while the production seed-730 checkpoint measured ~6.7 MB
+serialized / ~0.66 MB stored `BYTEA` (see [`docs/BALANCE.md`](BALANCE.md)).
+The compressed custom-format dump remains small and fast enough for a daily
 schedule.
 
 ## Current production setup (2026-12-22)

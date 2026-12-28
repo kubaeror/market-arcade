@@ -214,6 +214,12 @@ Gate wiring:
 
 Curated-vs-full isolation:
 
+- Curated tests (`testdata/curated`) use their own `content/config.json` copy
+  with `simulation.population.enabled=false` (other content files symlink to
+  `data/content`) so legacy 28-bot fallback tests stay deterministic and fast
+  while the committed generated `data/content/config.json` enables the
+  1,000-agent release population; full-catalog release/population tests load
+  `data/` directly and assert the enabled default (including seed-730 bands).
 - Curated tests (`testdata/curated`) never require or inherit
   `data/games.json`; without the artifact, public overview reports
   `available: false`, mutations/detail/progression return `503
@@ -225,6 +231,34 @@ Curated-vs-full isolation:
   catalog, content events and PriceBook. A present malformed/mismatched
   artifact fails bootstrap closed; a missing artifact is valid (fail-closed at
   the operation boundary). Docker and compose package `data/games.json`.
+
+## Economy-depth UI and release-flow verification (T59)
+
+The economy-depth UI flows are covered through the existing Vitest suites and
+the serial Playwright stack:
+
+- grouping/bulk/auto-sell: Inventory page/group tests, Trade page/grouping
+  tests, Vault `SellToVaultModal`/cart/buy-all tests, `BulkListMarketModal`
+  presets/CSV/templates tests, Games result/game-drop/auto-sell preference
+  tests;
+- naming/money: `nameHygiene`, `p1Naming`, `namingDisplay` and `format`
+  suites plus the shared USD parser/validation tests;
+- simulation surfaces: `AgentDirectoryPage`, `AgentProfileModal`,
+  `LegacyHall`, `EconomyDashboard`, `LedgerPage`, order-book/depth and
+  vault offer tests, paginated directory/portfolio tests;
+- T59 fixes covered by tests: `BulkImportExport` renders catalog display
+  names instead of raw SKU text, `SellCandidateList` keeps the rarity tint
+  fallback token outside inline hex-style guards, and the order-ticket
+  validation tests assert the stale-quote `quote_id` guard (null and
+  pass-through) for limit and market tickets.
+
+The exhaustive new Playwright spec matrix for every economy-depth page/flow is
+recorded as post-release backlog in [`docs/DEFERRED.md`](DEFERRED.md); the
+existing Chromium E2E suite and all web Vitest/coverage/typecheck/lint/build/
+bundle gates remain the release gates. CI runs the full web gate on every PR.
+Vitest `testTimeout` is 15 s (vs the 5 s default) so heavy jsdom interaction
+suites do not flake on loaded shared runners; assertions and coverage
+thresholds are unchanged.
 
 ## Web coverage baseline
 
@@ -248,17 +282,16 @@ not imported by tests, and excludes:
 There is no generated runtime code in `web/src/` today; if codegen is added
 later, exclude its output directory explicitly and document it here.
 
-Measured baseline on 2026-12-25 after final minor-polish (PB backend
-promo/preview fixes + PW web/UI/tests/E2E polish) on top of Phase E2, main PR
-#41 (VAULT730 Games Arcade), Phase D2a/D2b and the Phase E1 engine lock model:
-839 tests / 185 files.
+Measured baseline on 2026-12-28 after the economy-depth UI/release
+follow-through and T59 guard/name fixes: **1,185 tests / 234 files**
+(`npm --prefix web run test:coverage`, all passing).
 
 | Metric | Measured | CI threshold (`vite.config.ts`) |
 | --- | ---: | ---: |
-| Statements | 74.96% (11,016 / 14,694) | 66% |
-| Branches | 68.88% (12,126 / 17,602) | 60% |
-| Functions | 66.77% (2,990 / 4,478) | 58% |
-| Lines | 75.59% (10,447 / 13,819) | 67% |
+| Statements | 75.57% (14,814 / 19,602) | 66% |
+| Branches | 68.68% (16,199 / 23,585) | 60% |
+| Functions | 67.44% (3,964 / 5,877) | 58% |
+| Lines | 76.18% (14,078 / 18,478) | 67% |
 
 The thresholds keep ~9 points of headroom below the measured baseline so
 small coverage drift (e.g. a single statement) does not fail the gate. CI
@@ -341,16 +374,16 @@ job, so a regression fails the PR. The script prints every measured raw/gzip
 size against its budget and exits non-zero with an explicit list of exceeded
 budgets.
 
-Baseline and budgets on 2026-12-27 after the T25/T26 bulk presets, CSV
-transfer and basket-template UI chunks (no new runtime dependencies):
+Baseline and budgets on 2026-12-28 after the T59 guard/name-hygiene fixes
+(no new runtime dependencies):
 
 | Asset | Measured raw | Budget raw | Measured gzip | Budget gzip |
 | --- | ---: | ---: | ---: | ---: |
-| Total JS (all chunks) | 2,597,483 B | 2,626,000 B | 797,768 B | 806,000 B |
-| Total CSS (1 file) | 198,404 B | 207,000 B | 27,933 B | 29,000 B |
-| Largest JS chunk (`assets/index-DiJTLeWL.js`) | 480,283 B | 600,000 B | 147,902 B | 175,000 B |
-| Entry JS (`assets/index-DiJTLeWL.js`) | 480,283 B | 600,000 B | 147,902 B | 175,000 B |
-| Entry CSS (`assets/index-BAyQRaJu.css`) | 198,404 B | 207,000 B | 27,933 B | 29,000 B |
+| Total JS (all chunks) | 2,613,289 B | 2,626,000 B | 802,280 B | 806,000 B |
+| Total CSS (1 file) | 198,465 B | 207,000 B | 27,938 B | 29,000 B |
+| Largest JS chunk (`assets/index-DkF6GiI9.js`) | 480,914 B | 600,000 B | 148,138 B | 175,000 B |
+| Entry JS (`assets/index-DkF6GiI9.js`) | 480,914 B | 600,000 B | 148,138 B | 175,000 B |
+| Entry CSS (`assets/index-C-JvK5KW.css`) | 198,465 B | 207,000 B | 27,938 B | 29,000 B |
 
 Budgets carry ~1% headroom over the measured total JS baseline (~1.1% raw /
 ~1.0% gzip; CSS ~4.3% raw / ~3.8% gzip). Route/overlay code-splitting keeps
@@ -359,8 +392,9 @@ independently. The T25/T26 bulk preset/CSV/template components (mostly
 route-lazy chunks `BulkPresetBar`, `BulkListMarketModal` and
 `SellToVaultModal`) raised total JS above the previous 2,570,000 / 788,000 B
 budget, so the total-JS budget was raised deliberately to 2,626,000 /
-806,000 B (no new runtime dependencies); CSS and entry budgets stayed within
-existing limits. To update after an intentional size change:
+806,000 B (no new runtime dependencies); the T59 guard fixes moved the
+measured baseline slightly to 2,613,289 / 802,280 B within that same budget.
+CSS and entry budgets also remain within their existing limits. To update after an intentional size change:
 run the build and script, confirm the increase is expected/reviewed (e.g. a
 new dependency or route), then update `BUDGETS` in
 `web/scripts/check-bundle-size.mjs` and the table above in the same change.
