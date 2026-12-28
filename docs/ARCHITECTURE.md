@@ -1576,6 +1576,45 @@ The implementation plan §0.3 and SDD ledger rulings apply across all tasks:
   The harness asserts non-negative balances, bot budgets, Vault buyback guard
   invariants and Quiet off-tape privacy, and stress scenarios measure
   accumulation impact and Vault flood intake states. See `docs/BALANCE.md`.
+- T51 replay debugger: `engine::event_log::ReplayLog` stores a bounded
+  versioned checkpoint snapshot plus structured committed-command entries
+  (monotonic `seq`/`revision`, `tick`, command, optional agent/account/venue/
+  amount, sanitized refs with sensitive keys redacted, ledger account deltas,
+  deterministic entry fingerprint and deterministic top-level `WorldDelta`
+  patch). Server commit paths reuse the T47 delta already prepared for durable
+  journal appends on the hot path; a cheap persistence marker detects external
+  ticks/clock/catch-up mutations and deterministically rebases the in-memory
+  checkpoint before the next logged command. Count/byte caps prune oldest
+  entries deterministically by advancing the checkpoint with their patches;
+  oversized single patches rebase the checkpoint instead. Replay validates
+  format/caps/checkpoint fingerprint/seq/revision chain/entry fingerprints,
+  applies retained patches and hydrates the world to an identical snapshot
+  fingerprint (`World` snapshot JSON FNV-1a 64-bit). Operator debug reads use
+  `GET /api/operator/economy/trace` (operator bearer auth; filters,
+  reconstruction by revision/tick, names/catalog names/USD, incremental
+  projection, no raw deltas/secrets/cookies/session material) and the offline
+  `vault730-server trace --log <file>` CLI. `crates/engine/tests/replay_debugger.rs`,
+  `crates/persistence/tests/replay_debugger.rs` and
+  `crates/server/tests/api_replay_t51.rs` cover replay equality, invalid/
+  non-monotonic/corrupt rejection, retention caps, redaction, incremental
+  projections and auth/CLI contracts.
+- T52 scenario runner/telemetry: `engine::scenario` provides strict
+  `deny_unknown_fields` scenario batches with population/speed/volatility/
+  rules overrides and deterministic isolated worlds at a fixed scenario epoch
+  (no live world/store mutation; production single-writer unchanged). Access
+  is gated by `simulation.scenario.enabled` (routes mounted only when true;
+  default API/state unchanged) and telemetry export additionally by
+  `simulation.telemetry.enabled`. `POST /api/operator/economy/scenarios/run`
+  returns deterministic aggregate metrics; `POST /api/operator/economy/
+  telemetry/export` returns capped (256 KiB per export, 512-sample cap,
+  deterministic oldest-sample drop) aggregate-only redacted JSON with fixed
+  field ordering and no profile/session/secret data. Offline CLI:
+  `vault730-importer scenario --data-dir data --input scenarios.json
+  [--telemetry] [--pretty]`. The optional web scenario editor is intentionally
+  not shipped (engine/CLI/operator-route-only rationale in `docs/API.md`).
+  Tests: `crates/engine/tests/scenario_p2.rs`,
+  `crates/server/tests/api_scenario_t52.rs` and the importer scenario unit
+  test.
 - CI/Makefile: `cargo fmt --all -- --check`, `cargo clippy --workspace
   --all-targets -- -D warnings`, `cargo test --workspace`, `importer validate`,
   `importer validate-content`, deterministic `gen-content` diff, short harness

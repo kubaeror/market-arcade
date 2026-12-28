@@ -495,6 +495,9 @@ async fn bootstrap_inner(
     let fingerprint = snapshot_fingerprint(&fingerprint_value)
         .map_err(|err| BootstrapError::Snapshot(err.to_string()))?;
     let initial_marker = world.persistence_marker();
+    let event_log = engine::event_log::ReplayLog::new(&world)
+        .map_err(|err| BootstrapError::Snapshot(err.to_string()))?;
+    let event_log_marker = Some(initial_marker.clone());
     probe_writer_guard(writer_guard.as_ref()).await?;
     let (events, _) = broadcast::channel(256);
     let sse_replay_events = replay_events_from_env();
@@ -547,6 +550,8 @@ async fn bootstrap_inner(
         catchup_task: Arc::new(Mutex::new(None)),
         read_model_builds: Arc::new(AtomicU64::new(0)),
         projections: Arc::new(crate::projection::ProjectionCache::new()),
+        event_log: Arc::new(std::sync::Mutex::new(event_log)),
+        event_log_marker: Arc::new(std::sync::Mutex::new(event_log_marker)),
         screener_cache: Arc::new(std::sync::Mutex::new(crate::state::ScreenerCache::default())),
         market_list_core_cache: Arc::new(std::sync::Mutex::new(
             crate::state::MarketListCoreCache::default(),

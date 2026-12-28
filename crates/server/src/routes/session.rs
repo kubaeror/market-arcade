@@ -38,7 +38,7 @@ pub async fn select_session(
 ) -> Result<Response, ApiError> {
     let now = now_ms();
     let ((start, report, profile), revision, world_time_ms) = state
-        .commit_mutation(|world| {
+        .commit_mutation_command("session.select", |world| {
             match world.select_session_deferred(&request.profile_id, request.replace, now) {
                 Ok((start, report)) => {
                     let profile = world
@@ -152,7 +152,7 @@ pub async fn leave_session(
     let claims = require_claims(&state, &headers)?;
     let now = now_ms();
     let (session_ended_at_ms, revision, world_time_ms) = state
-        .commit_mutation(|world| {
+        .commit_mutation_command("session.leave", |world| {
             if world.restart_catchup_pending() {
                 return Err(crate::routes::market::catching_up_error());
             }
