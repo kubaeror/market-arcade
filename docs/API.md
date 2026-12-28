@@ -7821,8 +7821,10 @@ Endpoints:
   `simulation.realism.enabled=false` returns `enabled:false` and empty
   records/cycles without mutating state.
 - T56 mutation APIs (`create_sponsor_contract`, `counter_wanted_ad`,
-  `respond_wanted_counter`, auction strategy) are engine-only manual APIs in
-  this release; the HTTP surfaces below are read-only views.
+  `respond_wanted_counter`) are engine-only manual APIs in this release (no
+  HTTP mutation routes or automatic tick/bot callers); auction-strategy APIs
+  are engine-only and also run automatically on the realism tick when enabled.
+  The HTTP surfaces below are read-only views.
 - `GET /api/realism/overview` — public, read-only T56 overview:
   `{enabled, sponsor_contracts, sponsor_stories, total_sponsor_paid_cents,
   total_external_sponsor_cents, track_records, rumor_cycles, negotiations,

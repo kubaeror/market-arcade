@@ -47,9 +47,11 @@ routes unchanged when disabled. Enabled bounds: `max_sponsor_contracts=32`,
 `rumor_cycle_ttl_ticks=288`, `max_active_rumor_cycles=4`,
 `max_rumor_cycles=32`.
 
-- **Server scope note:** `create_sponsor_contract`, Wanted `counter_wanted_ad` /
-  `respond_wanted_counter` and auction-strategy execution are engine-only manual
-  APIs in this release (no HTTP mutation routes or automatic tick/bot callers);
+- **Server scope note:** `create_sponsor_contract` and Wanted
+  `counter_wanted_ad` / `respond_wanted_counter` are engine-only manual APIs in
+  this release (no HTTP mutation routes or automatic tick/bot callers).
+  Auction-strategy planning/execution APIs are engine-only and also run
+  automatically from the realism tick when enabled.
   `/api/realism/overview`, `/api/analyst/track-records` and agent profile fields
   are read-only views and show sponsorship/negotiation state created through
   those engine APIs.
