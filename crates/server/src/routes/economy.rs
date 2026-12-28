@@ -525,6 +525,7 @@ fn build_metrics(state: &AppState, world: &World) -> OperatorEconomyMetricsSnaps
         tick_wait_world_lock_ms: tick_perf.wait_world_lock_ms,
         tick_work_ms: tick_perf.work_ms,
         ticks_per_batch: tick_perf.ticks_per_batch,
+        tick_backlog_ticks: tick_perf.backlog_ticks,
         persist_save_lock_wait_ms: state.persistence_stats.save_lock_wait_histogram(),
         persist_serialize_ms: state.persistence_stats.serialize_histogram(),
         persist_store_save_ms: state.persistence_stats.store_save_histogram(),

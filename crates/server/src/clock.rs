@@ -5,7 +5,7 @@ use std::time::{Duration, Instant};
 
 use engine::sim::catchup::{CatchupOrigin, CatchupProgress, CatchupStep};
 use engine::sim::offline::OfflineReport;
-use engine::world::World;
+use engine::world::{TickSummary, World};
 use serde_json::json;
 use tokio::task::JoinHandle;
 use tracing::warn;
@@ -18,6 +18,10 @@ use crate::views::session_info;
 const TICK_INTERVAL: Duration = Duration::from_millis(250);
 /// Idle watchdog cadence.
 const IDLE_INTERVAL: Duration = Duration::from_secs(1);
+/// Maximum ticks applied per ticker lock slice (keeps lock holds ≤1 tick).
+const MAX_TICKS_PER_TICK_SLICE: u64 = 1;
+/// Maximum lock slices per `tick_once` pass before yielding control.
+const MAX_TICK_SLICES_PER_PASS: usize = 4;
 /// Maximum ticks applied per chunked catch-up step before yielding.
 const CATCHUP_CHUNK_TICKS: u64 = 10;
 /// Minimum interval between `catchup_progress` SSE broadcasts (≤4 Hz).
@@ -120,91 +124,127 @@ pub async fn shutdown_background_tasks(state: &AppState, tasks: Vec<JoinHandle<(
 }
 
 /// One ticker pass: advances virtual time by real elapsed × active speed while
-/// a session is active, broadcasts a `tick` event and requests a coalesced
-/// snapshot save when tick boundaries were crossed. The save/commit lock
-/// serializes the in-memory advance with mutations; the coalescing worker
-/// bounds real-time disk/JSONB write cadence.
+/// a session is active, in bounded lock slices of at most
+/// [`MAX_TICKS_PER_TICK_SLICE`] tick(s), up to [`MAX_TICK_SLICES_PER_PASS`]
+/// slices before yielding. Both `save_lock` and the world mutex are released
+/// between slices (and never held during metrics, broadcast or yield); each
+/// slice with ticks broadcasts a coalesced `tick` event and requests a
+/// coalesced snapshot save. Whole-pass tick counters stay on
+/// `record_tick_latency`, while breakdown histograms are recorded per slice.
+#[allow(clippy::too_many_lines)]
 pub async fn tick_once(state: &AppState) {
     if !state.writer_lock_healthy() {
         return;
     }
     let now = now_ms();
-    let started = Instant::now();
-    let (outcome, wait_save_lock, wait_world_lock, work) = {
-        let save_wait_started = Instant::now();
-        let _save_guard = state.save_lock.lock().await;
-        let wait_save_lock = save_wait_started.elapsed();
-        let world_wait_started = Instant::now();
-        let mut world = state.world.lock().await;
-        let wait_world_lock = world_wait_started.elapsed();
-        let work_started = Instant::now();
-        let outcome = if world.operator_paused
-            || world
-                .active_session
-                .as_ref()
-                .is_none_or(|session| session.catching_up)
-            || world.restart_catchup_pending()
-        {
-            None
-        } else {
-            let last_notification_id = world
-                .active_profile()
-                .and_then(|profile| profile.notifications.last().map(|note| note.id))
-                .unwrap_or(0);
-            let summary = world.advance_online_to(now);
-            if summary.ticks > 0 {
-                let has_new_notifications = world.active_profile().is_some_and(|profile| {
-                    profile
-                        .notifications
-                        .iter()
-                        .any(|note| note.id > last_notification_id)
-                });
-                Some((summary, session_info(&world), has_new_notifications))
-            } else {
-                None
+    let pass_started = Instant::now();
+    let mut pass_ticks = 0_u64;
+    let mut slices = 0_usize;
+    while slices < MAX_TICK_SLICES_PER_PASS {
+        if !state.writer_lock_healthy() || state.shutdown.is_cancelled() {
+            break;
+        }
+        let slice_started = Instant::now();
+        let slice = {
+            let save_wait_started = Instant::now();
+            let save_guard = state.save_lock.lock().await;
+            let wait_save_lock = save_wait_started.elapsed();
+            let world_wait_started = Instant::now();
+            let mut world = state.world.lock().await;
+            let wait_world_lock = world_wait_started.elapsed();
+            let work_started = Instant::now();
+            let blocked = state.shutdown.is_cancelled()
+                || world.operator_paused
+                || world
+                    .active_session
+                    .as_ref()
+                    .is_none_or(|session| session.catching_up)
+                || world.restart_catchup_pending();
+            let mut outcome: Option<(TickSummary, Option<SessionInfo>, bool)> = None;
+            let mut backlog_ticks = 0_u64;
+            let mut remaining_ticks = 0_u64;
+            if !blocked {
+                backlog_ticks = world.pending_online_ticks(now);
+                let last_notification_id = world
+                    .active_profile()
+                    .and_then(|profile| profile.notifications.last().map(|note| note.id))
+                    .unwrap_or(0);
+                let summary = world.advance_online_with_limit(now, MAX_TICKS_PER_TICK_SLICE);
+                if summary.ticks > 0 {
+                    remaining_ticks = world.pending_online_ticks(now);
+                    let has_new_notifications = world.active_profile().is_some_and(|profile| {
+                        profile
+                            .notifications
+                            .iter()
+                            .any(|note| note.id > last_notification_id)
+                    });
+                    outcome = Some((summary, session_info(&world), has_new_notifications));
+                }
             }
+            let work = work_started.elapsed();
+            drop(world);
+            drop(save_guard);
+            (
+                outcome,
+                backlog_ticks,
+                remaining_ticks,
+                wait_save_lock,
+                wait_world_lock,
+                work,
+            )
         };
-        drop(world);
-        let work = work_started.elapsed();
-        (outcome, wait_save_lock, wait_world_lock, work)
-    };
-    let Some((summary, session, has_new_notifications)) = outcome else {
-        return;
-    };
-    let batch_total = started.elapsed();
-    let metrics = state.observability.metrics();
-    metrics.record_tick_latency(batch_total, summary.ticks);
-    metrics.record_tick_perf(
-        batch_total,
-        wait_save_lock,
-        wait_world_lock,
-        work,
-        summary.ticks,
-    );
-    state.request_tick_persist();
-    let speed = session.as_ref().map_or(1, |info| info.speed);
-    let session_id = session.as_ref().map(|info| info.session_id.clone());
-    let profile_id = session.as_ref().map(|info| info.profile_id.clone());
-    state.broadcast(json!({
-        "type": "tick",
-        "revision": summary.revision,
-        "world_time_ms": summary.world_time_ms,
-        "ticks": summary.ticks,
-        "speed": speed,
-        "session_id": session_id,
-        "profile_id": profile_id,
-        "coalesce": true,
-    }));
-    if has_new_notifications {
-        // Private notification content (titles, target prices, watched items,
-        // offers) is never broadcast on the public SSE stream. This frame is a
-        // generic invalidation hint; authenticated clients fetch their own
-        // inbox through `/api/me` with the session cookie.
+        let (outcome, backlog_ticks, remaining_ticks, wait_save_lock, wait_world_lock, work) =
+            slice;
+        let Some((summary, session, has_new_notifications)) = outcome else {
+            break;
+        };
+        let slice_total = slice_started.elapsed();
+        state.observability.metrics().record_tick_perf(
+            slice_total,
+            wait_save_lock,
+            wait_world_lock,
+            work,
+            summary.ticks,
+            backlog_ticks,
+        );
+        pass_ticks = pass_ticks.saturating_add(summary.ticks);
+        state.request_tick_persist();
+        let speed = session.as_ref().map_or(1, |info| info.speed);
+        let session_id = session.as_ref().map(|info| info.session_id.clone());
+        let profile_id = session.as_ref().map(|info| info.profile_id.clone());
         state.broadcast(json!({
-            "type": "notification",
+            "type": "tick",
             "revision": summary.revision,
             "world_time_ms": summary.world_time_ms,
+            "ticks": summary.ticks,
+            "speed": speed,
+            "session_id": session_id,
+            "profile_id": profile_id,
+            "coalesce": true,
         }));
+        if has_new_notifications {
+            // Private notification content (titles, target prices, watched
+            // items, offers) is never broadcast on the public SSE stream. This
+            // frame is a generic invalidation hint; authenticated clients fetch
+            // their own inbox through `/api/me` with the session cookie.
+            state.broadcast(json!({
+                "type": "notification",
+                "revision": summary.revision,
+                "world_time_ms": summary.world_time_ms,
+            }));
+        }
+        slices += 1;
+        if remaining_ticks == 0 || slices >= MAX_TICK_SLICES_PER_PASS {
+            break;
+        }
+        tokio::task::yield_now().await;
+    }
+    if pass_ticks > 0 {
+        let batch_total = pass_started.elapsed();
+        state
+            .observability
+            .metrics()
+            .record_tick_latency(batch_total, pass_ticks);
     }
 }
 
@@ -506,12 +546,13 @@ async fn run_catchup_worker(state: &AppState, kind: &CatchupWorkerKind) -> bool 
 
 #[cfg(test)]
 mod tests {
-    use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::{Arc, Mutex};
 
     use persistence::MemoryWorldStore;
     use serde_json::json;
 
-    use super::{idle_check_once, tick_once};
+    use super::{MAX_TICK_SLICES_PER_PASS, MAX_TICKS_PER_TICK_SLICE, idle_check_once, tick_once};
     use crate::bootstrap::{ServerConfig, bootstrap_with_store};
     use crate::hardening::HardeningConfig;
     use crate::state::now_ms;
@@ -558,17 +599,136 @@ mod tests {
         tick_once(&state).await;
         let metrics = state.observability.metrics();
         let perf = metrics.tick_perf_metrics();
-        assert_eq!(perf.batch_total_ms.count, 1);
-        assert_eq!(perf.wait_save_lock_ms.count, 1);
-        assert_eq!(perf.wait_world_lock_ms.count, 1);
-        assert_eq!(perf.work_ms.count, 1);
-        assert_eq!(perf.ticks_per_batch.count, 1);
-        assert!(perf.ticks_per_batch.min >= 1);
-        assert!(perf.ticks_per_batch.max >= perf.ticks_per_batch.min);
+        // Two due ticks -> two one-tick lock slices within one tick_once pass.
+        assert_eq!(perf.batch_total_ms.count, 2);
+        assert_eq!(perf.wait_save_lock_ms.count, 2);
+        assert_eq!(perf.wait_world_lock_ms.count, 2);
+        assert_eq!(perf.work_ms.count, 2);
+        assert_eq!(perf.ticks_per_batch.count, 2);
+        assert_eq!(perf.ticks_per_batch.sum, 2);
+        assert_eq!(perf.ticks_per_batch.min, 1);
+        assert_eq!(perf.ticks_per_batch.max, 1);
+        assert_eq!(perf.backlog_ticks.count, 2);
+        assert_eq!(perf.backlog_ticks.min, 1);
+        assert_eq!(perf.backlog_ticks.max, 2);
+        assert_eq!(perf.backlog_ticks.sum, 3);
         let tick = metrics.tick_latency_metrics();
         assert_eq!(tick.batches_total, 1);
         assert_eq!(tick.ticks_total, perf.ticks_per_batch.sum);
-        assert_eq!(tick.last_ms, perf.batch_total_ms.max);
+        assert!(tick.last_ms >= perf.batch_total_ms.max);
+    }
+
+    #[tokio::test]
+    async fn tick_once_bounds_slices_and_drains_backlog_deterministically() {
+        let state = test_state().await;
+        let initial = {
+            let mut world = state.world.lock().await;
+            let now = now_ms();
+            let profile = world
+                .create_profile("Backlog Tester", domain::Difficulty::Standard, None, now)
+                .expect("profile");
+            world
+                .select_session(&profile.id, false, now)
+                .expect("session");
+            let tick_ms = world.rules.tick_ms.max(1);
+            world.last_clock_real_ms = now.saturating_sub(tick_ms.saturating_mul(8));
+            world.clone()
+        };
+        tick_once(&state).await;
+        let (after_pass_ticks, after_pass_world_time) = {
+            let world = state.world.lock().await;
+            (world.ticks_processed, world.world_time_ms)
+        };
+        assert_eq!(
+            after_pass_ticks - initial.ticks_processed,
+            u64::try_from(MAX_TICK_SLICES_PER_PASS).expect("slices"),
+            "one tick_once pass must process at most the configured slice limit"
+        );
+        assert!(after_pass_world_time > initial.world_time_ms);
+        let perf = state.observability.metrics().tick_perf_metrics();
+        assert_eq!(
+            perf.ticks_per_batch.count,
+            u64::try_from(MAX_TICK_SLICES_PER_PASS).expect("slices")
+        );
+        assert_eq!(perf.ticks_per_batch.max, MAX_TICKS_PER_TICK_SLICE);
+        assert_eq!(perf.ticks_per_batch.min, 1);
+        assert_eq!(perf.ticks_per_batch.sum, 4);
+        assert_eq!(perf.backlog_ticks.count, 4);
+        assert_eq!(perf.backlog_ticks.min, 5);
+        assert_eq!(perf.backlog_ticks.max, 8);
+        assert_eq!(perf.backlog_ticks.sum, 8 + 7 + 6 + 5);
+
+        let mut drain_passes = 0_usize;
+        loop {
+            let before = state.world.lock().await.ticks_processed;
+            tick_once(&state).await;
+            let after = state.world.lock().await.ticks_processed;
+            if after == before {
+                break;
+            }
+            drain_passes += 1;
+            assert!(drain_passes < 6, "backlog did not drain");
+        }
+        let (world, final_target) = {
+            let world = state.world.lock().await;
+            (world.clone(), world.last_clock_real_ms)
+        };
+        assert_eq!(world.ticks_processed, initial.ticks_processed + 8);
+        let mut baseline = initial.clone();
+        let baseline_summary = baseline.advance_online_to(final_target);
+        assert_eq!(baseline_summary.ticks, 8);
+        assert_eq!(world.world_time_ms, baseline.world_time_ms);
+        assert_eq!(world.ticks_processed, baseline.ticks_processed);
+        assert_eq!(world.revision, baseline.revision);
+        assert_eq!(
+            world.to_snapshot_value().expect("world snapshot"),
+            baseline.to_snapshot_value().expect("baseline snapshot")
+        );
+    }
+
+    #[tokio::test]
+    async fn tick_once_releases_world_lock_between_slices() {
+        let state = test_state().await;
+        let initial_ticks = {
+            let mut world = state.world.lock().await;
+            let now = now_ms();
+            let profile = world
+                .create_profile("Lock Yield Tester", domain::Difficulty::Standard, None, now)
+                .expect("profile");
+            world
+                .select_session(&profile.id, false, now)
+                .expect("session");
+            let tick_ms = world.rules.tick_ms.max(1);
+            world.last_clock_real_ms = now.saturating_sub(tick_ms.saturating_mul(8));
+            world.ticks_processed
+        };
+        let stop = Arc::new(AtomicBool::new(false));
+        let observed = Arc::new(Mutex::new(Vec::new()));
+        let observer_state = state.clone();
+        let observer_stop = Arc::clone(&stop);
+        let observer_observed = Arc::clone(&observed);
+        let observer = tokio::spawn(async move {
+            while !observer_stop.load(Ordering::SeqCst) {
+                let ticks = {
+                    let world = observer_state.world.lock().await;
+                    world.ticks_processed
+                };
+                observer_observed.lock().expect("observed").push(ticks);
+                tokio::task::yield_now().await;
+            }
+        });
+        tick_once(&state).await;
+        stop.store(true, Ordering::SeqCst);
+        observer.await.expect("observer task");
+        let final_ticks = state.world.lock().await.ticks_processed;
+        assert_eq!(final_ticks, initial_ticks + 4);
+        let observed = observed.lock().expect("observed");
+        assert!(
+            observed
+                .iter()
+                .any(|&ticks| ticks > initial_ticks && ticks < final_ticks),
+            "world lock was not acquired between slices: observed={observed:?} initial={initial_ticks} final={final_ticks}"
+        );
     }
 
     #[tokio::test]

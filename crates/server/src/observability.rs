@@ -37,6 +37,7 @@ pub struct TickPerfMetrics {
     wait_world_lock_ms: PerfHistogram,
     work_ms: PerfHistogram,
     ticks_per_batch: PerfHistogram,
+    backlog_ticks: PerfHistogram,
 }
 
 impl Default for TickPerfMetrics {
@@ -47,6 +48,7 @@ impl Default for TickPerfMetrics {
             wait_world_lock_ms: PerfHistogram::millis(),
             work_ms: PerfHistogram::millis(),
             ticks_per_batch: PerfHistogram::counts(),
+            backlog_ticks: PerfHistogram::counts(),
         }
     }
 }
@@ -62,12 +64,14 @@ pub struct TickPerfMetricsSnapshot {
     pub wait_world_lock_ms: PerfHistogramSnapshot,
     /// World advance work histograms in ms.
     pub work_ms: PerfHistogramSnapshot,
-    /// Ticks per batch histograms (count scale).
+    /// Ticks per lock slice histograms (count scale).
     pub ticks_per_batch: PerfHistogramSnapshot,
+    /// Due ticks pending before each lock slice (count scale).
+    pub backlog_ticks: PerfHistogramSnapshot,
 }
 
 impl TickPerfMetrics {
-    /// Records one tick batch breakdown.
+    /// Records one tick lock-slice breakdown.
     pub fn record_batch(
         &self,
         batch_total: Duration,
@@ -75,12 +79,14 @@ impl TickPerfMetrics {
         wait_world_lock: Duration,
         work: Duration,
         ticks: u64,
+        backlog_ticks: u64,
     ) {
         self.batch_total_ms.record(duration_ms(batch_total));
         self.wait_save_lock_ms.record(duration_ms(wait_save_lock));
         self.wait_world_lock_ms.record(duration_ms(wait_world_lock));
         self.work_ms.record(duration_ms(work));
         self.ticks_per_batch.record(ticks);
+        self.backlog_ticks.record(backlog_ticks);
     }
 
     /// Returns a point-in-time snapshot of all tick breakdown histograms.
@@ -92,6 +98,7 @@ impl TickPerfMetrics {
             wait_world_lock_ms: self.wait_world_lock_ms.snapshot(),
             work_ms: self.work_ms.snapshot(),
             ticks_per_batch: self.ticks_per_batch.snapshot(),
+            backlog_ticks: self.backlog_ticks.snapshot(),
         }
     }
 }
@@ -176,7 +183,7 @@ impl Metrics {
             .fetch_max(latency_ms, Ordering::Relaxed);
     }
 
-    /// Records one tick batch time breakdown histograms.
+    /// Records one tick lock-slice time breakdown histograms.
     pub fn record_tick_perf(
         &self,
         batch_total: Duration,
@@ -184,9 +191,16 @@ impl Metrics {
         wait_world_lock: Duration,
         work: Duration,
         ticks: u64,
+        backlog_ticks: u64,
     ) {
-        self.tick_perf
-            .record_batch(batch_total, wait_save_lock, wait_world_lock, work, ticks);
+        self.tick_perf.record_batch(
+            batch_total,
+            wait_save_lock,
+            wait_world_lock,
+            work,
+            ticks,
+            backlog_ticks,
+        );
     }
 
     /// Snapshot of tick batch time breakdown histograms.
@@ -468,12 +482,14 @@ mod tests {
             Duration::from_millis(20),
             Duration::from_millis(70),
             3,
+            6,
         );
         metrics.record_tick_perf(
             Duration::from_millis(260),
             Duration::from_millis(80),
             Duration::from_millis(15),
             Duration::from_millis(165),
+            1,
             1,
         );
         let perf = metrics.tick_perf_metrics();
@@ -499,6 +515,12 @@ mod tests {
         assert_eq!(perf.ticks_per_batch.p50, 1);
         assert_eq!(perf.ticks_per_batch.p95, 3);
         assert_eq!(perf.ticks_per_batch.p99, 3);
+        assert_eq!(perf.backlog_ticks.count, 2);
+        assert_eq!(perf.backlog_ticks.sum, 7);
+        assert_eq!(perf.backlog_ticks.min, 1);
+        assert_eq!(perf.backlog_ticks.max, 6);
+        assert_eq!(perf.backlog_ticks.p50, 1);
+        assert_eq!(perf.backlog_ticks.p95, 8);
     }
 
     #[test]
@@ -511,6 +533,7 @@ mod tests {
         assert_eq!(perf.wait_world_lock_ms.max, 0);
         assert_eq!(perf.work_ms.min, 0);
         assert_eq!(perf.ticks_per_batch.p50, 0);
+        assert_eq!(perf.backlog_ticks.p50, 0);
     }
 
     #[test]

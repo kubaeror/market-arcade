@@ -86,12 +86,13 @@ async fn op_post(app: &Router, uri: &str, headers: &[(&str, &str)], body: Value)
     send_json(app, Method::POST, uri, &all, Some(body)).await
 }
 
-const LATENCY_HISTOGRAM_KEYS: [&str; 9] = [
+const LATENCY_HISTOGRAM_KEYS: [&str; 10] = [
     "tick_batch_total_ms",
     "tick_wait_save_lock_ms",
     "tick_wait_world_lock_ms",
     "tick_work_ms",
     "ticks_per_batch",
+    "tick_backlog_ticks",
     "persist_save_lock_wait_ms",
     "persist_serialize_ms",
     "persist_store_save_ms",
@@ -304,18 +305,19 @@ async fn economy_metrics_exposes_tick_histograms_after_tick_once() {
         "tick_wait_world_lock_ms",
         "tick_work_ms",
         "ticks_per_batch",
+        "tick_backlog_ticks",
     ] {
-        assert_eq!(histograms[key]["count"], 1, "{key}");
+        assert_eq!(histograms[key]["count"], 2, "{key}");
     }
-    assert!(
-        histograms["ticks_per_batch"]["sum"]
-            .as_u64()
-            .is_some_and(|sum| sum >= 1)
-    );
+    assert_eq!(histograms["ticks_per_batch"]["max"], 1);
+    assert_eq!(histograms["ticks_per_batch"]["sum"], 2);
+    assert_eq!(histograms["tick_backlog_ticks"]["min"], 1);
+    assert_eq!(histograms["tick_backlog_ticks"]["max"], 2);
     assert_eq!(
         histograms["ticks_per_batch"]["sum"],
         latency["tick"]["ticks_total"]
     );
+    assert_eq!(latency["tick"]["ticks_total"], 2);
 }
 
 #[tokio::test]

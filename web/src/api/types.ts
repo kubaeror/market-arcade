@@ -6821,6 +6821,7 @@ export interface OperatorEconomyLatencyHistograms {
   tick_wait_world_lock_ms: OperatorEconomyLatencyHistogram
   tick_work_ms: OperatorEconomyLatencyHistogram
   ticks_per_batch: OperatorEconomyLatencyHistogram
+  tick_backlog_ticks: OperatorEconomyLatencyHistogram
   persist_save_lock_wait_ms: OperatorEconomyLatencyHistogram
   persist_serialize_ms: OperatorEconomyLatencyHistogram
   persist_store_save_ms: OperatorEconomyLatencyHistogram

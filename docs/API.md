@@ -2364,12 +2364,15 @@ Top-level sections (all integers in cents/bps/counts; `server_time_ms` and
   (`tick` batch counters `batches_total/ticks_total/last_ms/max_ms/
   latency_ms_sum`, journal `commit_last_ms/max_ms`, save/serialize last ms,
   and additive `histograms`: `{ tick_batch_total_ms, tick_wait_save_lock_ms,
-  tick_wait_world_lock_ms, tick_work_ms, ticks_per_batch,
+  tick_wait_world_lock_ms, tick_work_ms, ticks_per_batch, tick_backlog_ticks,
   persist_save_lock_wait_ms, persist_serialize_ms, persist_store_save_ms,
   persist_total_ms }`, each an object `{ count, sum, min, max, p50, p95, p99 }`
   of u64 nearest-rank histogram snapshots over fixed bounded buckets; ms
-  histograms use millisecond bounds, `ticks_per_batch` uses count bounds; empty
-  histograms are all zeros),
+  histograms use millisecond bounds, `ticks_per_batch` and
+  `tick_backlog_ticks` use count bounds; tick histograms are recorded per
+  bounded lock slice (ticks processed per slice lock hold and due ticks pending
+  before it) while `tick.batches_total/ticks_total` count whole `tick_once`
+  passes; empty histograms are all zeros),
   `scheduler` (T30/T48 cumulative counters flattened plus `active_agents`,
   per-venue counters and last-tick stats), `deadlines` (T48 stage runs/late/
   missed counters, per-stage ticks, last tick stages/deadline and configured

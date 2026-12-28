@@ -473,8 +473,10 @@ pub struct EconomyLatencyHistograms {
     pub tick_wait_world_lock_ms: PerfHistogramSnapshot,
     /// Tick world-advance work histogram in ms.
     pub tick_work_ms: PerfHistogramSnapshot,
-    /// Ticks per tick batch histogram (count scale).
+    /// Ticks per tick lock slice histogram (count scale).
     pub ticks_per_batch: PerfHistogramSnapshot,
+    /// Due ticks pending before each tick lock slice (count scale).
+    pub tick_backlog_ticks: PerfHistogramSnapshot,
     /// Persistence wait for `save_lock` histogram in ms.
     pub persist_save_lock_wait_ms: PerfHistogramSnapshot,
     /// Snapshot serialization histogram in ms.
