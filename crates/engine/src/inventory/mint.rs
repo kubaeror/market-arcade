@@ -470,10 +470,9 @@ impl crate::world::World {
     }
 
     /// Atomically moves already-counted stack units described by `takes` from
-    /// `from_owner_id` to the receiver `spec`: validates and commits the
-    /// complete ledger transfer on a clone before mutating source stacks, rolls
-    /// source stacks back if plan application fails, then inserts the receiver
-    /// stack.
+    /// `from_owner_id` to the receiver `spec`: prevalidates the ledger transfer
+    /// and stack plan before mutating either, then commits both and inserts the
+    /// receiver stack.
     ///
     /// # Errors
     ///
@@ -506,29 +505,25 @@ impl crate::world::World {
         }
         let from_bucket = self.supply_owner_bucket(from_owner_id);
         let to_bucket = self.supply_owner_bucket(&spec.owner_id);
-        let mut next_ledger = self.supply_ledger.clone();
-        next_ledger
+        {
+            let mut ledger = self.supply_ledger.overlay();
+            ledger
+                .record_transfer(&spec.sku, spec.qty, from_bucket, to_bucket, None)
+                .map_err(WorldError::from)?;
+        }
+        self.validate_stack_plan_takes(from_owner_id, sku, takes)?;
+        self.supply_ledger
             .record_transfer(&spec.sku, spec.qty, from_bucket, to_bucket, None)
             .map_err(WorldError::from)?;
-        let backup = self.inventory.stacks.clone();
-        let lots = match self.apply_stack_plan(from_owner_id, sku, takes) {
-            Ok(lots) => lots,
-            Err(err) => {
-                self.inventory.stacks = backup;
-                self.inventory.owner_index = None;
-                return Err(err);
-            }
-        };
-        self.supply_ledger = next_ledger;
+        let lots = self.apply_stack_plan_validated(from_owner_id, sku, takes);
         let id = self.insert_stack(spec);
         Ok((id, lots))
     }
 
-    /// Atomically applies a stack sale plan to the buyer: validates/commits the
-    /// complete ledger transfer on a clone before removing seller stacks, rolls
-    /// source stacks back on plan failure, commits ledger and inserts the
-    /// receiver stack. No virtual remainder may be minted; `takes` must cover
-    /// the full `spec.qty`.
+    /// Atomically applies a stack sale plan to the buyer: prevalidates the
+    /// ledger transfer and stack plan before mutating either, then commits both
+    /// and inserts the receiver stack. No virtual remainder may be minted;
+    /// `takes` must cover the full `spec.qty`.
     ///
     /// # Errors
     ///
@@ -562,20 +557,17 @@ impl crate::world::World {
         }
         let from_bucket = self.supply_owner_bucket(from_owner_id);
         let to_bucket = self.supply_owner_bucket(&spec.owner_id);
-        let mut next_ledger = self.supply_ledger.clone();
-        next_ledger
+        {
+            let mut ledger = self.supply_ledger.overlay();
+            ledger
+                .record_transfer(&spec.sku, spec.qty, from_bucket, to_bucket, None)
+                .map_err(WorldError::from)?;
+        }
+        self.validate_stack_plan_takes(from_owner_id, sku, takes)?;
+        self.supply_ledger
             .record_transfer(&spec.sku, spec.qty, from_bucket, to_bucket, None)
             .map_err(WorldError::from)?;
-        let backup = self.inventory.stacks.clone();
-        let lots = match self.apply_stack_plan(from_owner_id, sku, takes) {
-            Ok(lots) => lots,
-            Err(err) => {
-                self.inventory.stacks = backup;
-                self.inventory.owner_index = None;
-                return Err(err);
-            }
-        };
-        self.supply_ledger = next_ledger;
+        let lots = self.apply_stack_plan_validated(from_owner_id, sku, takes);
         let id = self.insert_stack(spec);
         Ok((id, lots))
     }

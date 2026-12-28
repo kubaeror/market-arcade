@@ -195,11 +195,11 @@ impl crate::world::World {
                 bulk_plans.insert(line.index, BulkPlan { offers: selected });
             }
         }
-        // Prevalidate every ledger transfer for all checkout lines on a ledger
-        // clone before any balance/cash or inventory mutation starts, so a
+        // Prevalidate every ledger transfer for all checkout lines on a sparse
+        // overlay before any balance/cash or inventory mutation starts, so a
         // ledger failure can never leave cash moved or stacks removed.
         {
-            let mut next_ledger = self.supply_ledger.clone();
+            let mut next_ledger = self.supply_ledger.overlay();
             let to_bucket = self.supply_owner_bucket(profile_id);
             let house_bucket = self.supply_owner_bucket(HOUSE_RETAIL_ACTOR);
             for line in &preview.lines {
@@ -734,15 +734,8 @@ impl crate::world::World {
                 now_ms,
             );
         }
-        let mut mutated_categories = std::collections::BTreeSet::new();
         for sku in mutated_skus {
-            self.refresh_vault_intake_sku(&sku, self.world_time_ms);
-            if let Some(meta) = self.catalog.sku(&sku) {
-                mutated_categories.insert(meta.category.clone());
-            }
-        }
-        for category in mutated_categories {
-            let _ = self.refresh_vault_category_state(&category);
+            let _ = self.refresh_vault_intake_sku_and_category(&sku, self.world_time_ms);
         }
         let _ = self.refresh_profile_inventory_fvm(profile_id);
         {

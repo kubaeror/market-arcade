@@ -1,6 +1,6 @@
 //! Sell-side inventory planning and stack lot mechanics.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use domain::enums::{LockScope, TradePlatform};
 use domain::money::mul_div_half_up;
@@ -531,17 +531,55 @@ impl crate::world::World {
         Ok(SellPlan::Instances(selected))
     }
 
-    /// Applies a stack sell plan to owned stacks and returns the detached lots.
+    /// Validates every take in a stack plan without mutating inventory.
     ///
     /// # Errors
     ///
-    /// Returns [`WorldError::InsufficientItems`] if a planned stack vanished.
-    pub fn apply_stack_plan(
+    /// Returns [`WorldError::InsufficientItems`] when a stack vanished,
+    /// mismatches owner/SKU, or does not cover the accumulated take quantity.
+    pub(crate) fn validate_stack_plan_takes(
+        &self,
+        owner_id: &str,
+        sku: &str,
+        takes: &[StackTake],
+    ) -> Result<(), WorldError> {
+        let mut claimed: BTreeMap<&str, u64> = BTreeMap::new();
+        for take in takes {
+            let Some(stack) = self.inventory.stacks.get(&take.stack_id) else {
+                return Err(WorldError::InsufficientItems {
+                    sku: sku.to_string(),
+                    requested: take.qty,
+                    available: 0,
+                });
+            };
+            if stack.owner_id != owner_id || stack.sku != sku {
+                return Err(WorldError::InsufficientItems {
+                    sku: sku.to_string(),
+                    requested: take.qty,
+                    available: stack.qty,
+                });
+            }
+            let used = claimed.entry(take.stack_id.as_str()).or_insert(0);
+            let available = stack.qty.saturating_sub(*used);
+            if available < take.qty {
+                return Err(WorldError::InsufficientItems {
+                    sku: sku.to_string(),
+                    requested: take.qty,
+                    available,
+                });
+            }
+            *used = used.saturating_add(take.qty);
+        }
+        Ok(())
+    }
+
+    /// Applies a stack plan that passed [`Self::validate_stack_plan_takes`].
+    pub(crate) fn apply_stack_plan_validated(
         &mut self,
         owner_id: &str,
         sku: &str,
         takes: &[StackTake],
-    ) -> Result<Vec<StackLot>, WorldError> {
+    ) -> Vec<StackLot> {
         let mut lots = Vec::with_capacity(takes.len());
         for take in takes {
             let (
@@ -583,20 +621,14 @@ impl crate::world::World {
                 },
             );
             let remaining = {
-                let Some(stack) = self.inventory.stacks.get_mut(&take.stack_id) else {
-                    return Err(WorldError::InsufficientItems {
-                        sku: sku.to_string(),
-                        requested: take.qty,
-                        available: 0,
-                    });
-                };
-                if stack.owner_id != owner_id || stack.sku != sku || stack.qty < take.qty {
-                    return Err(WorldError::InsufficientItems {
-                        sku: sku.to_string(),
-                        requested: take.qty,
-                        available: stack.qty,
-                    });
-                }
+                let stack = self
+                    .inventory
+                    .stacks
+                    .get_mut(&take.stack_id)
+                    .expect("stack plan was prevalidated");
+                debug_assert_eq!(stack.owner_id, owner_id);
+                debug_assert_eq!(stack.sku, sku);
+                debug_assert!(stack.qty >= take.qty);
                 let remaining_qty = stack.qty - take.qty;
                 let remaining_basis = stack
                     .cost_basis_total_cents
@@ -630,7 +662,26 @@ impl crate::world::World {
                 acquired_at_ms,
             });
         }
-        Ok(lots)
+        lots
+    }
+
+    /// Applies a stack sell plan to owned stacks and returns the detached lots.
+    ///
+    /// The plan is validated completely before any stack is mutated, so an
+    /// error never leaves a partial deduction.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`WorldError::InsufficientItems`] if a planned stack vanished
+    /// or does not cover its take.
+    pub fn apply_stack_plan(
+        &mut self,
+        owner_id: &str,
+        sku: &str,
+        takes: &[StackTake],
+    ) -> Result<Vec<StackLot>, WorldError> {
+        self.validate_stack_plan_takes(owner_id, sku, takes)?;
+        Ok(self.apply_stack_plan_validated(owner_id, sku, takes))
     }
 
     /// Takes `qty` units from an order/iceberg stack lot list.

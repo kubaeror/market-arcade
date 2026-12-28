@@ -10,7 +10,7 @@ use engine::credit::CreditAccount;
 use engine::games::mint_exact_sku_prize_prepared;
 use engine::inventory::{
     AutoFileConditions, AutoFileRuleInput, ItemStack, MoveInventoryRequest, StackLot,
-    StackMintSpec, StackMoveRequest,
+    StackMintSpec, StackMoveRequest, StackTake,
 };
 use engine::lots::{CreateBundleRequest, LotStatus};
 use engine::venues::StackLine;
@@ -158,6 +158,35 @@ fn return_stack_lot_restores_original_locker_metadata_and_merges() {
     assert!(stack.promo_purchase);
     assert_eq!(stack.acquired_at_ms, 123);
     assert_eq!(stack.source, "container");
+}
+
+#[test]
+fn apply_stack_plan_validation_failure_leaves_inventory_unchanged() {
+    let (mut world, profile) = setup("PlanAtomic");
+    let stack_id = world
+        .mint_stack(&profile, STICKER, 4, 400, "test", None, None)
+        .expect("stack");
+    let before = world.inventory.stacks.clone();
+    let takes = vec![
+        StackTake {
+            stack_id: stack_id.clone(),
+            qty: 1,
+            cost_basis_cents: 100,
+        },
+        StackTake {
+            stack_id,
+            qty: 99,
+            cost_basis_cents: 9_900,
+        },
+    ];
+    assert!(
+        world.apply_stack_plan(&profile, STICKER, &takes).is_err(),
+        "plan exceeding stack quantity must fail validation"
+    );
+    assert_eq!(
+        world.inventory.stacks, before,
+        "failed stack plan must not partially deduct inventory"
+    );
 }
 
 #[test]

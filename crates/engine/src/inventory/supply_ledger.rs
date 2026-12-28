@@ -380,7 +380,225 @@ fn check_mint_overflow(
     Ok(())
 }
 
+/// Sparse read-through view used to prevalidate transfer batches without
+/// deep-copying the full supply ledger.
+#[derive(Debug)]
+pub(crate) struct SupplyLedgerOverlay<'a> {
+    base: &'a SupplyLedger,
+    skus: BTreeMap<String, SkuSupply>,
+    unique_instances: BTreeMap<String, UniqueInstanceRecord>,
+}
+
+impl<'a> SupplyLedgerOverlay<'a> {
+    fn new(base: &'a SupplyLedger) -> Self {
+        Self {
+            base,
+            skus: BTreeMap::new(),
+            unique_instances: BTreeMap::new(),
+        }
+    }
+
+    /// Validates and applies one transfer to the sparse overlay only.
+    ///
+    /// # Errors
+    ///
+    /// Returns the same errors as [`SupplyLedger::record_transfer`].
+    pub(crate) fn record_transfer(
+        &mut self,
+        sku: &str,
+        qty: u64,
+        from: SupplyOwnerBucket,
+        to: SupplyOwnerBucket,
+        unique_id: Option<&str>,
+    ) -> Result<(), SupplyLedgerError> {
+        record_transfer_in(self, sku, qty, from, to, unique_id)
+    }
+}
+
+trait TransferLedger {
+    fn sku_supply_ref(&self, sku: &str) -> Option<&SkuSupply>;
+    fn unique_record_ref(&self, id: &str) -> Option<&UniqueInstanceRecord>;
+    fn live_unique_in_bucket_ref(&self, sku: &str, bucket: SupplyOwnerBucket) -> u64;
+    fn put_sku_supply(&mut self, sku: &str, supply: SkuSupply);
+    fn set_unique_owner(&mut self, id: &str, bucket: SupplyOwnerBucket);
+}
+
+impl TransferLedger for SupplyLedger {
+    fn sku_supply_ref(&self, sku: &str) -> Option<&SkuSupply> {
+        self.skus.get(sku)
+    }
+
+    fn unique_record_ref(&self, id: &str) -> Option<&UniqueInstanceRecord> {
+        self.unique_instances.get(id)
+    }
+
+    fn live_unique_in_bucket_ref(&self, sku: &str, bucket: SupplyOwnerBucket) -> u64 {
+        self.live_unique_in_bucket(sku, bucket)
+    }
+
+    fn put_sku_supply(&mut self, sku: &str, supply: SkuSupply) {
+        self.skus.insert(sku.to_string(), supply);
+    }
+
+    fn set_unique_owner(&mut self, id: &str, bucket: SupplyOwnerBucket) {
+        if let Some(record) = self.unique_instances.get_mut(id) {
+            record.owner_bucket = bucket;
+        }
+    }
+}
+
+impl TransferLedger for SupplyLedgerOverlay<'_> {
+    fn sku_supply_ref(&self, sku: &str) -> Option<&SkuSupply> {
+        self.skus.get(sku).or_else(|| self.base.skus.get(sku))
+    }
+
+    fn unique_record_ref(&self, id: &str) -> Option<&UniqueInstanceRecord> {
+        self.unique_instances
+            .get(id)
+            .or_else(|| self.base.unique_instances.get(id))
+    }
+
+    fn live_unique_in_bucket_ref(&self, sku: &str, bucket: SupplyOwnerBucket) -> u64 {
+        let matches = |record: &UniqueInstanceRecord| {
+            record.status == UniqueInstanceStatus::Live
+                && record.sku == sku
+                && record.owner_bucket == bucket
+        };
+        let mut count = 0_u64;
+        for (id, base_record) in &self.base.unique_instances {
+            let record = self.unique_instances.get(id).unwrap_or(base_record);
+            if matches(record) {
+                count = count.saturating_add(1);
+            }
+        }
+        for (id, record) in &self.unique_instances {
+            if !self.base.unique_instances.contains_key(id) && matches(record) {
+                count = count.saturating_add(1);
+            }
+        }
+        count
+    }
+
+    fn put_sku_supply(&mut self, sku: &str, supply: SkuSupply) {
+        self.skus.insert(sku.to_string(), supply);
+    }
+
+    fn set_unique_owner(&mut self, id: &str, bucket: SupplyOwnerBucket) {
+        if let Some(record) = self.unique_instances.get_mut(id) {
+            record.owner_bucket = bucket;
+            return;
+        }
+        if let Some(record) = self.base.unique_instances.get(id) {
+            let mut updated = record.clone();
+            updated.owner_bucket = bucket;
+            self.unique_instances.insert(id.to_string(), updated);
+        }
+    }
+}
+
+#[allow(clippy::too_many_lines)]
+fn record_transfer_in<L: TransferLedger + ?Sized>(
+    ledger: &mut L,
+    sku: &str,
+    qty: u64,
+    from: SupplyOwnerBucket,
+    to: SupplyOwnerBucket,
+    unique_id: Option<&str>,
+) -> Result<(), SupplyLedgerError> {
+    if sku.trim().is_empty() {
+        return Err(SupplyLedgerError::InvalidInput(
+            "SKU id must not be empty".to_string(),
+        ));
+    }
+    if qty == 0 {
+        return Err(SupplyLedgerError::ZeroQuantity);
+    }
+    if let Some(id) = unique_id {
+        if id.trim().is_empty() {
+            return Err(SupplyLedgerError::InvalidInput(
+                "unique instance id must not be empty".to_string(),
+            ));
+        }
+        if qty != 1 {
+            return Err(SupplyLedgerError::UniqueQuantityMismatch {
+                id: id.to_string(),
+                qty,
+            });
+        }
+        let Some(record) = ledger.unique_record_ref(id) else {
+            return Err(SupplyLedgerError::UniqueNotFound { id: id.to_string() });
+        };
+        if record.status != UniqueInstanceStatus::Live {
+            return Err(SupplyLedgerError::UniqueNotLive { id: id.to_string() });
+        }
+        if record.sku != sku {
+            return Err(SupplyLedgerError::UniqueOwnershipMismatch {
+                id: id.to_string(),
+                detail: format!("record SKU `{}` != `{sku}`", record.sku),
+            });
+        }
+        if record.owner_bucket != from {
+            return Err(SupplyLedgerError::UniqueOwnershipMismatch {
+                id: id.to_string(),
+                detail: format!(
+                    "record owner bucket {:?} != transfer source {from:?}",
+                    record.owner_bucket
+                ),
+            });
+        }
+    }
+
+    let mut next = ledger.sku_supply_ref(sku).cloned().ok_or_else(|| {
+        SupplyLedgerError::InsufficientBucketUnits {
+            sku: sku.to_string(),
+            bucket: from,
+            requested: qty,
+            available: 0,
+        }
+    })?;
+    let available = next.owner_units(from);
+    if available < qty {
+        return Err(SupplyLedgerError::InsufficientBucketUnits {
+            sku: sku.to_string(),
+            bucket: from,
+            requested: qty,
+            available,
+        });
+    }
+    if from != to {
+        if unique_id.is_none() && next.unique_units > 0 {
+            let unique_in_from = ledger.live_unique_in_bucket_ref(sku, from);
+            let remaining_from = available - qty;
+            if remaining_from < unique_in_from {
+                return Err(SupplyLedgerError::UniqueSubsetExceeded {
+                    sku: sku.to_string(),
+                    unique_units: unique_in_from,
+                    live_units: remaining_from,
+                });
+            }
+        }
+        let target = next.owner_units(to);
+        let next_target = target
+            .checked_add(qty)
+            .ok_or_else(|| SupplyLedgerError::Overflow("owner bucket units".to_string()))?;
+        *next.owner_units_mut(from) = available - qty;
+        *next.owner_units_mut(to) = next_target;
+    }
+    ledger.put_sku_supply(sku, next);
+    if let Some(id) = unique_id {
+        ledger.set_unique_owner(id, to);
+    }
+    Ok(())
+}
+
 impl SupplyLedger {
+    /// Creates a sparse overlay for transfer-batch prevalidation without
+    /// cloning the full ledger.
+    #[must_use]
+    pub(crate) fn overlay(&self) -> SupplyLedgerOverlay<'_> {
+        SupplyLedgerOverlay::new(self)
+    }
+
     /// Whether no SKU counters or unique records are stored.
     #[must_use]
     pub fn is_empty(&self) -> bool {
@@ -949,92 +1167,7 @@ impl SupplyLedger {
         to: SupplyOwnerBucket,
         unique_id: Option<&str>,
     ) -> Result<(), SupplyLedgerError> {
-        if sku.trim().is_empty() {
-            return Err(SupplyLedgerError::InvalidInput(
-                "SKU id must not be empty".to_string(),
-            ));
-        }
-        if qty == 0 {
-            return Err(SupplyLedgerError::ZeroQuantity);
-        }
-        if let Some(id) = unique_id {
-            if id.trim().is_empty() {
-                return Err(SupplyLedgerError::InvalidInput(
-                    "unique instance id must not be empty".to_string(),
-                ));
-            }
-            if qty != 1 {
-                return Err(SupplyLedgerError::UniqueQuantityMismatch {
-                    id: id.to_string(),
-                    qty,
-                });
-            }
-            let Some(record) = self.unique_instances.get(id) else {
-                return Err(SupplyLedgerError::UniqueNotFound { id: id.to_string() });
-            };
-            if record.status != UniqueInstanceStatus::Live {
-                return Err(SupplyLedgerError::UniqueNotLive { id: id.to_string() });
-            }
-            if record.sku != sku {
-                return Err(SupplyLedgerError::UniqueOwnershipMismatch {
-                    id: id.to_string(),
-                    detail: format!("record SKU `{}` != `{sku}`", record.sku),
-                });
-            }
-            if record.owner_bucket != from {
-                return Err(SupplyLedgerError::UniqueOwnershipMismatch {
-                    id: id.to_string(),
-                    detail: format!(
-                        "record owner bucket {:?} != transfer source {from:?}",
-                        record.owner_bucket
-                    ),
-                });
-            }
-        }
-
-        let mut next = self.skus.get(sku).cloned().ok_or_else(|| {
-            SupplyLedgerError::InsufficientBucketUnits {
-                sku: sku.to_string(),
-                bucket: from,
-                requested: qty,
-                available: 0,
-            }
-        })?;
-        let available = next.owner_units(from);
-        if available < qty {
-            return Err(SupplyLedgerError::InsufficientBucketUnits {
-                sku: sku.to_string(),
-                bucket: from,
-                requested: qty,
-                available,
-            });
-        }
-        if from != to {
-            if unique_id.is_none() && next.unique_units > 0 {
-                let unique_in_from = self.live_unique_in_bucket(sku, from);
-                let remaining_from = available - qty;
-                if remaining_from < unique_in_from {
-                    return Err(SupplyLedgerError::UniqueSubsetExceeded {
-                        sku: sku.to_string(),
-                        unique_units: unique_in_from,
-                        live_units: remaining_from,
-                    });
-                }
-            }
-            let target = next.owner_units(to);
-            let next_target = target
-                .checked_add(qty)
-                .ok_or_else(|| SupplyLedgerError::Overflow("owner bucket units".to_string()))?;
-            *next.owner_units_mut(from) = available - qty;
-            *next.owner_units_mut(to) = next_target;
-        }
-        self.skus.insert(sku.to_string(), next);
-        if let Some(id) = unique_id
-            && let Some(record) = self.unique_instances.get_mut(id)
-        {
-            record.owner_bucket = to;
-        }
-        Ok(())
+        record_transfer_in(self, sku, qty, from, to, unique_id)
     }
 
     /// Records/deterministically derives the lazy house baseline capacity plan
@@ -2011,4 +2144,115 @@ fn is_house_supply_actor(actor_id: &str) -> bool {
         || actor_id == "trade_desk"
         || actor_id.starts_with("vault_")
         || actor_id.starts_with("house_")
+}
+
+#[cfg(test)]
+mod overlay_tests {
+    use super::*;
+
+    fn base_ledger() -> SupplyLedger {
+        let mut ledger = SupplyLedger::default();
+        ledger.skus.insert(
+            "stack_sku".to_string(),
+            SkuSupply {
+                minted_units: 10,
+                player_units: 4,
+                agent_units: 2,
+                house_units: 3,
+                venue_units: 1,
+                ..SkuSupply::default()
+            },
+        );
+        ledger.skus.insert(
+            "unique_sku".to_string(),
+            SkuSupply {
+                minted_units: 2,
+                player_units: 1,
+                house_units: 1,
+                unique_units: 2,
+                ..SkuSupply::default()
+            },
+        );
+        ledger.unique_instances.insert(
+            "inst_player".to_string(),
+            UniqueInstanceRecord {
+                sku: "unique_sku".to_string(),
+                owner_bucket: SupplyOwnerBucket::Player,
+                status: UniqueInstanceStatus::Live,
+            },
+        );
+        ledger.unique_instances.insert(
+            "inst_house".to_string(),
+            UniqueInstanceRecord {
+                sku: "unique_sku".to_string(),
+                owner_bucket: SupplyOwnerBucket::House,
+                status: UniqueInstanceStatus::Live,
+            },
+        );
+        ledger
+    }
+
+    #[test]
+    fn overlay_matches_full_ledger_for_transfer_sequences() {
+        use SupplyOwnerBucket::{Agent, House, Player};
+
+        let base = base_ledger();
+        let cases: Vec<
+            Vec<(
+                &str,
+                u64,
+                SupplyOwnerBucket,
+                SupplyOwnerBucket,
+                Option<&str>,
+            )>,
+        > = vec![
+            vec![
+                ("stack_sku", 2, Player, House, None),
+                ("stack_sku", 1, House, Agent, None),
+            ],
+            vec![("stack_sku", 5, Player, Agent, None)],
+            vec![
+                ("unique_sku", 1, Player, House, Some("inst_player")),
+                ("unique_sku", 1, Player, Agent, Some("inst_player")),
+            ],
+            vec![("unique_sku", 1, House, Player, Some("inst_missing"))],
+            vec![("unique_sku", 2, House, Player, None)],
+            vec![("unique_sku", 1, Player, House, None)],
+            vec![
+                ("unique_sku", 1, House, Agent, Some("inst_house")),
+                ("unique_sku", 1, Agent, Player, Some("inst_house")),
+            ],
+            vec![("missing_sku", 1, Player, House, None)],
+        ];
+        for case in cases {
+            let mut full = base.clone();
+            let mut overlay = base.overlay();
+            for (sku, qty, from, to, unique) in case {
+                let full_res = full.record_transfer(sku, qty, from, to, unique);
+                let overlay_res = overlay.record_transfer(sku, qty, from, to, unique);
+                assert_eq!(full_res, overlay_res, "result mismatch for {sku} qty {qty}");
+                for key in base.skus.keys().chain(overlay.skus.keys()) {
+                    assert_eq!(
+                        overlay.skus.get(key).or_else(|| base.skus.get(key)),
+                        full.skus.get(key),
+                        "sku state mismatch for {key}"
+                    );
+                }
+                for key in base
+                    .unique_instances
+                    .keys()
+                    .chain(overlay.unique_instances.keys())
+                {
+                    assert_eq!(
+                        overlay
+                            .unique_instances
+                            .get(key)
+                            .or_else(|| base.unique_instances.get(key)),
+                        full.unique_instances.get(key),
+                        "unique state mismatch for {key}"
+                    );
+                }
+            }
+        }
+    }
 }
