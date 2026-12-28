@@ -185,7 +185,7 @@ pub struct MibState {
     pub pending: Vec<MibSignal>,
     /// Bounded history of collected signals for subscribers/replay.
     #[serde(default)]
-    pub collected: Vec<MibSignal>,
+    pub collected: crate::chunked_vec::ChunkedVec<MibSignal>,
     /// Total emitted signal count (monotonic audit counter).
     #[serde(default)]
     pub total_emitted: u64,
@@ -201,10 +201,12 @@ impl MibState {
     /// Drains pending signals into bounded collected history and returns them.
     pub fn collect(&mut self) -> Vec<MibSignal> {
         let batch = std::mem::take(&mut self.pending);
-        self.collected.extend(batch.iter().cloned());
+        for signal in &batch {
+            self.collected.push(signal.clone());
+        }
         if self.collected.len() > MAX_COLLECTED_SIGNALS {
             let overflow = self.collected.len() - MAX_COLLECTED_SIGNALS;
-            self.collected.drain(0..overflow);
+            self.collected.remove_front(overflow);
         }
         batch
     }

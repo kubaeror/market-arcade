@@ -247,7 +247,7 @@ pub struct TapeState {
     pub next_id: u64,
     /// Entries in ascending id order (bounded tail).
     #[serde(default)]
-    pub entries: Vec<TapeEntry>,
+    pub entries: crate::chunked_vec::ChunkedVec<TapeEntry>,
     /// Bounded exact base time-bucket rollups (oldest first).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub rollups: Vec<TapeRollup>,
@@ -261,7 +261,7 @@ impl Default for TapeState {
     fn default() -> Self {
         Self {
             next_id: 1,
-            entries: Vec::new(),
+            entries: crate::chunked_vec::ChunkedVec::new(),
             rollups: Vec::new(),
         }
     }
@@ -305,7 +305,7 @@ impl crate::world::World {
             .max(1);
         if self.tape.entries.len() > max_entries {
             let overflow = self.tape.entries.len() - max_entries;
-            self.tape.entries.drain(0..overflow);
+            self.tape.entries.remove_front(overflow);
         }
         let bucket_start =
             entry.world_time_ms.div_euclid(TAPE_ROLLUP_BUCKET_MS) * TAPE_ROLLUP_BUCKET_MS;

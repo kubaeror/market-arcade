@@ -13,6 +13,7 @@
 
 pub mod auto_buy;
 pub mod catalog_index;
+pub mod chunked_vec;
 pub mod codes;
 pub mod contacts;
 pub mod cow;
