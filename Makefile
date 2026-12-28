@@ -173,10 +173,12 @@ restore-drill:
 	@test -n "$(DRILL_TARGET_URL)" || { echo "DRILL_TARGET_URL is required (disposable scratch database)"; exit 2; }
 	./scripts/restore-drill.sh --dump "$(DUMP)" --target-url "$(DRILL_TARGET_URL)" $(DRILL_ARGS)
 
-# Backup/restore/restore-drill script tests (stub pg_dump/pg_restore, no database needed).
+# Backup/restore/restore-drill/replay/analytics script tests (no database/network needed).
 test-scripts:
 	bash scripts/tests/test-backup-restore.sh
 	bash scripts/tests/test-restore-drill.sh
+	bash scripts/tests/test-replay-fingerprint.sh
+	node scripts/tests/test-sim-analytics.mjs
 
 # Deterministic simulation analytics report on committed fixture data (T63).
 sim-analytics:

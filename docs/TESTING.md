@@ -79,12 +79,50 @@ Jobs:
   `nightly-chaos-restore-logs` (14-day retention). `rust-slow` additionally
   runs the ignored `persistence --test postgres_chaos` against its throwaway
   Postgres 18 service (step timeout 10 minutes).
+- **`fuzz-analytics`** (25-minute job timeout, no PostgreSQL service, no
+  network): bounded release fuzz/mutation suite
+  (`VAULT730_FUZZ_ITERATIONS=256 cargo test --locked --release -p engine
+  --test fuzz_mutation -- --nocapture`, step timeout 15 minutes; default
+  workspace run uses 64 iterations) plus replay-fingerprint comparison and
+  deterministic simulation analytics fixture-script tests; logs uploaded as
+  `nightly-fuzz-analytics-logs` (14-day retention). CI `rust` runs the same
+  bounded fuzz suite explicitly (64 iterations, 10-minute step timeout), the
+  `ops-scripts` job validates all stub/analytics scripts (10 minutes), and the
+  `replay-matrix`/`replay-compare` jobs fingerprint Linux/macOS/Windows hosted
+  runners and compare artifacts (25-minute matrix / 5-minute compare).
 
 T62 operation details (restore drill, RTO/RPO, alert thresholds and operator
 steps) live in [`docs/RUNBOOKS.md`](RUNBOOKS.md). Nightly runs only deterministic
 fixtures/mocks/throwaway Postgres service; no production service or external
 network is contacted. Local verification uses the targeted tests and script
 tests below; the heavy 14/30-day soak tiers are nightly/CI-only.
+
+### T63 fuzz/mutation, replay matrix and simulation analytics
+
+- **Fuzz/mutation:** `crates/engine/tests/fuzz_mutation.rs` — bounded
+  deterministic malformed JSON + boundary command corpus, mutated curated
+  config and mutated world snapshots (no panic; accepted worlds invariant-clean
+  and round-tripping; rejected inputs never mutate state). Iterations default
+  64 (`VAULT730_FUZZ_ITERATIONS` clamped 16..=512), 120 s ceiling per test;
+  CI `rust` explicit step 64 iterations/10-minute timeout; nightly
+  `fuzz-analytics` release step 256 iterations/15-minute timeout.
+- **Cross-platform replay determinism:** `crates/engine/tests/replay_determinism.rs`
+  emits canonical 16-hex FNV-1a fingerprint over sorted JSON for fixed
+  seed/T0/speed/commands/12 ticks; CI `replay-matrix` runs `ubuntu-latest`,
+  `macos-latest`, `windows-latest` (pinned toolchain 1.98.1), uploads
+  fingerprint artifacts, and `replay-compare` validates/downloads them with
+  `scripts/compare_replay_fingerprints.sh` (pinned `actions/download-artifact`
+  SHA). Runner feasibility/rationale and costs (hosted macOS/Windows minutes)
+  are documented in [`docs/ANALYTICS.md`](ANALYTICS.md); only Linux x86_64 is
+  exercised locally, macOS/Windows are CI-verified.
+- **Simulation analytics:** `scripts/sim_analytics.mjs` validates harness-shaped
+  JSON (`short_seed730.json`/`long_seed730.json` fixtures), emits deterministic
+  wealth/activity distributions, comparison deltas and calibration checks
+  (hard failure on invariant/conservation/deadline issues; warnings on wealth
+  Gini/top-share/inflation bounds; `--strict` fails on warnings). Golden
+  report `scripts/fixtures/sim_analytics/report.json` is byte-compared by
+  `scripts/tests/test-sim-analytics.mjs`; CI `ops-scripts` and nightly
+  `fuzz-analytics` run it. Full contract: [`docs/ANALYTICS.md`](ANALYTICS.md).
 
 ### T58 full invariant/soak harness
 
@@ -497,9 +535,14 @@ make bundle-check
 
 # Nightly-style long checks (release, slow)
 cargo test --locked -p engine --test soak_extended -- --nocapture
+cargo test --locked -p engine --test fuzz_mutation -- --nocapture
+cargo test --locked -p engine --test replay_determinism -- --nocapture
 cargo test --locked -p persistence --test chaos_restore -- --nocapture
 cargo test --locked -p server --test chaos_recovery -- --nocapture
 bash scripts/tests/test-restore-drill.sh
+bash scripts/tests/test-replay-fingerprint.sh
+node scripts/tests/test-sim-analytics.mjs
+node scripts/sim_analytics.mjs --input scripts/fixtures/sim_analytics/short_seed730.json --input scripts/fixtures/sim_analytics/long_seed730.json --strict
 cargo test --locked --release -p engine --test sim_flow -- --ignored --nocapture
 cargo test --locked --release -p engine --test full_sim_soak -- --ignored --nocapture --test-threads=1
 cargo test --locked --release -p importer --test full_harness -- --ignored --nocapture --test-threads=1
