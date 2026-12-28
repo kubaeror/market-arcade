@@ -86,6 +86,37 @@ async fn op_post(app: &Router, uri: &str, headers: &[(&str, &str)], body: Value)
     send_json(app, Method::POST, uri, &all, Some(body)).await
 }
 
+const LATENCY_HISTOGRAM_KEYS: [&str; 9] = [
+    "tick_batch_total_ms",
+    "tick_wait_save_lock_ms",
+    "tick_wait_world_lock_ms",
+    "tick_work_ms",
+    "ticks_per_batch",
+    "persist_save_lock_wait_ms",
+    "persist_serialize_ms",
+    "persist_store_save_ms",
+    "persist_total_ms",
+];
+
+fn assert_latency_histograms_shape(latency: &Value) {
+    let histograms = &latency["histograms"];
+    let object = histograms
+        .as_object()
+        .unwrap_or_else(|| panic!("runtime.latency.histograms must be object: {latency}"));
+    assert_eq!(object.len(), LATENCY_HISTOGRAM_KEYS.len());
+    for key in LATENCY_HISTOGRAM_KEYS {
+        let entry = object
+            .get(key)
+            .unwrap_or_else(|| panic!("missing histogram {key}: {latency}"));
+        for field in ["count", "sum", "min", "max", "p50", "p95", "p99"] {
+            assert!(
+                entry[field].is_u64(),
+                "histogram {key}.{field} must be u64: {entry}"
+            );
+        }
+    }
+}
+
 #[tokio::test]
 async fn economy_metrics_requires_operator_auth_redacts_and_caches_by_revision() {
     let (app, state) = test_app(5001).await;
@@ -166,6 +197,7 @@ async fn economy_metrics_requires_operator_auth_redacts_and_caches_by_revision()
         engine::world::WORLD_SCHEMA_VERSION
     );
     assert!(body["runtime"]["latency"]["tick"]["batches_total"].is_u64());
+    assert_latency_histograms_shape(&body["runtime"]["latency"]);
     assert_eq!(
         body["runtime"]["scheduler"]["total_actions"],
         world_bot_scheduler_total(&state).await
@@ -245,6 +277,45 @@ async fn world_bot_scheduler_total(state: &server::state::AppState) -> u64 {
 
 async fn world_deadline_ticks(state: &server::state::AppState) -> u64 {
     state.world.lock().await.deadline_metrics().ticks
+}
+
+#[tokio::test]
+async fn economy_metrics_exposes_tick_histograms_after_tick_once() {
+    let (app, state) = test_app(5009).await;
+    let alice = create_profile(&app, "Histogram Tester", "standard").await;
+    let (_, _) = select_profile(&app, &alice, false).await;
+    {
+        let mut world = state.world.lock().await;
+        let tick_ms = world.rules.tick_ms.max(1);
+        let now = server::state::now_ms();
+        world.last_clock_real_ms = now.saturating_sub(tick_ms.saturating_mul(2));
+    }
+    server::clock::tick_once(&state).await;
+
+    let metrics = op_get(&app, "/api/operator/economy/metrics").await;
+    assert_eq!(metrics.status, StatusCode::OK, "{:?}", metrics.json);
+    let latency = &metrics.json["runtime"]["latency"];
+    assert_eq!(latency["tick"]["batches_total"], 1);
+    assert_latency_histograms_shape(latency);
+    let histograms = &latency["histograms"];
+    for key in [
+        "tick_batch_total_ms",
+        "tick_wait_save_lock_ms",
+        "tick_wait_world_lock_ms",
+        "tick_work_ms",
+        "ticks_per_batch",
+    ] {
+        assert_eq!(histograms[key]["count"], 1, "{key}");
+    }
+    assert!(
+        histograms["ticks_per_batch"]["sum"]
+            .as_u64()
+            .is_some_and(|sum| sum >= 1)
+    );
+    assert_eq!(
+        histograms["ticks_per_batch"]["sum"],
+        latency["tick"]["ticks_total"]
+    );
 }
 
 #[tokio::test]
@@ -432,6 +503,7 @@ async fn economy_controls_pause_step_resume_idempotency_bounds_and_ticks() {
     assert_eq!(tick_latency["batches_total"], 1);
     assert_eq!(tick_latency["ticks_total"], 2);
     assert!(tick_latency["max_ms"].as_u64().is_some());
+    assert_latency_histograms_shape(&metrics_after_step.json["runtime"]["latency"]);
     let alerts = metrics_after_step.json["alerts"]["items"]
         .as_array()
         .expect("alerts");

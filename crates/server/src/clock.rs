@@ -130,10 +130,15 @@ pub async fn tick_once(state: &AppState) {
     }
     let now = now_ms();
     let started = Instant::now();
-    let outcome = {
+    let (outcome, wait_save_lock, wait_world_lock, work) = {
+        let save_wait_started = Instant::now();
         let _save_guard = state.save_lock.lock().await;
+        let wait_save_lock = save_wait_started.elapsed();
+        let world_wait_started = Instant::now();
         let mut world = state.world.lock().await;
-        if world.operator_paused
+        let wait_world_lock = world_wait_started.elapsed();
+        let work_started = Instant::now();
+        let outcome = if world.operator_paused
             || world
                 .active_session
                 .as_ref()
@@ -158,15 +163,24 @@ pub async fn tick_once(state: &AppState) {
             } else {
                 None
             }
-        }
+        };
+        drop(world);
+        let work = work_started.elapsed();
+        (outcome, wait_save_lock, wait_world_lock, work)
     };
     let Some((summary, session, has_new_notifications)) = outcome else {
         return;
     };
-    state
-        .observability
-        .metrics()
-        .record_tick_latency(started.elapsed(), summary.ticks);
+    let batch_total = started.elapsed();
+    let metrics = state.observability.metrics();
+    metrics.record_tick_latency(batch_total, summary.ticks);
+    metrics.record_tick_perf(
+        batch_total,
+        wait_save_lock,
+        wait_world_lock,
+        work,
+        summary.ticks,
+    );
     state.request_tick_persist();
     let speed = session.as_ref().map_or(1, |info| info.speed);
     let session_id = session.as_ref().map(|info| info.session_id.clone());
@@ -497,7 +511,7 @@ mod tests {
     use persistence::MemoryWorldStore;
     use serde_json::json;
 
-    use super::idle_check_once;
+    use super::{idle_check_once, tick_once};
     use crate::bootstrap::{ServerConfig, bootstrap_with_store};
     use crate::hardening::HardeningConfig;
     use crate::state::now_ms;
@@ -524,6 +538,37 @@ mod tests {
         bootstrap_with_store(config, Arc::new(MemoryWorldStore::new()))
             .await
             .expect("test state")
+    }
+
+    #[tokio::test]
+    async fn tick_once_records_tick_breakdown_histograms() {
+        let state = test_state().await;
+        {
+            let mut world = state.world.lock().await;
+            let now = now_ms();
+            let profile = world
+                .create_profile("Tick Perf", domain::Difficulty::Standard, None, now)
+                .expect("profile");
+            world
+                .select_session(&profile.id, false, now)
+                .expect("session");
+            let tick_ms = world.rules.tick_ms.max(1);
+            world.last_clock_real_ms = now.saturating_sub(tick_ms.saturating_mul(2));
+        }
+        tick_once(&state).await;
+        let metrics = state.observability.metrics();
+        let perf = metrics.tick_perf_metrics();
+        assert_eq!(perf.batch_total_ms.count, 1);
+        assert_eq!(perf.wait_save_lock_ms.count, 1);
+        assert_eq!(perf.wait_world_lock_ms.count, 1);
+        assert_eq!(perf.work_ms.count, 1);
+        assert_eq!(perf.ticks_per_batch.count, 1);
+        assert!(perf.ticks_per_batch.min >= 1);
+        assert!(perf.ticks_per_batch.max >= perf.ticks_per_batch.min);
+        let tick = metrics.tick_latency_metrics();
+        assert_eq!(tick.batches_total, 1);
+        assert_eq!(tick.ticks_total, perf.ticks_per_batch.sum);
+        assert_eq!(tick.last_ms, perf.batch_total_ms.max);
     }
 
     #[tokio::test]

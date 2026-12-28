@@ -6805,12 +6805,35 @@ export interface OperatorEconomyTickLatency {
   latency_ms_sum: number
 }
 
+export interface OperatorEconomyLatencyHistogram {
+  count: number
+  sum: number
+  min: number
+  max: number
+  p50: number
+  p95: number
+  p99: number
+}
+
+export interface OperatorEconomyLatencyHistograms {
+  tick_batch_total_ms: OperatorEconomyLatencyHistogram
+  tick_wait_save_lock_ms: OperatorEconomyLatencyHistogram
+  tick_wait_world_lock_ms: OperatorEconomyLatencyHistogram
+  tick_work_ms: OperatorEconomyLatencyHistogram
+  ticks_per_batch: OperatorEconomyLatencyHistogram
+  persist_save_lock_wait_ms: OperatorEconomyLatencyHistogram
+  persist_serialize_ms: OperatorEconomyLatencyHistogram
+  persist_store_save_ms: OperatorEconomyLatencyHistogram
+  persist_total_ms: OperatorEconomyLatencyHistogram
+}
+
 export interface OperatorEconomyLatencyMetrics {
   tick: OperatorEconomyTickLatency
   commit_last_ms: number
   commit_max_ms: number
   save_last_ms: number
   serialize_last_ms: number
+  histograms: OperatorEconomyLatencyHistograms
 }
 
 export interface OperatorEconomySnapshotSection {

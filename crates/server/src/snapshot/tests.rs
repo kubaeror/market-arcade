@@ -121,4 +121,40 @@ fn persistence_stats_records_counters_and_durations() {
     assert_eq!(snapshot.max_world_lock_hold_ms, 5);
     assert_eq!(snapshot.last_save_success_ms, 1_000);
     assert_eq!(snapshot.last_save_failure_ms, 2_000);
+
+    let save_lock_wait = stats.save_lock_wait_histogram();
+    assert_eq!(save_lock_wait.count, 1);
+    assert_eq!(save_lock_wait.sum, 2);
+    assert_eq!(save_lock_wait.min, 2);
+    assert_eq!(save_lock_wait.max, 2);
+    assert_eq!(save_lock_wait.p50, 2);
+
+    let serialize = stats.serialize_histogram();
+    assert_eq!(serialize.count, 1);
+    assert_eq!(serialize.sum, 12);
+    assert_eq!(serialize.max, 12);
+    assert_eq!(serialize.p50, 25);
+
+    let store_save = stats.store_save_histogram();
+    assert_eq!(store_save.count, 1);
+    assert_eq!(store_save.sum, 7);
+    assert_eq!(store_save.max, 7);
+    assert_eq!(store_save.p50, 10);
+
+    let save_total = stats.save_total_histogram();
+    assert_eq!(save_total.count, 2);
+    assert_eq!(save_total.sum, 30);
+    assert_eq!(save_total.min, 9);
+    assert_eq!(save_total.max, 21);
+    assert_eq!(save_total.p50, 10);
+    assert_eq!(save_total.p95, 25);
+}
+
+#[test]
+fn persistence_histograms_start_zeroed() {
+    let stats = PersistenceStats::default();
+    assert_eq!(stats.save_lock_wait_histogram().count, 0);
+    assert_eq!(stats.serialize_histogram().count, 0);
+    assert_eq!(stats.store_save_histogram().count, 0);
+    assert_eq!(stats.save_total_histogram().count, 0);
 }

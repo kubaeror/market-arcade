@@ -13,6 +13,7 @@ use axum::response::Response;
 use tracing::Instrument;
 
 use crate::dto::{ClientErrorMetrics, ClientErrorReport, HttpMetrics, SseMetrics};
+use crate::perf::{PerfHistogram, PerfHistogramSnapshot};
 use crate::state::AppState;
 use crate::trace::{
     REQUEST_ID_HEADER, access_path_template, generate_request_id, request_id_from_headers,
@@ -26,6 +27,73 @@ pub const CLIENT_ERROR_STACK_CHARS: usize = 2_000;
 
 fn duration_ms(duration: Duration) -> u64 {
     u64::try_from(duration.as_millis()).unwrap_or(u64::MAX)
+}
+
+/// Tick batch time breakdown histograms (wait for locks vs engine work).
+#[derive(Debug)]
+pub struct TickPerfMetrics {
+    batch_total_ms: PerfHistogram,
+    wait_save_lock_ms: PerfHistogram,
+    wait_world_lock_ms: PerfHistogram,
+    work_ms: PerfHistogram,
+    ticks_per_batch: PerfHistogram,
+}
+
+impl Default for TickPerfMetrics {
+    fn default() -> Self {
+        Self {
+            batch_total_ms: PerfHistogram::millis(),
+            wait_save_lock_ms: PerfHistogram::millis(),
+            wait_world_lock_ms: PerfHistogram::millis(),
+            work_ms: PerfHistogram::millis(),
+            ticks_per_batch: PerfHistogram::counts(),
+        }
+    }
+}
+
+/// Point-in-time snapshot of [`TickPerfMetrics`].
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct TickPerfMetricsSnapshot {
+    /// Full tick batch duration histograms in ms.
+    pub batch_total_ms: PerfHistogramSnapshot,
+    /// Wait for `save_lock` histograms in ms.
+    pub wait_save_lock_ms: PerfHistogramSnapshot,
+    /// Wait for `world` mutex histograms in ms.
+    pub wait_world_lock_ms: PerfHistogramSnapshot,
+    /// World advance work histograms in ms.
+    pub work_ms: PerfHistogramSnapshot,
+    /// Ticks per batch histograms (count scale).
+    pub ticks_per_batch: PerfHistogramSnapshot,
+}
+
+impl TickPerfMetrics {
+    /// Records one tick batch breakdown.
+    pub fn record_batch(
+        &self,
+        batch_total: Duration,
+        wait_save_lock: Duration,
+        wait_world_lock: Duration,
+        work: Duration,
+        ticks: u64,
+    ) {
+        self.batch_total_ms.record(duration_ms(batch_total));
+        self.wait_save_lock_ms.record(duration_ms(wait_save_lock));
+        self.wait_world_lock_ms.record(duration_ms(wait_world_lock));
+        self.work_ms.record(duration_ms(work));
+        self.ticks_per_batch.record(ticks);
+    }
+
+    /// Returns a point-in-time snapshot of all tick breakdown histograms.
+    #[must_use]
+    pub fn snapshot(&self) -> TickPerfMetricsSnapshot {
+        TickPerfMetricsSnapshot {
+            batch_total_ms: self.batch_total_ms.snapshot(),
+            wait_save_lock_ms: self.wait_save_lock_ms.snapshot(),
+            wait_world_lock_ms: self.wait_world_lock_ms.snapshot(),
+            work_ms: self.work_ms.snapshot(),
+            ticks_per_batch: self.ticks_per_batch.snapshot(),
+        }
+    }
 }
 
 /// Lock-free in-process counters exposed by `GET /api/metrics`.
@@ -45,6 +113,7 @@ pub struct Metrics {
     tick_latency_ms_last: AtomicU64,
     tick_latency_ms_max: AtomicU64,
     tick_latency_ms_sum: AtomicU64,
+    tick_perf: TickPerfMetrics,
 }
 
 impl Metrics {
@@ -105,6 +174,25 @@ impl Metrics {
             .fetch_add(latency_ms, Ordering::Relaxed);
         self.tick_latency_ms_max
             .fetch_max(latency_ms, Ordering::Relaxed);
+    }
+
+    /// Records one tick batch time breakdown histograms.
+    pub fn record_tick_perf(
+        &self,
+        batch_total: Duration,
+        wait_save_lock: Duration,
+        wait_world_lock: Duration,
+        work: Duration,
+        ticks: u64,
+    ) {
+        self.tick_perf
+            .record_batch(batch_total, wait_save_lock, wait_world_lock, work, ticks);
+    }
+
+    /// Snapshot of tick batch time breakdown histograms.
+    #[must_use]
+    pub fn tick_perf_metrics(&self) -> TickPerfMetricsSnapshot {
+        self.tick_perf.snapshot()
     }
 
     /// Snapshot of tick batch latency counters.
@@ -369,6 +457,60 @@ mod tests {
         assert_eq!(tick.last_ms, 2);
         assert_eq!(tick.max_ms, 7);
         assert_eq!(tick.latency_ms_sum, 9);
+    }
+
+    #[test]
+    fn tick_perf_metrics_record_breakdown_histograms() {
+        let metrics = Metrics::default();
+        metrics.record_tick_perf(
+            Duration::from_millis(120),
+            Duration::from_millis(30),
+            Duration::from_millis(20),
+            Duration::from_millis(70),
+            3,
+        );
+        metrics.record_tick_perf(
+            Duration::from_millis(260),
+            Duration::from_millis(80),
+            Duration::from_millis(15),
+            Duration::from_millis(165),
+            1,
+        );
+        let perf = metrics.tick_perf_metrics();
+        assert_eq!(perf.batch_total_ms.count, 2);
+        assert_eq!(perf.batch_total_ms.sum, 380);
+        assert_eq!(perf.batch_total_ms.min, 120);
+        assert_eq!(perf.batch_total_ms.max, 260);
+        assert_eq!(perf.batch_total_ms.p50, 150);
+        assert_eq!(perf.batch_total_ms.p95, 500);
+        assert_eq!(perf.wait_save_lock_ms.count, 2);
+        assert_eq!(perf.wait_save_lock_ms.sum, 110);
+        assert_eq!(perf.wait_save_lock_ms.min, 30);
+        assert_eq!(perf.wait_save_lock_ms.max, 80);
+        assert_eq!(perf.wait_save_lock_ms.p50, 50);
+        assert_eq!(perf.wait_world_lock_ms.count, 2);
+        assert_eq!(perf.wait_world_lock_ms.sum, 35);
+        assert_eq!(perf.work_ms.count, 2);
+        assert_eq!(perf.work_ms.sum, 235);
+        assert_eq!(perf.ticks_per_batch.count, 2);
+        assert_eq!(perf.ticks_per_batch.sum, 4);
+        assert_eq!(perf.ticks_per_batch.min, 1);
+        assert_eq!(perf.ticks_per_batch.max, 3);
+        assert_eq!(perf.ticks_per_batch.p50, 1);
+        assert_eq!(perf.ticks_per_batch.p95, 3);
+        assert_eq!(perf.ticks_per_batch.p99, 3);
+    }
+
+    #[test]
+    fn tick_perf_metrics_empty_snapshot_is_zeroed() {
+        let metrics = Metrics::default();
+        let perf = metrics.tick_perf_metrics();
+        assert_eq!(perf.batch_total_ms.count, 0);
+        assert_eq!(perf.batch_total_ms.p99, 0);
+        assert_eq!(perf.wait_save_lock_ms.sum, 0);
+        assert_eq!(perf.wait_world_lock_ms.max, 0);
+        assert_eq!(perf.work_ms.min, 0);
+        assert_eq!(perf.ticks_per_batch.p50, 0);
     }
 
     #[test]
