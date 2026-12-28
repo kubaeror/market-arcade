@@ -1,7 +1,5 @@
 //! Deterministic target SKU/category sampling and meta popularity helpers.
 
-use std::collections::BTreeSet;
-
 use domain::rng::StreamRng;
 
 use crate::world::World;
@@ -13,8 +11,7 @@ impl World {
         limit: usize,
         liquidity: Option<&str>,
     ) -> Vec<String> {
-        let mut candidates: Vec<(u64, String)> = self
-            .catalog
+        self.catalog
             .skus
             .iter()
             .filter(|(sku, meta)| {
@@ -22,13 +19,8 @@ impl World {
                     && (categories.is_empty() || categories.iter().any(|c| c == &meta.category))
             })
             .filter(|(_, meta)| liquidity.is_none_or(|tier| meta.liquidity_tier == tier))
-            .map(|(id, meta)| (meta.seed_price_cents.max(1).cast_unsigned(), id.clone()))
-            .collect();
-        candidates.sort_by(|a, b| a.1.cmp(&b.1));
-        candidates
-            .into_iter()
             .take(limit)
-            .map(|(_, id)| id)
+            .map(|(id, _)| id.clone())
             .collect()
     }
 
@@ -49,11 +41,7 @@ impl World {
     }
 
     pub(super) fn pick_categories(&self) -> Vec<String> {
-        let mut set = BTreeSet::new();
-        for meta in self.catalog.skus.values() {
-            set.insert(meta.category.clone());
-        }
-        set.into_iter().collect()
+        self.catalog.category_skus.keys().cloned().collect()
     }
 
     pub(super) fn bump_meta_for_targets(

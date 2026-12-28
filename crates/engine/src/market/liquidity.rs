@@ -887,6 +887,43 @@ impl World {
         Some((mid_cents, base_spread, bids, asks))
     }
 
+    /// Returns the owner ids that contribute at least one executable quote
+    /// level to [`Self::liquidity_book`] for `sku` without materializing quote
+    /// ids or level structs. Empty when the book is not executable.
+    #[must_use]
+    pub(crate) fn liquidity_quote_owners(&self, sku: &str) -> Vec<String> {
+        if self.market.seeds.get(sku).is_none() {
+            return Vec::new();
+        }
+        let (best_bid, best_ask) = self.derived_best_bid_ask(sku, None);
+        if best_bid.is_none() || best_ask.is_none() {
+            return Vec::new();
+        }
+        let Some(anchor) = compute_quote_anchor(self, sku).ok().flatten() else {
+            return Vec::new();
+        };
+        let retail_ask = RetailAskOverride::Precomputed(
+            crate::vault::pricing::effective_retail_ask_cents(self, sku),
+        );
+        let mut owners = Vec::new();
+        let mut owner_rank = 0usize;
+        for index in eligible_desks(self, sku) {
+            let Some(desk) = self.liquidity.desks.get(index) else {
+                continue;
+            };
+            let Some((bid, ask)) =
+                self.desk_best_prices_for_scan(desk, sku, owner_rank, &anchor, retail_ask)
+            else {
+                continue;
+            };
+            if bid.is_some() || ask.is_some() {
+                owners.push(desk.actor_id.clone());
+            }
+            owner_rank = owner_rank.saturating_add(1);
+        }
+        owners
+    }
+
     /// Builds the complete derived executable liquidity book for `sku`.
     ///
     /// Pure and lazy: reads never mutate or materialize `market.skus`/orders.
@@ -1386,6 +1423,9 @@ impl World {
         let current_tick = quote_tick(self, self.world_time_ms);
         let ttl = self.rules.simulation.liquidity.quote_ttl_ticks.max(1);
         let keys: Vec<String> = self.liquidity.mandates.keys().cloned().collect();
+        let mut anchors: BTreeMap<String, Option<QuoteAnchor>> = BTreeMap::new();
+        let mut retail_asks: BTreeMap<String, Option<i64>> = BTreeMap::new();
+        let mut desk_lists: BTreeMap<String, Vec<usize>> = BTreeMap::new();
         for key in keys {
             report.examined = report.examined.saturating_add(1);
             let Some(mut mandate) = self.liquidity.mandates.get(&key).cloned() else {
@@ -1413,19 +1453,32 @@ impl World {
                 }
                 mandate.lazy_issued_units = 0;
             }
-            let rank = eligible_desks(self, &mandate.sku)
+            let sku_key = mandate.sku.clone();
+            let desks = desk_lists
+                .entry(sku_key.clone())
+                .or_insert_with(|| eligible_desks(self, &sku_key));
+            let rank = desks
                 .iter()
                 .position(|index| *index == desk_index)
                 .unwrap_or(0);
-            let Some(anchor) = compute_quote_anchor(self, &mandate.sku).ok().flatten() else {
+            if !anchors.contains_key(&sku_key) {
+                anchors.insert(
+                    sku_key.clone(),
+                    compute_quote_anchor(self, &sku_key).ok().flatten(),
+                );
+            }
+            let Some(anchor) = anchors.get(&sku_key).and_then(Clone::clone) else {
                 continue;
             };
+            let retail_ask = retail_asks.entry(sku_key.clone()).or_insert_with(|| {
+                crate::vault::pricing::effective_retail_ask_cents(self, &sku_key)
+            });
             let Some((_mid, _spread, bids, asks)) = self.build_desk_quote_levels(
                 &desk,
-                &mandate.sku,
+                &sku_key,
                 rank,
                 &anchor,
-                RetailAskOverride::Auto,
+                RetailAskOverride::Precomputed(*retail_ask),
             ) else {
                 continue;
             };

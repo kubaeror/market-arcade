@@ -253,14 +253,8 @@ impl World {
                 if !self.is_sku_tradable(sku) {
                     continue;
                 }
-                let Ok(book) = self.liquidity_book(sku) else {
-                    continue;
-                };
-                if !book.executable {
-                    continue;
-                }
-                for level in book.levels() {
-                    if let Some(firm) = self.firm_id_for_actor_alias(&level.owner_id) {
+                for owner_id in self.liquidity_quote_owners(sku) {
+                    if let Some(firm) = self.firm_id_for_actor_alias(&owner_id) {
                         activity.entry(firm).or_default().add_quote(sku);
                     }
                 }
