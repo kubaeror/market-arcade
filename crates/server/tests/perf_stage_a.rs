@@ -788,3 +788,173 @@ fn perf_stage_a_scheduler_breakdown_200_ticks() {
     );
     println!("perf_stage_a_sched: total_elapsed_ms={:.3}", to_ms(elapsed));
 }
+
+#[test]
+#[ignore = "release performance benchmark; run with --ignored --nocapture"]
+#[allow(clippy::too_many_lines)]
+fn perf_stage_a_accounting_cost_200_ticks() {
+    const ACCOUNTING_TICKS: usize = 200;
+    const BOT_SAMPLE: usize = 10;
+    const CALLS_PER_BOT: usize = 20;
+    const REFRESH_CALLS: usize = 20;
+
+    let overall_start = Instant::now();
+    let mut world = load_world();
+    let active_agents = world.active_agent_count();
+    assert!(
+        active_agents >= 1_000,
+        "seed 730 full config should seed at least 1000 active agents, got {active_agents}"
+    );
+    let profile = world
+        .create_profile("Stage A Trader", Difficulty::Standard, None, T0)
+        .expect("profile");
+    world.last_clock_real_ms = T0;
+    world
+        .select_session(&profile.id, false, T0)
+        .expect("active session");
+    println!(
+        "perf_stage_a_accounting: seed=730 active_agents={active_agents} ticks={ACCOUNTING_TICKS}"
+    );
+
+    let ticks_before = world.ticks_processed;
+    for tick in 0..ACCOUNTING_TICKS {
+        let summary = world.advance_ticks(1);
+        assert_eq!(summary.ticks, 1, "tick {tick}");
+    }
+    assert_eq!(
+        world.ticks_processed,
+        ticks_before.saturating_add(u64::try_from(ACCOUNTING_TICKS).unwrap_or(u64::MAX)),
+        "all {ACCOUNTING_TICKS} ticks must be processed"
+    );
+
+    let actor_ids: Vec<String> = world
+        .bots
+        .bots
+        .iter()
+        .filter(|(_, bot)| bot.is_active())
+        .take(BOT_SAMPLE)
+        .map(|(_, bot)| bot.actor_id.clone())
+        .collect();
+    assert!(!actor_ids.is_empty(), "expected at least one active bot");
+
+    let mut financial_durations: Vec<Duration> =
+        Vec::with_capacity(actor_ids.len() * CALLS_PER_BOT);
+    let mut per_actor: Vec<(String, usize, f64, Duration, Duration)> =
+        Vec::with_capacity(actor_ids.len());
+    let mut non_null_results = 0_usize;
+    for actor_id in &actor_ids {
+        let mut actor_durations: Vec<Duration> = Vec::with_capacity(CALLS_PER_BOT);
+        for call in 0..CALLS_PER_BOT {
+            let start = Instant::now();
+            let result = black_box(world.agent_financials(actor_id));
+            let elapsed = start.elapsed();
+            assert!(
+                result.is_some(),
+                "agent_financials returned None for active bot {actor_id} call {call}"
+            );
+            non_null_results += 1;
+            let elapsed_ms = to_ms(elapsed);
+            assert!(
+                elapsed_ms.is_finite() && elapsed_ms >= 0.0,
+                "invalid duration for {actor_id} call {call}: {elapsed_ms}"
+            );
+            actor_durations.push(elapsed);
+            financial_durations.push(elapsed);
+        }
+        let mut sorted = actor_durations.clone();
+        sorted.sort_unstable();
+        per_actor.push((
+            actor_id.clone(),
+            actor_durations.len(),
+            mean_ms(&actor_durations),
+            percentile(&sorted, 95),
+            sorted.last().copied().unwrap_or_default(),
+        ));
+    }
+    assert_eq!(
+        financial_durations.len(),
+        actor_ids.len() * CALLS_PER_BOT,
+        "unexpected agent_financials sample count"
+    );
+
+    let mut sorted_fin = financial_durations.clone();
+    sorted_fin.sort_unstable();
+    let fin_mean = mean_ms(&financial_durations);
+    let fin_p50 = percentile(&sorted_fin, 50);
+    let fin_p95 = percentile(&sorted_fin, 95);
+    let fin_max = sorted_fin.last().copied().unwrap_or_default();
+    assert!(fin_mean.is_finite() && fin_mean >= 0.0);
+    println!(
+        "perf_stage_a_accounting: actor_financials count={} bot_count={} calls_per_bot={CALLS_PER_BOT} non_null_results={non_null_results} mean_ms={fin_mean:.4} p50_ms={:.4} p95_ms={:.4} max_ms={:.4}",
+        financial_durations.len(),
+        actor_ids.len(),
+        to_ms(fin_p50),
+        to_ms(fin_p95),
+        to_ms(fin_max),
+    );
+
+    per_actor.sort_by(|left, right| right.2.total_cmp(&left.2));
+    for (rank, (actor_id, count, mean, p95, max)) in per_actor.iter().take(10).enumerate() {
+        println!(
+            "perf_stage_a_accounting: actor_rank={} actor_id={actor_id} count={count} mean_ms={mean:.4} p95_ms={:.4} max_ms={:.4}",
+            rank + 1,
+            to_ms(*p95),
+            to_ms(*max),
+        );
+    }
+
+    let refresh_actor = actor_ids.first().expect("at least one active bot");
+    let mut refresh_durations: Vec<Duration> = Vec::with_capacity(REFRESH_CALLS);
+    for call in 0..REFRESH_CALLS {
+        let start = Instant::now();
+        let result = world.refresh_agent_accounting(refresh_actor);
+        let elapsed = start.elapsed();
+        assert!(
+            result.is_some(),
+            "refresh_agent_accounting returned None for active bot {refresh_actor} call {call}"
+        );
+        let elapsed_ms = to_ms(elapsed);
+        assert!(
+            elapsed_ms.is_finite() && elapsed_ms >= 0.0,
+            "invalid refresh duration for {refresh_actor} call {call}: {elapsed_ms}"
+        );
+        refresh_durations.push(elapsed);
+    }
+    let mut sorted_refresh = refresh_durations.clone();
+    sorted_refresh.sort_unstable();
+    let refresh_mean = mean_ms(&refresh_durations);
+    let refresh_p50 = percentile(&sorted_refresh, 50);
+    let refresh_p95 = percentile(&sorted_refresh, 95);
+    let refresh_max = sorted_refresh.last().copied().unwrap_or_default();
+    assert!(refresh_mean.is_finite() && refresh_mean >= 0.0);
+    println!(
+        "perf_stage_a_accounting: refresh_agent_accounting actor_id={refresh_actor} count={} mean_ms={refresh_mean:.4} p50_ms={:.4} p95_ms={:.4} max_ms={:.4}",
+        refresh_durations.len(),
+        to_ms(refresh_p50),
+        to_ms(refresh_p95),
+        to_ms(refresh_max),
+    );
+
+    let bots_count = world.bots.bots.len();
+    let active_bots_count = world.bots.active_count();
+    let lots_count = world.lots.lots.len();
+    let quiet_deals_count = world.quiet.deals.len();
+    let wanted_ads_count = world.wanted.ads.len();
+    let market_icebergs_count = world.market.icebergs.len();
+    let market_orders_count = world.market.orders.len();
+    let prediction_markets_count = world.predictions.markets.len();
+    let interbank_loans_count = world.credit.interbank.loans.len();
+    let inventory_instances_count = world.inventory.instances.len();
+    let inventory_stacks_count = world.inventory.stacks.len();
+    let rfq_quotes_count = world.rfq.quotes.len();
+    assert!(bots_count >= 1, "expected at least one bot in world");
+    println!(
+        "perf_stage_a_accounting: bots_bots={bots_count} bots_active={active_bots_count} lots_lots={lots_count} quiet_deals={quiet_deals_count} wanted_ads={wanted_ads_count} market_icebergs={market_icebergs_count} market_orders={market_orders_count} predictions_markets={prediction_markets_count} interbank_loans={interbank_loans_count} inventory_instances={inventory_instances_count} inventory_stacks={inventory_stacks_count} rfq_quotes={rfq_quotes_count}"
+    );
+
+    let elapsed = overall_start.elapsed();
+    println!(
+        "perf_stage_a_accounting: total_elapsed_ms={:.3}",
+        to_ms(elapsed)
+    );
+}
