@@ -16,7 +16,43 @@ pub(crate) struct OwnerIndex {
     pub stacks: BTreeMap<String, BTreeMap<String, BTreeSet<String>>>,
 }
 
+static EMPTY_IDS: BTreeSet<String> = BTreeSet::new();
+
 impl InventoryState {
+    /// Indexed instance ids for `(owner, sku)`, or `None` when the index is
+    /// not built (callers must fall back to a full scan). A missing pair under
+    /// a built index yields `Some` with an empty set.
+    pub(crate) fn indexed_instance_ids_for(
+        &self,
+        owner: &str,
+        sku: &str,
+    ) -> Option<&BTreeSet<String>> {
+        self.owner_index.as_ref().map(|index| {
+            index
+                .instances
+                .get(owner)
+                .and_then(|by_sku| by_sku.get(sku))
+                .unwrap_or(&EMPTY_IDS)
+        })
+    }
+
+    /// Indexed stack ids for `(owner, sku)`, or `None` when the index is not
+    /// built (callers must fall back to a full scan). A missing pair under a
+    /// built index yields `Some` with an empty set.
+    pub(crate) fn indexed_stack_ids_for(
+        &self,
+        owner: &str,
+        sku: &str,
+    ) -> Option<&BTreeSet<String>> {
+        self.owner_index.as_ref().map(|index| {
+            index
+                .stacks
+                .get(owner)
+                .and_then(|by_sku| by_sku.get(sku))
+                .unwrap_or(&EMPTY_IDS)
+        })
+    }
+
     fn remove_from_index_map(
         map: &mut BTreeMap<String, BTreeMap<String, BTreeSet<String>>>,
         owner: &str,
@@ -133,6 +169,60 @@ impl InventoryState {
 mod tests {
     use super::*;
     use crate::inventory::state::ItemInstance;
+
+    #[test]
+    fn indexed_sku_ids_distinguish_missing_index_from_empty_pair() {
+        let mut state = InventoryState::default();
+        let instance = ItemInstance {
+            id: "inst_00000001".to_string(),
+            sku: "skin_test".to_string(),
+            owner_id: "p_0001".to_string(),
+            float_micro: 0,
+            wear: None,
+            edition: None,
+            pattern_seed: None,
+            acquired_at_ms: 0,
+            unlock_at_ms: None,
+            lock_kind: None,
+            lock_scope: domain::enums::LockScope::Both,
+            cost_basis_cents: 0,
+            source: String::new(),
+            origin_source: String::new(),
+            escrow_order_id: None,
+            collateral_id: None,
+            pattern_label: None,
+            pattern_tier: None,
+            stickers: Vec::new(),
+            locker_id: None,
+            provenance: crate::items::provenance::InstanceProvenance::default(),
+            promo_purchase: false,
+        };
+        state
+            .instances
+            .insert(instance.id.clone(), instance.clone());
+
+        assert!(
+            state
+                .indexed_instance_ids_for("p_0001", "skin_test")
+                .is_none()
+        );
+        assert!(state.indexed_stack_ids_for("p_0001", "skin_test").is_none());
+
+        state.ensure_owner_index();
+        let ids = state
+            .indexed_instance_ids_for("p_0001", "skin_test")
+            .expect("indexed instance pair");
+        assert_eq!(ids.len(), 1);
+        assert!(ids.contains("inst_00000001"));
+        let empty = state
+            .indexed_instance_ids_for("p_0001", "missing_sku")
+            .expect("missing pair under built index is empty");
+        assert!(empty.is_empty());
+        let stacks = state
+            .indexed_stack_ids_for("p_0001", "skin_test")
+            .expect("indexed stack pair");
+        assert!(stacks.is_empty());
+    }
 
     #[test]
     fn owner_index_tracks_build_moves_and_removals() {
