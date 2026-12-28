@@ -153,22 +153,52 @@ impl crate::world::World {
             *entry = entry.saturating_add(shock);
             if armory && let Some(meta) = self.catalog.sku(sku) {
                 let peer_shock = -standard_pressure;
-                for (peer_sku, peer) in &self.catalog.skus {
-                    if peer_sku == sku {
-                        continue;
+                let category_skus = self.catalog.category_skus.get(&meta.category);
+                let collection_skus = meta
+                    .collection
+                    .as_deref()
+                    .and_then(|collection| self.catalog.collection_skus.get(collection));
+                if category_skus.is_some() || collection_skus.is_some() {
+                    if let Some(peers) = category_skus {
+                        for peer_sku in peers {
+                            if peer_sku == sku {
+                                continue;
+                            }
+                            let entry = supply_shocks.entry(peer_sku.clone()).or_insert(0);
+                            *entry = entry.saturating_add(peer_shock);
+                        }
                     }
-                    let same_collection =
-                        meta.collection.is_some() && peer.collection == meta.collection;
-                    if peer.category == meta.category || same_collection {
-                        let entry = supply_shocks.entry(peer_sku.clone()).or_insert(0);
-                        *entry = entry.saturating_add(peer_shock);
+                    if let Some(peers) = collection_skus {
+                        for peer_sku in peers {
+                            if peer_sku == sku
+                                || self
+                                    .catalog
+                                    .skus
+                                    .get(peer_sku)
+                                    .is_some_and(|peer| peer.category == meta.category)
+                            {
+                                continue;
+                            }
+                            let entry = supply_shocks.entry(peer_sku.clone()).or_insert(0);
+                            *entry = entry.saturating_add(peer_shock);
+                        }
+                    }
+                } else {
+                    for (peer_sku, peer) in &self.catalog.skus {
+                        if peer_sku == sku {
+                            continue;
+                        }
+                        let same_collection =
+                            meta.collection.is_some() && peer.collection == meta.collection;
+                        if peer.category == meta.category || same_collection {
+                            let entry = supply_shocks.entry(peer_sku.clone()).or_insert(0);
+                            *entry = entry.saturating_add(peer_shock);
+                        }
                     }
                 }
             }
         }
-        for (sku, bps) in supply_shocks {
-            let _ = self.apply_shock_internal(&sku, bps.clamp(-1_000, 1_000));
-        }
+        self.apply_supply_shocks_batched(supply_shocks);
         let day = u64::try_from(tick_end_ms.div_euclid(86_400_000)).unwrap_or(0);
         let tick_ms = self.rules.tick_ms.max(1);
         let tick_index = u64::try_from(tick_end_ms.div_euclid(tick_ms)).unwrap_or(0);
@@ -228,6 +258,80 @@ impl crate::world::World {
 
     fn apply_shock_internal(&mut self, sku: &str, delta_bps: i64) -> Result<i64, WorldError> {
         self.apply_shock_internal_with_books(sku, delta_bps, None)
+    }
+
+    /// Applies a batch of sorted supply shocks with the same `ensure_state` /
+    /// eviction semantics as calling `apply_shock_internal` for each SKU, but
+    /// skips materializing/intermediate states that the bounded 256-SKU touched
+    /// map would immediately evict (notably armory category peers).
+    fn apply_supply_shocks_batched(
+        &mut self,
+        supply_shocks: std::collections::BTreeMap<String, i64>,
+    ) {
+        if supply_shocks.is_empty() {
+            return;
+        }
+        let protected: std::collections::BTreeSet<String> = self
+            .world_events
+            .active_booms
+            .iter()
+            .flat_map(|boom| boom.targets.iter().cloned())
+            .collect();
+        let book_skus: std::collections::BTreeSet<String> =
+            self.market.book_index.indexed_skus().cloned().collect();
+        let preferred = |sku: &str| -> u8 {
+            if protected.contains(sku) {
+                2
+            } else {
+                u8::from(book_skus.contains(sku))
+            }
+        };
+        let mut current: std::collections::BTreeSet<(u8, u64, String)> = self
+            .market
+            .skus
+            .iter()
+            .map(|(sku, state)| (preferred(sku), state.last_dynamics_tick, sku.clone()))
+            .collect();
+        let mut known: std::collections::BTreeSet<String> =
+            self.market.skus.keys().cloned().collect();
+        for sku in supply_shocks.keys() {
+            if !self.market.seeds.contains_key(sku) || !known.insert(sku.clone()) {
+                continue;
+            }
+            if current.len() >= MAX_TOUCHED_SKU_STATES
+                && let Some(victim) = current.iter().next().cloned()
+            {
+                current.remove(&victim);
+                known.remove(&victim.2);
+            }
+            current.insert((preferred(sku), 0, sku.clone()));
+        }
+        let evicted: Vec<String> = self
+            .market
+            .skus
+            .keys()
+            .filter(|sku| !known.contains(*sku))
+            .cloned()
+            .collect();
+        for sku in evicted {
+            self.market.skus.remove(&sku);
+        }
+        for (sku, bps) in supply_shocks {
+            if !known.contains(&sku) {
+                continue;
+            }
+            let bps = bps.clamp(-1_000, 1_000);
+            if !self.market.skus.contains_key(&sku) {
+                let Some(seed) = self.market.seeds.get(&sku).cloned() else {
+                    continue;
+                };
+                self.market.skus.insert(
+                    sku.clone(),
+                    crate::market::SkuMarketState::seeded(seed.seed_price_cents),
+                );
+            }
+            let _ = self.apply_shock_internal(&sku, bps);
+        }
     }
 
     pub(crate) fn apply_reference_shock_with_books(
