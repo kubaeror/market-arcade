@@ -7,7 +7,7 @@ impl World {
     pub(super) fn detect_whales(&mut self, now_ms: i64) {
         let day = now_ms.div_euclid(86_400_000);
         let cutoff = now_ms.saturating_sub(86_400_000);
-        let mut per_actor_sku: BTreeMap<(String, String), (i64, i64)> = BTreeMap::new();
+        let mut per_actor_sku: BTreeMap<(&str, &str), (i64, i64)> = BTreeMap::new();
         for entry in &self.tape.entries {
             if entry.world_time_ms < cutoff {
                 continue;
@@ -24,22 +24,28 @@ impl World {
                 -i64::try_from(entry.qty).unwrap_or(i64::MAX)
             };
             let slot = per_actor_sku
-                .entry((entry.buyer_id.clone(), entry.sku.clone()))
+                .entry((entry.buyer_id.as_str(), entry.sku.as_str()))
                 .or_insert((0, 0));
             slot.0 = slot.0.saturating_add(delta);
             slot.1 = slot.1.saturating_add(entry.gross_cents);
         }
         let big_threshold = self.rules.market.big_print_threshold_cents.max(1);
-        for ((actor_id, sku), (net_units, notional)) in per_actor_sku {
-            if net_units <= 0 || notional < big_threshold {
-                continue;
-            }
-            let estimate = self.sim_float_estimate(&sku);
+        let candidates: Vec<(String, String, i64, i64)> = per_actor_sku
+            .into_iter()
+            .filter_map(|((actor_id, sku), (net_units, notional))| {
+                (net_units > 0 && notional >= big_threshold)
+                    .then(|| (actor_id.to_string(), sku.to_string(), net_units, notional))
+            })
+            .collect();
+        for (actor_id, sku, net_units, notional) in candidates {
+            let float_units = self.supply_ledger.sku_supply(&sku).map_or(0, |supply| {
+                supply.live_units().saturating_sub(supply.house_units)
+            });
             let units = u64::try_from(net_units).unwrap_or(u64::MAX);
             let share_bps = mul_div_sat(
                 i64::try_from(units).unwrap_or(i64::MAX),
                 10_000,
-                i64::try_from(estimate.estimated_float_units.max(1)).unwrap_or(1),
+                i64::try_from(float_units.max(1)).unwrap_or(1),
             )
             .clamp(0, 10_000);
             if share_bps < 2_000 && notional < big_threshold.saturating_mul(4) {
@@ -111,24 +117,19 @@ impl World {
     }
 
     pub(super) fn refresh_float_estimates(&mut self, now_ms: i64) {
-        let mut skus: Vec<String> = self.bots.float_estimates.keys().cloned().collect();
+        let mut skus: std::collections::BTreeSet<String> =
+            self.bots.float_estimates.keys().cloned().collect();
         for brand in self
             .bots
             .bots
             .values()
-            .flat_map(|bot| bot.focus_skus.clone())
+            .flat_map(|bot| bot.focus_skus.iter())
         {
-            if !skus.contains(&brand) {
-                skus.push(brand);
-            }
+            skus.insert(brand.clone());
         }
         for market in self.tape.entries.iter().rev().take(30) {
-            if !skus.contains(&market.sku) {
-                skus.push(market.sku.clone());
-            }
+            skus.insert(market.sku.clone());
         }
-        skus.sort();
-        skus.dedup();
         let selected: Vec<String> = skus.into_iter().take(MAX_FLOAT_ESTIMATES).collect();
         let views = self.supply_float_views_for_skus(&selected);
         let index_map: std::collections::HashMap<&str, usize> = selected

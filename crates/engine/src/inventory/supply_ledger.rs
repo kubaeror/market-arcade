@@ -1967,9 +1967,19 @@ impl World {
     /// all item storage (used by bulk/read-model/tick callers).
     #[must_use]
     pub fn supply_storage_flag_map(&self) -> BTreeMap<String, (u64, u64, u64)> {
+        self.supply_storage_flag_map_filtered(None)
+    }
+
+    fn supply_storage_flag_map_filtered(
+        &self,
+        wanted: Option<&std::collections::BTreeSet<&str>>,
+    ) -> BTreeMap<String, (u64, u64, u64)> {
         let now = self.world_time_ms;
         let mut out: BTreeMap<String, (u64, u64, u64)> = BTreeMap::new();
         let mut add = |sku: &str, escrow: u64, lock: u64, coll: u64| {
+            if wanted.is_some_and(|set| !set.contains(sku)) {
+                return;
+            }
             let entry = out.entry(sku.to_string()).or_insert((0, 0, 0));
             entry.0 = entry.0.saturating_add(escrow);
             entry.1 = entry.1.saturating_add(lock);
@@ -2095,7 +2105,8 @@ impl World {
         &self,
         skus: &[String],
     ) -> BTreeMap<String, SkuSupplyFloatView> {
-        let flags = self.supply_storage_flag_map();
+        let wanted: std::collections::BTreeSet<&str> = skus.iter().map(String::as_str).collect();
+        let flags = self.supply_storage_flag_map_filtered(Some(&wanted));
         let mut out = BTreeMap::new();
         for sku in skus {
             let (escrow, lock, coll) = flags.get(sku).copied().unwrap_or((0, 0, 0));
