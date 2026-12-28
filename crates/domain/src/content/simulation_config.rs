@@ -895,12 +895,14 @@ impl SimulationInstrumentsConfig {
 
 impl SimulationFundamentalsConfig {
     fn validate(&self) -> Result<(), DomainError> {
-        if self.demand_cycle_ticks == 0
-            || self.forecast_horizon_ticks == 0
-            || self.hedge_rebalance_interval_ticks == 0
-        {
+        if self.demand_cycle_ticks < 4 {
             return Err(invalid_config(
-                "simulation.fundamentals cycle/horizon/interval must be positive",
+                "simulation.fundamentals.demand_cycle_ticks must be >= 4",
+            ));
+        }
+        if self.forecast_horizon_ticks == 0 || self.hedge_rebalance_interval_ticks == 0 {
+            return Err(invalid_config(
+                "simulation.fundamentals horizon/interval must be positive",
             ));
         }
         for (label, value) in [

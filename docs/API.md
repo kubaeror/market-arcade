@@ -8065,6 +8065,55 @@ explicit operations and leaves tick/state/snapshot unchanged. New ledger kinds
 `interbank_interest`, `insurance_premium`, `insurance_claim` and
 `default_auction_proceeds` are filterable in both ledger endpoints.
 
+## Deep fundamentals and derivative instruments (Tasks T44/T45, engine-only)
+
+Tasks T44/T45 are implemented as engine-only, config-gated APIs in this
+release; no HTTP routes, DTOs or web panels are added. Disabled defaults leave
+snapshots byte-identical (fields omitted while empty) and return no state/API
+delta; the server only maps the new engine error codes (`400
+invalid_instrument`, `404 instrument_not_found`, `409 instrument_disabled`,
+`409 instrument_cap_exceeded`) and exposes the additive money-supply field
+above.
+
+- **T44 deep fundamentals** (`crates/engine/src/valuation/fundamental.rs`,
+  `crates/engine/src/sim/{forecast,hedge}.rs`): `simulation.fundamentals`
+  gains optional booleans `demand_cycles_enabled` and
+  `forecast_tracking_enabled` (both default false and omitted from serialized
+  defaults). When enabled, deterministic cycle/demand shocks and supply shocks
+  move fundamental anchors/agent fair values within existing collars;
+  `record_fundamental_demand_shock`, `record_fundamental_supply_shock`,
+  `fundamental_series` (bounded <= 120 points) and `fundamental_metrics`
+  expose observable state. `record_analyst_forecast`,
+  `update_analyst_forecasts`, `latest_analyst_forecast`,
+  `analyst_forecast_stats` and `analyst_forecast_metrics` track bounded
+  pending forecasts and per-firm accuracy/bias/score for T56 public display
+  (`ForecastState` omitted while empty, hard caps 128 pending / 256 stats,
+  idempotent per-tick hook). `plan_portfolio_hedge` / `execute_portfolio_hedge`
+  are manual-only engine APIs (not auto-scheduled by the simulation tick) that
+  trim over-cap SKU exposure through normal Market IOC sells with real
+  accounts/fees/ledger and rebalance cadence (omitted defaults/disabled
+  configs return `None` and mutate nothing).
+- **T45 derivative instruments** (`crates/engine/src/instruments.rs`): optional
+  `simulation.instruments` config section (default disabled and omitted from
+  serialized defaults) with `max_instruments`, `max_basket_legs`,
+  `max_position_cents`, `max_pool_cents`, `max_payout_cents`, `fee_bps` and
+  price bounds validated in domain/importer. `create_index_instrument`
+  (weighted basket legs summing 10 000 bps), `create_event_instrument`
+  (event-linked/oracle hook), `preview_instrument_trade` /
+  `execute_instrument_trade` (integer CPMM YES/NO shares, Vault Balance debit,
+  House fees), `settle_instrument`, `void_instrument`,
+  `set_instrument_oracle_outcome`, `observe_instruments` and
+  `on_instruments_tick` implement real collateral escrow, deterministic
+  settlement/refund and bounded state (<= 64 price points, <= 256 events,
+  <= 128 positions per instrument). Ledger kinds `instrument_escrow`,
+  `instrument_trade` and `instrument_settlement` are filterable in ledger
+  endpoints; instrument pool+collateral escrow is counted in
+  `instrument_pools_cents` for money-supply conservation. Hydration preserves
+  and clamps non-empty escrow-backed state even if rules disable instruments
+  (blocking new creation/trading while allowing existing contracts to
+  settle/void; oversized non-empty position sets fail closed). T57 can create
+  event contracts and feed oracle/observed outcomes through the exposed hooks.
+
 ## Office / HQ (Task 10, cosmetic)
 
 Engine modules: `crates/engine/src/office/{mod,state,ops,views}.rs`; routes:
