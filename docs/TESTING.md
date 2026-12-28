@@ -449,10 +449,10 @@ and T56/T57 realism/event-market UI chunks (no new runtime dependencies):
 
 | Asset | Measured raw | Budget raw | Measured gzip | Budget gzip |
 | --- | ---: | ---: | ---: | ---: |
-| Total JS (all chunks) | 2,641,319 B | 2,668,000 B | 807,709 B | 817,000 B |
+| Total JS (all chunks) | 2,641,394 B | 2,668,000 B | 807,852 B | 817,000 B |
 | Total CSS (1 file) | 198,663 B | 207,000 B | 27,962 B | 29,000 B |
-| Largest JS chunk (`assets/index-CJeIiu4w.js`) | 481,717 B | 600,000 B | 148,307 B | 175,000 B |
-| Entry JS (`assets/index-CJeIiu4w.js`) | 481,717 B | 600,000 B | 148,307 B | 175,000 B |
+| Largest JS chunk (`assets/index-C4oQKhoQ.js`) | 481,717 B | 600,000 B | 148,310 B | 175,000 B |
+| Entry JS (`assets/index-C4oQKhoQ.js`) | 481,717 B | 600,000 B | 148,310 B | 175,000 B |
 | Entry CSS (`assets/index-Bdx1FiDH.css`) | 198,663 B | 207,000 B | 27,962 B | 29,000 B |
 
 Budgets carry ~1% headroom over the measured total JS baseline (~1.1% raw /
@@ -465,7 +465,7 @@ budget, so the total-JS budget was raised deliberately to 2,626,000 /
 806,000 B (no new runtime dependencies); the T59 guard fixes moved the
 measured baseline slightly to 2,613,318 / 802,168 B within that same budget,
 and the T38/T39/T56/T57 UI additions raised the measured total to
-2,641,319 / 807,709 B, so the total-JS budget was raised deliberately to
+2,641,394 / 807,852 B, so the total-JS budget was raised deliberately to
 2,668,000 / 817,000 B (no new runtime dependencies).
 CSS and entry budgets also remain within their existing limits. To update after an intentional size change:
 run the build and script, confirm the increase is expected/reviewed (e.g. a
