@@ -166,11 +166,15 @@ The full typed schema and all defaults live in
   max_archived 4,000, birth/retire cadence 12/288 ticks, replenish delay 72
   ticks, max 4 births/retirements per tick. When enabled, all bands must be
   present/positive and fewer than zero bands are rejected.
-- `scheduler`, `liquidity`, `volatility`, `agent_models`, `fundamentals`,
-  `news_diffusion`, `rivalry`, `calendar`, `narratives_enabled=true` and
-  `agent_business` (disabled by default) are validated identically by domain
-  and importer. `game_demand` and optional `rfq`/`stream`/`telemetry`/
-  `scenario`/advanced-order contracts stay disabled by default.
+- `scheduler`, `liquidity`, `volatility`, `agent_models`, `fundamentals`
+  (with optional T44 `demand_cycles_enabled`/`forecast_tracking_enabled`,
+  default false), `news_diffusion`, `rivalry`, `calendar`,
+  `narratives_enabled=true`, `agent_business` (disabled by default) and
+  optional `instruments` (T45, disabled by default and omitted from serialized
+  defaults) are validated identically by domain and importer. `game_demand`
+  and optional `rfq`/`stream`/`telemetry`/`scenario`/advanced-order contracts
+  stay disabled by default. T44/T45 runtime state is bounded and omitted while
+  empty; both are engine-only APIs (no HTTP/web surface in this release).
 - Content/catalog counts at release: 17,969 base items, 38,330 SKUs, 473
   containers (unreleased 2026 capsules and excluded music kits removed).
 - Domain money fields are integer cents/bps with checked/saturating helpers;
@@ -203,16 +207,20 @@ conserved money/supply, indexed books, account-backed liquidity, all-SKU
 dynamics, bounded scheduler/deadlines, compact snapshot + COW journal,
 paginated reads/caches, operator metrics/controls/dashboard, news/rivalry,
 seasonality, NPC game demand, credit/interbank/insurance and the UI flows
-through T33/T50. The following P1/P2 backlog tasks were explicitly deferred
-from this release and remain unshipped (not documented as active features):
-`T38` advanced order/friction profile, `T39` RFQ/dark-pool/streaming/SOR,
-`T44` equilibrium/forecast hedging depth, `T45` index baskets/event
-derivatives, `T51` event-log/time-travel replay debugger, `T52` multi-world
-sharding/telemetry export/scenario editor, `T56` sponsorships/richer
-negotiation/prediction depth, `T57` tournaments/narrative markets, `T62`
-nightly extended chaos/restore drills, `T63` fuzz/mutation/cross-platform
-replay analytics. Their config schemas exist only as disabled/staged
-contracts where noted in `docs/CONTENT.md`. The 1k/2k snapshot budgets are
+through T33/T50. T44 deep fundamentals (demand cycles/shocks, forecast
+accuracy tracking, bounded portfolio hedging) and T45 config-gated
+index-basket/event-linked derivative instruments are implemented as
+engine-only, disabled-by-default/bounded additions (see `docs/API.md` and
+`docs/CONTENT.md`); public analyst track-record presentation and T57 event
+market content remain later backlog work. The following P1/P2 backlog tasks
+were explicitly deferred from this release and remain unshipped (not
+documented as active features): `T38` advanced order/friction profile, `T39`
+RFQ/dark-pool/streaming/SOR, `T51` event-log/time-travel replay debugger,
+`T52` multi-world sharding/telemetry export/scenario editor, `T56`
+sponsorships/richer negotiation/prediction depth, `T57`
+tournaments/narrative markets, `T62` nightly extended chaos/restore drills,
+`T63` fuzz/mutation/cross-platform replay analytics. Their config schemas
+exist only as disabled/staged contracts where noted in `docs/CONTENT.md`. The 1k/2k snapshot budgets are
 measured on the curated fixture; full-catalog 1k/2k extrapolation remains a
 documented pre-release risk. See [`docs/DEFERRED.md`](DEFERRED.md) for the
 maintained backlog inventory.

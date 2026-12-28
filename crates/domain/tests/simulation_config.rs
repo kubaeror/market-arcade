@@ -400,6 +400,65 @@ fn every_simulation_section_validates_bounds() {
         .insert("unknown_archetype".to_string(), 15_000);
     assert_invalid(&config, "archetype_activity_multipliers_bps");
 
+    // T44 optional flags default off and serialize only when enabled.
+    assert!(
+        !SimulationConfig::default()
+            .fundamentals
+            .demand_cycles_enabled
+    );
+    assert!(
+        !SimulationConfig::default()
+            .fundamentals
+            .forecast_tracking_enabled
+    );
+    let mut deep = SimulationConfig::default();
+    deep.fundamentals.demand_cycles_enabled = true;
+    deep.fundamentals.forecast_tracking_enabled = true;
+    let encoded = serde_json::to_value(&deep).expect("serialize deep flags");
+    assert_eq!(
+        encoded["fundamentals"]["demand_cycles_enabled"],
+        json!(true)
+    );
+    assert_eq!(
+        encoded["fundamentals"]["forecast_tracking_enabled"],
+        json!(true)
+    );
+    let decoded: SimulationConfig = serde_json::from_value(encoded).expect("decode deep flags");
+    assert_eq!(decoded, deep);
+    assert!(
+        serde_json::to_value(SimulationConfig::default())
+            .expect("default")
+            .get("instruments")
+            .is_none(),
+        "default instruments section is omitted"
+    );
+
+    // T45 instruments section is config-gated, validated and roundtrips.
+    assert!(!SimulationConfig::default().instruments.enabled);
+    let mut instruments = SimulationConfig::default();
+    instruments.instruments.enabled = true;
+    instruments.instruments.max_basket_legs = 0;
+    assert_invalid(&instruments, "max_basket_legs");
+    let mut instruments = SimulationConfig::default();
+    instruments.instruments.max_instruments = 0;
+    assert_invalid(&instruments, "max_instruments");
+    let mut instruments = SimulationConfig::default();
+    instruments.instruments.fee_bps = 10_001;
+    assert_invalid(&instruments, "fee_bps");
+    let mut instruments = SimulationConfig::default();
+    instruments.instruments.price_min_cents = 50;
+    instruments.instruments.price_max_cents = 10;
+    assert_invalid(&instruments, "price bounds");
+    let mut instruments = SimulationConfig::default();
+    instruments.instruments.enabled = true;
+    instruments.instruments.max_basket_legs = 4;
+    instruments.instruments.max_instruments = 8;
+    let value = serde_json::to_value(&instruments).expect("serialize instruments");
+    assert_eq!(value["instruments"]["enabled"], json!(true));
+    let decoded: SimulationConfig =
+        serde_json::from_value(value).expect("decode instruments config");
+    assert_eq!(decoded, instruments);
+
     let mut config = SimulationConfig::default();
     config
         .calendar

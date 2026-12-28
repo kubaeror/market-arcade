@@ -169,6 +169,11 @@ fn simulation_config_section_is_validated_by_content_validator() {
     let (catalog, mut bundle) = committed();
     bundle.config.payload.simulation.volatility.collar_min_bps = 10_000;
     assert_invalid(&catalog, &bundle, "collar_min_bps");
+
+    let (catalog, mut bundle) = committed();
+    bundle.config.payload.simulation.instruments.enabled = true;
+    bundle.config.payload.simulation.instruments.max_instruments = 0;
+    assert_invalid(&catalog, &bundle, "max_instruments");
 }
 
 #[test]

@@ -11,10 +11,11 @@ use super::{
 use domain::content::config::{
     DEFAULT_POPULATION_BANDS, SimulationAgentBusinessConfig, SimulationAgentModelsConfig,
     SimulationCalendarConfig, SimulationConfig, SimulationFundamentalsConfig,
-    SimulationGameDemandConfig, SimulationLiquidityConfig, SimulationNewsDiffusionConfig,
-    SimulationOrderProfileConfig, SimulationPopulationConfig, SimulationRfqConfig,
-    SimulationRivalryConfig, SimulationScenarioConfig, SimulationSchedulerConfig,
-    SimulationStreamConfig, SimulationTelemetryConfig, SimulationVolatilityConfig,
+    SimulationGameDemandConfig, SimulationInstrumentsConfig, SimulationLiquidityConfig,
+    SimulationNewsDiffusionConfig, SimulationOrderProfileConfig, SimulationPopulationConfig,
+    SimulationRfqConfig, SimulationRivalryConfig, SimulationScenarioConfig,
+    SimulationSchedulerConfig, SimulationStreamConfig, SimulationTelemetryConfig,
+    SimulationVolatilityConfig,
 };
 
 #[path = "config_helpers.rs"]
@@ -567,6 +568,8 @@ pub fn build() -> ContentEnvelope<Config> {
                     scarcity_weight_bps: 2_000,
                     demand_sensitivity_bps: 2_500,
                     supply_pressure_weight_bps: 2_000,
+                    demand_cycles_enabled: false,
+                    forecast_tracking_enabled: false,
                 },
                 news_diffusion: SimulationNewsDiffusionConfig {
                     enabled: true,
@@ -671,6 +674,7 @@ pub fn build() -> ContentEnvelope<Config> {
                     max_events_per_run: 1_000,
                 },
                 agent_business: SimulationAgentBusinessConfig::default(),
+                instruments: SimulationInstrumentsConfig::default(),
             },
             comments: BTreeMap::from([
 

@@ -420,7 +420,20 @@ optional P1/P2 surfaces stay disabled.
   `forecast_error_bps` 2000, `hedging_enabled` true, `max_hedge_ratio_bps`
   5000, `hedge_rebalance_interval_ticks` 12, `case_ev_weight_bps` 4000,
   `trade_up_weight_bps` 2000, `scarcity_weight_bps` 2000,
-  `demand_sensitivity_bps` 2500, `supply_pressure_weight_bps` 2000.
+  `demand_sensitivity_bps` 2500, `supply_pressure_weight_bps` 2000, plus
+  optional T44 flags `demand_cycles_enabled` false and
+  `forecast_tracking_enabled` false (omitted from serialized defaults; when
+  enabled, deterministic demand/supply shocks, bounded forecast tracking and
+  portfolio hedging expose `ForecastState`/demand state omitted while empty).
+- `instruments` (T45, optional config-gated): `enabled` false,
+  `max_instruments` 16, `max_basket_legs` 8, `max_position_cents` 1000000,
+  `max_pool_cents` 10000000, `max_payout_cents` 10000000, `fee_bps` 100,
+  `price_min_cents` 1, `price_max_cents` 99. The whole section is omitted
+  from serialized defaults (`skip_serializing_if` default) and disabled by
+  default; domain/importer validate all bounds. When enabled, index-basket and
+  event-linked binary contracts use real collateral escrow and deterministic
+  settlement; `InstrumentsState` is omitted while empty. Engine-only in this
+  release (no HTTP/web surface).
 - `news_diffusion` (T53/T56): `enabled` true, `min_delay_ticks` 0,
   `max_delay_ticks` 6, `noise_bps` 1500, `attention_budget_per_agent` 8,
   `max_signals_per_tick` 500, `max_deliveries_per_tick` 2000,
@@ -1181,6 +1194,19 @@ validates both sections' bounds. The golden snapshot fixtures carry the new
 default sections and updated content/config fingerprints; runtime state
 (`CreditState.interbank` and `EconomyState.business`) is serde-defaulted and
 omitted while empty.
+
+### T44/T45 config consumption note
+
+T44 adds two optional boolean keys under `simulation.fundamentals`
+(`demand_cycles_enabled`, `forecast_tracking_enabled`) and T45 adds the optional
+`simulation.instruments` section; all default off/false and are omitted from
+serialized defaults, so committed `config.json`, content/config fingerprints and
+golden snapshots stay byte-identical. Domain/importer validation covers both
+(including instrument cap/fee/price bounds); `data/content/config.json` accepts
+the explicit sections when an operator opts in. Runtime state
+(`ForecastState`, `InstrumentsState`, demand shocks/hedge cadence) is
+serde-defaulted and omitted while empty; T44/T45 are engine-only (no HTTP/web
+routes in this release).
 
 ### T15 config consumption note
 

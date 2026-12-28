@@ -825,11 +825,11 @@ server-side.
 
 | HTTP | `error.code` values |
 | --- | --- |
-| 400 Bad Request | `confirmation_required`, `game_result_action_failed`, `insufficient_funds`, `insufficient_items`, `insufficient_shares`, `invalid`, `invalid_amount`, `invalid_auto_buy_rule`, `invalid_auto_file_rule`, `invalid_avatar`, `invalid_basket`, `invalid_business_request`, `invalid_channel`, `invalid_choice`, `invalid_code_definition`, `invalid_collateral`, `invalid_credit_amount`, `invalid_credits`, `invalid_difficulty`, `invalid_distribution`, `invalid_event_kinds`, `invalid_game_preferences`, `invalid_game_request`, `invalid_group_by`, `invalid_iceberg`, `invalid_insurance_request`, `invalid_interbank_request`, `invalid_interval`, `invalid_issue`, `invalid_ladder`, `invalid_locker`, `invalid_lot`, `invalid_name`, `invalid_offer`, `invalid_office_layout`, `invalid_offset`, `invalid_order_kind`, `invalid_path`, `invalid_prediction`, `invalid_price`, `invalid_profile_preferences`, `invalid_qty`, `invalid_quiet_deal`, `invalid_request`, `invalid_side`, `invalid_sort`, `invalid_sort_dir`, `invalid_speed`, `invalid_sticker_craft`, `invalid_sticker_scrape`, `invalid_ticks`, `invalid_trade_journal`, `invalid_trade_up`, `invalid_trust_level`, `invalid_upgrade_plan`, `invalid_venue`, `invalid_wallet`, `invalid_wanted_ad`, `item_locked`, `lot_bid_too_low`, `lot_self_bid`, `missing_keys`, `no_liquidity`, `office_item_not_owned`, `otc_min_ticket`, `otc_price_out_of_range`, `profile_confirmation_mismatch`, `provenance_ineligible`, `self_match`, `upgrade_chance_too_low`, `upgrade_item_unavailable`, `upgrade_target_invalid`, `upgrade_target_too_cheap`, `upgrade_too_many_items`, `wanted_criteria_mismatch`, `wanted_no_match` |
+| 400 Bad Request | `confirmation_required`, `game_result_action_failed`, `insufficient_funds`, `insufficient_items`, `insufficient_shares`, `invalid`, `invalid_amount`, `invalid_auto_buy_rule`, `invalid_auto_file_rule`, `invalid_avatar`, `invalid_basket`, `invalid_business_request`, `invalid_channel`, `invalid_choice`, `invalid_code_definition`, `invalid_collateral`, `invalid_credit_amount`, `invalid_credits`, `invalid_difficulty`, `invalid_distribution`, `invalid_event_kinds`, `invalid_game_preferences`, `invalid_game_request`, `invalid_group_by`, `invalid_iceberg`, `invalid_instrument`, `invalid_insurance_request`, `invalid_interbank_request`, `invalid_interval`, `invalid_issue`, `invalid_ladder`, `invalid_locker`, `invalid_lot`, `invalid_name`, `invalid_offer`, `invalid_office_layout`, `invalid_offset`, `invalid_order_kind`, `invalid_path`, `invalid_prediction`, `invalid_price`, `invalid_profile_preferences`, `invalid_qty`, `invalid_quiet_deal`, `invalid_request`, `invalid_side`, `invalid_sort`, `invalid_sort_dir`, `invalid_speed`, `invalid_sticker_craft`, `invalid_sticker_scrape`, `invalid_ticks`, `invalid_trade_journal`, `invalid_trade_up`, `invalid_trust_level`, `invalid_upgrade_plan`, `invalid_venue`, `invalid_wallet`, `invalid_wanted_ad`, `item_locked`, `lot_bid_too_low`, `lot_self_bid`, `missing_keys`, `no_liquidity`, `office_item_not_owned`, `otc_min_ticket`, `otc_price_out_of_range`, `profile_confirmation_mismatch`, `provenance_ineligible`, `self_match`, `upgrade_chance_too_low`, `upgrade_item_unavailable`, `upgrade_target_invalid`, `upgrade_target_too_cheap`, `upgrade_too_many_items`, `wanted_criteria_mismatch`, `wanted_no_match` |
 | 401 Unauthorized | `unauthorized` |
 | 403 Forbidden | `contact_locked`, `forbidden`, `path_locked`, `prerequisites_not_met`, `trust_too_low` |
-| 404 Not Found | `agent_not_found`, `armory_offer_not_found`, `auto_buy_rule_not_found`, `challenge_not_found`, `code_not_found`, `collection_not_found`, `contact_not_found`, `container_not_openable`, `event_not_found`, `game_case_not_found`, `gazette_not_found`, `image_not_found`, `instance_not_found`, `insurance_policy_not_found`, `interbank_loan_not_found`, `interbank_offer_not_found`, `ladder_not_found`, `locker_not_found`, `lot_not_found`, `news_not_found`, `not_found`, `offer_not_found`, `order_not_found`, `otc_desk_not_found`, `partner_not_found`, `prediction_market_not_found`, `profile_not_found`, `quest_not_found`, `quiet_deal_not_found`, `rival_not_found`, `rule_not_found`, `sku_not_found`, `wanted_ad_not_found` |
-| 409 Conflict | `already_certified`, `already_in_league`, `already_redeemed`, `armory_insufficient_credits`, `armory_pass_limit`, `armory_redeem_limit`, `business_disabled`, `catching_up`, `certification_limit`, `challenge_limit`, `challenge_not_available`, `choice_required`, `code_exists`, `collateral_locked`, `credit_loan_exists`, `credit_no_loan`, `daily_contract_limit`, `game_case_unavailable_event`, `game_case_unavailable_season`, `house_credit_budget_exceeded`, `idempotency_key_reused`, `insufficient_battle_bots`, `insufficient_shop_value`, `insurance_disabled`, `insurance_insolvent`, `interbank_disabled`, `item_not_tradable`, `job_limit`, `limit_reached`, `locker_limit`, `lot_has_bids`, `lot_limit`, `lot_not_open`, `ltv_exceeded`, `margin_grace_active`, `market_closed`, `market_quote_stale`, `no_active_session`, `not_in_league`, `offer_not_pending`, `office_item_locked`, `order_limit`, `order_not_open`, `otc_limit`, `paused_required`, `population_already_initialized`, `population_disabled`, `population_not_initialized`, `prediction_cap_exceeded`, `pricebook_busy`, `profile_already_retired`, `profile_delete_blocked`, `profile_limit`, `profile_name_taken`, `profile_retired`, `quest_not_available`, `quest_not_completed`, `quiet_cooling_off`, `quiet_deal_not_pending`, `quiet_limit`, `session_active`, `session_mismatch`, `shop_trade_conflict`, `stale_season_claim`, `tracker_full`, `vault_buyback_suspended`, `vault_checkout_conflict`, `vault_intake_full`, `vault_offer_stale`, `vault_out_of_stock`, `vault_quota_exceeded`, `vault_reserve_low`, `wanted_ad_closed` |
+| 404 Not Found | `agent_not_found`, `armory_offer_not_found`, `auto_buy_rule_not_found`, `challenge_not_found`, `code_not_found`, `collection_not_found`, `contact_not_found`, `container_not_openable`, `event_not_found`, `game_case_not_found`, `gazette_not_found`, `image_not_found`, `instance_not_found`, `instrument_not_found`, `insurance_policy_not_found`, `interbank_loan_not_found`, `interbank_offer_not_found`, `ladder_not_found`, `locker_not_found`, `lot_not_found`, `news_not_found`, `not_found`, `offer_not_found`, `order_not_found`, `otc_desk_not_found`, `partner_not_found`, `prediction_market_not_found`, `profile_not_found`, `quest_not_found`, `quiet_deal_not_found`, `rival_not_found`, `rule_not_found`, `sku_not_found`, `wanted_ad_not_found` |
+| 409 Conflict | `already_certified`, `already_in_league`, `already_redeemed`, `armory_insufficient_credits`, `armory_pass_limit`, `armory_redeem_limit`, `business_disabled`, `catching_up`, `certification_limit`, `challenge_limit`, `challenge_not_available`, `choice_required`, `code_exists`, `collateral_locked`, `credit_loan_exists`, `credit_no_loan`, `daily_contract_limit`, `game_case_unavailable_event`, `game_case_unavailable_season`, `house_credit_budget_exceeded`, `idempotency_key_reused`, `insufficient_battle_bots`, `insufficient_shop_value`, `instrument_cap_exceeded`, `instrument_disabled`, `insurance_disabled`, `insurance_insolvent`, `interbank_disabled`, `item_not_tradable`, `job_limit`, `limit_reached`, `locker_limit`, `lot_has_bids`, `lot_limit`, `lot_not_open`, `ltv_exceeded`, `margin_grace_active`, `market_closed`, `market_quote_stale`, `no_active_session`, `not_in_league`, `offer_not_pending`, `office_item_locked`, `order_limit`, `order_not_open`, `otc_limit`, `paused_required`, `population_already_initialized`, `population_disabled`, `population_not_initialized`, `prediction_cap_exceeded`, `pricebook_busy`, `profile_already_retired`, `profile_delete_blocked`, `profile_limit`, `profile_name_taken`, `profile_retired`, `quest_not_available`, `quest_not_completed`, `quiet_cooling_off`, `quiet_deal_not_pending`, `quiet_limit`, `session_active`, `session_mismatch`, `shop_trade_conflict`, `stale_season_claim`, `tracker_full`, `vault_buyback_suspended`, `vault_checkout_conflict`, `vault_intake_full`, `vault_offer_stale`, `vault_out_of_stock`, `vault_quota_exceeded`, `vault_reserve_low`, `wanted_ad_closed` |
 | 410 Gone | `armory_offer_expired`, `code_revoked`, `expired` |
 | 413 Payload Too Large | `payload_too_large` |
 | 415 Unsupported Media Type | `unsupported_media_type` |
@@ -2214,7 +2214,8 @@ Read-only operator money-supply and macro-ledger summary. Requires
 `Authorization: Bearer <OPERATOR_KEY>`. Reports the total cash in profile,
 agent/venue and house wallets (including escrow), wallet splits, tracked
 external-sector net inflow/issuance/remittance, house fees, minted capital
-categories, prediction-pool and credit-issuance tracking, conservation residual (`total_cents - external_net_inflow_cents`,
+categories, prediction-pool, config-gated instrument escrow (`instrument_pools_cents`)
+and credit-issuance tracking, conservation residual (`total_cents - external_net_inflow_cents`,
 zero for a conserved fresh world), wallet/active-agent counts and macro-account
 mirrors. No secrets, profile names or PII are included.
 
@@ -2232,6 +2233,7 @@ mirrors. No secrets, profile names or PII are included.
   "profiles_cents": 0,
   "agents_cents": 104820000,
   "prediction_pools_cents": 0,
+  "instrument_pools_cents": 0,
   "house_cents": 27000000,
   "escrow_cents": 0,
   "external_net_inflow_cents": 131820000,
@@ -7905,6 +7907,51 @@ explicit operations and leaves tick/state/snapshot unchanged. New ledger kinds
 `investor_buyback`, `interbank_lending`, `interbank_repayment`,
 `interbank_interest`, `insurance_premium`, `insurance_claim` and
 `default_auction_proceeds` are filterable in both ledger endpoints.
+
+## Deep fundamentals and derivative instruments (Tasks T44/T45, engine-only)
+
+Tasks T44/T45 are implemented as engine-only, config-gated APIs in this
+release; no HTTP routes, DTOs or web panels are added. Disabled defaults leave
+snapshots byte-identical (fields omitted while empty) and return no state/API
+delta; the server only maps the new engine error codes (`400
+invalid_instrument`, `404 instrument_not_found`, `409 instrument_disabled`,
+`409 instrument_cap_exceeded`) and exposes the additive money-supply field
+above.
+
+- **T44 deep fundamentals** (`crates/engine/src/valuation/fundamental.rs`,
+  `crates/engine/src/sim/{forecast,hedge}.rs`): `simulation.fundamentals`
+  gains optional booleans `demand_cycles_enabled` and
+  `forecast_tracking_enabled` (both default false and omitted from serialized
+  defaults). When enabled, deterministic cycle/demand shocks and supply shocks
+  move fundamental anchors/agent fair values within existing collars;
+  `record_fundamental_demand_shock`, `record_fundamental_supply_shock`,
+  `fundamental_series` (bounded <= 120 points) and `fundamental_metrics`
+  expose observable state. `record_analyst_forecast`,
+  `update_analyst_forecasts`, `latest_analyst_forecast`,
+  `analyst_forecast_stats` and `analyst_forecast_metrics` track bounded
+  pending forecasts and per-firm accuracy/bias/score for T56 public display
+  (`ForecastState` omitted while empty, hard caps 128 pending / 256 stats,
+  idempotent per-tick hook). `plan_portfolio_hedge` / `execute_portfolio_hedge`
+  trim over-cap SKU exposure through normal Market IOC sells with real
+  accounts/fees/ledger and rebalance cadence (omitted defaults/disabled
+  configs return `None` and mutate nothing).
+- **T45 derivative instruments** (`crates/engine/src/instruments.rs`): optional
+  `simulation.instruments` config section (default disabled and omitted from
+  serialized defaults) with `max_instruments`, `max_basket_legs`,
+  `max_position_cents`, `max_pool_cents`, `max_payout_cents`, `fee_bps` and
+  price bounds validated in domain/importer. `create_index_instrument`
+  (weighted basket legs summing 10 000 bps), `create_event_instrument`
+  (event-linked/oracle hook), `preview_instrument_trade` /
+  `execute_instrument_trade` (integer CPMM YES/NO shares, Vault Balance debit,
+  House fees), `settle_instrument`, `void_instrument`,
+  `set_instrument_oracle_outcome`, `observe_instruments` and
+  `on_instruments_tick` implement real collateral escrow, deterministic
+  settlement/refund and bounded state (<= 64 price points, <= 256 events,
+  <= 128 positions per instrument). Ledger kinds `instrument_escrow`,
+  `instrument_trade` and `instrument_settlement` are filterable in ledger
+  endpoints; instrument pool+collateral escrow is counted in
+  `instrument_pools_cents` for money-supply conservation. T57 can create
+  event contracts and feed oracle/observed outcomes through the exposed hooks.
 
 ## Office / HQ (Task 10, cosmetic)
 

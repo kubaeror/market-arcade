@@ -192,6 +192,19 @@ pub struct World {
         skip_serializing_if = "crate::valuation::FundamentalFlowState::is_empty"
     )]
     pub fundamentals: CowSlot<crate::valuation::FundamentalFlowState>,
+    /// Sparse bounded T44 analyst forecast state (omitted while empty).
+    #[serde(
+        default,
+        skip_serializing_if = "crate::sim::forecast::ForecastState::is_empty"
+    )]
+    pub forecasts: CowSlot<crate::sim::forecast::ForecastState>,
+    /// Config-gated T45 index/event derivative instruments state (omitted while
+    /// empty so disabled configs leave snapshots unchanged).
+    #[serde(
+        default,
+        skip_serializing_if = "crate::instruments::InstrumentsState::is_empty"
+    )]
+    pub instruments: CowSlot<crate::instruments::InstrumentsState>,
     /// Transient sparse membership cache of the current Armory rotation offers
     /// (never serialized; rebuilt at init/hydration and rotation rollover).
     #[serde(skip, default)]

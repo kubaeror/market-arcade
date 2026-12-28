@@ -47,6 +47,12 @@ pub enum LedgerKind {
     PredictionTrade,
     /// Prediction market settlement payout to Vault Balance.
     PredictionPayout,
+    /// Derivative instrument collateral escrow lock/release (T45).
+    InstrumentEscrow,
+    /// Derivative instrument trade buy/sell cash movement (T45).
+    InstrumentTrade,
+    /// Derivative instrument settlement payout/residual (T45).
+    InstrumentSettlement,
     /// Credit loan disbursement to Vault Balance (not external inflow).
     CreditDisbursement,
     /// Credit repayment from Vault Balance (not external inflow).
@@ -123,6 +129,9 @@ impl LedgerKind {
             "fee" => Self::Fee,
             "prediction_trade" => Self::PredictionTrade,
             "prediction_payout" => Self::PredictionPayout,
+            "instrument_escrow" => Self::InstrumentEscrow,
+            "instrument_trade" => Self::InstrumentTrade,
+            "instrument_settlement" => Self::InstrumentSettlement,
             "credit_disbursement" => Self::CreditDisbursement,
             "credit_repayment" => Self::CreditRepayment,
             "credit_fee" => Self::CreditFee,

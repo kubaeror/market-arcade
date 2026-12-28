@@ -109,6 +109,14 @@ fn skip_fundamentals(value: &crate::valuation::FundamentalFlowState) -> bool {
     value.is_empty()
 }
 
+fn skip_forecasts(value: &crate::sim::forecast::ForecastState) -> bool {
+    value.is_empty()
+}
+
+fn skip_instruments(value: &crate::instruments::InstrumentsState) -> bool {
+    value.is_empty()
+}
+
 fn skip_economy(value: &crate::economy::EconomyState) -> bool {
     value.is_default()
 }
@@ -144,6 +152,8 @@ macro_rules! with_persisted_cow_partitions {
             (inventory, always_skip),
             (supply_ledger, skip_supply_ledger),
             (fundamentals, skip_fundamentals),
+            (forecasts, skip_forecasts),
+            (instruments, skip_instruments),
             (mib, always_skip),
             (exchange, always_skip),
             (otc, always_skip),

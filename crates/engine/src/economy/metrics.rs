@@ -29,6 +29,9 @@ pub struct MoneySupplySnapshot {
     pub agents_cents: i64,
     /// Prediction market AMM pool cash held on behalf of open positions.
     pub prediction_pools_cents: i64,
+    /// Derivative instrument escrow (issuer collateral + pool cash, T45).
+    #[serde(default)]
+    pub instrument_pools_cents: i64,
     /// House Treasury reserve + Retail Book + Trade Desk cash.
     pub house_cents: i64,
     /// Cash held in escrow (profile + actor escrow), informational subset of
@@ -186,6 +189,20 @@ pub fn money_supply(world: &World) -> MoneySupplySnapshot {
         }
     }
 
+    let mut instrument_pools_cents = 0i64;
+    for instrument in world.instruments.instruments.values() {
+        let escrow = instrument
+            .pool_cash_cents
+            .max(0)
+            .saturating_add(instrument.collateral_cents.max(0));
+        if escrow > 0 {
+            instrument_pools_cents = instrument_pools_cents.saturating_add(escrow);
+            vault_cents = vault_cents.saturating_add(escrow);
+            agents_cents = agents_cents.saturating_add(escrow);
+            escrow_cents = escrow_cents.saturating_add(escrow);
+        }
+    }
+
     let treasury = world.vault.house.treasury.reserve_cents.max(0);
     let retail = world.vault.house.retail.cash_cents.max(0);
     let trade_desk = world.vault.house.trade_desk.cash_cents.max(0);
@@ -210,6 +227,7 @@ pub fn money_supply(world: &World) -> MoneySupplySnapshot {
         profiles_cents,
         agents_cents,
         prediction_pools_cents,
+        instrument_pools_cents,
         house_cents,
         escrow_cents,
         external_net_inflow_cents,
