@@ -202,10 +202,16 @@ Implemented P0 surfaces include the 1,000-agent population, isolated accounts,
 conserved money/supply, indexed books, account-backed liquidity, all-SKU
 dynamics, bounded scheduler/deadlines, compact snapshot + COW journal,
 paginated reads/caches, operator metrics/controls/dashboard, news/rivalry,
-seasonality, NPC game demand, credit/interbank/insurance and the UI flows
-through T33/T50. The following P1/P2 backlog tasks were explicitly deferred
-from this release and remain unshipped (not documented as active features):
-`T38` advanced order/friction profile, `T39` RFQ/dark-pool/streaming/SOR,
+seasonality, NPC game demand, credit/interbank/insurance, the T38
+config-gated advanced order/friction profile (stops, stop-limits, trailing
+stops, pegged quotes, maker/taker fees with house-funded rebates, bounded
+latency queues and `game_30m`/`realism_7d` trade-hold selectors) and the T39
+config-gated RFQ/dark pool, bounded SSE book snapshot/delta stream and
+deterministic fee-net SOR preview, plus the UI flows through T33/T50. All T38
+and T39 surfaces default disabled (except the read-only order-profile/SOR
+preview endpoints) and preserve legacy orders/fees/locks when off. The
+following P1/P2 backlog tasks were explicitly deferred from this release and
+remain unshipped (not documented as active features):
 `T44` equilibrium/forecast hedging depth, `T45` index baskets/event
 derivatives, `T51` event-log/time-travel replay debugger, `T52` multi-world
 sharding/telemetry export/scenario editor, `T56` sponsorships/richer

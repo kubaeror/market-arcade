@@ -14,7 +14,8 @@ use engine::valuation::TopOfBookSnapshot;
 
 use crate::dto::market::{
     CandlesResponse, FacetCategory, FacetOptionCount, FacetRarity, MarketFacetsResponse,
-    MarketItemDetail, MarketMover, MarketMoversResponse, MarketVariantSummary, OrderBookResponse,
+    MarketItemDetail, MarketMover, MarketMoversResponse, MarketOrderProfileResponse,
+    MarketRfqConfigView, MarketStreamConfigView, MarketVariantSummary, OrderBookResponse,
     TapeResponse,
 };
 use crate::error::ApiError;
@@ -136,6 +137,7 @@ pub async fn item_detail(
             consensus,
             indicative_book,
             executable_book,
+            order_profile: order_profile_response(&world),
             revision: world.revision,
             world_time_ms: world.world_time_ms,
         })
@@ -403,6 +405,56 @@ fn sorted_facet_options(counts: BTreeMap<&str, usize>) -> Vec<FacetOptionCount> 
         .collect();
     options.sort_by(|a, b| b.count.cmp(&a.count).then_with(|| a.id.cmp(&b.id)));
     options
+}
+
+pub(crate) fn order_profile_response(world: &engine::world::World) -> MarketOrderProfileResponse {
+    let sim = &world.rules.simulation;
+    let profile = &sim.order_profile;
+    let rfq = &sim.rfq;
+    let stream = &sim.stream;
+    MarketOrderProfileResponse {
+        advanced_orders_enabled: profile.advanced_orders_enabled,
+        pegged_orders_enabled: profile.pegged_orders_enabled,
+        stop_orders_enabled: profile.stop_orders_enabled,
+        trailing_stop_enabled: profile.trailing_stop_enabled,
+        maker_fee_bps: profile.maker_fee_bps,
+        taker_fee_bps: profile.taker_fee_bps,
+        maker_rebate_bps: profile.maker_rebate_bps,
+        latency_ticks: profile.latency_ticks,
+        max_latency_ticks: profile.max_latency_ticks,
+        max_working_orders_per_agent: profile.max_working_orders_per_agent,
+        max_queue_depth_per_level: profile.max_queue_depth_per_level,
+        queue_ttl_ticks: profile.queue_ttl_ticks,
+        trade_hold_profile: profile.trade_hold_profile.clone(),
+        trade_hold_ms: profile.active_trade_hold_ms(),
+        max_pegged_offset_bps: profile.max_pegged_offset_bps,
+        max_stop_slippage_bps: profile.max_stop_slippage_bps,
+        trigger_check_interval_ticks: profile.trigger_check_interval_ticks,
+        rfq_enabled: rfq.enabled,
+        stream_enabled: stream.enabled,
+        rfq: MarketRfqConfigView {
+            max_open_requests_per_agent: rfq.max_open_requests_per_agent,
+            request_ttl_ticks: rfq.request_ttl_ticks,
+            min_quote_size_units: rfq.min_quote_size_units,
+            max_quote_size_units: rfq.max_quote_size_units,
+            max_quotes_per_request: rfq.max_quotes_per_request,
+            price_improvement_cap_bps: rfq.price_improvement_cap_bps,
+            exposure_cap_cents: rfq.exposure_cap_cents,
+        },
+        stream: MarketStreamConfigView {
+            max_queue_events: stream.max_queue_events,
+            event_ttl_ticks: stream.event_ttl_ticks,
+            max_events_per_tick: stream.max_events_per_tick,
+            heartbeat_ticks: stream.heartbeat_ticks,
+        },
+    }
+}
+
+/// `GET /api/market/order-profile` — public T38/T39 feature flags, fee and
+/// trade-hold profile configuration.
+pub async fn order_profile(State(state): State<AppState>) -> Json<MarketOrderProfileResponse> {
+    let world = state.world.lock().await;
+    Json(order_profile_response(&world))
 }
 
 /// `GET /api/market/facets` — public filter vocabulary derived from catalog.

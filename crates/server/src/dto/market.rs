@@ -2,6 +2,7 @@
 
 use engine::items::stickers::StickerPreview;
 use engine::market::requests::OrderRequest;
+use engine::market::views::TradeView;
 use engine::market::{
     BasketExecuteResult, BasketPreview, CancelLadderOutcome, CancelOrderOutcome, Candle,
     IcebergView, IndicativeBook, LadderPreview, LadderView, MarketDepthBook, MarketOrderSelection,
@@ -257,6 +258,8 @@ pub struct MarketItemDetail {
     pub indicative_book: Option<IndicativeBook>,
     /// Bounded executable account-owned depth book with owner labels/sources.
     pub executable_book: MarketDepthBook,
+    /// Public T38/T39 order profile flags/fees for ticket controls.
+    pub order_profile: MarketOrderProfileResponse,
     /// World revision.
     pub revision: u64,
     /// World game time.
@@ -579,6 +582,145 @@ pub struct MarketMover {
     pub volume_24h_qty: u64,
     /// Recent candle close sparkline (oldest to newest).
     pub sparkline: Vec<i64>,
+}
+
+/// Response for `GET /api/market/order-profile` (T38/T39 feature flags,
+/// fee/friction config and selected trade-hold profile).
+#[allow(clippy::struct_excessive_bools)]
+#[derive(Debug, Clone, Serialize)]
+pub struct MarketOrderProfileResponse {
+    /// Advanced order kinds/fee schedule enabled.
+    pub advanced_orders_enabled: bool,
+    /// Pegged/relative quote orders enabled.
+    pub pegged_orders_enabled: bool,
+    /// Stop/stop-limit orders enabled.
+    pub stop_orders_enabled: bool,
+    /// Trailing stops enabled.
+    pub trailing_stop_enabled: bool,
+    /// Maker fee rate in bps.
+    pub maker_fee_bps: u64,
+    /// Taker fee rate in bps.
+    pub taker_fee_bps: u64,
+    /// Maker rebate rate in bps.
+    pub maker_rebate_bps: u64,
+    /// Base submission latency in ticks.
+    pub latency_ticks: u32,
+    /// Maximum submission latency in ticks.
+    pub max_latency_ticks: u32,
+    /// Maximum open working orders per account.
+    pub max_working_orders_per_agent: u16,
+    /// Maximum pending queue depth per price level.
+    pub max_queue_depth_per_level: u32,
+    /// Pending queue TTL in ticks.
+    pub queue_ttl_ticks: u32,
+    /// Selected trade-hold profile id.
+    pub trade_hold_profile: String,
+    /// Selected trade-hold duration in game milliseconds.
+    pub trade_hold_ms: u64,
+    /// Maximum pegged offset in bps.
+    pub max_pegged_offset_bps: u64,
+    /// Maximum stop slippage in bps.
+    pub max_stop_slippage_bps: u64,
+    /// Trigger evaluation interval in ticks.
+    pub trigger_check_interval_ticks: u64,
+    /// RFQ/dark-pool feature flag (T39).
+    pub rfq_enabled: bool,
+    /// Streaming order-book feature flag (T39).
+    pub stream_enabled: bool,
+    /// RFQ caps for clients (T39).
+    pub rfq: MarketRfqConfigView,
+    /// Stream caps for clients (T39).
+    pub stream: MarketStreamConfigView,
+}
+
+/// Public RFQ capability/cap summary.
+#[derive(Debug, Clone, Serialize)]
+pub struct MarketRfqConfigView {
+    /// Maximum open requests per account.
+    pub max_open_requests_per_agent: u8,
+    /// Request TTL in ticks.
+    pub request_ttl_ticks: u32,
+    /// Minimum quote size units.
+    pub min_quote_size_units: u64,
+    /// Maximum quote size units.
+    pub max_quote_size_units: u64,
+    /// Maximum quotes per request.
+    pub max_quotes_per_request: u8,
+    /// Price improvement cap in bps.
+    pub price_improvement_cap_bps: u64,
+    /// Maximum exposure in cents.
+    pub exposure_cap_cents: i64,
+}
+
+/// Public streaming capability/cap summary.
+#[derive(Debug, Clone, Serialize)]
+pub struct MarketStreamConfigView {
+    /// Maximum queue events.
+    pub max_queue_events: u32,
+    /// Event TTL in ticks.
+    pub event_ttl_ticks: u32,
+    /// Maximum events per tick.
+    pub max_events_per_tick: u32,
+    /// Heartbeat interval ticks.
+    pub heartbeat_ticks: u32,
+}
+
+/// Response for `GET /api/market/rfq`.
+#[derive(Debug, Clone, Serialize)]
+pub struct MarketRfqViewResponse {
+    /// Viewer-scoped RFQ view fields.
+    #[serde(flatten)]
+    pub view: engine::market::rfq::RfqView,
+    /// World revision.
+    pub revision: u64,
+    /// World game time.
+    pub world_time_ms: i64,
+}
+
+/// Response for `POST /api/market/rfq/requests`.
+#[derive(Debug, Clone, Serialize)]
+pub struct MarketRfqRequestResponse {
+    /// World revision.
+    pub revision: u64,
+    /// World game time.
+    pub world_time_ms: i64,
+    /// Created/replayed request view.
+    pub request: engine::market::rfq::RfqRequestView,
+}
+
+/// Response for RFQ quote create/cancel.
+#[derive(Debug, Clone, Serialize)]
+pub struct MarketRfqQuoteResponse {
+    /// World revision.
+    pub revision: u64,
+    /// World game time.
+    pub world_time_ms: i64,
+    /// Quote view.
+    pub quote: engine::market::rfq::RfqQuoteView,
+}
+
+/// Response for RFQ quote acceptance.
+#[derive(Debug, Clone, Serialize)]
+pub struct MarketRfqAcceptResponse {
+    /// World revision.
+    pub revision: u64,
+    /// World game time.
+    pub world_time_ms: i64,
+    /// Executed RFQ trade receipt.
+    pub trade: engine::market::rfq::RfqTradeView,
+    /// Public fill attribution view (also printed to the Global Tape).
+    pub fill: TradeView,
+}
+
+/// Response for deterministic SOR preview.
+#[derive(Debug, Clone, Serialize)]
+pub struct MarketSorPreviewResponse {
+    /// World revision.
+    pub revision: u64,
+    /// World game time.
+    pub world_time_ms: i64,
+    /// Deterministic fee-net route preview.
+    pub preview: engine::market::sor::SorPreview,
 }
 
 /// Response for `GET /api/market/movers`.

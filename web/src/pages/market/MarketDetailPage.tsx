@@ -57,6 +57,9 @@ import {
 import { MyOrdersDrawer } from '../../components/market/MyOrdersDrawer'
 import { IndicativeBookPanel } from '../../components/market/IndicativeBookPanel'
 import { MarketDepthPanel, type DepthSelection } from '../../components/market/MarketDepthPanel'
+import { RfqPanel } from '../../components/market/RfqPanel'
+import { SorPreviewPanel } from '../../components/market/SorPreviewPanel'
+import { DEFAULT_MARKET_ORDER_PROFILE } from '../../lib/marketProfile'
 import { OrderBookPanel } from '../../components/market/OrderBookPanel'
 import { RecentTradesPanel } from '../../components/market/RecentTradesPanel'
 import { PriceAlertControl } from '../../components/market/PriceAlertControl'
@@ -107,7 +110,11 @@ export function MarketDetailPage() {
 
   const ticketParam = searchParams.get('ticket')
   const initialTicketMode: TicketMode | undefined =
-    ticketParam === 'limit' || ticketParam === 'market' || ticketParam === 'ladder' || ticketParam === 'iceberg'
+    ticketParam === 'limit' ||
+    ticketParam === 'market' ||
+    ticketParam === 'ladder' ||
+    ticketParam === 'iceberg' ||
+    ticketParam === 'advanced'
       ? ticketParam
       : undefined
   const sideParam = searchParams.get('side')
@@ -521,6 +528,11 @@ export function MarketDetailPage() {
       <div className="grid items-start gap-4 lg:grid-cols-[minmax(0,1fr)_360px]">
         <div className="min-w-0 space-y-4">
           <MarketChartPanel sku={detail.sku} referencePriceCents={reference} />
+          <RfqPanel
+            sku={detail.sku}
+            profile={detail.order_profile ?? DEFAULT_MARKET_ORDER_PROFILE}
+          />
+          <SorPreviewPanel sku={detail.sku} />
           <SimilarItems
             detail={detail}
             watchedSet={new Set(watchlist.data?.items ?? [])}

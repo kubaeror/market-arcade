@@ -665,12 +665,21 @@ variable (otherwise `404 not_found`).
 | `GET` | `/api/market/items` | public | `read_list::list_items` |
 | `GET` | `/api/market/items/{sku}` | public | `read::item_detail` |
 | `GET` | `/api/market/items/{sku}/book` | public | `read::item_book` |
+| `GET` | `/api/market/items/{sku}/book/stream` | public | `stream::book_stream` |
 | `GET` | `/api/market/items/{sku}/candles` | public | `read::item_candles` |
 | `GET` | `/api/market/items/{sku}/trades` | public | `read::item_trades` |
 | `POST` | `/api/market/ladders` | session cookie | `advanced::create_ladder` |
 | `POST` | `/api/market/ladders/preview` | session cookie | `advanced::preview_ladder` |
 | `DELETE` | `/api/market/ladders/{id}` | session cookie | `advanced::cancel_ladder` |
 | `GET` | `/api/market/movers` | public | `read::movers` |
+| `GET` | `/api/market/order-profile` | public | `read::order_profile` |
+| `GET` | `/api/market/rfq` | session cookie | `rfq::rfq_view` |
+| `POST` | `/api/market/rfq/quotes/{id}/accept` | session cookie | `rfq::accept_rfq_quote` |
+| `POST` | `/api/market/rfq/quotes/{id}/cancel` | session cookie | `rfq::cancel_rfq_quote` |
+| `POST` | `/api/market/rfq/requests` | session cookie | `rfq::create_rfq_request` |
+| `POST` | `/api/market/rfq/requests/{id}/cancel` | session cookie | `rfq::cancel_rfq_request` |
+| `POST` | `/api/market/rfq/requests/{id}/quotes` | session cookie | `rfq::submit_rfq_quote` |
+| `POST` | `/api/market/sor/preview` | optional cookie | `rfq::sor_preview` |
 | `GET` | `/api/market-data/status` | public | `routes::market_data::status` |
 | `GET` | `/api/market/orders` | session cookie | `orders::my_orders` |
 | `POST` | `/api/market/orders` | session cookie | `orders::place_order` |
@@ -825,11 +834,11 @@ server-side.
 
 | HTTP | `error.code` values |
 | --- | --- |
-| 400 Bad Request | `confirmation_required`, `game_result_action_failed`, `insufficient_funds`, `insufficient_items`, `insufficient_shares`, `invalid`, `invalid_amount`, `invalid_auto_buy_rule`, `invalid_auto_file_rule`, `invalid_avatar`, `invalid_basket`, `invalid_business_request`, `invalid_channel`, `invalid_choice`, `invalid_code_definition`, `invalid_collateral`, `invalid_credit_amount`, `invalid_credits`, `invalid_difficulty`, `invalid_distribution`, `invalid_event_kinds`, `invalid_game_preferences`, `invalid_game_request`, `invalid_group_by`, `invalid_iceberg`, `invalid_insurance_request`, `invalid_interbank_request`, `invalid_interval`, `invalid_issue`, `invalid_ladder`, `invalid_locker`, `invalid_lot`, `invalid_name`, `invalid_offer`, `invalid_office_layout`, `invalid_offset`, `invalid_order_kind`, `invalid_path`, `invalid_prediction`, `invalid_price`, `invalid_profile_preferences`, `invalid_qty`, `invalid_quiet_deal`, `invalid_request`, `invalid_side`, `invalid_sort`, `invalid_sort_dir`, `invalid_speed`, `invalid_sticker_craft`, `invalid_sticker_scrape`, `invalid_ticks`, `invalid_trade_journal`, `invalid_trade_up`, `invalid_trust_level`, `invalid_upgrade_plan`, `invalid_venue`, `invalid_wallet`, `invalid_wanted_ad`, `item_locked`, `lot_bid_too_low`, `lot_self_bid`, `missing_keys`, `no_liquidity`, `office_item_not_owned`, `otc_min_ticket`, `otc_price_out_of_range`, `profile_confirmation_mismatch`, `provenance_ineligible`, `self_match`, `upgrade_chance_too_low`, `upgrade_item_unavailable`, `upgrade_target_invalid`, `upgrade_target_too_cheap`, `upgrade_too_many_items`, `wanted_criteria_mismatch`, `wanted_no_match` |
+| 400 Bad Request | `confirmation_required`, `game_result_action_failed`, `insufficient_funds`, `insufficient_items`, `insufficient_shares`, `invalid`, `invalid_amount`, `invalid_auto_buy_rule`, `invalid_auto_file_rule`, `invalid_avatar`, `invalid_basket`, `invalid_business_request`, `invalid_channel`, `invalid_choice`, `invalid_code_definition`, `invalid_collateral`, `invalid_credit_amount`, `invalid_credits`, `invalid_difficulty`, `invalid_distribution`, `invalid_event_kinds`, `invalid_game_preferences`, `invalid_game_request`, `invalid_group_by`, `invalid_iceberg`, `invalid_insurance_request`, `invalid_interbank_request`, `invalid_interval`, `invalid_issue`, `invalid_ladder`, `invalid_locker`, `invalid_lot`, `invalid_name`, `invalid_offer`, `invalid_office_layout`, `invalid_offset`, `invalid_order_kind`, `invalid_path`, `invalid_prediction`, `invalid_price`, `invalid_profile_preferences`, `invalid_qty`, `invalid_quiet_deal`, `invalid_request`, `invalid_rfq_request`, `invalid_side`, `invalid_sort`, `invalid_sort_dir`, `invalid_speed`, `invalid_sticker_craft`, `invalid_sticker_scrape`, `invalid_ticks`, `invalid_trade_journal`, `invalid_trade_up`, `invalid_trust_level`, `invalid_upgrade_plan`, `invalid_venue`, `invalid_wallet`, `invalid_wanted_ad`, `item_locked`, `lot_bid_too_low`, `lot_self_bid`, `missing_keys`, `no_liquidity`, `office_item_not_owned`, `otc_min_ticket`, `otc_price_out_of_range`, `profile_confirmation_mismatch`, `provenance_ineligible`, `self_match`, `upgrade_chance_too_low`, `upgrade_item_unavailable`, `upgrade_target_invalid`, `upgrade_target_too_cheap`, `upgrade_too_many_items`, `wanted_criteria_mismatch`, `wanted_no_match` |
 | 401 Unauthorized | `unauthorized` |
 | 403 Forbidden | `contact_locked`, `forbidden`, `path_locked`, `prerequisites_not_met`, `trust_too_low` |
-| 404 Not Found | `agent_not_found`, `armory_offer_not_found`, `auto_buy_rule_not_found`, `challenge_not_found`, `code_not_found`, `collection_not_found`, `contact_not_found`, `container_not_openable`, `event_not_found`, `game_case_not_found`, `gazette_not_found`, `image_not_found`, `instance_not_found`, `insurance_policy_not_found`, `interbank_loan_not_found`, `interbank_offer_not_found`, `ladder_not_found`, `locker_not_found`, `lot_not_found`, `news_not_found`, `not_found`, `offer_not_found`, `order_not_found`, `otc_desk_not_found`, `partner_not_found`, `prediction_market_not_found`, `profile_not_found`, `quest_not_found`, `quiet_deal_not_found`, `rival_not_found`, `rule_not_found`, `sku_not_found`, `wanted_ad_not_found` |
-| 409 Conflict | `already_certified`, `already_in_league`, `already_redeemed`, `armory_insufficient_credits`, `armory_pass_limit`, `armory_redeem_limit`, `business_disabled`, `catching_up`, `certification_limit`, `challenge_limit`, `challenge_not_available`, `choice_required`, `code_exists`, `collateral_locked`, `credit_loan_exists`, `credit_no_loan`, `daily_contract_limit`, `game_case_unavailable_event`, `game_case_unavailable_season`, `house_credit_budget_exceeded`, `idempotency_key_reused`, `insufficient_battle_bots`, `insufficient_shop_value`, `insurance_disabled`, `insurance_insolvent`, `interbank_disabled`, `item_not_tradable`, `job_limit`, `limit_reached`, `locker_limit`, `lot_has_bids`, `lot_limit`, `lot_not_open`, `ltv_exceeded`, `margin_grace_active`, `market_closed`, `market_quote_stale`, `no_active_session`, `not_in_league`, `offer_not_pending`, `office_item_locked`, `order_limit`, `order_not_open`, `otc_limit`, `paused_required`, `population_already_initialized`, `population_disabled`, `population_not_initialized`, `prediction_cap_exceeded`, `pricebook_busy`, `profile_already_retired`, `profile_delete_blocked`, `profile_limit`, `profile_name_taken`, `profile_retired`, `quest_not_available`, `quest_not_completed`, `quiet_cooling_off`, `quiet_deal_not_pending`, `quiet_limit`, `session_active`, `session_mismatch`, `shop_trade_conflict`, `stale_season_claim`, `tracker_full`, `vault_buyback_suspended`, `vault_checkout_conflict`, `vault_intake_full`, `vault_offer_stale`, `vault_out_of_stock`, `vault_quota_exceeded`, `vault_reserve_low`, `wanted_ad_closed` |
+| 404 Not Found | `agent_not_found`, `armory_offer_not_found`, `auto_buy_rule_not_found`, `challenge_not_found`, `code_not_found`, `collection_not_found`, `contact_not_found`, `container_not_openable`, `event_not_found`, `game_case_not_found`, `gazette_not_found`, `image_not_found`, `instance_not_found`, `insurance_policy_not_found`, `interbank_loan_not_found`, `interbank_offer_not_found`, `ladder_not_found`, `locker_not_found`, `lot_not_found`, `news_not_found`, `not_found`, `offer_not_found`, `order_not_found`, `otc_desk_not_found`, `partner_not_found`, `prediction_market_not_found`, `profile_not_found`, `quest_not_found`, `quiet_deal_not_found`, `rfq_quote_not_found`, `rfq_request_not_found`, `rival_not_found`, `rule_not_found`, `sku_not_found`, `stream_disabled`, `wanted_ad_not_found` |
+| 409 Conflict | `already_certified`, `already_in_league`, `already_redeemed`, `armory_insufficient_credits`, `armory_pass_limit`, `armory_redeem_limit`, `business_disabled`, `catching_up`, `certification_limit`, `challenge_limit`, `challenge_not_available`, `choice_required`, `code_exists`, `collateral_locked`, `credit_loan_exists`, `credit_no_loan`, `daily_contract_limit`, `game_case_unavailable_event`, `game_case_unavailable_season`, `house_credit_budget_exceeded`, `idempotency_key_reused`, `insufficient_battle_bots`, `insufficient_shop_value`, `insurance_disabled`, `insurance_insolvent`, `interbank_disabled`, `item_not_tradable`, `job_limit`, `limit_reached`, `locker_limit`, `lot_has_bids`, `lot_limit`, `lot_not_open`, `ltv_exceeded`, `margin_grace_active`, `market_closed`, `market_quote_stale`, `no_active_session`, `not_in_league`, `offer_not_pending`, `office_item_locked`, `order_limit`, `order_not_open`, `otc_limit`, `paused_required`, `population_already_initialized`, `population_disabled`, `population_not_initialized`, `prediction_cap_exceeded`, `pricebook_busy`, `profile_already_retired`, `profile_delete_blocked`, `profile_limit`, `profile_name_taken`, `profile_retired`, `quest_not_available`, `quest_not_completed`, `quiet_cooling_off`, `quiet_deal_not_pending`, `quiet_limit`, `rfq_disabled`, `rfq_not_open`, `session_active`, `session_mismatch`, `shop_trade_conflict`, `stale_season_claim`, `tracker_full`, `vault_buyback_suspended`, `vault_checkout_conflict`, `vault_intake_full`, `vault_offer_stale`, `vault_out_of_stock`, `vault_quota_exceeded`, `vault_reserve_low`, `wanted_ad_closed` |
 | 410 Gone | `armory_offer_expired`, `code_revoked`, `expired` |
 | 413 Payload Too Large | `payload_too_large` |
 | 415 Unsupported Media Type | `unsupported_media_type` |
@@ -3429,6 +3438,120 @@ Execute response (flattened): `revision`, `world_time_ms`, `stop_on_failure`,
 **Errors (basket shape/before running):** auth/session errors;
 `400 invalid_basket` (empty, too many legs). Per-leg errors are returned inside
 `legs[].error` using the same Market error codes.
+
+### `GET /api/market/order-profile`
+
+Public config-gated feature/capability summary for Market tickets and panels:
+`advanced_orders_enabled`, `pegged_orders_enabled`, `stop_orders_enabled`,
+`trailing_stop_enabled`, `maker_fee_bps`, `taker_fee_bps`, `maker_rebate_bps`,
+`latency_ticks`, `max_latency_ticks`, `max_working_orders_per_agent`,
+`max_queue_depth_per_level`, `queue_ttl_ticks`, `trade_hold_profile`,
+`trade_hold_ms`, `max_pegged_offset_bps`, `max_stop_slippage_bps`,
+`trigger_check_interval_ticks`, `rfq_enabled`, `stream_enabled`, `rfq` caps
+(`max_open_requests_per_agent`, `request_ttl_ticks`, `min_quote_size_units`,
+`max_quote_size_units`, `max_quotes_per_request`, `price_improvement_cap_bps`,
+`exposure_cap_cents`) and `stream` caps (`max_queue_events`,
+`event_ttl_ticks`, `max_events_per_tick`, `heartbeat_ticks`). The same object
+is embedded as `order_profile` on `GET /api/market/items/{sku}`. Defaults keep
+all advanced/RFQ/stream flags disabled, `trade_hold_profile: "game_30m"`,
+`trade_hold_ms: 1800000`, maker fee/rebate 0, taker fee 300 bps and
+`latency_ticks: 0`.
+
+### Advanced Market orders (T38, config-gated)
+
+`POST /api/market/orders/preview` and `POST /api/market/orders` accept the
+additive fields `trigger_price_cents`, `trigger_on` (`reference`|`last`|`trade`),
+`trail_offset_bps` and `peg_offset_bps` with order kinds `stop`, `stop_limit`,
+`trailing_stop` and `pegged` in addition to `limit`/`market`/`iceberg`. When the
+corresponding `simulation.order_profile` flags are disabled (default) these
+kinds return `400 invalid_order_kind` and legacy orders/fees/locks are
+unchanged. When `advanced_orders_enabled` is true:
+
+- Stops rest off-book with escrow locked (buys at the stop slippage cap, sells
+  in item escrow) and trigger only on their configured observed price
+  condition; the original order becomes `triggered` and an activated child
+  order executes atomically (stop-limit as a limit at `price_cents`, stop and
+  trailing stop as bounded-slippage market orders; failed activation releases
+  escrow). Trailing stops persist and update `trail_extreme_cents` from the
+  observed extreme and trigger on the configured retracement bps.
+- Pegged quotes are resting limit orders with `peg_offset_bps`; they reposition
+  with the reference inside `max_pegged_offset_bps` bounds without crossing the
+  book (buy escrow tracks price×qty).
+- Maker/taker fees use `maker_fee_bps`/`taker_fee_bps` on the maker/taker sides;
+  `maker_rebate_bps` is paid to the maker from collected house fees, conserving
+  cash with non-negative house net fee. Trade views add `buyer_fee_cents`,
+  `seller_fee_cents`, `maker_rebate_cents` (`fee_cents` keeps seller fee).
+- Deterministic submission latency queues limit orders for `latency_ticks`
+  (bounded by `max_latency_ticks`, `max_queue_depth_per_level` queue cap,
+  `queue_ttl_ticks` expiry with escrow release) before they enter the book.
+- `trade_hold_profile` selects the purchase hold duration (`game_30m` uses the
+  legacy `locks.purchase_lock_ms` / 30-minute default; `realism_7d` selects
+  `realism_trade_hold_ms` / 7 days) across previews, fills and item locks.
+- `GET /api/market/orders` returns persisted trigger/peg/pending metadata on
+  `OrderView` (`trigger_price_cents`, `trigger_reference`, `trail_offset_bps`,
+  `trail_extreme_cents`, `triggered`, `activated_order_id`, `peg_offset_bps`,
+  `pending_until_tick`; `status` can be `triggered`).
+
+### `GET /api/market/items/{sku}/book/stream` (T39, config-gated SSE)
+
+Disabled config returns `404 stream_disabled`. When `simulation.stream.enabled`
+is true this SSE endpoint (optional `depth` 1..=20) reuses the global
+`<epoch>-<seq>` event ids, bounded replay ring, `Last-Event-ID` replay/resync
+and coalescing semantics. It emits named `book_snapshot` frames
+(`type:"book_snapshot"`, `sku`, `revision`, `world_time_ms`, `depth`, bounded
+`bids`/`asks` levels `{price_cents, qty, order_count}`, `truncated`, `resync`,
+`resumed`), `book_delta` frames (`type:"book_delta"`, changed/removed level
+lists, `resync_required:false`) and `resync_required` frames (`reason`,
+`current_event_id`, `revision`) followed by a fresh snapshot when the
+`Last-Event-ID` is malformed/from another epoch/evicted or the client lags.
+Deltas reconstruct the full snapshot exactly; oversized change sets fall back
+to a full snapshot; payloads are bounded (`depth` ≤ 20).
+
+### RFQ / dark pool (T39, config-gated)
+
+All RFQ routes require a session cookie. When `simulation.rfq.enabled` is
+false every route returns `409 rfq_disabled` and creates no state or snapshot
+fields.
+
+- `POST /api/market/rfq/requests` — body `{sku, side, qty, price_cents,
+  client_request_id?}`; validates tradable SKU, qty min/max, exposure cap and
+  open-request cap; idempotent by `client_request_id` and `X-Idempotency-Key`.
+  Returns `{revision, world_time_ms, request}`.
+- `POST /api/market/rfq/requests/{id}/cancel` — requester cancels and releases
+  all open quotes' escrow.
+- `POST /api/market/rfq/requests/{id}/quotes` — provider submits body
+  `{price_cents, qty?, client_quote_id?}`; side is opposite the request, price
+  respects the request limit and `price_improvement_cap_bps` reference band,
+  qty matches request, and the provider's side is escrowed upfront (items for
+  sells, Market cash for buys). Returns `{revision, world_time_ms, quote}`.
+- `POST /api/market/rfq/quotes/{id}/cancel` — provider cancels and releases
+  escrow.
+- `POST /api/market/rfq/quotes/{id}/accept` — requester executes atomically
+  (`X-Idempotency-Key` supported); settles via the fill pipeline, consumes
+  escrow, updates supply ledger and tape, and returns `{revision,
+  world_time_ms, trade, fill}`. Executed trades print to the Global Tape under
+  venue `otc` with related ids `rfq_request:<id>`, `rfq_quote:<id>`,
+  `rfq_trade:<id>` and receipt `attribution: "otc_tape_rfq_receipt"`; quote
+  price/provider stay dark to unrelated accounts until execution.
+- `GET /api/market/rfq` — viewer-scoped `{enabled, requests, quotes, trades,
+  revision, world_time_ms}`; open requests are visible as a board, quotes only
+  to the requester and provider, receipts only to buyer/seller; all lists are
+  bounded to 100 entries. Expired open requests/quotes are released
+  deterministically on tick/operation.
+
+### `POST /api/market/sor/preview`
+
+Public read-only (optional session cookie supplies acting owner for self-trade
+exclusion). Body `{sku, side, qty, limit_price_cents?, fee_bps?,
+exclude_owner_id?, include_derived? (default true)}`. Walks bounded executable
+book levels (real orders + optional derived account-backed quotes, max 20
+levels), honors limit price and explicit fee bps (defaults to active advanced
+taker fee, else 0), excludes acting-owner liquidity and returns `{revision,
+world_time_ms, preview}` with `qty_requested/qty_filled/qty_unfilled`,
+`fee_bps`, `gross_cents`, `fee_cents`, `net_cents`, average price/net,
+`limit_price_cents`, `levels[]` (`price_cents`, `qty`, `gross_cents`,
+`fee_cents`, `net_cents`, `sources`, `owner_labels`, `quote_ids`), `sources`,
+`fully_routed`, `ownership_excluded`, `derived_included`.
 
 ### `GET /api/tape`
 

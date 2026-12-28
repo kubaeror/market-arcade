@@ -507,9 +507,19 @@ optional P1/P2 surfaces stay disabled.
   `trade_hold_profile` `game_30m` (default; optional `realism_7d`),
   `trade_hold_ms` 1800000 (30m game profile), `realism_trade_hold_ms`
   604800000 (7d optional), `max_pegged_offset_bps` 500,
-  `max_stop_slippage_bps` 1000, `trigger_check_interval_ticks` 1.
+  `max_stop_slippage_bps` 1000, `trigger_check_interval_ticks` 1. Validation
+  cross-checks the selected profile: `game_30m` requires `trade_hold_ms ==
+  locks.purchase_lock_ms`; `realism_trade_hold_ms` must exceed both
+  `trade_hold_ms` and `locks.purchase_lock_ms` when `realism_7d` is selected.
+  Consumers select the active duration via `active_trade_hold_ms()` (preview,
+  fills, item locks); default-off keeps legacy order semantics, seller fee
+  tiers and 30-minute locks unchanged.
 - `rfq`, `stream`, `telemetry`, `scenario` (T39/T52): `enabled` false
-  defaults with bounded positive caps:
+  defaults with bounded positive caps. T39 consumes `rfq` (request/quote
+  escrow, dark-quote visibility, caps/TTL/idempotency, OTC-attributed tape
+  receipts) and `stream` (bounded SSE book snapshots/deltas/caps); disabled
+  flags leave RFQ state absent from snapshots and the stream route returns
+  `404 stream_disabled`:
   - `rfq`: `max_open_requests_per_agent` 5, `request_ttl_ticks` 12,
     `min_quote_size_units` 1, `max_quote_size_units` 1000,
     `max_quotes_per_request` 5, `price_improvement_cap_bps` 500,
@@ -1202,8 +1212,10 @@ seed 730, 2,000 stress); the domain serde fallback remains
 `population.enabled=false` for partial/legacy documents and the curated test
 fixture explicitly keeps it false to exercise the legacy 28-bot roster.
 `game_demand.enabled=false` and disabled `rfq`/`stream`/`telemetry`/`scenario`
-keep those optional surfaces off; P1/P2 backlog items T38, T39, T44, T45,
-T51, T52, T56, T57, T62 and T63 are not part of this release. `analyst` is a
+keep those optional surfaces off (T38 `order_profile` and T39 `rfq`/`stream`
+are consumed by their config-gated surfaces and remain default-disabled);
+P1/P2 backlog items T44, T45, T51, T52, T56, T57, T62 and T63 are not part of
+this release. `analyst` is a
 required eighth `AGENT_ARCHETYPES` label pool (committed
 `agent_identities.json` ships it) and template placeholders use the canonical
 `{name}`, `{archetype}`, `{label}`, `{category}`, `{trait}`, `{prefix}`,

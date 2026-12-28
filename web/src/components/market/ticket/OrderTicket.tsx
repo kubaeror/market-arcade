@@ -5,8 +5,10 @@ import type { MarketItemSummary, OrderSide } from '../../../api/types'
 import { useResetOnChange } from '../../../hooks/useResetOnChange'
 import { cn } from '../../../lib/cn'
 import { formatUsd } from '../../../lib/format'
+import { DEFAULT_MARKET_ORDER_PROFILE, advancedTicketKinds } from '../../../lib/marketProfile'
 import { Badge } from '../../ui/Badge'
 import { Tabs } from '../../ui/Tabs'
+import { AdvancedTicket } from './AdvancedTicket'
 import { IcebergTicket } from './IcebergTicket'
 import { LadderTicket } from './LadderTicket'
 import { LimitTicket } from './LimitTicket'
@@ -15,7 +17,7 @@ import { SideToggle } from './TicketParts'
 import { useOwnedInventory } from './useOwnedInventory'
 import type { TicketPrefill } from './types'
 
-export type TicketMode = 'limit' | 'market' | 'ladder' | 'iceberg'
+export type TicketMode = 'limit' | 'market' | 'ladder' | 'iceberg' | 'advanced'
 
 export function OrderTicket({
   item,
@@ -44,6 +46,8 @@ export function OrderTicket({
   )
   const [selectedIds, setSelectedIds] = useState<string[]>([])
   const owned = useOwnedInventory(item.sku, side === 'sell', worldTimeMs)
+  const profile = item.order_profile ?? DEFAULT_MARKET_ORDER_PROFILE
+  const advancedKinds = advancedTicketKinds(profile)
 
   useResetOnChange(`${item.sku}:${side}`, () => {
     setSelectedIds([])
@@ -150,6 +154,18 @@ export function OrderTicket({
                 </span>
               ),
             },
+            ...(advancedKinds.length > 0
+              ? [
+                  {
+                    id: 'advanced',
+                    label: (
+                      <span className="inline-flex items-center gap-1">
+                        <TrendingUp className="size-3.5" aria-hidden /> Advanced
+                      </span>
+                    ),
+                  },
+                ]
+              : []),
           ]}
           className="rounded-control border border-line bg-canvas/50 p-1"
         />
@@ -171,6 +187,13 @@ export function OrderTicket({
         )}
         {mode === 'iceberg' && (
           <IcebergTicket key={`iceberg-${side}-${item.sku}`} {...common} />
+        )}
+        {mode === 'advanced' && advancedKinds.length > 0 && (
+          <AdvancedTicket
+            key={`advanced-${side}-${item.sku}`}
+            {...common}
+            profile={profile}
+          />
         )}
       </div>
     </section>
