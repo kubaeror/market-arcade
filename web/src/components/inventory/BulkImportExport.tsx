@@ -13,7 +13,7 @@ import {
   type BulkCsvRow,
 } from '../../lib/bulkCsv'
 import { formatUsd } from '../../lib/format'
-import { resolveSkuName, type SkuNameSource } from '../../lib/itemNames'
+import { lookupSkuName, resolveSkuName, type SkuNameSource } from '../../lib/itemNames'
 import type { BasketTemplate, BasketTemplateLeg, BulkPresetKind } from '../../lib/bulkPresets'
 import { Button } from '../ui/Button'
 
@@ -322,7 +322,8 @@ export function BulkImportExport({
                       {parseResult.rows.map((row) => (
                         <tr key={row.sku} className="border-t border-line/70">
                           <td className="px-2 py-1 text-text">
-                            {resolveSkuName(row.sku, names)}
+                            {lookupSkuName(names, row.sku) ??
+                              (row.name.trim() || resolveSkuName(row.sku, names))}
                           </td>
                           <td className="num px-2 py-1 text-text2">{row.qty}</td>
                           <td className="num px-2 py-1 text-right text-profit">

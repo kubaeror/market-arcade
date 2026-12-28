@@ -29,17 +29,25 @@ async function inventoryFor(ctx: TestCtx, sku: string): Promise<InventoryRow> {
 }
 
 /** Seller lists 1 unit at 1¢; buyer buys it through the real Market order API. */
+async function restingAskPrice(ctx: TestCtx, sku: string): Promise<number> {
+  const book = await ctx.get<{ best_bid_cents: number | null }>(
+    `/api/market/items/${encodeURIComponent(sku)}/book`,
+  )
+  return Math.max(1, (book.best_bid_cents ?? 0) + 1_000)
+}
+
 async function acquireOnMarket(
   ctx: TestCtx,
   sku: string,
   buyerOptions: { marketCents?: number; vaultCents?: number } = {},
 ): Promise<{ buyerId: string }> {
   await ctx.createTrader({ items: [{ sku, quantity: 1 }], goto: '' })
+  const askPrice = await restingAskPrice(ctx, sku)
   const ask = await ctx.post<{ order: { id: string; status: string } }>('/api/market/orders', {
     kind: 'limit',
     side: 'sell',
     sku,
-    price_cents: 1,
+    price_cents: askPrice,
     qty: 1,
   })
   expect(ask.order.status).toBe('open')
@@ -54,7 +62,7 @@ async function acquireOnMarket(
       kind: 'limit',
       side: 'buy',
       sku,
-      price_cents: 1,
+      price_cents: askPrice,
       qty: 1,
     },
   )
@@ -266,11 +274,12 @@ test.describe('Platform-scoped trade locks (Market vs Vault/Trade)', () => {
     // Buyer acquires HIGH_STICKER_SKU on Market (blocks Vault/Trade) and
     // BANANA_SKU on Vault (blocks Market only).
     await ctx.createTrader({ items: [{ sku: HIGH_STICKER_SKU, quantity: 1 }], goto: '' })
+    const askPrice = await restingAskPrice(ctx, HIGH_STICKER_SKU)
     const ask = await ctx.post<{ order: { id: string } }>('/api/market/orders', {
       kind: 'limit',
       side: 'sell',
       sku: HIGH_STICKER_SKU,
-      price_cents: 1,
+      price_cents: askPrice,
       qty: 1,
     })
     expect(ask.order.id).toBeTruthy()
@@ -279,7 +288,7 @@ test.describe('Platform-scoped trade locks (Market vs Vault/Trade)', () => {
       kind: 'limit',
       side: 'buy',
       sku: HIGH_STICKER_SKU,
-      price_cents: 1,
+      price_cents: askPrice,
       qty: 1,
     })
     expect(fill.trades.length).toBeGreaterThan(0)
@@ -324,12 +333,10 @@ test.describe('Platform-scoped trade locks (Market vs Vault/Trade)', () => {
     await page.goto('/games/upgrader')
     await waitForRouteReady(page)
     const bananaRow = page
-      .getByTestId('upgrader-inventory-item')
-      .filter({ hasText: BANANA_SKU })
+      .locator(`[data-testid="upgrader-inventory-item"][data-sku="${BANANA_SKU}"]`)
       .first()
     const highStickerRow = page
-      .getByTestId('upgrader-inventory-item')
-      .filter({ hasText: HIGH_STICKER_SKU })
+      .locator(`[data-testid="upgrader-inventory-item"][data-sku="${HIGH_STICKER_SKU}"]`)
       .first()
     await expect(bananaRow).toBeVisible()
     await expect(highStickerRow).toBeVisible()

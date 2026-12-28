@@ -164,8 +164,10 @@ The full typed schema and all defaults live in
   unboxer_alchemist 120, casual_cohort 250, analyst 50), founders included,
   stress multiplier 20,000 bps (2,000 active), max_active 2,000,
   max_archived 4,000, birth/retire cadence 12/288 ticks, replenish delay 72
-  ticks, max 4 births/retirements per tick. When enabled, all bands must be
-  present/positive and fewer than zero bands are rejected.
+  ticks, max 4 births/retirements per tick. When enabled, all canonical
+  archetypes must be present with positive counts, and both the band total
+  and stress-scaled total must fit within `max_active` (`total > max_active`
+  is rejected).
 - `scheduler`, `liquidity`, `volatility`, `agent_models`, `fundamentals`,
   `news_diffusion`, `rivalry`, `calendar`, `narratives_enabled=true` and
   `agent_business` (disabled by default) are validated identically by domain

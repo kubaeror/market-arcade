@@ -2,7 +2,8 @@
 # VAULT730 post-deploy smoke test.
 #
 # Runs read-only checks (health, bootstrap, SPA shell/security headers, catalog,
-# catalog image, TEST_HELPERS disabled) and, unless SMOKE_READ_ONLY=1, a safe
+# catalog image, agent directory, account-backed market depth, TEST_HELPERS
+# disabled) and, unless SMOKE_READ_ONLY=1, a safe
 # mutation flow against a disposable profile: operator auth -> profile create
 # -> session select -> voucher code redeem -> Market limit order + cancel ->
 # VAULT730 purchase -> session leave -> profile retire -> profile purge.

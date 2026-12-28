@@ -89,7 +89,7 @@ test.describe('VAULT730, inventory and item systems', () => {
     const qtyInput = sellModal.getByRole('textbox', { name: 'Sell quantity for Sticker | Banana' })
     await qtyInput.fill('3')
     await qtyInput.blur()
-    await expect(sellModal.getByText('Sell 3 of 10')).toBeVisible()
+    await expect(sellModal.getByText('3 of 10 selected')).toBeVisible()
     await expect(sellModal.getByText(/Owned items/)).toBeVisible()
     // Server buyback preview appears before confirming.
     await expect(sellModal.getByRole('button', { name: /Sell 3 items/ })).toBeEnabled()
@@ -240,7 +240,7 @@ test.describe('VAULT730, inventory and item systems', () => {
     const drawer = page.getByRole('dialog', { name: /MAG-7 \| Sand Dune/ })
     await expect(drawer).toBeVisible()
     await drawer.getByRole('tab', { name: 'Actions' }).click()
-    await drawer.getByRole('button', { name: /Apply sticker \(4 free\)/ }).click()
+    await drawer.getByRole('button', { name: /Apply sticker \(5 free\)/ }).click()
 
     const craft = page.getByRole('dialog', { name: /Sticker craft/ })
     await expect(craft).toBeVisible()

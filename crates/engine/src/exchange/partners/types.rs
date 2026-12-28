@@ -21,7 +21,7 @@ pub const PARTNER_INVENTORY_MAX_ITEMS: usize = 500;
 /// One bounded, stable-cursor Exchange partner page.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PartnerPage {
-    /// Partner entries on this page sorted by id.
+    /// Partner entries on this page sorted by priority class then id.
     pub items: Vec<PartnerInfo>,
     /// Total matching partners ignoring the cursor.
     pub total: usize,

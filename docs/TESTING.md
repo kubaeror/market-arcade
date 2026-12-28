@@ -379,10 +379,10 @@ Baseline and budgets on 2026-12-28 after the T59 guard/name-hygiene fixes
 
 | Asset | Measured raw | Budget raw | Measured gzip | Budget gzip |
 | --- | ---: | ---: | ---: | ---: |
-| Total JS (all chunks) | 2,613,289 B | 2,626,000 B | 802,280 B | 806,000 B |
+| Total JS (all chunks) | 2,613,318 B | 2,626,000 B | 802,168 B | 806,000 B |
 | Total CSS (1 file) | 198,465 B | 207,000 B | 27,938 B | 29,000 B |
-| Largest JS chunk (`assets/index-DkF6GiI9.js`) | 480,914 B | 600,000 B | 148,138 B | 175,000 B |
-| Entry JS (`assets/index-DkF6GiI9.js`) | 480,914 B | 600,000 B | 148,138 B | 175,000 B |
+| Largest JS chunk (`assets/index-Bx3iEJzR.js`) | 480,928 B | 600,000 B | 148,121 B | 175,000 B |
+| Entry JS (`assets/index-Bx3iEJzR.js`) | 480,928 B | 600,000 B | 148,121 B | 175,000 B |
 | Entry CSS (`assets/index-C-JvK5KW.css`) | 198,465 B | 207,000 B | 27,938 B | 29,000 B |
 
 Budgets carry ~1% headroom over the measured total JS baseline (~1.1% raw /
@@ -393,7 +393,7 @@ route-lazy chunks `BulkPresetBar`, `BulkListMarketModal` and
 `SellToVaultModal`) raised total JS above the previous 2,570,000 / 788,000 B
 budget, so the total-JS budget was raised deliberately to 2,626,000 /
 806,000 B (no new runtime dependencies); the T59 guard fixes moved the
-measured baseline slightly to 2,613,289 / 802,280 B within that same budget.
+measured baseline slightly to 2,613,318 / 802,168 B within that same budget.
 CSS and entry budgets also remain within their existing limits. To update after an intentional size change:
 run the build and script, confirm the increase is expected/reviewed (e.g. a
 new dependency or route), then update `BUDGETS` in

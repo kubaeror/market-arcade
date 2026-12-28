@@ -821,5 +821,40 @@ fn population_targets_validate_canonical_bands_stress_and_limits() {
         },
         ..SimulationConfig::default()
     };
+
     assert!(invalid_empty.validate().is_err());
+}
+
+#[test]
+fn default_partner_page_keeps_house_contacts_and_legacy_bots_visible_with_1000_agents() {
+    let (world, _catalog, _content) = enabled_curated_world(730);
+    let page = engine::exchange::list_partners_page(&world, None, None, None, None);
+    assert!(
+        page.total > 100,
+        "generated roster should exceed one default page"
+    );
+    let ids: Vec<&str> = page
+        .items
+        .iter()
+        .map(|info| info.partner.id.as_str())
+        .collect();
+    for expected in ["trade_desk", "contact_mara_voss", "bot_collector"] {
+        assert!(
+            ids.contains(&expected),
+            "default partner page must keep {expected} visible, got {ids:?}"
+        );
+    }
+    assert_eq!(page.items.len(), 100);
+    let next =
+        engine::exchange::list_partners_page(&world, None, None, None, page.next_cursor.as_deref());
+    assert!(
+        !next.items.is_empty(),
+        "cursor returns the next partner page"
+    );
+    assert!(
+        next.items
+            .iter()
+            .all(|info| !ids.iter().any(|id| *id == info.partner.id)),
+        "cursor page must not repeat first-page partners"
+    );
 }
