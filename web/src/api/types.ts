@@ -988,11 +988,62 @@ export interface LegacyHallObituary {
   note?: string
 }
 
+export interface SeasonChampionView {
+  season_index: number
+  season_title: string
+  rotation: string
+  theme: string
+  division_id: string
+  participant_id: string
+  participant_type: string
+  name: string
+  points_cents: number
+}
+
+export interface MarketEventView {
+  id: string
+  template_id: string
+  family: string
+  name: string
+  description: string
+  outcome_event_kind: string
+  linked_prediction_template: string
+  target_categories: string[]
+  targets: string[]
+  target_names: string[]
+  starts_at_ms: number
+  resolves_at_ms: number
+  duration_ticks: number
+  demand_shock_bps: number
+  supply_shock_bps: number
+  attention_bps: number
+  effects_applied: boolean
+  status: string
+  outcome_yes: boolean | null
+  resolved_at_ms: number | null
+  season_index: number | null
+}
+
+export interface MarketEventsResponse {
+  enabled: boolean
+  scheduled: MarketEventView[]
+  history: MarketEventView[]
+  total_scheduled: number
+  total_resolved: number
+  total_yes: number
+  total_no: number
+  effects_applied_count: number
+  revision: number
+  world_time_ms: number
+}
+
 export interface LegacyHallResponse {
   enabled: boolean
   entries: LegacyHallEntryView[]
   obituaries: LegacyHallObituary[]
   seasonal_arcs: NarrativeArcView[]
+  season_champions?: SeasonChampionView[]
+  narrative_event_history?: MarketEventView[]
   generated_at_ms: number
   revision: number
   world_time_ms: number

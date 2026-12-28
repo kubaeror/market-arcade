@@ -12,6 +12,7 @@ use crate::content::{
 
 mod events_booms;
 mod events_campaigns;
+mod events_market;
 mod events_meta;
 mod events_news;
 mod events_world;
@@ -35,6 +36,9 @@ pub struct Events {
     pub titles: Vec<Title>,
     pub predictions: Vec<PredictionTemplate>,
     pub rival_challenges: Vec<RivalChallenge>,
+    pub tournament_events: Vec<MarketEventTemplate>,
+    pub regulatory_events: Vec<MarketEventTemplate>,
+    pub narrative_events: Vec<MarketEventTemplate>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -276,6 +280,26 @@ pub struct RivalReward {
     pub note: Option<String>,
 }
 
+/// T57 narrative/regulatory/esports tournament event-market template.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct MarketEventTemplate {
+    pub id: String,
+    pub name: String,
+    pub description: String,
+    pub duration_days: i64,
+    pub weight_bps: i64,
+    pub channels: Vec<String>,
+    pub outcome_event_kind: String,
+    pub linked_prediction_template: String,
+    pub target_categories: Vec<String>,
+    pub demand_shock_bps: i64,
+    pub supply_shock_bps: i64,
+    pub attention_bps: i64,
+    pub outcome_yes_weight_bps: i64,
+    pub params: BTreeMap<String, Param>,
+}
+
 /// Builds the committed events content envelope.
 #[must_use]
 pub fn build() -> ContentEnvelope<Events> {
@@ -295,6 +319,9 @@ pub fn build() -> ContentEnvelope<Events> {
             titles: events_meta::titles(),
             predictions: events_meta::prediction_templates(),
             rival_challenges: events_meta::rival_challenges(),
+            tournament_events: events_market::tournament_events(),
+            regulatory_events: events_market::regulatory_events(),
+            narrative_events: events_market::narrative_events(),
         },
     }
 }

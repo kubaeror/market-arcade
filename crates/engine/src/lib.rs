@@ -30,6 +30,7 @@ pub mod items;
 pub mod ledger;
 pub mod lots;
 pub mod market;
+pub mod market_events;
 pub mod mib;
 pub mod office;
 pub mod predictions;

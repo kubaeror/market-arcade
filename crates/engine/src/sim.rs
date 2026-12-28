@@ -153,6 +153,7 @@ fn run_one_tick_inner(world: &mut World, tick_index: u64) {
     run(world, DeadlineStage::Regime, &mut |w| {
         w.on_sim_regime_tick(tick_end_ms);
         w.on_forecasts_tick(tick_end_ms);
+        w.on_instruments_tick(tick_end_ms);
     });
     run(world, DeadlineStage::Watchlist, &mut |w| {
         w.on_sim_watchlist_tick(tick_end_ms);

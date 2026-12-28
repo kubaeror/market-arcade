@@ -1,6 +1,8 @@
 //! Task T56 public realism overview, analyst track records and profile
 //! sponsorship DTO routes.
 
+#![allow(clippy::assert_is_empty)]
+
 mod common;
 
 use axum::http::{Method, StatusCode};

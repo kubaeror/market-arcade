@@ -23,7 +23,6 @@ use crate::economy::{
 };
 use crate::error::WorldError;
 use crate::ledger::LedgerKind;
-use crate::predictions::PredictionTradeRequest;
 use crate::progression::time::{day_index, week_index};
 use crate::valuation::mul_div_sat;
 use crate::world::World;
@@ -777,7 +776,7 @@ impl World {
         None
     }
 
-    fn is_external_sponsor(&self, sponsor_id: &str) -> bool {
+    fn is_external_sponsor(sponsor_id: &str) -> bool {
         sponsor_id == EXTERNAL_SECTOR_ACTOR || sponsor_id.starts_with("investor:")
     }
 
@@ -816,7 +815,7 @@ impl World {
         contract: &SponsorContract,
         sponsor_label: &str,
         recipient_label: &str,
-        summary: String,
+        summary: &str,
         now_ms: i64,
     ) {
         let cfg = self.rules.simulation.realism.clone();
@@ -828,7 +827,7 @@ impl World {
             kind: contract.kind.clone(),
             sponsor_label: sponsor_label.to_string(),
             recipient_label: recipient_label.to_string(),
-            summary: truncate_chars(&summary, 240),
+            summary: truncate_chars(summary, 240),
             season_index: contract.season_index,
             at_ms: now_ms,
         });
@@ -855,7 +854,7 @@ impl World {
             ));
         }
         let sponsor = contract.sponsor_id.trim();
-        if self.is_external_sponsor(sponsor) {
+        if Self::is_external_sponsor(sponsor) {
             let note = match contract.kind.as_str() {
                 "league_prize" => "External league prize funding",
                 "ownership_stake" => "External ownership stake funding",
@@ -939,7 +938,7 @@ impl World {
         let cfg = self.rules.simulation.realism.clone();
         let id = self.realism.sponsorships.next_payment_id.max(1);
         self.realism.sponsorships.next_payment_id = id.saturating_add(1);
-        let external = self.is_external_sponsor(&contract.sponsor_id);
+        let external = Self::is_external_sponsor(&contract.sponsor_id);
         self.realism.sponsorships.payments.push(SponsorPayment {
             id,
             contract_id: contract.id.clone(),
@@ -988,7 +987,7 @@ impl World {
     ///
     /// Returns disabled, validation/cap, missing-account or insufficient-funds
     /// errors without mutating state.
-    #[allow(clippy::too_many_arguments)]
+    #[allow(clippy::too_many_arguments, clippy::too_many_lines)]
     pub fn create_sponsor_contract(
         &mut self,
         sponsor_id: &str,
@@ -1036,7 +1035,8 @@ impl World {
                 "sponsor and recipient must be non-empty".to_string(),
             ));
         }
-        if !self.is_external_sponsor(sponsor_id) && self.resolve_sponsor_actor(sponsor_id).is_none()
+        if !Self::is_external_sponsor(sponsor_id)
+            && self.resolve_sponsor_actor(sponsor_id).is_none()
         {
             return Err(WorldError::ProfileNotFound);
         }
@@ -1077,16 +1077,15 @@ impl World {
             let count = duration_ticks / interval_ticks;
             u32::try_from(count.max(1)).unwrap_or(1)
         };
-        let tick_i64 = i64::try_from(tick_ms).unwrap_or(1);
         let start_ms = now_ms.max(self.world_time_ms);
         let ends_at_ms = start_ms.saturating_add(
             i64::try_from(duration_ticks)
                 .unwrap_or(i64::MAX / 2)
-                .saturating_mul(tick_i64),
+                .saturating_mul(tick_ms),
         );
         let interval_ms = i64::try_from(interval_ticks)
             .unwrap_or(i64::MAX / 2)
-            .saturating_mul(tick_i64);
+            .saturating_mul(tick_ms);
         let season_weeks = u64::from(self.rules.leagues.season_weeks.max(1));
         let season_index = Some(week_index(start_ms) / season_weeks);
         let serial = self.realism.sponsorships.next_contract_serial.max(1);
@@ -1137,7 +1136,7 @@ impl World {
                 &contract,
                 &sponsor_label,
                 &recipient_label,
-                format!(
+                &format!(
                     "{} contracted {} with {} — {} per installment, {} total.",
                     sponsor_label,
                     recipient_label,
@@ -1183,7 +1182,7 @@ impl World {
             })
             .cloned()
             .collect();
-        due.sort_by(|a, b| a.serial.cmp(&b.serial));
+        due.sort_by_key(|contract| contract.serial);
         let mut paid = 0usize;
         let mut changed = false;
         for mut contract in due {
@@ -1197,7 +1196,7 @@ impl World {
                     &contract,
                     &sponsor_label,
                     &recipient_label,
-                    format!(
+                    &format!(
                         "League prize contract {} expired with no eligible recipient.",
                         contract.id
                     ),
@@ -1207,7 +1206,7 @@ impl World {
                 changed = true;
                 continue;
             };
-            let tick_ms = i64::try_from(self.rules.tick_ms.max(1)).unwrap_or(1);
+            let tick_ms = self.rules.tick_ms.max(1);
             let interval_ms = i64::try_from(contract.interval_ticks)
                 .unwrap_or(i64::MAX / 2)
                 .saturating_mul(tick_ms);
@@ -1257,7 +1256,7 @@ impl World {
                                 &contract,
                                 &sponsor_label,
                                 &recipient_label,
-                                summary,
+                                &summary,
                                 now_ms,
                             );
                         } else {
@@ -1273,7 +1272,7 @@ impl World {
                             &contract,
                             &sponsor_label,
                             &recipient_label,
-                            format!(
+                            &format!(
                                 "Sponsor {} could not cover the next {} payment to {}.",
                                 sponsor_label,
                                 contract.kind.replace('_', " "),
@@ -1564,11 +1563,10 @@ impl World {
                     .rumors
                     .iter_mut()
                     .find(|rumor| rumor.id == rumor_id)
+                && rumor.status == "open"
             {
-                if rumor.status == "open" {
-                    rumor.status = outcome.to_string();
-                    rumor.resolved_at_ms = Some(now_ms);
-                }
+                rumor.status = outcome.to_string();
+                rumor.resolved_at_ms = Some(now_ms);
             }
             let item_name = target_sku.as_deref().map_or_else(
                 || "the market".to_string(),
@@ -1694,7 +1692,7 @@ impl World {
                     let analyst_id = self.choose_rumor_analyst(serial);
                     let ttl_ms = i64::try_from(cfg.rumor_cycle_ttl_ticks.max(1))
                         .unwrap_or(1)
-                        .saturating_mul(i64::try_from(tick_ms).unwrap_or(1));
+                        .saturating_mul(tick_ms);
                     let cycle = RumorCycleRecord {
                         id: format!("rumor_cycle_{serial:06}"),
                         rumor_id: Some(rumor.id.clone()),
@@ -1734,6 +1732,7 @@ impl World {
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn record_negotiation_record(
         &mut self,
         venue: &str,
@@ -2399,22 +2398,21 @@ impl World {
             .records
             .iter()
             .position(|record| record.market_id == market_id && record.archetype == archetype);
-        let index = match index {
-            Some(index) => index,
-            None => {
-                while self.realism.prediction_depth.records.len() >= cap {
-                    self.realism.prediction_depth.records.remove(0);
-                }
-                self.realism
-                    .prediction_depth
-                    .records
-                    .push(PredictionParticipationRecord {
-                        market_id: market_id.to_string(),
-                        archetype: archetype.clone(),
-                        ..PredictionParticipationRecord::default()
-                    });
-                self.realism.prediction_depth.records.len() - 1
+        let index = if let Some(index) = index {
+            index
+        } else {
+            while self.realism.prediction_depth.records.len() >= cap {
+                self.realism.prediction_depth.records.remove(0);
             }
+            self.realism
+                .prediction_depth
+                .records
+                .push(PredictionParticipationRecord {
+                    market_id: market_id.to_string(),
+                    archetype: archetype.clone(),
+                    ..PredictionParticipationRecord::default()
+                });
+            self.realism.prediction_depth.records.len() - 1
         };
         let bonus_cap =
             i64::try_from(cfg.prediction_information_bonus_cap_bps.min(10_000)).unwrap_or(500);
@@ -2651,25 +2649,5 @@ impl World {
                 .unique_actors
                 .max(u32::try_from(record.actor_ids.len()).unwrap_or(0));
         }
-    }
-}
-
-/// Helper exported for tests/bots: executes a prediction trade and returns the
-/// standard result while recording T56 participation when enabled.
-pub fn prediction_trade_request_for_archetype(
-    market_id: &str,
-    archetype: &str,
-) -> PredictionTradeRequest {
-    let side = if archetype == "sniper" || archetype == "whale" {
-        "no"
-    } else {
-        "yes"
-    };
-    PredictionTradeRequest {
-        market_id: market_id.to_string(),
-        side: side.to_string(),
-        action: "buy".to_string(),
-        amount_cents: Some(100),
-        ..Default::default()
     }
 }

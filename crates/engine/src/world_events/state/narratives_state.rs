@@ -219,6 +219,21 @@ pub struct LegacyHallEntryView {
     pub faction_name: Option<String>,
 }
 
+/// Public long-term league season champion row for the legacy hall (T57
+/// additive extension of the T33 hall, never a duplicate hall).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub struct SeasonChampionView {
+    pub season_index: u64,
+    pub season_title: String,
+    pub rotation: String,
+    pub theme: String,
+    pub division_id: String,
+    pub participant_id: String,
+    pub participant_type: String,
+    pub name: String,
+    pub points_cents: i64,
+}
+
 /// Public legacy hall read model (archived stats, obituaries, arcs).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
 pub struct LegacyHallView {
@@ -226,5 +241,9 @@ pub struct LegacyHallView {
     pub entries: Vec<LegacyHallEntryView>,
     pub obituaries: Vec<crate::world_events::state::ObituaryRecord>,
     pub seasonal_arcs: Vec<NarrativeArcView>,
+    #[serde(default)]
+    pub season_champions: Vec<SeasonChampionView>,
+    #[serde(default)]
+    pub narrative_event_history: Vec<crate::market_events::MarketEventView>,
     pub generated_at_ms: i64,
 }

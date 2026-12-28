@@ -27,6 +27,15 @@ pub struct EventsContent {
     pub rumors: Vec<RumorTemplate>,
     #[serde(default)]
     pub rival_challenges: Vec<RivalChallengeTemplate>,
+    /// T57 tournament/esports event market templates.
+    #[serde(default)]
+    pub tournament_events: Vec<MarketEventTemplate>,
+    /// T57 regulatory event market templates.
+    #[serde(default)]
+    pub regulatory_events: Vec<MarketEventTemplate>,
+    /// T57 narrative/scandal event market templates.
+    #[serde(default)]
+    pub narrative_events: Vec<MarketEventTemplate>,
 }
 
 impl EventsContent {
@@ -79,6 +88,25 @@ impl EventsContent {
     #[must_use]
     pub fn challenge_template(&self, id: &str) -> Option<&RivalChallengeTemplate> {
         self.rival_challenges.iter().find(|t| t.id == id)
+    }
+    #[must_use]
+    pub fn market_event_template(&self, id: &str) -> Option<(&'static str, &MarketEventTemplate)> {
+        self.tournament_events
+            .iter()
+            .find(|template| template.id == id)
+            .map(|template| ("tournament", template))
+            .or_else(|| {
+                self.regulatory_events
+                    .iter()
+                    .find(|template| template.id == id)
+                    .map(|template| ("regulatory", template))
+            })
+            .or_else(|| {
+                self.narrative_events
+                    .iter()
+                    .find(|template| template.id == id)
+                    .map(|template| ("narrative", template))
+            })
     }
     #[must_use]
     pub fn render_wire_template(&self, trigger: &str, channel: &str) -> Option<&str> {
@@ -202,6 +230,52 @@ pub struct ChallengeObjective {
     pub min_value_cents: Option<i64>,
     #[serde(default)]
     pub category: Option<String>,
+}
+
+/// T57 narrative/regulatory/tournament event-market template.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub struct MarketEventTemplate {
+    /// Stable template id.
+    pub id: String,
+    /// Display name.
+    #[serde(default)]
+    pub name: String,
+    /// Description.
+    #[serde(default)]
+    pub description: String,
+    /// Nominal duration in game days.
+    #[serde(default)]
+    pub duration_days: i64,
+    /// Relative scheduling weight in bps.
+    #[serde(default)]
+    pub weight_bps: i64,
+    /// Influence channels.
+    #[serde(default)]
+    pub channels: Vec<String>,
+    /// World-event kind created on a YES resolution (linked to T45).
+    #[serde(default)]
+    pub outcome_event_kind: String,
+    /// Prediction template id linked to this event market.
+    #[serde(default)]
+    pub linked_prediction_template: String,
+    /// Target catalog categories for bounded effects.
+    #[serde(default)]
+    pub target_categories: Vec<String>,
+    /// Demand shock in bps (signed, bounded).
+    #[serde(default)]
+    pub demand_shock_bps: i64,
+    /// Supply/reference shock in bps (signed, bounded).
+    #[serde(default)]
+    pub supply_shock_bps: i64,
+    /// Attention shock in bps (bounded).
+    #[serde(default)]
+    pub attention_bps: i64,
+    /// Baseline probability weight for a YES outcome in bps.
+    #[serde(default)]
+    pub outcome_yes_weight_bps: i64,
+    /// Optional extra template parameters.
+    #[serde(default)]
+    pub params: Value,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]

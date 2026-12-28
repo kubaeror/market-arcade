@@ -720,6 +720,12 @@ pub enum WorldError {
     /// Sponsorship, negotiation, auction or prediction realism rule violated.
     #[error("invalid realism request: {0}")]
     RealismRuleViolation(String),
+    /// T57 narrative/regulatory/tournament event markets are disabled.
+    #[error("market events are disabled")]
+    MarketEventsDisabled,
+    /// T57 event-market scheduling or template rule violated.
+    #[error("invalid market event request: {0}")]
+    MarketEventsRuleViolation(String),
     /// RFQ/dark-pool flow is disabled in world configuration.
     #[error("rfq is disabled")]
     RfqDisabled,
@@ -943,6 +949,8 @@ impl WorldError {
             Self::BusinessRuleViolation(_) => "invalid_business_request",
             Self::RealismDisabled => "realism_disabled",
             Self::RealismRuleViolation(_) => "invalid_realism_request",
+            Self::MarketEventsDisabled => "market_events_disabled",
+            Self::MarketEventsRuleViolation(_) => "invalid_market_event_request",
             Self::RfqDisabled => "rfq_disabled",
             Self::RfqRequestNotFound => "rfq_request_not_found",
             Self::RfqQuoteNotFound => "rfq_quote_not_found",

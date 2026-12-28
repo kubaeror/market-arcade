@@ -2,7 +2,7 @@
 //! rumor cycles, negotiation/auction depth and cross-archetype prediction
 //! participation with bounded history.
 
-#![allow(clippy::too_many_lines)]
+#![allow(clippy::too_many_lines, clippy::assert_is_empty)]
 
 mod common;
 
@@ -527,6 +527,61 @@ fn wanted_counteroffers_settle_real_escrow_and_round_caps_hold() {
         decoded.realism_view().negotiations.len(),
         world.realism_view().negotiations.len()
     );
+}
+
+#[test]
+fn exchange_counteroffer_round_cap_is_enforced_and_tracked() {
+    let mut world = enabled_world(746, |cfg| {
+        cfg.simulation.realism.max_negotiation_rounds = 1;
+    });
+    let alice = profile(&mut world, "ExCapAlice", 100_000);
+    let make_offer = |id: &str, counter_of: Option<String>| engine::exchange::ExchangeOffer {
+        id: id.to_string(),
+        profile_id: alice.clone(),
+        partner_id: "profile_counterparty".to_string(),
+        partner_actor: "profile_counterparty".to_string(),
+        model: engine::exchange::PartnerModel::Profile,
+        initiator: engine::exchange::OfferInitiator::Partner,
+        status: engine::exchange::OfferStatus::Pending,
+        profile_gives_instances: Vec::new(),
+        profile_gives_stacks: Vec::new(),
+        profile_receives_instances: Vec::new(),
+        profile_receives_stacks: Vec::new(),
+        profile_topup_cents: 0,
+        partner_topup_cents: 0,
+        commission_bps: 0,
+        commission_cents: 0,
+        profile_gives_value_cents: 0,
+        partner_gives_value_cents: 0,
+        message: String::new(),
+        decline_reason: None,
+        counter_profile_topup_cents: None,
+        counter_of,
+        created_at_ms: T0,
+        expires_at_ms: T0 + 100_000,
+        settlement: None,
+    };
+    world
+        .exchange
+        .offers
+        .insert("xoff_cap_1".to_string(), make_offer("xoff_cap_1", None));
+    world.exchange.offers.insert(
+        "xoff_cap_2".to_string(),
+        make_offer("xoff_cap_2", Some("xoff_cap_1".to_string())),
+    );
+    assert_eq!(world.exchange_negotiation_depth("xoff_cap_1"), 0);
+    assert_eq!(world.exchange_negotiation_depth("xoff_cap_2"), 1);
+    let err = world
+        .counter_exchange_offer(
+            &alice,
+            "xoff_cap_2",
+            &engine::exchange::ExchangeOfferRequest::default(),
+            T0 + TICK_MS,
+        )
+        .expect_err("round cap");
+    assert!(matches!(err, WorldError::RealismRuleViolation(_)));
+    assert_eq!(world.realism_view().negotiations.len(), 0);
+    assert_conserved(&mut world, "exchange counter cap");
 }
 
 #[test]

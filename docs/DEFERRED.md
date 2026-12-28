@@ -6,10 +6,15 @@ The P0 economy-depth release and full 1,000-agent simulation shipped with the
 following explicitly deferred P1/P2 plan tasks. They were not implemented or
 documented as active features; their configuration schemas exist only as
 disabled/staged contracts where noted in [`docs/CONTENT.md`](CONTENT.md).
-T44 deep fundamentals (demand cycles/shocks, forecast accuracy, hedging) and
-T45 config-gated index-basket/event-linked derivative instruments are
-implemented engine-only with disabled/neutral defaults; their public UI/API
-presentation and T57 event content remain later backlog items:
+T44 deep fundamentals (demand cycles/shocks, forecast accuracy, hedging), T45
+config-gated index-basket/event-linked derivative instruments, T56 realism
+systems (sponsorships/ownership/league prizes, public analyst track records/
+rumor cycles, negotiation/auction/prediction depth, `/api/realism/overview`
+and `/api/analyst/track-records`, profile/analyst web panels) and T57
+narrative/regulatory/tournament event markets (`events.json` templates,
+`/api/event-markets`, T45/prediction settlement linkage and legacy-hall
+extension) are implemented with disabled/neutral defaults. Remaining deferred
+items:
 
 - **T38** advanced order/friction profile (stops, pegged quotes, maker-taker,
   latency/trade-hold realism; `simulation.order_profile` contract only).
@@ -18,9 +23,6 @@ presentation and T57 event content remain later backlog items:
 - **T51** incremental event log and time-travel replay debugger.
 - **T52** multi-world sharding, telemetry export and offline scenario editor
   (`telemetry`/`scenario` contracts stay disabled by default).
-- **T56** sponsorships, richer negotiation/analyst forecasts and prediction
-  depth.
-- **T57** tournaments, narrative markets and legacy-hall extensions.
 - **T59 deferred matrix:** the exhaustive new Playwright E2E matrix for every
   economy-depth page/flow (grouping/bulk/directory/economy dashboard/order
   book) beyond the existing suite and focused component/unit coverage.

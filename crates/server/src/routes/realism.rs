@@ -7,6 +7,7 @@ use axum::Json;
 use axum::Router;
 use axum::extract::State;
 use axum::routing::get;
+use engine::market_events::MarketEventView;
 use engine::realism::{
     AnalystTrackRecordView, AnalystTrackRecordsView, AuctionStrategyEvent, NegotiationView,
     PredictionDepthView, RumorCycleRecord, SponsorContractView, SponsorStoryView,
@@ -45,11 +46,27 @@ pub struct AnalystTrackRecordsResponse {
     pub world_time_ms: i64,
 }
 
-/// Realism/analyst track-record sub-router (paths relative to `/api`).
+/// Response envelope for `GET /api/event-markets`.
+#[derive(Debug, Clone, Serialize)]
+pub struct MarketEventsResponse {
+    pub enabled: bool,
+    pub scheduled: Vec<MarketEventView>,
+    pub history: Vec<MarketEventView>,
+    pub total_scheduled: u64,
+    pub total_resolved: u64,
+    pub total_yes: u64,
+    pub total_no: u64,
+    pub effects_applied_count: u64,
+    pub revision: u64,
+    pub world_time_ms: i64,
+}
+
+/// Realism/analyst/event-market sub-router (paths relative to `/api`).
 pub fn router() -> Router<AppState> {
     Router::new()
         .route("/realism/overview", get(overview))
         .route("/analyst/track-records", get(track_records))
+        .route("/event-markets", get(event_markets))
 }
 
 async fn overview(State(state): State<AppState>) -> Json<RealismOverviewResponse> {
@@ -80,6 +97,23 @@ async fn track_records(State(state): State<AppState>) -> Json<AnalystTrackRecord
         records: view.track_records.records,
         metrics: view.track_records.metrics,
         rumor_cycles: view.rumor_cycles,
+        revision: world.revision,
+        world_time_ms: world.world_time_ms,
+    })
+}
+
+async fn event_markets(State(state): State<AppState>) -> Json<MarketEventsResponse> {
+    let world = state.world.lock().await;
+    let view = world.market_events_view();
+    Json(MarketEventsResponse {
+        enabled: view.enabled,
+        scheduled: view.scheduled,
+        history: view.history,
+        total_scheduled: view.total_scheduled,
+        total_resolved: view.total_resolved,
+        total_yes: view.total_yes,
+        total_no: view.total_no,
+        effects_applied_count: view.effects_applied_count,
         revision: world.revision,
         world_time_ms: world.world_time_ms,
     })

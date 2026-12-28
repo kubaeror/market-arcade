@@ -119,6 +119,14 @@ pub struct SimulationConfig {
     /// and omitted from serialized defaults).
     #[serde(default, skip_serializing_if = "SimulationRealismConfig::is_default")]
     pub realism: SimulationRealismConfig,
+    /// Config-gated P2 narrative/regulatory/esports tournament event markets
+    /// linked to predictions and T45 instruments (Task T57; disabled by default
+    /// and omitted from serialized defaults).
+    #[serde(
+        default,
+        skip_serializing_if = "SimulationMarketEventsConfig::is_default"
+    )]
+    pub market_events: SimulationMarketEventsConfig,
 }
 
 impl Default for SimulationConfig {
@@ -143,6 +151,7 @@ impl Default for SimulationConfig {
             agent_business: SimulationAgentBusinessConfig::default(),
             instruments: SimulationInstrumentsConfig::default(),
             realism: SimulationRealismConfig::default(),
+            market_events: SimulationMarketEventsConfig::default(),
         }
     }
 }
@@ -175,6 +184,7 @@ impl SimulationConfig {
         self.agent_business.validate()?;
         self.instruments.validate()?;
         self.realism.validate()?;
+        self.market_events.validate()?;
         if self.population.enabled {
             if self.liquidity.allow_legacy_anonymous_quotes {
                 return Err(invalid_config(
@@ -1058,6 +1068,129 @@ impl SimulationRealismConfig {
         {
             return Err(invalid_config(
                 "simulation.realism.max_active_rumor_cycles must be 1..=32 and <= max_rumor_cycles",
+            ));
+        }
+        Ok(())
+    }
+}
+
+/// `simulation.market_events` config: config-gated P2 narrative, regulatory
+/// and esports-tournament event markets linked to predictions/T45 instruments
+/// (Task T57). Disabled by default and omitted from serialized defaults.
+#[allow(clippy::struct_excessive_bools)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct SimulationMarketEventsConfig {
+    /// Master switch for T57 event-market scheduling/effects/resolution.
+    pub enabled: bool,
+    /// Enables tournament/esports templates.
+    pub tournament_enabled: bool,
+    /// Enables regulatory templates.
+    pub regulatory_enabled: bool,
+    /// Enables narrative/scandal templates.
+    pub narrative_enabled: bool,
+    /// Game ticks between automatic template scheduling.
+    pub schedule_interval_ticks: u64,
+    /// Game ticks between schedule and event start.
+    pub lead_ticks: u64,
+    /// Minimum event duration in game ticks.
+    pub min_duration_ticks: u64,
+    /// Maximum event duration in game ticks.
+    pub max_duration_ticks: u64,
+    /// Maximum concurrently scheduled/active events.
+    pub max_active_events: u8,
+    /// Maximum retained resolved event history records.
+    pub max_history_events: u32,
+    /// Maximum target SKUs per event effect.
+    pub max_target_skus: u8,
+    /// Maximum absolute demand shock in bps.
+    pub max_demand_shock_bps: u64,
+    /// Maximum absolute supply/reference shock in bps.
+    pub max_supply_shock_bps: u64,
+    /// Maximum attention shock in bps.
+    pub max_attention_bps: u64,
+}
+
+impl Default for SimulationMarketEventsConfig {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            tournament_enabled: true,
+            regulatory_enabled: true,
+            narrative_enabled: true,
+            schedule_interval_ticks: 288,
+            lead_ticks: 0,
+            min_duration_ticks: 2,
+            max_duration_ticks: 144,
+            max_active_events: 4,
+            max_history_events: 32,
+            max_target_skus: 4,
+            max_demand_shock_bps: 1_500,
+            max_supply_shock_bps: 500,
+            max_attention_bps: 2_500,
+        }
+    }
+}
+
+impl SimulationMarketEventsConfig {
+    /// Whether the section matches its disabled default.
+    #[must_use]
+    pub fn is_default(&self) -> bool {
+        *self == Self::default()
+    }
+
+    /// Validates schedule/cap/shock bounds.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::InvalidConfig`] naming the first invalid bound.
+    pub fn validate(&self) -> Result<(), DomainError> {
+        if self.schedule_interval_ticks == 0 || self.schedule_interval_ticks > 100_000 {
+            return Err(invalid_config(
+                "simulation.market_events.schedule_interval_ticks must be within 1..=100000",
+            ));
+        }
+        if self.lead_ticks > 100_000 {
+            return Err(invalid_config(
+                "simulation.market_events.lead_ticks must be <= 100000",
+            ));
+        }
+        if self.min_duration_ticks == 0
+            || self.max_duration_ticks < self.min_duration_ticks
+            || self.max_duration_ticks > 100_000
+        {
+            return Err(invalid_config(
+                "simulation.market_events durations must satisfy 1 <= min <= max <= 100000",
+            ));
+        }
+        if self.max_active_events == 0 || self.max_active_events > 16 {
+            return Err(invalid_config(
+                "simulation.market_events.max_active_events must be within 1..=16",
+            ));
+        }
+        if self.max_history_events == 0 || self.max_history_events > 128 {
+            return Err(invalid_config(
+                "simulation.market_events.max_history_events must be within 1..=128",
+            ));
+        }
+        if self.max_target_skus == 0 || self.max_target_skus > 8 {
+            return Err(invalid_config(
+                "simulation.market_events.max_target_skus must be within 1..=8",
+            ));
+        }
+        if self.max_demand_shock_bps == 0 || self.max_demand_shock_bps > 5_000 {
+            return Err(invalid_config(
+                "simulation.market_events.max_demand_shock_bps must be within 1..=5000",
+            ));
+        }
+        if self.max_supply_shock_bps == 0 || self.max_supply_shock_bps > 5_000 {
+            return Err(invalid_config(
+                "simulation.market_events.max_supply_shock_bps must be within 1..=5000",
+            ));
+        }
+        if self.max_attention_bps == 0 || self.max_attention_bps > 10_000 {
+            return Err(invalid_config(
+                "simulation.market_events.max_attention_bps must be within 1..=10000",
             ));
         }
         Ok(())

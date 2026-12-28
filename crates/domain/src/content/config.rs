@@ -44,11 +44,11 @@ pub use simulation_config::{
     MAX_CALENDAR_MULTIPLIER_KEYS, SimulationAgentBusinessConfig, SimulationAgentModelsConfig,
     SimulationCalendarConfig, SimulationConfig, SimulationFundamentalsConfig,
     SimulationGameDemandConfig, SimulationInstrumentsConfig, SimulationLiquidityConfig,
-    SimulationNewsDiffusionConfig, SimulationOrderProfileConfig, SimulationPopulationConfig,
-    SimulationRealismConfig, SimulationRfqConfig, SimulationRivalryConfig,
-    SimulationScenarioConfig, SimulationSchedulerConfig, SimulationStreamConfig,
-    SimulationTelemetryConfig, SimulationVolatilityConfig, TRADE_HOLD_PROFILES,
-    default_population_bands,
+    SimulationMarketEventsConfig, SimulationNewsDiffusionConfig, SimulationOrderProfileConfig,
+    SimulationPopulationConfig, SimulationRealismConfig, SimulationRfqConfig,
+    SimulationRivalryConfig, SimulationScenarioConfig, SimulationSchedulerConfig,
+    SimulationStreamConfig, SimulationTelemetryConfig, SimulationVolatilityConfig,
+    TRADE_HOLD_PROFILES, default_population_bands,
 };
 
 #[path = "world_config.rs"]

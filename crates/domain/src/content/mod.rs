@@ -36,12 +36,12 @@ pub use config::{
     MarketMakerConfidencePenalty, MarketMakerConfig, ReferenceValuation, RiskCapsConfig,
     SessionConfig, SimulationAgentBusinessConfig, SimulationAgentModelsConfig,
     SimulationCalendarConfig, SimulationConfig, SimulationFundamentalsConfig,
-    SimulationGameDemandConfig, SimulationLiquidityConfig, SimulationNewsDiffusionConfig,
-    SimulationOrderProfileConfig, SimulationPopulationConfig, SimulationRealismConfig,
-    SimulationRfqConfig, SimulationRivalryConfig, SimulationScenarioConfig,
-    SimulationSchedulerConfig, SimulationStreamConfig, SimulationTelemetryConfig,
-    SimulationVolatilityConfig, TRADE_HOLD_PROFILES, TapeImpactValuation, ValuationConfig,
-    default_population_bands,
+    SimulationGameDemandConfig, SimulationLiquidityConfig, SimulationMarketEventsConfig,
+    SimulationNewsDiffusionConfig, SimulationOrderProfileConfig, SimulationPopulationConfig,
+    SimulationRealismConfig, SimulationRfqConfig, SimulationRivalryConfig,
+    SimulationScenarioConfig, SimulationSchedulerConfig, SimulationStreamConfig,
+    SimulationTelemetryConfig, SimulationVolatilityConfig, TRADE_HOLD_PROFILES,
+    TapeImpactValuation, ValuationConfig, default_population_bands,
 };
 pub use contacts::{Contact, ContactAvatar, ContactsDoc, TrustLevel, UnlockCondition, UnlockRule};
 pub use crafting_config::{

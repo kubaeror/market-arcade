@@ -455,6 +455,7 @@ pub fn initialize_new_world_with_pricebook(
         forecasts: crate::sim::forecast::ForecastState::default().into(),
         instruments: crate::instruments::InstrumentsState::default().into(),
         realism: crate::realism::RealismState::default().into(),
+        market_events: crate::market_events::MarketEventsState::default().into(),
         armory_offer_cache: crate::progression::armory::ArmoryOfferMembership::default().into(),
         mib: MibState::default().into(),
         active_trade_lock_multiplier_bps: None,

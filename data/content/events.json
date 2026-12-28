@@ -2189,6 +2189,51 @@
         7
       ],
       "rules": "Resolves from the regime classifier at the stated reset."
+    },
+    {
+      "id": "pred_tournament_outcome",
+      "category": "esports_tournament",
+      "question_template": "Will the scheduled {event} tournament event resolve YES before {when}?",
+      "resolve_kind": "market_event_outcome",
+      "resolve_params": {
+        "event_kind": "tournament"
+      },
+      "close_before_resolve_ms": 3600000,
+      "duration_range_days": [
+        1,
+        7
+      ],
+      "rules": "Resolves from the persisted deterministic tournament/event-market outcome; YES only when the scheduled event resolves YES inside the market window."
+    },
+    {
+      "id": "pred_regulatory_outcome",
+      "category": "regulatory",
+      "question_template": "Will the scheduled {event} regulatory event resolve YES before {when}?",
+      "resolve_kind": "market_event_outcome",
+      "resolve_params": {
+        "event_kind": "regulatory"
+      },
+      "close_before_resolve_ms": 3600000,
+      "duration_range_days": [
+        1,
+        7
+      ],
+      "rules": "Resolves from the persisted deterministic regulatory event-market outcome; YES only when the scheduled event resolves YES inside the market window."
+    },
+    {
+      "id": "pred_narrative_outcome",
+      "category": "narrative",
+      "question_template": "Will the scheduled {event} narrative event resolve YES before {when}?",
+      "resolve_kind": "market_event_outcome",
+      "resolve_params": {
+        "event_kind": "narrative"
+      },
+      "close_before_resolve_ms": 3600000,
+      "duration_range_days": [
+        1,
+        7
+      ],
+      "rules": "Resolves from the persisted deterministic narrative event-market outcome; YES only when the scheduled event resolves YES inside the market window."
     }
   ],
   "rival_challenges": [
@@ -2367,6 +2412,159 @@
           "note": null
         }
       ]
+    }
+  ],
+  "tournament_events": [
+    {
+      "id": "tpl_esports_major_final",
+      "name": "Esports Major Final",
+      "description": "An esports major reaches its final; sticker and capsule demand swings with the result.",
+      "duration_days": 2,
+      "weight_bps": 1000,
+      "channels": [
+        "demand",
+        "attention",
+        "volatility"
+      ],
+      "outcome_event_kind": "esports_major_final_resolved",
+      "linked_prediction_template": "pred_tournament_outcome",
+      "target_categories": [
+        "stickers",
+        "cases_capsules"
+      ],
+      "demand_shock_bps": 600,
+      "supply_shock_bps": 150,
+      "attention_bps": 1200,
+      "outcome_yes_weight_bps": 6000,
+      "params": {
+        "teams": 16
+      }
+    },
+    {
+      "id": "tpl_esports_underdog_run",
+      "name": "Esports Underdog Run",
+      "description": "A lower-seeded roster advances deep into a tournament and lifts sticker interest.",
+      "duration_days": 1,
+      "weight_bps": 800,
+      "channels": [
+        "demand",
+        "attention"
+      ],
+      "outcome_event_kind": "esports_underdog_resolved",
+      "linked_prediction_template": "pred_tournament_outcome",
+      "target_categories": [
+        "stickers"
+      ],
+      "demand_shock_bps": 350,
+      "supply_shock_bps": 100,
+      "attention_bps": 900,
+      "outcome_yes_weight_bps": 4000,
+      "params": {
+        "teams": 8
+      }
+    }
+  ],
+  "regulatory_events": [
+    {
+      "id": "tpl_regulatory_trade_review",
+      "name": "Skin Trade Review",
+      "description": "Regulators open a review of third-party skin trading; case and key flow soften.",
+      "duration_days": 3,
+      "weight_bps": 700,
+      "channels": [
+        "supply",
+        "demand",
+        "info"
+      ],
+      "outcome_event_kind": "regulatory_review_resolved",
+      "linked_prediction_template": "pred_regulatory_outcome",
+      "target_categories": [
+        "cases_capsules",
+        "keys"
+      ],
+      "demand_shock_bps": -400,
+      "supply_shock_bps": -200,
+      "attention_bps": 900,
+      "outcome_yes_weight_bps": 3500,
+      "params": {
+        "review_days": 5
+      }
+    },
+    {
+      "id": "tpl_regulatory_age_gate",
+      "name": "Age Verification Mandate",
+      "description": "A proposed age-verification mandate weighs on sticker and agent demand.",
+      "duration_days": 2,
+      "weight_bps": 500,
+      "channels": [
+        "supply",
+        "demand",
+        "info"
+      ],
+      "outcome_event_kind": "regulatory_age_gate_resolved",
+      "linked_prediction_template": "pred_regulatory_outcome",
+      "target_categories": [
+        "stickers",
+        "agents"
+      ],
+      "demand_shock_bps": -250,
+      "supply_shock_bps": -100,
+      "attention_bps": 700,
+      "outcome_yes_weight_bps": 3000,
+      "params": {
+        "proposal_count": 2
+      }
+    }
+  ],
+  "narrative_events": [
+    {
+      "id": "tpl_scandal_whale_audit",
+      "name": "Whale Audit Scandal",
+      "description": "An audit into a large collector account chills knife and glove demand.",
+      "duration_days": 2,
+      "weight_bps": 800,
+      "channels": [
+        "demand",
+        "attention",
+        "volatility"
+      ],
+      "outcome_event_kind": "scandal_audit_resolved",
+      "linked_prediction_template": "pred_narrative_outcome",
+      "target_categories": [
+        "knives",
+        "gloves"
+      ],
+      "demand_shock_bps": -500,
+      "supply_shock_bps": -150,
+      "attention_bps": 1500,
+      "outcome_yes_weight_bps": 4500,
+      "params": {
+        "accounts_reviewed": 3
+      }
+    },
+    {
+      "id": "tpl_narrative_vault_anniversary",
+      "name": "Vault Anniversary Storyline",
+      "description": "A celebratory anniversary storyline draws attention to rifle and pistol skins.",
+      "duration_days": 2,
+      "weight_bps": 600,
+      "channels": [
+        "demand",
+        "attention"
+      ],
+      "outcome_event_kind": "narrative_vault_anniversary_resolved",
+      "linked_prediction_template": "pred_narrative_outcome",
+      "target_categories": [
+        "rifles",
+        "pistols"
+      ],
+      "demand_shock_bps": 450,
+      "supply_shock_bps": 80,
+      "attention_bps": 1100,
+      "outcome_yes_weight_bps": 6500,
+      "params": {
+        "story_chapters": 3
+      }
     }
   ]
 }

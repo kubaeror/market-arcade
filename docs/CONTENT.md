@@ -814,14 +814,31 @@ one bust template.
   cosmetic 7-day / 30-day check-in streak achievements `title_streak_week` and
   `title_streak_month`). Quest `title`
   rewards, path `title_reward`s and office unlock rules reference these ids.
-- `predictions`: 9 market templates with `resolve_kind` ∈
+- `predictions`: 12 market templates with `resolve_kind` ∈
   `category_intake_state`, `reference_price_above`, `market_mid_above`,
   `event_resolved`, `league_rank_top`, `armory_rotation_contains`,
-  `intake_reopen_before`, `profile_upper_half`, `regime_equals`; each has a
-  plain-English `rules` text, `duration_range_days` `[min, max]` with
-  `1 ≤ min ≤ max ≤ 7`, and `close_before_resolve_ms` (the market closes that
-  long before resolve; it must be positive and strictly shorter than the
-  minimum window, i.e. `< min days × 86,400,000`).
+  `intake_reopen_before`, `profile_upper_half`, `regime_equals`,
+  `market_event_outcome`; each has a plain-English `rules` text,
+  `duration_range_days` `[min, max]` with `1 ≤ min ≤ max ≤ 7`, and
+  `close_before_resolve_ms` (the market closes that long before resolve; it
+  must be positive and strictly shorter than the minimum window, i.e.
+  `< min days × 86,400,000`). The three `market_event_outcome` templates
+  (`pred_tournament_outcome`, `pred_regulatory_outcome`,
+  `pred_narrative_outcome`) resolve from persisted T57 event-market outcomes
+  and are filtered out at runtime while `simulation.market_events.enabled` is
+  false so disabled worlds keep their legacy template sequence.
+- T57 event-market templates (`tournament_events`, `regulatory_events`,
+  `narrative_events`): two templates per family with
+  `{ id, name, description, duration_days, weight_bps, channels,
+  outcome_event_kind, linked_prediction_template, target_categories,
+  demand_shock_bps, supply_shock_bps, attention_bps, outcome_yes_weight_bps,
+  params }`. Each template links to an existing `market_event_outcome`
+  prediction template whose `resolve_params.event_kind` matches its family
+  (`tournament`/`regulatory`/`narrative`), carries a unique safe
+  `outcome_event_kind` used by T45 event-linked instruments, targets valid
+  catalog categories, and keeps shocks within the `simulation.market_events`
+  config caps. They are committed content data; the runtime flag controls
+  scheduling/effects/state only.
 - `rival_challenges`: 8 seven-day challenge templates with objectives, sponsor
   (`house` or contact id) and cash/title rewards (cash amounts must be
   positive; optional reward notes are plain text). `objective.category` is
@@ -1085,7 +1102,7 @@ Tasks 10–11. `domain::content::config::GameConfig` now types the already
 committed `credit` and `predictions` config sections (with serde defaults
 matching the JSON) so the engine reads Lombard LTV/interest/haircuts/budget
 and prediction fee/ranges/caps without code constants. Prediction market
-templates (`events.json` `predictions`, 9 templates, orders 1–7) are parsed at
+templates (`events.json` `predictions`, 12 templates after T57, orders 1–7) are parsed at
 runtime into `PredictionsState::templates` and instantiated deterministically
 by the tick hook; `office.json` (themes/furniture/decor/unlock rules/guestbook
 templates/default office) is parsed into `OfficeState::catalog`; `firms.json`
@@ -1243,8 +1260,8 @@ fixture explicitly keeps it false to exercise the legacy 28-bot roster.
 `game_demand.enabled=false` and disabled `rfq`/`stream`/`telemetry`/`scenario`
 keep those optional surfaces off (T38 `order_profile` and T39 `rfq`/`stream`
 are consumed by their config-gated surfaces and remain default-disabled);
-P1/P2 backlog items T44, T45, T51, T52, T56, T57, T62 and T63 are not part of
-this release. `analyst` is a
+P1/P2 backlog items T44, T45, T56, T57, T62 and T63 are implemented in this
+branch (T51/T52 remain deferred). `analyst` is a
 required eighth `AGENT_ARCHETYPES` label pool (committed
 `agent_identities.json` ships it) and template placeholders use the canonical
 `{name}`, `{archetype}`, `{label}`, `{category}`, `{trait}`, `{prefix}`,
