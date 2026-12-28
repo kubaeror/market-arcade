@@ -40,7 +40,7 @@ fn soak_plan(days: u64, release: bool) -> SoakPlan {
     // shared runners. All budgets are total wall-clock ceilings asserted at the
     // end of the soak.
     let per_day_release_ms: u128 = 45_000;
-    let budget_ms = days as u128 * per_day_release_ms * if release { 1 } else { 8 };
+    let budget_ms = u128::from(days) * per_day_release_ms * if release { 1 } else { 8 };
     SoakPlan {
         days,
         ticks: days * DAY_TICKS,
@@ -245,8 +245,8 @@ fn soak_extended_one_day_smoke_holds_invariants_and_budget() {
     // Small 8-agent bands keep the non-ignored CI smoke test fast while
     // exercising the exact day-boundary assertions and runtime budget check.
     let bands = small_bands()
-        .into_iter()
-        .map(|(archetype, _)| (archetype, 1_u32))
+        .into_keys()
+        .map(|archetype| (archetype, 1_u32))
         .collect();
     let elapsed_ms = run_extended_soak(1, 730, bands, cfg!(not(debug_assertions)));
     assert!(elapsed_ms <= soak_plan(1, cfg!(not(debug_assertions))).budget_ms);
