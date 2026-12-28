@@ -20,8 +20,6 @@ const TICK_INTERVAL: Duration = Duration::from_millis(250);
 const IDLE_INTERVAL: Duration = Duration::from_secs(1);
 /// Maximum ticks applied per ticker lock slice (keeps lock holds ≤1 tick).
 const MAX_TICKS_PER_TICK_SLICE: u64 = 1;
-/// Maximum lock slices per `tick_once` pass before yielding control.
-const MAX_TICK_SLICES_PER_PASS: usize = 4;
 /// Maximum ticks applied per chunked catch-up step before yielding.
 const CATCHUP_CHUNK_TICKS: u64 = 10;
 /// Minimum interval between `catchup_progress` SSE broadcasts (≤4 Hz).
@@ -125,11 +123,12 @@ pub async fn shutdown_background_tasks(state: &AppState, tasks: Vec<JoinHandle<(
 
 /// One ticker pass: advances virtual time by real elapsed × active speed while
 /// a session is active, in bounded lock slices of at most
-/// [`MAX_TICKS_PER_TICK_SLICE`] tick(s), up to [`MAX_TICK_SLICES_PER_PASS`]
-/// slices before yielding. Both `save_lock` and the world mutex are released
-/// between slices (and never held during metrics, broadcast or yield); each
-/// slice with ticks broadcasts a coalesced `tick` event and requests a
-/// coalesced snapshot save. Whole-pass tick counters stay on
+/// [`MAX_TICKS_PER_TICK_SLICE`] tick(s), yielding between slices until the
+/// backlog for `now` is drained (or an interruption/shutdown/blocked state is
+/// observed). Both `save_lock` and the world mutex are released between slices
+/// and never held during metrics, broadcast or yield. One coalesced `tick`
+/// event and snapshot-persist request are emitted only after the batch has its
+/// single final revision bump. Whole-pass tick counters stay on
 /// `record_tick_latency`, while breakdown histograms are recorded per slice.
 #[allow(clippy::too_many_lines)]
 pub async fn tick_once(state: &AppState) {
@@ -139,9 +138,10 @@ pub async fn tick_once(state: &AppState) {
     let now = now_ms();
     let pass_started = Instant::now();
     let mut pass_ticks = 0_u64;
-    let mut slices = 0_usize;
-    while slices < MAX_TICK_SLICES_PER_PASS {
-        if !state.writer_lock_healthy() || state.shutdown.is_cancelled() {
+    let mut batch_last_notification_id: Option<u64> = None;
+    let mut final_state: Option<(TickSummary, Option<SessionInfo>, bool)> = None;
+    loop {
+        if (!state.writer_lock_healthy() || state.shutdown.is_cancelled()) && pass_ticks == 0 {
             break;
         }
         let slice_started = Instant::now();
@@ -153,91 +153,90 @@ pub async fn tick_once(state: &AppState) {
             let mut world = state.world.lock().await;
             let wait_world_lock = world_wait_started.elapsed();
             let work_started = Instant::now();
-            let blocked = state.shutdown.is_cancelled()
+            let blocked = !state.writer_lock_healthy()
+                || state.shutdown.is_cancelled()
                 || world.operator_paused
                 || world
                     .active_session
                     .as_ref()
                     .is_none_or(|session| session.catching_up)
                 || world.restart_catchup_pending();
-            let mut outcome: Option<(TickSummary, Option<SessionInfo>, bool)> = None;
+            let mut slice_outcome: Option<(TickSummary, Option<SessionInfo>, bool, u64)> = None;
+            let mut finalize_outcome: Option<(TickSummary, Option<SessionInfo>, bool)> = None;
             let mut backlog_ticks = 0_u64;
-            let mut remaining_ticks = 0_u64;
-            if !blocked {
+            if blocked {
+                if world.online_batch_pending() {
+                    let summary = world.finalize_online_batch();
+                    let has_new_notifications = batch_last_notification_id.is_some_and(|last_id| {
+                        world.active_profile().is_some_and(|profile| {
+                            profile.notifications.iter().any(|note| note.id > last_id)
+                        })
+                    });
+                    finalize_outcome = Some((summary, session_info(&world), has_new_notifications));
+                }
+            } else {
+                if batch_last_notification_id.is_none() {
+                    batch_last_notification_id = Some(
+                        world
+                            .active_profile()
+                            .and_then(|profile| profile.notifications.last().map(|note| note.id))
+                            .unwrap_or(0),
+                    );
+                }
                 backlog_ticks = world.pending_online_ticks(now);
-                let last_notification_id = world
-                    .active_profile()
-                    .and_then(|profile| profile.notifications.last().map(|note| note.id))
-                    .unwrap_or(0);
                 let summary = world.advance_online_with_limit(now, MAX_TICKS_PER_TICK_SLICE);
                 if summary.ticks > 0 {
-                    remaining_ticks = world.pending_online_ticks(now);
-                    let has_new_notifications = world.active_profile().is_some_and(|profile| {
-                        profile
-                            .notifications
-                            .iter()
-                            .any(|note| note.id > last_notification_id)
+                    let remaining_ticks = world.pending_online_ticks(now);
+                    let has_new_notifications = batch_last_notification_id.is_some_and(|last_id| {
+                        world.active_profile().is_some_and(|profile| {
+                            profile.notifications.iter().any(|note| note.id > last_id)
+                        })
                     });
-                    outcome = Some((summary, session_info(&world), has_new_notifications));
+                    let session = if remaining_ticks == 0 {
+                        session_info(&world)
+                    } else {
+                        None
+                    };
+                    slice_outcome =
+                        Some((summary, session, has_new_notifications, remaining_ticks));
                 }
             }
             let work = work_started.elapsed();
             drop(world);
             drop(save_guard);
             (
-                outcome,
+                slice_outcome,
+                finalize_outcome,
                 backlog_ticks,
-                remaining_ticks,
                 wait_save_lock,
                 wait_world_lock,
                 work,
             )
         };
-        let (outcome, backlog_ticks, remaining_ticks, wait_save_lock, wait_world_lock, work) =
+        let (slice_outcome, finalize_outcome, backlog_ticks, wait_save_lock, wait_world_lock, work) =
             slice;
-        let Some((summary, session, has_new_notifications)) = outcome else {
-            break;
-        };
-        let slice_total = slice_started.elapsed();
-        state.observability.metrics().record_tick_perf(
-            slice_total,
-            wait_save_lock,
-            wait_world_lock,
-            work,
-            summary.ticks,
-            backlog_ticks,
-        );
-        pass_ticks = pass_ticks.saturating_add(summary.ticks);
-        state.request_tick_persist();
-        let speed = session.as_ref().map_or(1, |info| info.speed);
-        let session_id = session.as_ref().map(|info| info.session_id.clone());
-        let profile_id = session.as_ref().map(|info| info.profile_id.clone());
-        state.broadcast(json!({
-            "type": "tick",
-            "revision": summary.revision,
-            "world_time_ms": summary.world_time_ms,
-            "ticks": summary.ticks,
-            "speed": speed,
-            "session_id": session_id,
-            "profile_id": profile_id,
-            "coalesce": true,
-        }));
-        if has_new_notifications {
-            // Private notification content (titles, target prices, watched
-            // items, offers) is never broadcast on the public SSE stream. This
-            // frame is a generic invalidation hint; authenticated clients fetch
-            // their own inbox through `/api/me` with the session cookie.
-            state.broadcast(json!({
-                "type": "notification",
-                "revision": summary.revision,
-                "world_time_ms": summary.world_time_ms,
-            }));
+        if let Some((summary, session, has_new_notifications, remaining_ticks)) = slice_outcome {
+            let slice_total = slice_started.elapsed();
+            state.observability.metrics().record_tick_perf(
+                slice_total,
+                wait_save_lock,
+                wait_world_lock,
+                work,
+                summary.ticks,
+                backlog_ticks,
+            );
+            pass_ticks = pass_ticks.saturating_add(summary.ticks);
+            if remaining_ticks == 0 {
+                final_state = Some((summary, session, has_new_notifications));
+                break;
+            }
+            tokio::task::yield_now().await;
+            continue;
         }
-        slices += 1;
-        if remaining_ticks == 0 || slices >= MAX_TICK_SLICES_PER_PASS {
-            break;
+        if let Some(outcome) = finalize_outcome {
+            final_state = Some(outcome);
         }
-        tokio::task::yield_now().await;
+        break;
     }
     if pass_ticks > 0 {
         let batch_total = pass_started.elapsed();
@@ -245,6 +244,36 @@ pub async fn tick_once(state: &AppState) {
             .observability
             .metrics()
             .record_tick_latency(batch_total, pass_ticks);
+        if let Some((summary, session, has_new_notifications)) = final_state
+            && !state.shutdown.is_cancelled()
+        {
+            state.request_tick_persist();
+            let speed = session.as_ref().map_or(1, |info| info.speed);
+            let session_id = session.as_ref().map(|info| info.session_id.clone());
+            let profile_id = session.as_ref().map(|info| info.profile_id.clone());
+            state.broadcast(json!({
+                "type": "tick",
+                "revision": summary.revision,
+                "world_time_ms": summary.world_time_ms,
+                "ticks": pass_ticks,
+                "speed": speed,
+                "session_id": session_id,
+                "profile_id": profile_id,
+                "coalesce": true,
+            }));
+            if has_new_notifications {
+                // Private notification content (titles, target prices, watched
+                // items, offers) is never broadcast on the public SSE stream.
+                // This frame is a generic invalidation hint; authenticated
+                // clients fetch their own inbox through `/api/me` with the
+                // session cookie.
+                state.broadcast(json!({
+                    "type": "notification",
+                    "revision": summary.revision,
+                    "world_time_ms": summary.world_time_ms,
+                }));
+            }
+        }
     }
 }
 
@@ -552,10 +581,10 @@ mod tests {
     use persistence::MemoryWorldStore;
     use serde_json::json;
 
-    use super::{MAX_TICK_SLICES_PER_PASS, MAX_TICKS_PER_TICK_SLICE, idle_check_once, tick_once};
+    use super::{MAX_TICKS_PER_TICK_SLICE, idle_check_once, tick_once};
     use crate::bootstrap::{ServerConfig, bootstrap_with_store};
     use crate::hardening::HardeningConfig;
-    use crate::state::now_ms;
+    use crate::state::{PersistOutcome, now_ms};
 
     fn test_data_dir() -> std::path::PathBuf {
         std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../testdata/curated")
@@ -619,8 +648,9 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn tick_once_bounds_slices_and_drains_backlog_deterministically() {
+    async fn tick_once_drains_backlog_in_slices_deterministically() {
         let state = test_state().await;
+        let mut rx = state.events.subscribe();
         let initial = {
             let mut world = state.world.lock().await;
             let now = now_ms();
@@ -635,45 +665,35 @@ mod tests {
             world.clone()
         };
         tick_once(&state).await;
-        let (after_pass_ticks, after_pass_world_time) = {
-            let world = state.world.lock().await;
-            (world.ticks_processed, world.world_time_ms)
-        };
-        assert_eq!(
-            after_pass_ticks - initial.ticks_processed,
-            u64::try_from(MAX_TICK_SLICES_PER_PASS).expect("slices"),
-            "one tick_once pass must process at most the configured slice limit"
-        );
-        assert!(after_pass_world_time > initial.world_time_ms);
-        let perf = state.observability.metrics().tick_perf_metrics();
-        assert_eq!(
-            perf.ticks_per_batch.count,
-            u64::try_from(MAX_TICK_SLICES_PER_PASS).expect("slices")
-        );
-        assert_eq!(perf.ticks_per_batch.max, MAX_TICKS_PER_TICK_SLICE);
-        assert_eq!(perf.ticks_per_batch.min, 1);
-        assert_eq!(perf.ticks_per_batch.sum, 4);
-        assert_eq!(perf.backlog_ticks.count, 4);
-        assert_eq!(perf.backlog_ticks.min, 5);
-        assert_eq!(perf.backlog_ticks.max, 8);
-        assert_eq!(perf.backlog_ticks.sum, 8 + 7 + 6 + 5);
-
-        let mut drain_passes = 0_usize;
-        loop {
-            let before = state.world.lock().await.ticks_processed;
-            tick_once(&state).await;
-            let after = state.world.lock().await.ticks_processed;
-            if after == before {
-                break;
-            }
-            drain_passes += 1;
-            assert!(drain_passes < 6, "backlog did not drain");
-        }
         let (world, final_target) = {
             let world = state.world.lock().await;
             (world.clone(), world.last_clock_real_ms)
         };
         assert_eq!(world.ticks_processed, initial.ticks_processed + 8);
+        assert_eq!(world.pending_online_ticks(final_target), 0);
+        assert!(!world.online_batch_pending());
+        let perf = state.observability.metrics().tick_perf_metrics();
+        assert_eq!(perf.ticks_per_batch.count, 8);
+        assert_eq!(perf.ticks_per_batch.max, MAX_TICKS_PER_TICK_SLICE);
+        assert_eq!(perf.ticks_per_batch.min, 1);
+        assert_eq!(perf.ticks_per_batch.sum, 8);
+        assert_eq!(perf.backlog_ticks.count, 8);
+        assert_eq!(perf.backlog_ticks.min, 1);
+        assert_eq!(perf.backlog_ticks.max, 8);
+        assert_eq!(perf.backlog_ticks.sum, 36);
+        assert_eq!(
+            state
+                .observability
+                .metrics()
+                .tick_latency_metrics()
+                .batches_total,
+            1
+        );
+        let event = rx.try_recv().expect("tick event");
+        assert_eq!(event["type"], "tick");
+        assert_eq!(event["ticks"], 8);
+        assert_eq!(event["revision"], world.revision);
+
         let mut baseline = initial.clone();
         let baseline_summary = baseline.advance_online_to(final_target);
         assert_eq!(baseline_summary.ticks, 8);
@@ -684,6 +704,143 @@ mod tests {
             world.to_snapshot_value().expect("world snapshot"),
             baseline.to_snapshot_value().expect("baseline snapshot")
         );
+    }
+
+    #[tokio::test]
+    async fn tick_once_finalizes_pending_batch_when_interrupted() {
+        let state = test_state().await;
+        let mut rx = state.events.subscribe();
+        let initial = {
+            let mut world = state.world.lock().await;
+            let now = now_ms();
+            let profile = world
+                .create_profile("Interrupt Tester", domain::Difficulty::Standard, None, now)
+                .expect("profile");
+            world
+                .select_session(&profile.id, false, now)
+                .expect("session");
+            let tick_ms = world.rules.tick_ms.max(1);
+            world.last_clock_real_ms = now.saturating_sub(tick_ms.saturating_mul(8));
+            world.clone()
+        };
+        let initial_ticks = initial.ticks_processed;
+        let pause_state = state.clone();
+        let pauser = tokio::spawn(async move {
+            loop {
+                let mut world = pause_state.world.lock().await;
+                if world.ticks_processed > initial_ticks {
+                    world.operator_paused = true;
+                    break;
+                }
+                drop(world);
+                tokio::task::yield_now().await;
+            }
+        });
+        let (pause_result, ()) = tokio::join!(pauser, tick_once(&state));
+        pause_result.expect("pauser task");
+        let world = state.world.lock().await.clone();
+        assert_eq!(world.ticks_processed, initial_ticks + 1);
+        assert!(world.operator_paused);
+        assert!(!world.online_batch_pending());
+        let mut baseline = initial;
+        let baseline_summary = baseline.advance_online_to(world.last_clock_real_ms);
+        assert_eq!(baseline_summary.ticks, 1);
+        assert_eq!(world.revision, baseline.revision);
+        assert_eq!(world.ticks_processed, baseline.ticks_processed);
+        assert_eq!(world.world_time_ms, baseline.world_time_ms);
+        baseline.operator_paused = true;
+        assert_eq!(
+            world.to_snapshot_value().expect("world snapshot"),
+            baseline.to_snapshot_value().expect("baseline snapshot")
+        );
+        let event = rx.try_recv().expect("tick event");
+        assert_eq!(event["type"], "tick");
+        assert_eq!(event["ticks"], 1);
+        assert_eq!(event["revision"], world.revision);
+    }
+
+    #[tokio::test]
+    async fn tick_once_defers_mid_backlog_persist_without_extra_revision_bump() {
+        let state = test_state().await;
+        let mut rx = state.events.subscribe();
+        {
+            let mut world = state.world.lock().await;
+            let now = now_ms();
+            let profile = world
+                .create_profile(
+                    "Persist Race Tester",
+                    domain::Difficulty::Standard,
+                    None,
+                    now,
+                )
+                .expect("profile");
+            world
+                .select_session(&profile.id, false, now)
+                .expect("session");
+            let tick_ms = world.rules.tick_ms.max(1);
+            world.last_clock_real_ms = now.saturating_sub(tick_ms.saturating_mul(8));
+        }
+        let saved_revision = state.persist_world().await.expect("persist baseline");
+        let initial = state.world.lock().await.clone();
+        assert_eq!(initial.revision, saved_revision);
+        let initial_ticks = initial.ticks_processed;
+        // Pre-arm a coalesced persist request (as if the previous ticker pass
+        // had not flushed yet) so the flush races the in-progress slices.
+        state.request_tick_persist();
+        let flush_now = now_ms().saturating_add(60_000);
+        let flusher_state = state.clone();
+        let flusher = tokio::spawn(async move {
+            loop {
+                let progressed = {
+                    let world = flusher_state.world.lock().await;
+                    world.ticks_processed > initial_ticks
+                };
+                if progressed {
+                    break;
+                }
+                tokio::task::yield_now().await;
+            }
+            flusher_state.flush_tick_persist_if_due(flush_now).await
+        });
+        let (flush_result, ()) = tokio::join!(flusher, tick_once(&state));
+        let flush_outcome = flush_result
+            .expect("flusher task")
+            .expect("mid-backlog flush attempt");
+        assert!(
+            matches!(flush_outcome, Ok(PersistOutcome::Unchanged(_))),
+            "mid-backlog coalesced flush must defer without bumping: {flush_outcome:?}"
+        );
+        let final_saved = state
+            .flush_tick_persist_if_due(flush_now + 60_000)
+            .await
+            .expect("final flush attempt")
+            .expect("final save");
+        let final_saved_revision = match final_saved {
+            PersistOutcome::Saved(revision) | PersistOutcome::Unchanged(revision) => revision,
+            other => panic!("unexpected final persistence outcome: {other:?}"),
+        };
+        let world = state.world.lock().await.clone();
+        assert_eq!(world.ticks_processed, initial_ticks + 8);
+        assert!(!world.online_batch_pending());
+        let mut baseline = initial;
+        let baseline_summary = baseline.advance_online_to(world.last_clock_real_ms);
+        assert_eq!(baseline_summary.ticks, 8);
+        assert_eq!(world.revision, baseline.revision);
+        assert_eq!(final_saved_revision, world.revision);
+        assert_eq!(
+            state.last_saved_revision.load(Ordering::SeqCst),
+            world.revision
+        );
+        assert_eq!(world.ticks_processed, baseline.ticks_processed);
+        assert_eq!(world.world_time_ms, baseline.world_time_ms);
+        assert_eq!(
+            world.to_snapshot_value().expect("world snapshot"),
+            baseline.to_snapshot_value().expect("baseline snapshot")
+        );
+        let event = rx.try_recv().expect("tick event");
+        assert_eq!(event["type"], "tick");
+        assert_eq!(event["ticks"], 8);
+        assert_eq!(event["revision"], world.revision);
     }
 
     #[tokio::test]
@@ -721,7 +878,7 @@ mod tests {
         stop.store(true, Ordering::SeqCst);
         observer.await.expect("observer task");
         let final_ticks = state.world.lock().await.ticks_processed;
-        assert_eq!(final_ticks, initial_ticks + 4);
+        assert_eq!(final_ticks, initial_ticks + 8);
         let observed = observed.lock().expect("observed");
         assert!(
             observed

@@ -1540,6 +1540,14 @@ impl AppState {
             self.persistence_stats
                 .record_world_lock_hold(hold_start.elapsed());
             drop(world);
+            if conflict_policy == ConflictPolicy::CoalescedTick && captured.online_batch_pending() {
+                // A bounded online tick batch applied intermediate slices whose
+                // single revision bump is still pending. Defer the coalesced
+                // save until the batch finalizes so persistence cannot bump the
+                // live revision an extra time (which would diverge from an
+                // unlimited advance). The batch's final request re-arms saving.
+                return Ok(PersistOutcome::Unchanged(captured_revision));
+            }
             if marker_matches && self.store.journal_len().await.unwrap_or(0) == 0 {
                 self.persistence_stats.record_skipped_unchanged();
                 if conflict_policy == ConflictPolicy::CoalescedTick {

@@ -151,6 +151,10 @@ pub struct World {
     /// Transient O(1) alias/id → firm id index (never persisted).
     #[serde(skip, default)]
     pub(crate) agent_alias_index: CowSlot<BTreeMap<String, String>>,
+    /// Transient marker: intermediate bounded online slices were applied and
+    /// the batch's single revision bump is still pending (never persisted).
+    #[serde(skip, default)]
+    pub(crate) online_batch_pending: bool,
     /// Market subsystem placeholder.
     #[serde(default)]
     pub market: CowSlot<MarketState>,

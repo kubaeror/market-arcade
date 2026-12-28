@@ -443,6 +443,7 @@ pub fn initialize_new_world_with_pricebook(
         agent_identities: content.agent_identities.clone().into(),
         agent_actor_index: BTreeMap::new().into(),
         agent_alias_index: BTreeMap::new().into(),
+        online_batch_pending: false,
         market: MarketState::from_catalog(catalog).into(),
         market_maker: crate::market::MarketMakerVenueState::default().into(),
         liquidity: crate::market::LiquidityState::default().into(),

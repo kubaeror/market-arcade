@@ -150,13 +150,16 @@ fn bounded_advance_zero_less_more_and_paused_cases() {
     assert_eq!(baseline_summary.ticks, 5);
     let first = world.advance_online_with_limit(target, 2);
     assert_eq!(first.ticks, 2);
+    assert!(world.online_batch_pending());
     assert!(world.world_time_ms < target);
     assert!(world.last_clock_real_ms < target);
     let second = world.advance_online_with_limit(target, 2);
     assert_eq!(second.ticks, 2);
+    assert!(world.online_batch_pending());
     assert!(world.world_time_ms < target);
     let third = world.advance_online_with_limit(target, 2);
     assert_eq!(third.ticks, 1);
+    assert!(!world.online_batch_pending());
     assert_eq!(world.world_time_ms, target);
     assert_eq!(world.last_clock_real_ms, target);
     assert_eq!(world.ticks_processed, 5);
@@ -169,6 +172,20 @@ fn bounded_advance_zero_less_more_and_paused_cases() {
     assert_eq!(exhausted.ticks, 0);
     assert_eq!(exhausted.revision, baseline.revision);
     assert_eq!(world.revision, baseline.revision);
+
+    // An interrupted sliced batch finalizes its single deferred bump once.
+    let mut world = world_with_session(1);
+    let target = T0 + 3 * tick_ms;
+    let slice = world.advance_online_with_limit(target, 1);
+    assert_eq!(slice.ticks, 1);
+    assert!(world.online_batch_pending());
+    let before_finalize = world.revision;
+    let finalized = world.finalize_online_batch();
+    assert!(!world.online_batch_pending());
+    assert_eq!(finalized.revision, before_finalize + 1);
+    assert_eq!(world.revision, before_finalize + 1);
+    let finalized_again = world.finalize_online_batch();
+    assert_eq!(finalized_again.revision, finalized.revision);
 
     // Zero limit is a no-op that leaves the clock anchor untouched.
     let mut world = world_with_session(1);
