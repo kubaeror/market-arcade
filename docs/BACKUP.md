@@ -366,6 +366,9 @@ one replica when restarted. See `docs/ARCHITECTURE.md` and `docs/DEPLOY.md`.
 
 ## Restore drill
 
+Automated drill wrapper and RTO/alerts runbook: [`docs/RUNBOOKS.md`](RUNBOOKS.md)
+(`scripts/restore-drill.sh --dump ... --target-url ... --dry-run|--yes`).
+
 Run a restore drill at least monthly and after backup/restore script or
 PostgreSQL image changes. Never point a drill at production. Drill from the
 offsite copy (decrypting first if encryption is enabled) using

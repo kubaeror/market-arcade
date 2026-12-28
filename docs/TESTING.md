@@ -16,7 +16,7 @@ and how to run/update them locally. For dependency/action pins see
 | Playwright E2E (Chromium, axe, responsive) | `ci.yml` → `e2e` | same | Serial deterministic stack; HTML report on failure |
 | Compose config validation (local + production) | `ci.yml` → `compose` | same | Dummy env values only |
 | Container image builds/scans | `images.yml` | PR, push `main`/`v*`, dispatch | Trivy HIGH/CRITICAL gate; GHCR push on non-PR |
-| Nightly long tests, release benchmarks, long harness | `nightly.yml` | Daily `03:17 UTC` + dispatch | Logs uploaded as artifacts |
+| Nightly long tests, release benchmarks, long harness, extended soak, chaos/restore drills, fuzz/analytics | `nightly.yml` | Daily `03:17 UTC` + dispatch (`extended-30d` option) | Logs uploaded as artifacts (14-day retention) |
 
 All workflows use `permissions: contents: read` (images adds
 `packages: write` for pushes), action SHAs pinned to the versions in
@@ -60,6 +60,31 @@ Jobs:
   -p importer -- harness --long --data-dir data` (2 simulated weeks per
   difficulty), step timeout 35 minutes, log artifact
   `nightly-harness-long-logs` (14-day retention).
+- **`soak-extended`** (35-minute job timeout): ignored release 14-day
+  deterministic soak (`cargo test --locked --release -p engine --test
+  soak_extended -- --ignored --nocapture --test-threads=1
+  soak_14_day_release_budget_and_invariants`), step timeout 30 minutes, total
+  wall-clock budget 630 s (45 s/day) asserted in-test; log artifact
+  `nightly-soak-extended-logs` (14-day retention).
+- **`soak-30-day`** (manual `workflow_dispatch` input `soak_profile=extended-30d`,
+  45-minute job timeout): ignored release 30-day soak with
+  `VAULT730_RUN_30D_SOAK=1`, step timeout 40 minutes, total budget 1,350 s
+  (45 s/day); log artifact `nightly-soak-30d-logs` (14-day retention). The
+  scheduled daily run stays on the 14-day tier.
+- **`chaos-restore`** (20-minute job timeout, no PostgreSQL service, no
+  network): `cargo test --locked -p persistence --test chaos_restore`,
+  `cargo test --locked -p server --test chaos_recovery`, and the stub-tool
+  script suites `bash scripts/tests/test-restore-drill.sh` +
+  `bash scripts/tests/test-backup-restore.sh`; log artifact
+  `nightly-chaos-restore-logs` (14-day retention). `rust-slow` additionally
+  runs the ignored `persistence --test postgres_chaos` against its throwaway
+  Postgres 18 service (step timeout 10 minutes).
+
+T62 operation details (restore drill, RTO/RPO, alert thresholds and operator
+steps) live in [`docs/RUNBOOKS.md`](RUNBOOKS.md). Nightly runs only deterministic
+fixtures/mocks/throwaway Postgres service; no production service or external
+network is contacted. Local verification uses the targeted tests and script
+tests below; the heavy 14/30-day soak tiers are nightly/CI-only.
 
 ### T58 full invariant/soak harness
 
@@ -471,6 +496,10 @@ npm --prefix web run bundle:check
 make bundle-check
 
 # Nightly-style long checks (release, slow)
+cargo test --locked -p engine --test soak_extended -- --nocapture
+cargo test --locked -p persistence --test chaos_restore -- --nocapture
+cargo test --locked -p server --test chaos_recovery -- --nocapture
+bash scripts/tests/test-restore-drill.sh
 cargo test --locked --release -p engine --test sim_flow -- --ignored --nocapture
 cargo test --locked --release -p engine --test full_sim_soak -- --ignored --nocapture --test-threads=1
 cargo test --locked --release -p importer --test full_harness -- --ignored --nocapture --test-threads=1

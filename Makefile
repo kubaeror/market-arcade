@@ -1,6 +1,6 @@
 # VAULT730 developer entry points.
 
-.PHONY: dev-db dev-api dev-web dev-up dev-down dev-logs dev-reset dev-seed test check e2e lint build bundle-check up down logs validate-data validate-catalog validate-content validate-games gen-content gen-content-check gen-games gen-games-check harness harness-long full-sim-invariants full-sim-soak perf backup-db restore-db test-scripts
+.PHONY: dev-db dev-api dev-web dev-up dev-down dev-logs dev-reset dev-seed test check e2e lint build bundle-check up down logs validate-data validate-catalog validate-content validate-games gen-content gen-content-check gen-games gen-games-check harness harness-long full-sim-invariants full-sim-soak perf backup-db restore-db restore-drill test-scripts sim-analytics
 
 DEV_UP_ARGS ?=
 DEV_DOWN_ARGS ?=
@@ -166,6 +166,18 @@ restore-db:
 	@test -n "$(DUMP)" || { echo "usage: make restore-db DUMP=path [RESTORE_ARGS='--yes']"; exit 2; }
 	./scripts/restore-db.sh $(RESTORE_ARGS) "$(DUMP)"
 
-# Backup/restore script tests (stub pg_dump/pg_restore, no database needed).
+# Automated restore drill into an explicit scratch target:
+#   make restore-drill DUMP=/path/to.dump DRILL_TARGET_URL=postgres://... DRILL_ARGS=--yes
+restore-drill:
+	@test -n "$(DUMP)" || { echo "usage: make restore-drill DUMP=path DRILL_TARGET_URL=url [DRILL_ARGS='--yes']"; exit 2; }
+	@test -n "$(DRILL_TARGET_URL)" || { echo "DRILL_TARGET_URL is required (disposable scratch database)"; exit 2; }
+	./scripts/restore-drill.sh --dump "$(DUMP)" --target-url "$(DRILL_TARGET_URL)" $(DRILL_ARGS)
+
+# Backup/restore/restore-drill script tests (stub pg_dump/pg_restore, no database needed).
 test-scripts:
 	bash scripts/tests/test-backup-restore.sh
+	bash scripts/tests/test-restore-drill.sh
+
+# Deterministic simulation analytics report on committed fixture data (T63).
+sim-analytics:
+	node scripts/sim_analytics.mjs --input scripts/fixtures/sim_analytics/short_seed730.json --input scripts/fixtures/sim_analytics/long_seed730.json
