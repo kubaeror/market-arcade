@@ -824,59 +824,53 @@ impl crate::world::World {
             .max(1)
     }
 
-    /// Sum of current stock FVM across all tracked retail stock, using
-    /// synchronized sorted iterators to avoid per-SKU map lookups.
+    /// Sum of current stock FVM across all tracked retail stock, using the
+    /// cached virtual-catalog baseline plus sparse overrides for touched SKUs.
     #[must_use]
     fn vault_total_stock_fvm_cents(&self) -> i64 {
         if self.vault_virtual_stock_enabled() {
-            let mut total = 0i64;
-            let mut stock_iter = self.vault.stock_units.iter().peekable();
-            let mut market_iter = self.market.skus.iter().peekable();
-            let mut seed_iter = self.market.seeds.iter().peekable();
-            for (sku, meta) in &self.catalog.skus {
-                let sku_str = sku.as_str();
+            let baseline =
+                cached_vault_virtual_baseline(&self.catalog, &self.market, &self.rules, self.seed);
+            let mut total = baseline.stock_fvm_total;
+            let mut touched: BTreeSet<&str> = BTreeSet::new();
+            touched.extend(self.vault.stock_units.keys().map(String::as_str));
+            touched.extend(self.market.skus.keys().map(String::as_str));
+            for sku in touched {
+                let Some((_, meta)) = self.catalog.skus.get_key_value(sku) else {
+                    continue;
+                };
                 if !self.catalog.sku_meta_is_retail_sellable(meta) {
                     continue;
                 }
-                while stock_iter.peek().is_some_and(|(k, _)| k.as_str() < sku_str) {
-                    stock_iter.next();
-                }
-                let qty = stock_iter
-                    .peek()
-                    .filter(|(k, _)| k.as_str() == sku_str)
-                    .map_or_else(
-                        || {
-                            virtual_base_stock_with_tier_for_category(
-                                self.seed,
-                                &self.rules.vault,
-                                sku_str,
-                                meta.stackable,
-                                &meta.category,
-                                self.vault_supply_tier(sku_str),
-                            )
-                        },
-                        |(_, value)| **value,
-                    );
-                while market_iter
-                    .peek()
-                    .is_some_and(|(k, _)| k.as_str() < sku_str)
-                {
-                    market_iter.next();
-                }
-                let market_fvm = market_iter
-                    .peek()
-                    .filter(|(k, _)| k.as_str() == sku_str)
-                    .map(|(_, state)| state.fvm_cents.max(1));
-                while seed_iter.peek().is_some_and(|(k, _)| k.as_str() < sku_str) {
-                    seed_iter.next();
-                }
-                let seed_price = seed_iter
-                    .peek()
-                    .filter(|(k, _)| k.as_str() == sku_str)
-                    .map(|(_, seed)| seed.seed_price_cents.max(1));
-                let unit = market_fvm.or(seed_price).unwrap_or(1);
-                total = total
-                    .saturating_add(i64::try_from(qty).unwrap_or(i64::MAX).saturating_mul(unit));
+                let base_stock = virtual_base_stock_with_tier_for_category(
+                    self.seed,
+                    &self.rules.vault,
+                    sku,
+                    meta.stackable,
+                    &meta.category,
+                    self.vault_supply_tier(sku),
+                );
+                let seed_price = self
+                    .market
+                    .seeds
+                    .get(sku)
+                    .map_or(1, |seed| seed.seed_price_cents.max(1));
+                let base_fvm = i64::try_from(base_stock)
+                    .unwrap_or(i64::MAX)
+                    .saturating_mul(seed_price);
+                let qty = self
+                    .vault
+                    .stock_units
+                    .get(sku)
+                    .copied()
+                    .unwrap_or(base_stock);
+                let unit = self
+                    .market
+                    .skus
+                    .get(sku)
+                    .map_or(seed_price, |state| state.fvm_cents.max(1));
+                let current_fvm = i64::try_from(qty).unwrap_or(i64::MAX).saturating_mul(unit);
+                total = total.saturating_sub(base_fvm).saturating_add(current_fvm);
             }
             return total;
         }

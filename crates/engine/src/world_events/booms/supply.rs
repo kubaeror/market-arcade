@@ -188,8 +188,7 @@ impl World {
                 }
             }
             if injected > 0 {
-                let _ = self.refresh_vault_intake_sku(sku, now_ms);
-                let _ = self.refresh_vault_category_state(&meta.category);
+                let _ = self.refresh_vault_intake_sku_and_category(sku, now_ms);
                 self.emit_mib(MibSignal::SupplyChange {
                     sku: sku.clone(),
                     delta_qty: i64::try_from(injected).unwrap_or(0),

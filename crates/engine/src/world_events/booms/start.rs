@@ -100,12 +100,22 @@ impl World {
         let chosen_collection = if template.target_mode == "collection" {
             let mut collections: BTreeSet<String> = BTreeSet::new();
             if template.collections.is_empty() {
-                for meta in self.catalog.skus.values() {
-                    if (template.categories.is_empty()
-                        || template.categories.iter().any(|c| c == &meta.category))
-                        && let Some(collection) = &meta.collection
-                    {
-                        collections.insert(collection.clone());
+                if template.categories.is_empty() {
+                    collections.extend(self.catalog.collection_skus.keys().cloned());
+                } else {
+                    for category in &template.categories {
+                        if let Some(skus) = self.catalog.category_skus.get(category) {
+                            for sku in skus {
+                                if let Some(collection) = self
+                                    .catalog
+                                    .skus
+                                    .get(sku)
+                                    .and_then(|meta| meta.collection.as_ref())
+                                {
+                                    collections.insert(collection.clone());
+                                }
+                            }
+                        }
                     }
                 }
             } else {
@@ -130,11 +140,41 @@ impl World {
         } else {
             template.collections.clone()
         };
-        let mut candidates: Vec<String> = self
-            .catalog
-            .skus
-            .iter()
-            .filter(|(sku, meta)| {
+        let index_available =
+            !self.catalog.category_skus.is_empty() || !self.catalog.collection_skus.is_empty();
+        let candidate_pool: Vec<&str> = if index_available {
+            let mut pool: BTreeSet<&str> = BTreeSet::new();
+            if !template.categories.is_empty() {
+                for category in &template.categories {
+                    if let Some(skus) = self.catalog.category_skus.get(category) {
+                        for sku in skus {
+                            pool.insert(sku.as_str());
+                        }
+                    }
+                }
+            } else if !collections.is_empty() {
+                for collection in &collections {
+                    if let Some(skus) = self.catalog.collection_skus.get(collection) {
+                        for sku in skus {
+                            pool.insert(sku.as_str());
+                        }
+                    }
+                }
+            } else {
+                for sku in self.catalog.skus.keys() {
+                    pool.insert(sku.as_str());
+                }
+            }
+            pool.into_iter().collect()
+        } else {
+            self.catalog.skus.keys().map(String::as_str).collect()
+        };
+        let mut candidates: Vec<String> = candidate_pool
+            .into_iter()
+            .filter(|sku| {
+                let Some(meta) = self.catalog.skus.get(*sku) else {
+                    return false;
+                };
                 self.is_sku_tradable(sku)
                     && (template.categories.is_empty()
                         || template.categories.iter().any(|c| c == &meta.category))
@@ -144,7 +184,7 @@ impl World {
                             .as_ref()
                             .is_some_and(|c| collections.contains(c)))
             })
-            .map(|(sku, _)| sku.clone())
+            .map(str::to_string)
             .collect();
         if candidates.is_empty() {
             return None;

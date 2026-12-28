@@ -420,6 +420,75 @@ impl crate::world::World {
         Ok(after)
     }
 
+    /// Same as [`Self::credit_venue_wallet`] but skips the immediate bot
+    /// accounting refresh; callers that credit the same bot actor in a batch
+    /// must call `refresh_agent_accounting_if_bot` once per unique actor after
+    /// the batch.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn credit_venue_wallet_deferred(
+        &mut self,
+        actor_id: &str,
+        wallet: Wallet,
+        amount_cents: i64,
+        kind: LedgerKind,
+        reference: Option<String>,
+        note: &str,
+        now_ms: i64,
+    ) -> i64 {
+        if amount_cents <= 0 {
+            return self.venue_balance(actor_id, wallet);
+        }
+        let is_profile = self.profile(actor_id).is_some();
+        let Ok(after) = self.mutate_venue_balance(actor_id, wallet, amount_cents) else {
+            return self.venue_balance(actor_id, wallet);
+        };
+        if is_profile {
+            self.push_ledger(
+                actor_id,
+                wallet,
+                amount_cents,
+                after,
+                kind,
+                reference,
+                note,
+                now_ms,
+            );
+        }
+        after
+    }
+
+    /// Credits an existing account without an immediate bot accounting refresh.
+    /// Returns `true` when the credit succeeded and a deferred bot refresh
+    /// should be scheduled by the caller.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn credit_existing_account_deferred(
+        &mut self,
+        actor_id: &str,
+        wallet: Wallet,
+        amount_cents: i64,
+        kind: LedgerKind,
+        reference: Option<String>,
+        note: &str,
+        now_ms: i64,
+    ) -> bool {
+        if amount_cents < 0 || !self.venue_account_exists(actor_id, wallet) {
+            return false;
+        }
+        if amount_cents == 0 {
+            return true;
+        }
+        self.credit_venue_wallet_deferred(
+            actor_id,
+            wallet,
+            amount_cents,
+            kind,
+            reference,
+            note,
+            now_ms,
+        );
+        true
+    }
+
     /// Credits a profile or finite actor account.
     #[allow(clippy::too_many_arguments)]
     pub fn credit_venue_wallet(

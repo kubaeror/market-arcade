@@ -277,6 +277,7 @@ impl crate::world::World {
         if ids.is_empty() {
             return;
         }
+        let mut deferred_accounting = std::collections::BTreeSet::new();
         for id in ids {
             let Some(ad) = self.wanted.ads.get(&id).cloned() else {
                 continue;
@@ -293,9 +294,8 @@ impl crate::world::World {
                         now,
                     );
                 }
-            } else if refund > 0 {
-                let _ = crate::economy::credit_existing_account(
-                    self,
+            } else if refund > 0
+                && self.credit_existing_account_deferred(
                     &ad.poster_id,
                     Wallet::Vault,
                     refund,
@@ -303,12 +303,17 @@ impl crate::world::World {
                     Some(ad.id.clone()),
                     "Wanted ad expired refund",
                     now,
-                );
+                )
+            {
+                deferred_accounting.insert(ad.poster_id.clone());
             }
             if let Some(stored) = self.wanted.ads.get_mut(&id) {
                 stored.escrow_remaining_cents = 0;
                 stored.status = WantedStatus::Expired;
             }
+        }
+        for actor_id in deferred_accounting {
+            self.refresh_agent_accounting_if_bot(&actor_id);
         }
         self.revision = self.revision.saturating_add(1);
     }
