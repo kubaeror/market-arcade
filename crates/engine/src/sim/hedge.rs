@@ -408,7 +408,9 @@ impl World {
             self.fundamentals
                 .hedge_ticks
                 .insert(actor_id.to_string(), tick);
-            self.revision = self.revision.saturating_add(1);
+            if filled_units > 0 {
+                self.revision = self.revision.saturating_add(1);
+            }
         }
         Ok(Some(HedgeExecution {
             actor_id: actor_id.to_string(),

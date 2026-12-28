@@ -635,6 +635,63 @@ fn forecast_late_evaluation_uses_horizon_fvm_and_length_caps_apply_on_write() {
 }
 
 #[test]
+fn forecast_evaluation_uses_touched_market_fvm_for_materialized_sku() {
+    let (mut early, _profile, firm_id) = setup_with_bots("DeepForecastTouched");
+    let (mut late, _profile2, _firm2) = setup_with_bots("DeepForecastTouched");
+    let sku = STICKER.to_string();
+    // Materialize the SKU through a real public reference shock so touched
+    // state FVM differs from the pure baseline series.
+    early
+        .apply_reference_shock(&sku, 1_500)
+        .expect("touched shock");
+    late.apply_reference_shock(&sku, 1_500)
+        .expect("touched shock");
+    assert!(early.market.skus.contains_key(&sku));
+    let touched_fvm = early.sku_fvm_cents(&sku).max(1);
+    let baseline_fvm = early
+        .derived_market_baseline(&sku)
+        .expect("baseline")
+        .fvm_cents
+        .max(1);
+    assert_ne!(
+        touched_fvm, baseline_fvm,
+        "touched and baseline FVM must differ for this regression"
+    );
+    let forecast = early
+        .record_analyst_forecast(&firm_id, &sku, T0)
+        .expect("forecast");
+    assert_eq!(
+        forecast.base_fvm_cents, touched_fvm,
+        "issue-time base uses touched actual market FVM"
+    );
+    let _ = late
+        .record_analyst_forecast(&firm_id, &sku, T0)
+        .expect("late forecast");
+    let tick_ms = early.rules.tick_ms.max(1);
+    let horizon_ms = i64::try_from(forecast.horizon_tick)
+        .unwrap_or(i64::MAX)
+        .saturating_mul(tick_ms);
+    early.world_time_ms = horizon_ms;
+    assert_eq!(early.update_analyst_forecasts(horizon_ms), 1);
+    let on_time = early.analyst_forecast_stats(&firm_id).expect("stats");
+    // Touched state stayed materialized at the same FVM, so realized change
+    // is zero and the recorded signed error equals the prediction.
+    assert_eq!(
+        on_time.bias_bps,
+        forecast.predicted_change_bps.clamp(-100_000, 100_000),
+        "realized change must be measured against touched market FVM"
+    );
+    // Delayed evaluation must match on-time evaluation for the same state.
+    let late_ms = horizon_ms.saturating_add(20 * tick_ms);
+    late.world_time_ms = late_ms;
+    assert_eq!(late.update_analyst_forecasts(late_ms), 1);
+    let delayed = late.analyst_forecast_stats(&firm_id).expect("stats");
+    assert_eq!(on_time.bias_bps, delayed.bias_bps);
+    assert_eq!(on_time.score_bps, delayed.score_bps);
+    assert_eq!(on_time.sum_abs_error_bps, delayed.sum_abs_error_bps);
+}
+
+#[test]
 fn fundamentals_hydration_clamps_maps_and_preserves_disabled_forecasts() {
     let (mut world, _profile, firm_id) = setup_with_bots("DeepHydrate");
     let sku = STICKER.to_string();
