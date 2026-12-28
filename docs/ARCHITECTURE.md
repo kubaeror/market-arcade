@@ -1506,10 +1506,15 @@ The implementation plan §0.3 and SDD ledger rulings apply across all tasks:
   budgets are `#[ignore]` release nightly tests inside the existing budgets.
   Touched-SKU tick reversion distributes sub-cent fractional steps
   deterministically across ticks (honoring configured tick bps instead of
-  forcing a cent every tick), the world-events tick refreshes derived desk
-  quotes and cancels stale overpriced automated bids/wanted ads plus
-  undervalued automated asks (below Vault buyback) after reference/promo-cap
-  shocks,
+  forcing a cent every tick). Active boom target SKUs are protected above
+  book-indexed entries in sparse touched-map eviction and pruning (including
+  while boom runtimes are processed) so gradual reference ramps are not lost
+  under high-turnover populations, and routine positive supply meta pressure
+  is aggregated per meta key with a 20 bps/tick downward cap (armory and boom
+  supply-wave event signals keep their weighted per-signal bounds). The
+  world-events tick refreshes derived desk quotes and cancels stale overpriced
+  automated bids/wanted ads plus undervalued automated asks (below Vault
+  buyback) after reference/promo-cap shocks,
   reference-derived promo Vault retail prints stay on tape/candles/volume
   without feeding `apply_tape_print` (no self-referential discount devaluation),
   and Armory redemptions keep a 2x bounded armory-weighted shock on the minted

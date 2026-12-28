@@ -7306,7 +7306,11 @@ popularity (2x standard armory-weighted per-unit/cap bounds), feeding the
 smoothed demand score and Vault target, while the market tick applies bounded
 downward reference/FVM pressure via `valuation::apply_shock` (2x standard
 armory-weighted bound on the minted SKU and standard supply pressure across
-the offer's category/collection theme peers). Both profile and bot
+the offer's category/collection theme peers). Routine positive supply signals
+(such as `container_open` and `vault_buyback`) are aggregated per meta key and
+capped at 20 bps of downward popularity per tick so high-agent populations
+cannot pin theme popularity at the floor; armory and `boom_supply_wave` event
+supply keep their weighted per-signal bounds. Both profile and bot
 redemptions follow the same path; effects are deterministic and clamped by
 the meta popularity bounds, `reference.shock_max_bps`, and per-tick FVM move
 limits.

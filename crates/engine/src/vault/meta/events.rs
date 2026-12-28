@@ -1,8 +1,17 @@
 //! MIB event hooks that apply bounded popularity deltas.
 
+use std::collections::BTreeMap;
+
 use crate::mib::MibSignal;
 
 use super::state::{MAX_POPULARITY_BPS, MIN_POPULARITY_BPS};
+
+/// Maximum total downward popularity delta a meta key takes from routine
+/// (non-event) positive `SupplyChange` signals per tick. High-agent
+/// populations mint routine supply (for example unboxing containers) every
+/// tick; without this bound the additive per-signal pressure pins category
+/// popularity at the floor and swamps boom demand ramps.
+const ROUTINE_SUPPLY_META_TICK_CAP_BPS: i64 = 20;
 
 impl crate::world::World {
     /// Bounded negative meta pressure for newly minted/returned supply.
@@ -21,6 +30,12 @@ impl crate::world::World {
             .saturating_mul(per_unit)
             .clamp(per_unit, cap);
         -pressure
+    }
+
+    /// Event-driven supply sources keep their intended per-signal shock
+    /// weight; routine supply is aggregated under a per-key tick cap.
+    fn is_event_supply_source(source: &str) -> bool {
+        source.starts_with("armory") || source == "boom_supply_wave"
     }
 
     fn is_meta_key(&self, key: &str) -> bool {
@@ -77,6 +92,7 @@ impl crate::world::World {
     pub fn apply_vault_meta_events(&mut self) -> usize {
         let signals: Vec<MibSignal> = self.mib.pending.clone();
         let mut applied = 0usize;
+        let mut routine_supply: BTreeMap<String, i64> = BTreeMap::new();
         for signal in signals {
             match signal {
                 MibSignal::AttentionSignal {
@@ -125,12 +141,26 @@ impl crate::world::World {
                     ..
                 } if delta_qty > 0 => {
                     let pressure = Self::supply_meta_pressure(delta_qty, &source);
-                    if pressure != 0 && self.catalog.sku(&sku).is_some() {
-                        self.bump_sku_and_family(&sku, pressure);
-                        applied += 1;
+                    if pressure == 0 || self.catalog.sku(&sku).is_none() {
+                        continue;
                     }
+                    if Self::is_event_supply_source(&source) {
+                        self.bump_sku_and_family(&sku, pressure);
+                    } else {
+                        for key in self.vault_meta_keys_for_sku(&sku) {
+                            let entry = routine_supply.entry(key).or_insert(0);
+                            *entry = entry.saturating_add(pressure);
+                        }
+                    }
+                    applied += 1;
                 }
                 _ => {}
+            }
+        }
+        for (key, pressure) in routine_supply {
+            let bounded = pressure.max(-ROUTINE_SUPPLY_META_TICK_CAP_BPS);
+            if bounded != 0 {
+                self.bump_vault_popularity(&key, bounded);
             }
         }
         applied

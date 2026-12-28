@@ -62,12 +62,23 @@ impl crate::world::World {
         }
         let keep: std::collections::BTreeSet<String> =
             self.market.book_index.indexed_skus().cloned().collect();
+        // Active booms ramp reference prices through sparse touched state
+        // rather than a baseline event shock; never evict those targets while
+        // the boom runtime still needs them.
+        let mut protected = std::collections::BTreeSet::new();
+        for boom in &self.world_events.active_booms {
+            protected.extend(boom.targets.iter().cloned());
+        }
         let mut entries: Vec<(u8, u64, String)> = self
             .market
             .skus
             .iter()
             .map(|(sku, state)| {
-                let preferred = u8::from(keep.contains(sku));
+                let preferred = if protected.contains(sku) {
+                    2
+                } else {
+                    u8::from(keep.contains(sku))
+                };
                 (preferred, state.last_dynamics_tick, sku.clone())
             })
             .collect();
@@ -249,7 +260,9 @@ impl crate::world::World {
         }
         let config = &self.rules.valuation;
         let reference = {
-            let state = self.market.ensure_state(sku)?;
+            let state = self
+                .market
+                .ensure_state_with_boom_protection(sku, &self.world_events.active_booms)?;
             valuation::apply_shock(state, delta_bps, config);
             state.reference_price_cents
         };
@@ -312,7 +325,9 @@ impl crate::world::World {
         if !self.market.seeds.contains_key(sku) {
             return Err(WorldError::InvalidSku(sku.to_string()));
         }
-        let state = self.market.ensure_state(sku)?;
+        let state = self
+            .market
+            .ensure_state_with_boom_protection(sku, &self.world_events.active_booms)?;
         state.vault_quote_cents = quote_cents;
         self.revision = self.revision.saturating_add(1);
         Ok(())
@@ -333,7 +348,9 @@ impl crate::world::World {
         }
         let cap = self.rules.valuation.fvm.attribute_premium_cap_bps.max(0);
         let clamped = premium_bps.clamp(-cap, cap);
-        let state = self.market.ensure_state(sku)?;
+        let state = self
+            .market
+            .ensure_state_with_boom_protection(sku, &self.world_events.active_booms)?;
         state.attribute_premium_bps = clamped;
         self.revision = self.revision.saturating_add(1);
         Ok(clamped)
@@ -450,7 +467,9 @@ impl crate::world::World {
         let tier = self.market.require_seed(sku)?.liquidity_tier.clone();
         let config = &self.rules.valuation;
         let tick_index = u64::try_from(world_time.div_euclid(ticks)).unwrap_or(0);
-        let state = self.market.ensure_state(sku)?;
+        let state = self
+            .market
+            .ensure_state_with_boom_protection(sku, &self.world_events.active_booms)?;
         state.last_dynamics_tick = tick_index;
         state.last_price_cents = Some(unit_price_cents);
         state.last_trade_time_ms = Some(world_time);

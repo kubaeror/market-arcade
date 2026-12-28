@@ -590,7 +590,9 @@ impl crate::world::World {
             .unwrap_or(100)
             .max(1);
         let seed = self.market.require_seed(update.sku)?.clone();
-        let state = self.market.ensure_state(update.sku)?;
+        let state = self
+            .market
+            .ensure_state_with_boom_protection(update.sku, &self.world_events.active_booms)?;
         state.last_dynamics_tick = tick_index;
         state.last_price_cents = Some(update.unit_price_cents);
         state.last_trade_time_ms = Some(world_time_ms);

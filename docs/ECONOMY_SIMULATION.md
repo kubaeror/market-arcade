@@ -283,8 +283,8 @@ The full typed schema and all defaults live in
 - Nightly/ignored release gates: 7-day soak and 1k/2k scale budgets
   (`full_sim_soak`), full-catalog all-tradable sweep and snapshot budgets
   (`full_harness`), plus 2-week `harness --long`. Measured release short
-  harness (seed 730, 1 simulated day, full 38k catalog): ~47–65 s sim per
-  difficulty, snapshot ~37.8–38.8 MB uncompressed / ~2.3–2.4 MB compressed,
+  harness (seed 730, 1 simulated day, full 38k catalog): ~105–112 s sim per
+  difficulty, snapshot ~39.0 MB uncompressed / ~3.24 MB compressed,
   all 15 invariant checks passing; production seed 730 reset measurement was
   ~6.7 MB serialized / ~0.66 MB stored at the release checkpoint. Exact
   commands, budgets and wealth/inflation observations are in

@@ -226,6 +226,17 @@ fn director_is_deterministic_and_respects_cooldowns() {
                         .macro_event(template_id)
                         .map(|_| 14 * DAY_MS)
                 })
+                .or_else(|| {
+                    world
+                        .world_events
+                        .content
+                        .boom_event(template_id)
+                        .map(|template| {
+                            let global =
+                                i64::try_from(world.rules.booms.cooldown_ms).unwrap_or(172_800_000);
+                            template.cooldown_ms.max(global)
+                        })
+                })
                 .unwrap_or(0)
         };
         let mut last_start: BTreeMap<String, i64> = BTreeMap::new();

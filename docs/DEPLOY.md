@@ -673,7 +673,7 @@ committed under `data/` and mounted read-only, so they are reproducible from
 git. Secrets live in Coolify env and are not in the dump. Snapshot sizes are
 codec- and state-dependent: the compact `V730SNAP` zstd envelope (`state
 BYTEA`) is the stored representation; full-catalog release harness worlds
-measured ~37.9–38.8 MB logical JSON / ~2.3–2.4 MB compressed in T58 and the
+measured ~39.0 MB logical JSON / ~3.24 MB compressed in T58 and the
 production seed-730 checkpoint measured ~6.7 MB serialized / ~0.66 MB stored
 (see [`docs/BALANCE.md`](BALANCE.md)), so full `pg_dump` backups remain cheap.
 
