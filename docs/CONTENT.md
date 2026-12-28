@@ -67,9 +67,10 @@ Top-level sections: `game`, `currency`, `units`, `clock`, `session`, `locks`,
 `market`, `difficulty`, `vault`, `promos`, `booms`, `quiet_desk`, `lot_house`,
 `armory`, `credit`, `predictions`, `leagues`, `provenance`, `lockers`, `bots`,
 `fees`, `risk_caps`, `valuation`, `market_maker`, `crafting`, `simulation`,
-`comments`. Within `simulation`, optional `instruments` (T45) and `realism`
-(T56) sections default to disabled and are omitted from serialized defaults;
-`simulation.realism` fields/bounds are documented in
+`comments`. Within `simulation`, optional `instruments` (T45), `realism`
+(T56) and `market_events` (T57) sections default to disabled and are omitted
+from serialized defaults; `simulation.realism` and
+`simulation.market_events` fields/bounds are documented in
 [`docs/ECONOMY_SIMULATION.md`](ECONOMY_SIMULATION.md).
 
 ### `market` / `valuation` (Task 5)
@@ -837,7 +838,12 @@ one bust template.
   (`tournament`/`regulatory`/`narrative`), carries a unique safe
   `outcome_event_kind` used by T45 event-linked instruments, targets valid
   catalog categories, and keeps shocks within the `simulation.market_events`
-  config caps. They are committed content data; the runtime flag controls
+  config caps. Automatic scheduling selects templates deterministically by
+  relative `weight_bps`. `channels` are validated descriptive influence tags
+  surfaced in runtime/public views and audit rows (runtime effects are driven
+  by the bounded shock fields, not channel branches); `params` are validated
+  content metadata reserved for content tuning and are not interpreted by the
+  runtime. They are committed content data; the runtime flag controls
   scheduling/effects/state only.
 - `rival_challenges`: 8 seven-day challenge templates with objectives, sponsor
   (`house` or contact id) and cash/title rewards (cash amounts must be

@@ -10,7 +10,7 @@
 //! wall clock, network or floats are used: everything is deterministic from
 //! seed, persisted game time and existing ledger/account state.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
 
@@ -41,6 +41,8 @@ pub const MAX_RUMOR_CYCLES: usize = 2_048;
 pub const MAX_ANALYST_TRACK_RECORDS: usize = 128;
 /// Maximum retained negotiation records.
 pub const MAX_NEGOTIATION_RECORDS: usize = 2_048;
+/// Maximum retained durable per-ad negotiation round counters.
+pub const MAX_NEGOTIATION_THREADS: usize = 512;
 /// Maximum retained auction strategy events.
 pub const MAX_AUCTION_EVENTS: usize = 512;
 /// Maximum retained prediction participation records.
@@ -59,6 +61,38 @@ fn fnv1a(bytes: &[u8]) -> u64 {
         hash = hash.wrapping_mul(0x0000_0100_0000_01B3);
     }
     hash
+}
+
+fn rumor_event_matches_cycle(
+    event: &crate::world_events::state::WorldEvent,
+    cycle: &RumorCycleRecord,
+    expected_kind: &str,
+    now_ms: i64,
+) -> bool {
+    if event.kind != expected_kind
+        || event.start_at_ms < cycle.opened_at_ms
+        || event.start_at_ms > now_ms
+    {
+        return false;
+    }
+    if let Some(rumor_id) = event
+        .params
+        .get("rumor_id")
+        .and_then(serde_json::Value::as_str)
+    {
+        return cycle.rumor_id.as_deref() == Some(rumor_id);
+    }
+    if let Some(target_sku) = event
+        .params
+        .get("target_sku")
+        .and_then(serde_json::Value::as_str)
+    {
+        return cycle.target_sku.as_deref() == Some(target_sku);
+    }
+    cycle
+        .target_sku
+        .as_deref()
+        .is_some_and(|sku| event.targets.iter().any(|target| target == sku))
 }
 
 fn signed_bps(seed: u64, label: &str, key: &str, bound: i64) -> i64 {
@@ -332,8 +366,6 @@ impl RumorCycleState {
     pub fn is_empty(&self) -> bool {
         self.next_serial == 0
             && self.cycles.is_empty()
-            && self.last_tick.is_none()
-            && self.last_open_tick.is_none()
             && self.total_opened == 0
             && self.total_resolved == 0
             && self.total_confirmed == 0
@@ -454,6 +486,10 @@ pub struct NegotiationState {
     pub next_serial: u64,
     #[serde(default)]
     pub records: Vec<NegotiationRecord>,
+    /// Durable per-ad Wanted counter round counters, retained independently
+    /// of bounded `records` eviction so round caps cannot reset.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub wanted_rounds: BTreeMap<String, u32>,
     #[serde(default)]
     pub total_rounds: u64,
 }
@@ -461,7 +497,10 @@ pub struct NegotiationState {
 impl NegotiationState {
     #[must_use]
     pub fn is_empty(&self) -> bool {
-        self.next_serial == 0 && self.records.is_empty() && self.total_rounds == 0
+        self.next_serial == 0
+            && self.records.is_empty()
+            && self.wanted_rounds.is_empty()
+            && self.total_rounds == 0
     }
 }
 
@@ -545,10 +584,7 @@ pub struct AuctionStrategyState {
 impl AuctionStrategyState {
     #[must_use]
     pub fn is_empty(&self) -> bool {
-        self.next_event_id == 0
-            && self.events.is_empty()
-            && self.last_tick.is_none()
-            && self.total_bids == 0
+        self.next_event_id == 0 && self.events.is_empty() && self.total_bids == 0
     }
 }
 
@@ -673,7 +709,6 @@ impl RealismState {
             && self.negotiations.is_empty()
             && self.auction.is_empty()
             && self.prediction_depth.is_empty()
-            && self.last_tick.is_none()
     }
 }
 
@@ -1052,10 +1087,12 @@ impl World {
         {
             return Err(WorldError::ProfileNotFound);
         }
-        if self.realism.sponsorships.contracts.len()
-            >= usize::try_from(cfg.max_sponsor_contracts).unwrap_or(MAX_SPONSOR_CONTRACTS)
-        {
-            // Prune only finished contracts deterministically before rejecting.
+        let contract_cap = usize::try_from(cfg.max_sponsor_contracts)
+            .unwrap_or(MAX_SPONSOR_CONTRACTS)
+            .min(MAX_SPONSOR_CONTRACTS);
+        let prune_index = if self.realism.sponsorships.contracts.len() >= contract_cap {
+            // Choose a finished contract to prune, but defer the mutation until
+            // after any initial payment succeeds so errors leave state unchanged.
             if let Some(index) = self
                 .realism
                 .sponsorships
@@ -1063,13 +1100,15 @@ impl World {
                 .iter()
                 .position(|contract| contract.status != "active")
             {
-                self.realism.sponsorships.contracts.remove(index);
+                Some(index)
             } else {
                 return Err(WorldError::RealismRuleViolation(
                     "sponsor contract cap reached".to_string(),
                 ));
             }
-        }
+        } else {
+            None
+        };
         let tick_ms = self.rules.tick_ms.max(1);
         let series = if kind == "league_prize" {
             1u32
@@ -1150,6 +1189,11 @@ impl World {
                 ),
                 start_ms,
             );
+        }
+        if let Some(index) = prune_index
+            && index < self.realism.sponsorships.contracts.len()
+        {
+            self.realism.sponsorships.contracts.remove(index);
         }
         self.realism.sponsorships.next_contract_serial = serial.saturating_add(1);
         let stored = contract.clone();
@@ -1519,14 +1563,10 @@ impl World {
                 Some("denied") => "denied",
                 _ => {
                     let confirmed_event = self.world_events.events.iter().any(|event| {
-                        event.kind == "rumor_confirmed"
-                            && event.start_at_ms >= cycle.opened_at_ms
-                            && event.start_at_ms <= now_ms
+                        rumor_event_matches_cycle(event, &cycle, "rumor_confirmed", now_ms)
                     });
                     let denied_event = self.world_events.events.iter().any(|event| {
-                        event.kind == "rumor_denied"
-                            && event.start_at_ms >= cycle.opened_at_ms
-                            && event.start_at_ms <= now_ms
+                        rumor_event_matches_cycle(event, &cycle, "rumor_denied", now_ms)
                     });
                     if confirmed_event {
                         "confirmed"
@@ -1965,22 +2005,27 @@ impl World {
             return Err(WorldError::ProfileNotFound);
         }
         let max_rounds = u32::from(self.rules.simulation.realism.max_negotiation_rounds.max(1));
-        let existing: Vec<&NegotiationRecord> = self
+        let prior_round = self
             .realism
             .negotiations
-            .records
-            .iter()
-            .filter(|record| record.venue == "wanted" && record.root_id == ad_id)
-            .collect();
-        let round = u32::try_from(existing.len())
-            .unwrap_or(u32::MAX)
-            .saturating_add(1);
+            .wanted_rounds
+            .get(ad_id)
+            .copied()
+            .unwrap_or(0);
+        let round = prior_round.saturating_add(1);
         if round > max_rounds {
             return Err(WorldError::RealismRuleViolation(
                 "negotiation round cap reached".to_string(),
             ));
         }
-        let parent_id = existing.last().map(|record| record.id.clone());
+        let parent_id = self
+            .realism
+            .negotiations
+            .records
+            .iter()
+            .rev()
+            .find(|record| record.venue == "wanted" && record.root_id == ad_id)
+            .map(|record| record.id.clone());
         let counterparty = ad.poster_profile_id.as_deref().unwrap_or(&ad.poster_id);
         let record = self.record_negotiation_record(
             "wanted",
@@ -1995,6 +2040,25 @@ impl World {
             "wanted price counteroffer",
             now_ms,
         );
+        if !self.realism.negotiations.wanted_rounds.contains_key(ad_id) {
+            while self.realism.negotiations.wanted_rounds.len() >= MAX_NEGOTIATION_THREADS {
+                let Some(victim) = self
+                    .realism
+                    .negotiations
+                    .wanted_rounds
+                    .keys()
+                    .next()
+                    .cloned()
+                else {
+                    break;
+                };
+                self.realism.negotiations.wanted_rounds.remove(&victim);
+            }
+        }
+        self.realism
+            .negotiations
+            .wanted_rounds
+            .insert(ad_id.to_string(), round);
         self.revision = self.revision.saturating_add(1);
         Ok(record)
     }
@@ -2307,7 +2371,13 @@ impl World {
             if self.realism.auction.events.len() >= max_events && placed >= max_events {
                 break;
             }
-            let remaining_now = now_ms.max(end_at_ms - 1);
+            if now_ms >= *end_at_ms {
+                continue;
+            }
+            // Use the current tick time (never a synthetic time near lot end),
+            // so sniping decisions, event timestamps and ledger entries are
+            // based on actual world time and never future-dated.
+            let remaining_now = now_ms;
             // Prefer snipers close to the end, otherwise rotate archetypes.
             let bidder_index = if *end_at_ms - now_ms <= 600_000 {
                 bidders
@@ -2531,23 +2601,31 @@ impl World {
             self.clear_disabled_realism();
             return;
         }
+        let cfg = self.rules.simulation.realism.clone();
         let tick_ms = self.rules.tick_ms.max(1);
         let tick = u64::try_from(now_ms.div_euclid(tick_ms).max(0)).unwrap_or(0);
         if self.realism.last_tick == Some(tick) {
             return;
         }
-        self.realism.last_tick = Some(tick);
-        let _ = self.settle_sponsor_contracts(now_ms);
-        if self.rules.simulation.realism.rumor_cycles_enabled {
+        if cfg.sponsorships_enabled {
+            let _ = self.settle_sponsor_contracts(now_ms);
+        }
+        if cfg.rumor_cycles_enabled {
             self.run_rumor_cycles_tick(now_ms);
         }
-        if self.rules.simulation.realism.auction_strategy_enabled {
+        if cfg.auction_strategy_enabled {
             let _ = self.run_auction_strategy_tick(now_ms);
+        }
+        // Only persist guards when meaningful state exists (guards themselves
+        // are ignored by is_empty so idle-only ticks stay snapshot-omitted).
+        if !self.realism.is_empty() {
+            self.realism.last_tick = Some(tick);
         }
     }
 
     /// Hydrates/clamps T56 state on snapshot load. Disabled configs clear
     /// stale state so snapshots stay clean.
+    #[allow(clippy::too_many_lines)]
     pub fn hydrate_realism(&mut self) {
         if !self.realism_enabled() {
             self.realism = RealismState::default().into();
@@ -2624,6 +2702,23 @@ impl World {
             ) {
                 record.status = "expired".to_string();
             }
+        }
+        let max_rounds = u32::from(cfg.max_negotiation_rounds.max(1));
+        for round in self.realism.negotiations.wanted_rounds.values_mut() {
+            *round = (*round).clamp(1, max_rounds);
+        }
+        while self.realism.negotiations.wanted_rounds.len() > MAX_NEGOTIATION_THREADS {
+            let Some(victim) = self
+                .realism
+                .negotiations
+                .wanted_rounds
+                .keys()
+                .next()
+                .cloned()
+            else {
+                break;
+            };
+            self.realism.negotiations.wanted_rounds.remove(&victim);
         }
         let auction_cap = usize::try_from(cfg.max_auction_events)
             .unwrap_or(MAX_AUCTION_EVENTS)

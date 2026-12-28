@@ -11,6 +11,8 @@
 //! templates unchanged. All state is bounded and omitted from snapshots while
 //! empty. No wall clock, OS RNG or network is used.
 
+use std::collections::BTreeMap;
+
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
@@ -36,6 +38,10 @@ fn fnv1a(bytes: &[u8]) -> u64 {
 pub const MAX_MARKET_EVENTS_LIVE: usize = 16;
 /// Maximum retained resolved event history records.
 pub const MAX_MARKET_EVENTS_HISTORY: usize = 128;
+/// Maximum retained durable event-id → resolution outcome records (kept
+/// independently of bounded public history eviction for late-settling T45 and
+/// prediction contracts).
+pub const MAX_MARKET_EVENT_RESOLUTIONS: usize = 512;
 /// Maximum stored template-text chars.
 const MAX_TEXT_CHARS: usize = 320;
 
@@ -88,6 +94,11 @@ pub struct MarketEventRuntime {
     /// Linked prediction template id.
     #[serde(default)]
     pub linked_prediction_template: String,
+    /// Descriptive influence-channel tags copied from the content template and
+    /// surfaced in public views/audit rows. Runtime effect gating uses the
+    /// bounded shock fields below; channels are not branched on.
+    #[serde(default)]
+    pub channels: Vec<String>,
     /// Target catalog categories.
     #[serde(default)]
     pub target_categories: Vec<String>,
@@ -130,6 +141,31 @@ pub struct MarketEventRuntime {
     pub season_index: Option<u64>,
 }
 
+/// Durable bounded event-id → outcome record retained beyond history pruning.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub struct MarketEventResolutionRecord {
+    /// Runtime event id.
+    pub event_id: String,
+    /// Template id.
+    #[serde(default)]
+    pub template_id: String,
+    /// Event family.
+    #[serde(default)]
+    pub family: String,
+    /// Outcome world-event kind (T45 linkage).
+    #[serde(default)]
+    pub outcome_event_kind: String,
+    /// Resolved binary outcome.
+    #[serde(default)]
+    pub outcome_yes: bool,
+    /// Resolution game time.
+    #[serde(default)]
+    pub resolved_at_ms: i64,
+    /// Monotonic serial.
+    #[serde(default)]
+    pub serial: u64,
+}
+
 /// Persisted T57 event-market state (omitted while empty).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
 pub struct MarketEventsState {
@@ -145,6 +181,10 @@ pub struct MarketEventsState {
     pub scheduled: Vec<MarketEventRuntime>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub history: Vec<MarketEventRuntime>,
+    /// Durable bounded resolution index keyed by event id; survives history
+    /// eviction so late-settling contracts still observe the outcome.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub resolutions: BTreeMap<String, MarketEventResolutionRecord>,
     #[serde(default)]
     pub total_scheduled: u64,
     #[serde(default)]
@@ -161,12 +201,13 @@ impl MarketEventsState {
     /// Whether no T57 state has been recorded.
     #[must_use]
     pub fn is_empty(&self) -> bool {
-        !self.initialized
-            && self.next_serial == 0
-            && self.last_tick.is_none()
-            && self.last_schedule_tick.is_none()
+        // Idle tick guards (`initialized`, `last_tick`, `last_schedule_tick`)
+        // are intentionally not part of emptiness so enabled-but-idle worlds
+        // omit T57 state from snapshots.
+        self.next_serial == 0
             && self.scheduled.is_empty()
             && self.history.is_empty()
+            && self.resolutions.is_empty()
             && self.total_scheduled == 0
             && self.total_resolved == 0
             && self.total_yes == 0
@@ -192,6 +233,10 @@ pub struct MarketEventView {
     pub outcome_event_kind: String,
     /// Linked prediction template id.
     pub linked_prediction_template: String,
+    /// Descriptive influence-channel tags copied from the content template;
+    /// surfaced for audit/UI and not branched on by runtime effects.
+    #[serde(default)]
+    pub channels: Vec<String>,
     /// Target categories.
     pub target_categories: Vec<String>,
     /// Target SKUs.
@@ -285,6 +330,39 @@ impl World {
         }
         out.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.id.cmp(&b.1.id)));
         out
+    }
+
+    /// Deterministic weighted template selection for automatic scheduling.
+    /// Uses `weight_bps` relative weights (lower bounded to 1) on a stable
+    /// seed/serial roll, so higher-weight templates are scheduled more often
+    /// while twins with the same seed stay identical.
+    fn select_scheduled_template<'a>(
+        &self,
+        templates: &'a [(String, MarketEventTemplate)],
+        serial: u64,
+    ) -> Option<&'a (String, MarketEventTemplate)> {
+        if templates.is_empty() {
+            return None;
+        }
+        let total_weight = templates
+            .iter()
+            .map(|(_, template)| u64::try_from(template.weight_bps.max(1)).unwrap_or(1))
+            .sum::<u64>()
+            .max(1);
+        let roll = splitmix64(
+            self.seed
+                ^ fnv1a(b"market_event_schedule")
+                ^ serial.wrapping_mul(0x9E37_79B9_7F4A_7C15),
+        ) % total_weight;
+        let mut cumulative = 0u64;
+        for item in templates {
+            cumulative =
+                cumulative.saturating_add(u64::try_from(item.1.weight_bps.max(1)).unwrap_or(1));
+            if roll < cumulative {
+                return Some(item);
+            }
+        }
+        templates.last()
     }
 
     fn pick_market_event_targets(
@@ -392,6 +470,7 @@ impl World {
             description: truncate_chars(&template.description, MAX_TEXT_CHARS),
             outcome_event_kind: template.outcome_event_kind.clone(),
             linked_prediction_template: template.linked_prediction_template.clone(),
+            channels: template.channels.clone(),
             target_categories: template.target_categories.clone(),
             targets,
             starts_at_ms,
@@ -540,6 +619,30 @@ impl World {
         event.resolved_at_ms = Some(now_ms);
         event.status = "resolved".to_string();
         event.effects_applied = true;
+        self.market_events.resolutions.insert(
+            event.id.clone(),
+            MarketEventResolutionRecord {
+                event_id: event.id.clone(),
+                template_id: event.template_id.clone(),
+                family: event.family.clone(),
+                outcome_event_kind: event.outcome_event_kind.clone(),
+                outcome_yes,
+                resolved_at_ms: now_ms,
+                serial: event.serial,
+            },
+        );
+        while self.market_events.resolutions.len() > MAX_MARKET_EVENT_RESOLUTIONS {
+            let Some(victim) = self
+                .market_events
+                .resolutions
+                .iter()
+                .min_by_key(|(_, record)| (record.resolved_at_ms, record.serial))
+                .map(|(id, _)| id.clone())
+            else {
+                break;
+            };
+            self.market_events.resolutions.remove(&victim);
+        }
         self.market_events.total_resolved = self.market_events.total_resolved.saturating_add(1);
         if outcome_yes {
             self.market_events.total_yes = self.market_events.total_yes.saturating_add(1);
@@ -711,11 +814,12 @@ impl World {
                 .last_schedule_tick
                 .is_none_or(|last| tick.saturating_sub(last) >= interval);
             let max_live = usize::from(cfg.max_active_events.max(1)).min(MAX_MARKET_EVENTS_LIVE);
-            if due_schedule && self.market_events.scheduled.len() < max_live {
-                let serial = self.market_events.next_serial.max(1);
-                let index = usize::try_from(serial % u64::try_from(templates.len()).unwrap_or(1))
-                    .unwrap_or(0);
-                let template = &templates[index.min(templates.len() - 1)].1;
+            let serial = self.market_events.next_serial.max(1);
+            if due_schedule
+                && self.market_events.scheduled.len() < max_live
+                && let Some(selected) = self.select_scheduled_template(&templates, serial)
+            {
+                let template = &selected.1;
                 let lead_ms = i64::try_from(cfg.lead_ticks)
                     .unwrap_or(0)
                     .saturating_mul(tick_ms);
@@ -756,20 +860,15 @@ impl World {
             return None;
         }
         self.market_events
-            .history
-            .iter()
-            .filter(|event| {
-                event.outcome_event_kind == outcome_event_kind
-                    && event
-                        .resolved_at_ms
-                        .is_some_and(|resolved| resolved >= created_at_ms && resolved <= as_of_ms)
+            .resolutions
+            .values()
+            .filter(|record| {
+                record.outcome_event_kind == outcome_event_kind
+                    && record.resolved_at_ms >= created_at_ms
+                    && record.resolved_at_ms <= as_of_ms
             })
-            .max_by(|a, b| {
-                a.resolved_at_ms
-                    .cmp(&b.resolved_at_ms)
-                    .then_with(|| a.serial.cmp(&b.serial))
-            })
-            .and_then(|event| event.outcome_yes)
+            .max_by_key(|record| (record.resolved_at_ms, record.serial))
+            .map(|record| record.outcome_yes)
     }
 
     /// Returns the latest resolved outcome for a market-event family within a
@@ -785,20 +884,15 @@ impl World {
             return None;
         }
         self.market_events
-            .history
-            .iter()
-            .filter(|event| {
-                event.family == family
-                    && event
-                        .resolved_at_ms
-                        .is_some_and(|resolved| resolved >= created_at_ms && resolved <= as_of_ms)
+            .resolutions
+            .values()
+            .filter(|record| {
+                record.family == family
+                    && record.resolved_at_ms >= created_at_ms
+                    && record.resolved_at_ms <= as_of_ms
             })
-            .max_by(|a, b| {
-                a.resolved_at_ms
-                    .cmp(&b.resolved_at_ms)
-                    .then_with(|| a.serial.cmp(&b.serial))
-            })
-            .and_then(|event| event.outcome_yes)
+            .max_by_key(|record| (record.resolved_at_ms, record.serial))
+            .map(|record| record.outcome_yes)
     }
 
     fn market_event_view(&self, event: &MarketEventRuntime) -> MarketEventView {
@@ -810,6 +904,7 @@ impl World {
             description: event.description.clone(),
             outcome_event_kind: event.outcome_event_kind.clone(),
             linked_prediction_template: event.linked_prediction_template.clone(),
+            channels: event.channels.clone(),
             target_categories: event.target_categories.clone(),
             targets: event.targets.clone(),
             target_names: event
@@ -885,10 +980,6 @@ impl World {
         let history_cap = usize::try_from(cfg.max_history_events)
             .unwrap_or(MAX_MARKET_EVENTS_HISTORY)
             .min(MAX_MARKET_EVENTS_HISTORY);
-        if self.market_events.history.len() > history_cap {
-            let overflow = self.market_events.history.len() - history_cap;
-            self.market_events.history.drain(0..overflow);
-        }
         let demand_limit = i64::try_from(cfg.max_demand_shock_bps.min(5_000)).unwrap_or(1_500);
         let supply_limit = i64::try_from(cfg.max_supply_shock_bps.min(5_000)).unwrap_or(500);
         let attention_limit = i64::try_from(cfg.max_attention_bps.min(10_000)).unwrap_or(2_500);
@@ -925,6 +1016,50 @@ impl World {
         }
         for event in &mut self.market_events.history {
             sanitize_event(event, demand_limit, supply_limit, attention_limit);
+        }
+        // Legacy snapshots without a durable resolution index seed it from
+        // resolved history rows before history is pruned to cap.
+        let legacy_resolutions: Vec<MarketEventResolutionRecord> = self
+            .market_events
+            .history
+            .iter()
+            .filter_map(|event| {
+                if event.status == "resolved" {
+                    Some(MarketEventResolutionRecord {
+                        event_id: event.id.clone(),
+                        template_id: event.template_id.clone(),
+                        family: event.family.clone(),
+                        outcome_event_kind: event.outcome_event_kind.clone(),
+                        outcome_yes: event.outcome_yes?,
+                        resolved_at_ms: event.resolved_at_ms?,
+                        serial: event.serial,
+                    })
+                } else {
+                    None
+                }
+            })
+            .collect();
+        for record in legacy_resolutions {
+            self.market_events
+                .resolutions
+                .entry(record.event_id.clone())
+                .or_insert(record);
+        }
+        if self.market_events.history.len() > history_cap {
+            let overflow = self.market_events.history.len() - history_cap;
+            self.market_events.history.drain(0..overflow);
+        }
+        while self.market_events.resolutions.len() > MAX_MARKET_EVENT_RESOLUTIONS {
+            let Some(victim) = self
+                .market_events
+                .resolutions
+                .iter()
+                .min_by_key(|(_, record)| (record.resolved_at_ms, record.serial))
+                .map(|(id, _)| id.clone())
+            else {
+                break;
+            };
+            self.market_events.resolutions.remove(&victim);
         }
     }
 }

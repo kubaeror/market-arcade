@@ -902,6 +902,63 @@ fn quiet_counter_preserves_old_deal_and_escrow_on_invalid_replacement() {
 }
 
 #[test]
+fn disabled_realism_quiet_counter_keeps_legacy_snapshot_without_counter_of() {
+    let (mut world, alice) = setup("Alice");
+    assert!(!world.rules.simulation.realism.enabled);
+    unlock_cipher(&mut world, &alice, 1);
+    let cp = world.quiet.counterparties.get("qc_1").expect("cp").clone();
+    let holdings = world.quiet_counterparty_holdings(&cp.id);
+    let (sku, _) = holdings
+        .iter()
+        .find(|(sku, qty)| sku.ends_with("_stack") && **qty >= 2)
+        .map(|(sku, qty)| (sku.clone(), *qty))
+        .expect("counterparty stack");
+    let receive_fvm = world.venue_unit_fvm_cents(&sku, None);
+    let receive_value =
+        engine::valuation::mul_div_sat(receive_fvm, cp.archetype.default_receive_pct_bps(), 10_000);
+    let required =
+        engine::valuation::mul_div_sat(receive_value, 10_000 + cp.archetype.margin_bps(), 10_000);
+    let request = QuietDealRequest {
+        counterparty_id: Some(cp.id.clone()),
+        receive_stacks: vec![StackLine {
+            sku: sku.clone(),
+            qty: 1,
+        }],
+        profile_topup_cents: required * 80 / 100,
+        ..QuietDealRequest::default()
+    };
+    let old = world
+        .create_quiet_deal(&alice, &request, T0)
+        .expect("countered");
+    assert_eq!(old.status, QuietDealStatus::Countered);
+    let replacement = world
+        .counter_quiet_deal(&alice, &old.id, &request, T0)
+        .expect("valid counter");
+    assert!(replacement.counter_of.is_none());
+    assert!(
+        world
+            .quiet_deal(&alice, &replacement.id)
+            .expect("stored")
+            .counter_of
+            .is_none()
+    );
+    assert!(world.realism.is_empty());
+    let snapshot = world.to_snapshot_value().expect("snapshot");
+    assert!(snapshot.get("realism").is_none());
+    let deals = snapshot
+        .get("quiet")
+        .and_then(|quiet| quiet.get("deals"))
+        .and_then(serde_json::Value::as_object)
+        .expect("quiet deals");
+    for (_, deal) in deals {
+        assert!(
+            deal.get("counter_of").is_none(),
+            "disabled realism must not add counter_of snapshot delta: {deal}"
+        );
+    }
+}
+
+#[test]
 fn quiet_tick_leak_marks_entry_and_never_repeats_for_same_trade() {
     let (mut world, alice) = setup("Alice");
     unlock_cipher(&mut world, &alice, 5);

@@ -307,9 +307,11 @@ impl crate::world::World {
             new_request.counterparty_id = Some(fallback_counterparty);
         }
         let mut new_deal = trial.create_quiet_deal(profile_id, &new_request, now_ms)?;
-        new_deal.counter_of = Some(deal_id.to_string());
-        if let Some(stored) = trial.quiet.deals.get_mut(&new_deal.id) {
-            stored.counter_of = Some(deal_id.to_string());
+        if trial.realism_enabled() && trial.rules.simulation.realism.negotiation_depth_enabled {
+            new_deal.counter_of = Some(deal_id.to_string());
+            if let Some(stored) = trial.quiet.deals.get_mut(&new_deal.id) {
+                stored.counter_of = Some(deal_id.to_string());
+            }
         }
         *self = trial;
         Ok(new_deal)
