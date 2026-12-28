@@ -537,6 +537,9 @@ variable (otherwise `404 not_found`).
 | `GET` | `/api/legacy-hall` | public | `routes::narratives::legacy_hall` |
 | `GET` | `/api/analyst/consensus` | public | `consensus` |
 | `GET` | `/api/analyst/sentiment` | public | `sentiment` |
+| `GET` | `/api/analyst/track-records` | public | `track_records` |
+| `GET` | `/api/realism/overview` | public | `overview` |
+| `GET` | `/api/event-markets` | public | `event_markets` |
 | `GET` | `/api/armory` | optional cookie | `status` |
 | `GET` | `/api/armory/challenges` | optional cookie | `challenges` |
 | `GET` | `/api/armory/history` | optional cookie | `history` |
@@ -715,8 +718,11 @@ variable (otherwise `404 not_found`).
 | `GET` | `/api/operator/economy/metrics` | Bearer operator | `routes::economy::metrics` |
 | `POST` | `/api/operator/economy/pause` | Bearer operator | `routes::economy::pause` |
 | `POST` | `/api/operator/economy/population` | Bearer operator | `routes::economy::population` |
+| `POST` | `/api/operator/economy/scenarios/run` | Bearer operator | `routes::scenario::run` |
 | `POST` | `/api/operator/economy/step` | Bearer operator | `routes::economy::step` |
 | `GET` | `/api/operator/economy/summary` | Bearer operator | `routes::economy::summary` |
+| `POST` | `/api/operator/economy/telemetry/export` | Bearer operator | `routes::scenario::export_telemetry` |
+| `GET` | `/api/operator/economy/trace` | Bearer operator | `routes::economy::event_trace` |
 | `POST` | `/api/operator/lots/{id}/cancel` | Bearer operator | `crate::routes::lots::operator_cancel_lot` |
 | `GET` | `/api/operator/profiles` | Bearer operator | `list_profiles` |
 | `POST` | `/api/operator/profiles/purge` | Bearer operator | `purge_retired_profiles` |
@@ -844,7 +850,7 @@ server-side.
 | 415 Unsupported Media Type | `unsupported_media_type` |
 | 422 Unprocessable Entity | `invalid_request` (JSON decoded but required field/type invalid) |
 | 429 Too Many Requests | `rate_limited` (read/mutation rate limit, client-error reporting or operator-auth throttling; includes `Retry-After`) |
-| 500 Internal Server Error | `cookie_error`, `image_unavailable`, `internal_error` |
+| 500 Internal Server Error | `cookie_error`, `image_unavailable`, `internal_error`, `telemetry_export_too_large` |
 | 503 Service Unavailable | `games_unavailable`, `sse_unavailable` (concurrent `/api/events` subscriber cap reached), `writer_lock_lost` (mutating API calls after this process lost the PostgreSQL writer lock; `/api/ready` also uses HTTP 503 with its readiness JSON shape) |
 | 504 Gateway Timeout | `request_timeout` (safe non-SSE `GET`/`HEAD` request exceeded `REQUEST_TIMEOUT_SECS`; mutations are not cancelled) |
 
@@ -864,7 +870,7 @@ Liveness, database reachability and loaded data versions/counts. No auth.
   "catalog_version": "1.0.0",
   "content_version": "1.0.0",
   "catalog_counts": { "categories": 17, "rarities": 19, "collections": 110, "base_items": 17969, "skus": 38330, "containers": 473 },
-  "content_counts": { "contacts": 12, "quests": 271, "titles": 28, "world_events": 5, "flash_events": 19, "macro_events": 6, "predictions": 9, "rival_challenges": 8, "firms": 28, "office_items": 28 }
+  "content_counts": { "contacts": 12, "quests": 271, "titles": 28, "world_events": 5, "flash_events": 19, "macro_events": 6, "predictions": 12, "rival_challenges": 8, "firms": 28, "office_items": 28 }
 }
 ```
 
@@ -1153,7 +1159,7 @@ Public config subset for the app shell and profile picker. No auth.
     "world_events": 5,
     "flash_events": 19,
     "macro_events": 6,
-    "predictions": 9,
+    "predictions": 12,
     "rival_challenges": 8,
     "firms": 28,
     "office_items": 28
@@ -2226,7 +2232,8 @@ Read-only operator money-supply and macro-ledger summary. Requires
 `Authorization: Bearer <OPERATOR_KEY>`. Reports the total cash in profile,
 agent/venue and house wallets (including escrow), wallet splits, tracked
 external-sector net inflow/issuance/remittance, house fees, minted capital
-categories, prediction-pool and credit-issuance tracking, conservation residual (`total_cents - external_net_inflow_cents`,
+categories, prediction-pool, config-gated instrument escrow (`instrument_pools_cents`)
+and credit-issuance tracking, conservation residual (`total_cents - external_net_inflow_cents`,
 zero for a conserved fresh world), wallet/active-agent counts and macro-account
 mirrors. No secrets, profile names or PII are included.
 
@@ -2244,6 +2251,7 @@ mirrors. No secrets, profile names or PII are included.
   "profiles_cents": 0,
   "agents_cents": 104820000,
   "prediction_pools_cents": 0,
+  "instrument_pools_cents": 0,
   "house_cents": 27000000,
   "escrow_cents": 0,
   "external_net_inflow_cents": 131820000,
@@ -7801,6 +7809,37 @@ Endpoints:
   bullish_bps, bearish_bps, neutral_bps, sample_size, updated_at_ms,
   analysts, signal_board, revision, world_time_ms}`; sentiment samples active
   registered firms (content fallback before initialization).
+- `GET /api/analyst/track-records` — public, read-only T56 view:
+  `{enabled, records: [AnalystTrackRecordView], metrics: ForecastMetrics,
+  rumor_cycles: [RumorCycleRecord], revision, world_time_ms}`. Records are
+  derived from T44 `forecasts.stats` (issued/updates/evaluated/correct,
+  accuracy_bps=correct*10000/evaluated, score_bps, bias_bps) and `metrics` is
+  the exact T44 aggregate; no duplicate model is maintained. Sorted by score,
+  accuracy, evaluated, firm id and capped at 128. With
+  `simulation.realism.enabled=false` returns `enabled:false` and empty
+  records/cycles without mutating state.
+- `GET /api/realism/overview` — public, read-only T56/T57 overview:
+  `{enabled, sponsor_contracts, sponsor_stories, total_sponsor_paid_cents,
+  total_external_sponsor_cents, track_records, rumor_cycles, negotiations,
+  negotiation_rounds, auction_events, prediction_depth, revision,
+  world_time_ms}`. Sponsor/league stories and negotiation rows expose public
+  labels and USD-ready integer cents only. Disabled config returns an empty
+  `enabled:false` view and never mutates state or revision. `GET
+  /api/agents/{id}` additively includes `sponsorships` and
+  `analyst_track_record` when T56 is enabled.
+- `GET /api/event-markets` — public, read-only T57 view:
+  `{enabled, scheduled: [MarketEventView], history: [MarketEventView],
+  total_scheduled, total_resolved, total_yes, total_no, effects_applied_count,
+  revision, world_time_ms}`. Each row carries template/family/name,
+  target SKUs and display names, scheduled start/resolve times, bounded
+  demand/supply/attention bps, `status` (`scheduled`/`active`/`resolved`),
+  `effects_applied`, and `outcome_yes` (`null` until the scheduled resolution
+  time, then boolean). `GET /api/legacy-hall` additively exposes bounded
+  `season_champions` and `narrative_event_history` (empty while T57 is
+  disabled). With `simulation.market_events.enabled=false` the event-markets
+  route returns an empty `enabled:false` view without mutation and the
+  legacy-hall history array is empty. T57 state is sparse and snapshot-omitted
+  while empty.
 
 ### Trader leagues, seasons and leaderboard
 
