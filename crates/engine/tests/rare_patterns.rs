@@ -277,11 +277,25 @@ fn virtual_phased_offers_are_consistent_unique_and_restart_safe() {
         .create_profile("Phased Buyer", Difficulty::Standard, None, T0)
         .expect("profile")
         .id;
-    world
-        .profile_mut(&profile)
-        .expect("profile exists")
+    let current = world
+        .profile(&profile)
+        .expect("profile")
         .balances
-        .vault_cents = 5_000_000_000;
+        .vault_cents;
+    if 5_000_000_000 > current {
+        let now = world.world_time_ms;
+        engine::economy::fund_external_contribution(
+            &mut world,
+            &profile,
+            domain::enums::Wallet::Vault,
+            5_000_000_000 - current,
+            engine::economy::ExternalFundingKind::EntrantCapital,
+            Some("test_rare_pattern_funding".to_string()),
+            "test rare pattern funding",
+            now,
+        )
+        .expect("fund test profile");
+    }
     let offer = world.vault_available_offer_instances(&sku)[0].clone();
     let quote = instance_quote(&world, &offer, Some(&profile)).expect("offer quote");
     let request = CheckoutRequest {
