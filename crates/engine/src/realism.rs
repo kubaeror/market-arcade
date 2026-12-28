@@ -2243,7 +2243,7 @@ impl World {
             return None;
         }
         let profile_ok = self.profile(actor_id).is_some();
-        let bot = self.bots.bots.values().find(|bot| bot.actor_id == actor_id);
+        let bot = self.bot_firm_for_actor(actor_id);
         if !profile_ok && bot.is_none() && !self.venue_accounts.accounts.contains_key(actor_id) {
             return None;
         }
@@ -2449,10 +2449,7 @@ impl World {
             return;
         }
         let Some((firm_id, archetype)) = self
-            .bots
-            .bots
-            .values()
-            .find(|bot| bot.actor_id == actor_id)
+            .bot_firm_for_actor(actor_id)
             .map(|bot| (bot.id.clone(), bot.archetype.clone()))
         else {
             return;

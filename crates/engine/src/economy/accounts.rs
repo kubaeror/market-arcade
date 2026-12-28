@@ -280,7 +280,7 @@ impl World {
         let bot = self
             .firm_id_for_actor_alias(actor_id)
             .and_then(|firm_id| self.bots.bots.get(&firm_id))
-            .or_else(|| self.bots.bots.values().find(|bot| bot.actor_id == actor_id));
+            .or_else(|| self.bot_firm_for_actor(actor_id));
         let (external_inflow_cents, fees_cents, weekly_budget_cents, weekly_spent_cents) =
             if let Some(bot) = bot {
                 (
@@ -389,13 +389,7 @@ impl World {
         let Some(firm_id) = self
             .firm_id_for_actor_alias(actor_id)
             .filter(|firm_id| self.bots.bots.contains_key(firm_id))
-            .or_else(|| {
-                self.bots
-                    .bots
-                    .values()
-                    .find(|bot| bot.actor_id == actor_id)
-                    .map(|bot| bot.id.clone())
-            })
+            .or_else(|| self.bot_firm_id_for_actor(actor_id))
         else {
             return self.agent_financials(actor_id);
         };
@@ -484,7 +478,7 @@ impl World {
         if self
             .firm_id_for_actor_alias(actor_id)
             .is_some_and(|firm_id| self.bots.bots.contains_key(&firm_id))
-            || self.bots.bots.values().any(|bot| bot.actor_id == actor_id)
+            || self.is_registered_bot_actor(actor_id)
         {
             let _ = self.refresh_agent_accounting(actor_id);
         }
@@ -502,13 +496,7 @@ impl World {
         let bot_id = self
             .firm_id_for_actor_alias(actor_id)
             .filter(|firm_id| self.bots.bots.contains_key(firm_id))
-            .or_else(|| {
-                self.bots
-                    .bots
-                    .values()
-                    .find(|bot| bot.actor_id == actor_id)
-                    .map(|bot| bot.id.clone())
-            });
+            .or_else(|| self.bot_firm_id_for_actor(actor_id));
         if let Some(bot_id) = bot_id {
             if let Some(bot) = self.bots.bots.get_mut(&bot_id) {
                 bot.fees_cents = bot.fees_cents.saturating_add(amount_cents);
