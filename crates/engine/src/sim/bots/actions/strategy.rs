@@ -130,38 +130,49 @@ impl World {
                         }
                         match side {
                             OrderSide::Buy => {
-                                cache
-                                    .open_buy_skus
-                                    .entry(order.owner_id.clone())
-                                    .or_default()
-                                    .insert(order.sku.clone());
-                                let count = cache
-                                    .open_buy_counts
-                                    .entry(order.owner_id.clone())
-                                    .or_insert(0);
-                                *count = count.saturating_add(1);
+                                if let Some(skus) = cache.open_buy_skus.get_mut(&order.owner_id) {
+                                    if !skus.contains(&order.sku) {
+                                        skus.insert(order.sku.clone());
+                                    }
+                                } else {
+                                    let mut skus = BTreeSet::new();
+                                    skus.insert(order.sku.clone());
+                                    cache.open_buy_skus.insert(order.owner_id.clone(), skus);
+                                }
+                                if let Some(count) = cache.open_buy_counts.get_mut(&order.owner_id)
+                                {
+                                    *count = count.saturating_add(1);
+                                } else {
+                                    cache.open_buy_counts.insert(order.owner_id.clone(), 1);
+                                }
                             }
                             OrderSide::Sell => {
-                                cache
-                                    .open_sell_skus
-                                    .entry(order.owner_id.clone())
-                                    .or_default()
-                                    .insert(order.sku.clone());
-                                let count = cache
-                                    .open_sell_counts
-                                    .entry(order.owner_id.clone())
-                                    .or_insert(0);
-                                *count = count.saturating_add(1);
-                                cache
-                                    .asks
-                                    .entry(order.sku.clone())
-                                    .or_default()
-                                    .push(BotBestAsk {
-                                        price_cents: price,
-                                        seq: order.seq,
-                                        order_id: order.id.clone(),
-                                        owner_id: order.owner_id.clone(),
-                                    });
+                                if let Some(skus) = cache.open_sell_skus.get_mut(&order.owner_id) {
+                                    if !skus.contains(&order.sku) {
+                                        skus.insert(order.sku.clone());
+                                    }
+                                } else {
+                                    let mut skus = BTreeSet::new();
+                                    skus.insert(order.sku.clone());
+                                    cache.open_sell_skus.insert(order.owner_id.clone(), skus);
+                                }
+                                if let Some(count) = cache.open_sell_counts.get_mut(&order.owner_id)
+                                {
+                                    *count = count.saturating_add(1);
+                                } else {
+                                    cache.open_sell_counts.insert(order.owner_id.clone(), 1);
+                                }
+                                let ask = BotBestAsk {
+                                    price_cents: price,
+                                    seq: order.seq,
+                                    order_id: order.id.clone(),
+                                    owner_id: order.owner_id.clone(),
+                                };
+                                if let Some(asks) = cache.asks.get_mut(&order.sku) {
+                                    asks.push(ask);
+                                } else {
+                                    cache.asks.insert(order.sku.clone(), vec![ask]);
+                                }
                             }
                         }
                     }
@@ -2228,6 +2239,70 @@ mod tests {
         assert_eq!(price_after_fill, 1_100);
         assert_eq!(instance_after_fill.id, inst_b);
         let _ = (ask_b, ask_a2, ask_c);
+    }
+
+    #[test]
+    fn bot_book_cache_aggregates_duplicate_owner_sku_and_sorts_all_asks() {
+        let mut world = load_world();
+        let seller_a = profile(&mut world, "DupSellerA");
+        let seller_b = profile(&mut world, "DupSellerB");
+        let buyer = profile(&mut world, "DupBuyer");
+        if let Some(profile) = world.profile_mut(&buyer) {
+            profile.balances.market_cents = 1_000_000;
+        }
+        let sku = unique_sku(&world);
+        let inst_a1 = mint_unique(&mut world, &seller_a, &sku);
+        let inst_a2 = mint_unique(&mut world, &seller_a, &sku);
+        let inst_b = mint_unique(&mut world, &seller_b, &sku);
+        let _ask_a1 = place_ask(&mut world, &seller_a, &sku, 1_000, &inst_a1);
+        let _ask_b = place_ask(&mut world, &seller_b, &sku, 1_100, &inst_b);
+        let _ask_a2 = place_ask(&mut world, &seller_a, &sku, 1_200, &inst_a2);
+        for price in [400_i64, 300_i64] {
+            world
+                .place_order(
+                    &buyer,
+                    &OrderRequest {
+                        kind: "limit".to_string(),
+                        side: "buy".to_string(),
+                        sku: sku.clone(),
+                        price_cents: Some(price),
+                        qty: 1,
+                        ..OrderRequest::default()
+                    },
+                    world.world_time_ms,
+                )
+                .expect("buy");
+        }
+        world.bot_book_cache_init();
+        let cache = world.bots.book_cache.as_ref().expect("cache");
+        assert_eq!(cache.open_sell_counts.get(&seller_a), Some(&2));
+        assert_eq!(cache.open_sell_counts.get(&seller_b), Some(&1));
+        assert_eq!(
+            cache.open_sell_skus.get(&seller_a),
+            Some(&BTreeSet::from([sku.clone()]))
+        );
+        assert_eq!(
+            cache.open_buy_counts.get(&buyer),
+            Some(&2),
+            "duplicate owner SKU buys still count separately"
+        );
+        assert_eq!(
+            cache.open_buy_skus.get(&buyer),
+            Some(&BTreeSet::from([sku.clone()]))
+        );
+        let asks = cache.asks.get(&sku).expect("asks");
+        assert_eq!(
+            asks.iter()
+                .map(|ask| (ask.price_cents, ask.owner_id.as_str()))
+                .collect::<Vec<_>>(),
+            vec![
+                (1_000, seller_a.as_str()),
+                (1_100, seller_b.as_str()),
+                (1_200, seller_a.as_str()),
+            ],
+            "all asks retained in price order even for duplicate owner/SKU"
+        );
+        assert_eq!(cache.recent_sell_skus, vec![sku]);
     }
 
     #[test]
