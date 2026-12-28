@@ -138,6 +138,15 @@ fn assert_invariants(world: &World, label: &str, sample_limit: usize) {
     );
 }
 
+fn signed_supply_change_bps(prev_supply_total: i64, current_supply_total: i64) -> i64 {
+    if prev_supply_total <= 0 {
+        return 0;
+    }
+    let delta = i128::from(current_supply_total) - i128::from(prev_supply_total);
+    let delta = i64::try_from(delta).unwrap_or(if delta < 0 { i64::MIN } else { i64::MAX });
+    engine::valuation::mul_div_sat(delta, 10_000, prev_supply_total)
+}
+
 fn run_extended_soak(days: u64, seed: u64, bands: BTreeMap<String, u32>, release: bool) -> u128 {
     let plan = soak_plan(days, release);
     let started = Instant::now();
@@ -152,17 +161,15 @@ fn run_extended_soak(days: u64, seed: u64, bands: BTreeMap<String, u32>, release
         let supply = money_supply(&world);
         assert_eq!(supply.conservation_residual_cents, 0);
         if prev_supply_total > 0 {
-            let signed_growth_bps = engine::valuation::mul_div_sat(
-                supply.total_cents.saturating_sub(prev_supply_total),
-                10_000,
-                prev_supply_total,
-            );
+            let signed_growth_bps = signed_supply_change_bps(prev_supply_total, supply.total_cents);
+            let abs_growth_bps = i128::from(signed_growth_bps).abs();
             assert!(
-                signed_growth_bps.abs() <= plan.max_daily_growth_abs_bps,
+                abs_growth_bps <= i128::from(plan.max_daily_growth_abs_bps),
                 "soak day {day}: daily supply growth {signed_growth_bps} bps (signed) exceeds absolute bound {} bps",
                 plan.max_daily_growth_abs_bps
             );
-            max_daily_growth_abs_bps = max_daily_growth_abs_bps.max(signed_growth_bps.abs());
+            max_daily_growth_abs_bps =
+                max_daily_growth_abs_bps.max(i64::try_from(abs_growth_bps).unwrap_or(i64::MAX));
         }
         prev_supply_total = supply.total_cents;
         day_boundaries += 1;
@@ -239,6 +246,18 @@ fn soak_plan_is_bounded_and_budget_assertion_rejects_overruns() {
     assert_eq!(soak_plan(14, false).budget_ms, 8 * release_14.budget_ms);
     assert!(std::panic::catch_unwind(|| soak_plan(0, true)).is_err());
     assert!(std::panic::catch_unwind(|| soak_plan(31, true)).is_err());
+}
+
+#[test]
+fn signed_supply_change_bps_preserves_negative_contractions() {
+    assert_eq!(signed_supply_change_bps(0, 1_000), 0);
+    assert_eq!(signed_supply_change_bps(1_000, 1_000), 0);
+    assert_eq!(signed_supply_change_bps(1_000, 1_100), 1_000);
+    assert_eq!(signed_supply_change_bps(1_000, 900), -1_000);
+    assert_eq!(signed_supply_change_bps(1_000, 999), -10);
+    // Extreme contraction clamps i128 delta to i64::MIN before mul_div_sat and
+    // stays negative (previously saturating_sub clamped contraction to 0).
+    assert!(signed_supply_change_bps(i64::MAX, i64::MIN) < 0);
 }
 
 #[test]
