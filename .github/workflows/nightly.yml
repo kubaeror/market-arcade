@@ -25,7 +25,9 @@ jobs:
   rust-slow:
     name: Rust release perf/PostgreSQL/catch-up tests
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    # Step timeouts sum to 60m (10+10+10+20+10); keep 20m margin for runner/
+    # build overhead.
+    timeout-minutes: 80
     services:
       postgres:
         # Same pinned Postgres 18 base/digest as the PR CI `postgres` job.
@@ -220,7 +222,8 @@ jobs:
   chaos-restore:
     name: Chaos, crash recovery and restore drill (no DB/network)
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    # Step timeouts sum to 25m (10+10+5); 10m job margin.
+    timeout-minutes: 35
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable

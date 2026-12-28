@@ -31,13 +31,14 @@ no repository secrets (only the throwaway Postgres service credentials).
 
 Jobs:
 
-- **`rust-slow`** (60-minute job timeout; step timeout sum 50 minutes): runs
-  ignored/release tests sequentially against the Postgres service with
-  `TEST_DATABASE_URL`:
+- **`rust-slow`** (80-minute job timeout; 20-minute margin over the 60-minute
+  step timeout sum 10+10+10+20+10): runs ignored/release tests sequentially
+  against the Postgres service with `TEST_DATABASE_URL`:
   1. `cargo test --locked --release -p persistence --test postgres_store -- --ignored --nocapture` (step timeout 10m)
   2. `cargo test --locked --release -p server --test postgres_bootstrap -- --ignored --nocapture` (step timeout 10m)
-  3. `cargo test --locked --release -p server --test perf -- --ignored --nocapture` (step timeout 20m)
-  4. `cargo test --locked --release -p engine --test sim_flow -- --ignored --nocapture`
+  3. `cargo test --locked --release -p persistence --test postgres_chaos -- --ignored --nocapture --test-threads=1` (step timeout 10m)
+  4. `cargo test --locked --release -p server --test perf -- --ignored --nocapture` (step timeout 20m)
+  5. `cargo test --locked --release -p engine --test sim_flow -- --ignored --nocapture`
      (30-day catch-up and throughput benchmarks; step timeout 10m)
   Logs tee to `nightly-logs/*.log` and upload as artifact `nightly-rust-logs`
   (14-day retention, also on failure).
@@ -71,8 +72,9 @@ Jobs:
   `VAULT730_RUN_30D_SOAK=1`, step timeout 40 minutes, total budget 1,350 s
   (45 s/day); log artifact `nightly-soak-30d-logs` (14-day retention). The
   scheduled daily run stays on the 14-day tier.
-- **`chaos-restore`** (20-minute job timeout, no PostgreSQL service, no
-  network): `cargo test --locked -p persistence --test chaos_restore`,
+- **`chaos-restore`** (35-minute job timeout with 10-minute margin over the
+  25-minute step timeout sum 10+10+5; no PostgreSQL service, no network):
+  `cargo test --locked -p persistence --test chaos_restore`,
   `cargo test --locked -p server --test chaos_recovery`, and the stub-tool
   script suites `bash scripts/tests/test-restore-drill.sh` +
   `bash scripts/tests/test-backup-restore.sh`; log artifact
@@ -100,11 +102,15 @@ tests below; the heavy 14/30-day soak tiers are nightly/CI-only.
 ### T63 fuzz/mutation, replay matrix and simulation analytics
 
 - **Fuzz/mutation:** `crates/engine/tests/fuzz_mutation.rs` — bounded
-  deterministic malformed JSON + boundary command corpus, mutated curated
-  config and mutated world snapshots (no panic; accepted worlds invariant-clean
-  and round-tripping; rejected inputs never mutate state). Iterations default
-  64 (`VAULT730_FUZZ_ITERATIONS` clamped 16..=512), 120 s ceiling per test;
-  CI `rust` explicit step 64 iterations/10-minute timeout; nightly
+  deterministic malformed JSON + mutable-`splitmix64` boundary command corpus
+  with explicit empty/oversized (0/129) item/instance_id collections, mutated
+  curated config and mutated world snapshots (no panic; accepted worlds
+  invariant-clean, exact money-conserving and round-tripping; preview-only and
+  rejected calls snapshot-verified not to mutate state; pristine legacy
+  fixture house-reserve exemption explicitly tested while corrupted current
+  conservation is rejected). Iterations default 64
+  (`VAULT730_FUZZ_ITERATIONS` clamped 16..=512), 120 s ceiling per test; CI
+  `rust` explicit step 64 iterations/10-minute timeout; nightly
   `fuzz-analytics` release step 256 iterations/15-minute timeout.
 - **Cross-platform replay determinism:** `crates/engine/tests/replay_determinism.rs`
   emits canonical 16-hex FNV-1a fingerprint over sorted JSON for fixed
@@ -119,7 +125,8 @@ tests below; the heavy 14/30-day soak tiers are nightly/CI-only.
   JSON (`short_seed730.json`/`long_seed730.json` fixtures), emits deterministic
   wealth/activity distributions, comparison deltas and calibration checks
   (hard failure on invariant/conservation/deadline issues; warnings on wealth
-  Gini/top-share/inflation bounds; `--strict` fails on warnings). Golden
+  Gini/top-share/inflation bounds and zero wealth participants; `--strict`
+  fails on warnings; code-point sorting). Golden
   report `scripts/fixtures/sim_analytics/report.json` is byte-compared by
   `scripts/tests/test-sim-analytics.mjs`; CI `ops-scripts` and nightly
   `fuzz-analytics` run it. Full contract: [`docs/ANALYTICS.md`](ANALYTICS.md).

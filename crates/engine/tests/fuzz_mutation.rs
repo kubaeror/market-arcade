@@ -146,6 +146,27 @@ fn pick_i64(roll: u64) -> i64 {
     }
 }
 
+const OVERSIZED_COLLECTION: usize = 129;
+
+fn collection_len(roll: u64) -> usize {
+    match roll % 5 {
+        0 => 0,
+        1 => 1,
+        2 => 2,
+        3 => 8,
+        _ => OVERSIZED_COLLECTION,
+    }
+}
+
+fn record_collection_len(len: usize, saw_empty: &mut bool, saw_oversized: &mut bool) {
+    if len == 0 {
+        *saw_empty = true;
+    }
+    if len >= OVERSIZED_COLLECTION {
+        *saw_oversized = true;
+    }
+}
+
 fn pick_u64(roll: u64) -> u64 {
     match roll % 6 {
         0 => 0,
@@ -212,93 +233,163 @@ fn malformed_command_corpus_never_panics_or_breaks_invariants() {
     let (mut world, profile, sku) = fuzz_world(730);
     let mut rejected = 0u32;
     let mut accepted = 0u32;
+    let mut saw_empty_collection = false;
+    let mut saw_oversized_collection = false;
     for step in 0..iterations {
-        let roll = splitmix64(0xF00D_u64 ^ (step as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15));
-        let r = || {
-            let mut next = roll ^ (step as u64).wrapping_mul(0x517C_C1B7_2722_0A95);
-            next = splitmix64(next);
-            next
+        // Real mutable splitmix64 stream: every draw advances state, so
+        // independent fields/collections are not correlated copies.
+        let mut rng_state = 0xF00D_u64 ^ (step as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15);
+        let mut next = || {
+            rng_state = rng_state.wrapping_add(0x9E37_79B9_7F4A_7C15);
+            splitmix64(rng_state)
         };
         let command = step % 4;
-        let outcome: Result<bool, String> = catch_unwind(AssertUnwindSafe(|| match command {
-            0 => {
-                let request = OrderRequest {
-                    kind: pick_string(r(), ""),
-                    side: pick_string(r(), "buy"),
-                    sku: pick_string(r(), &sku),
-                    price_cents: (r() % 2 == 0).then(|| pick_i64(r())),
-                    qty: pick_i64(r()),
-                    tip_qty: (r() % 2 == 0).then(|| pick_i64(r())),
-                    instance_ids: (r() % 2 == 0)
-                        .then(|| vec![String::new(), "inst_\u{0}".to_string(), "i".repeat(2048)]),
-                    max_price_per_unit_cents: (r() % 2 == 0).then(|| pick_i64(r())),
-                    min_price_per_unit_cents: (r() % 2 == 0).then(|| pick_i64(r())),
-                    quote_id: (r() % 2 == 0).then(|| pick_string(r(), "quote_1")),
-                };
-                let preview = world.preview_order(&profile, &request);
-                let placed = world.place_order(&profile, &request, world.world_time_ms);
-                let ok = preview.is_ok() || placed.is_ok();
-                Ok(ok)
-            }
-            1 => {
-                let lines = (0..=(r() % 3))
-                    .map(|_| CheckoutLineRequest {
-                        instance_id: (r() % 2 == 0).then(|| pick_string(r(), "inst")),
-                        sku: (r() % 2 == 0).then(|| pick_string(r(), &sku)),
-                        qty: (r() % 2 == 0).then(|| pick_u64(r())),
-                        expected_unit_price_cents: (r() % 2 == 0).then(|| pick_i64(r())),
-                    })
-                    .collect();
-                let request = CheckoutRequest {
-                    items: lines,
-                    expected_total_cents: (r() % 2 == 0).then(|| pick_i64(r())),
-                    accept_changed: r() % 2 == 0,
-                };
-                let preview = world.preview_checkout(&profile, &request);
-                let executed = world.execute_checkout(&profile, &request, world.world_time_ms);
-                Ok(preview.is_ok() || executed.is_ok())
-            }
-            2 => {
-                let lines = (0..=(r() % 3))
-                    .map(|_| BuybackLineRequest {
-                        instance_id: (r() % 2 == 0).then(|| pick_string(r(), "inst")),
-                        sku: (r() % 2 == 0).then(|| pick_string(r(), &sku)),
-                        qty: (r() % 2 == 0).then(|| pick_u64(r())),
-                        stack_id: None,
-                    })
-                    .collect();
-                let request = BuybackRequest { items: lines };
-                let preview = world.preview_buyback(&profile, &request);
-                let executed = world.execute_buyback(&profile, &request, world.world_time_ms);
-                Ok(preview.is_ok() || executed.is_ok())
-            }
-            _ => {
-                let request = WantedAdRequest {
-                    criteria: WantedCriteria {
-                        sku: (r() % 2 == 0).then(|| pick_string(r(), &sku)),
-                        base_id: (r() % 2 == 0).then(|| pick_string(r(), "base")),
-                        wear: (r() % 2 == 0).then(|| pick_string(r(), "fn")),
-                        edition: (r() % 2 == 0).then(|| pick_string(r(), "normal")),
-                        float_min_micro: (r() % 2 == 0).then(|| pick_i64(r())),
-                        float_max_micro: (r() % 2 == 0).then(|| pick_i64(r())),
-                        pattern_tier: (r() % 2 == 0).then(|| pick_string(r(), "tier1")),
-                        min_stickers: (r() % 2 == 0).then(|| u8::try_from(r() % 256).unwrap_or(0)),
-                        required_sticker_sku: (r() % 2 == 0).then(|| pick_string(r(), "sticker")),
-                        certified_only: r() % 2 == 0,
-                        featured_only: r() % 2 == 0,
-                        crafted_only: r() % 2 == 0,
-                    },
-                    quantity: pick_u64(r()),
-                    price_per_unit_cents: pick_i64(r()),
-                    partial_fill: r() % 2 == 0,
-                    duration_ms: (r() % 2 == 0).then(|| pick_i64(r())),
-                    title: pick_string(r(), "wanted"),
-                };
-                let created = world.create_wanted_ad(&profile, &request, world.world_time_ms);
-                if let Ok(ref ad) = created {
-                    let _ = world.cancel_wanted_ad(&profile, &ad.id, world.world_time_ms);
+        let outcome: Result<bool, String> = catch_unwind(AssertUnwindSafe(|| {
+            let before = world.clone();
+            match command {
+                0 => {
+                    let instance_ids = (next() % 2 == 0).then(|| {
+                        let len = collection_len(next());
+                        if len == 0 {
+                            saw_empty_collection = true;
+                        }
+                        if len >= OVERSIZED_COLLECTION {
+                            saw_oversized_collection = true;
+                        }
+                        (0..len)
+                            .map(|index| match index % 4 {
+                                0 => String::new(),
+                                1 => "inst_\u{0}".to_string(),
+                                2 => "i".repeat(2048),
+                                _ => format!("inst_{index}"),
+                            })
+                            .collect::<Vec<_>>()
+                    });
+                    let request = OrderRequest {
+                        kind: pick_string(next(), ""),
+                        side: pick_string(next(), "buy"),
+                        sku: pick_string(next(), &sku),
+                        price_cents: (next() % 2 == 0).then(|| pick_i64(next())),
+                        qty: pick_i64(next()),
+                        tip_qty: (next() % 2 == 0).then(|| pick_i64(next())),
+                        instance_ids,
+                        max_price_per_unit_cents: (next() % 2 == 0).then(|| pick_i64(next())),
+                        min_price_per_unit_cents: (next() % 2 == 0).then(|| pick_i64(next())),
+                        quote_id: (next() % 2 == 0).then(|| pick_string(next(), "quote_1")),
+                    };
+                    let preview = world.preview_order(&profile, &request);
+                    assert!(
+                        world == before,
+                        "preview_order must not mutate world at step {step}"
+                    );
+                    let placed = world.place_order(&profile, &request, world.world_time_ms);
+                    if placed.is_err() {
+                        assert!(
+                            world == before,
+                            "rejected place_order must not mutate world at step {step}"
+                        );
+                    }
+                    Ok(preview.is_ok() || placed.is_ok())
                 }
-                Ok(created.is_ok())
+                1 => {
+                    let len = collection_len(next());
+                    record_collection_len(
+                        len,
+                        &mut saw_empty_collection,
+                        &mut saw_oversized_collection,
+                    );
+                    let lines = (0..len)
+                        .map(|_| CheckoutLineRequest {
+                            instance_id: (next() % 2 == 0).then(|| pick_string(next(), "inst")),
+                            sku: (next() % 2 == 0).then(|| pick_string(next(), &sku)),
+                            qty: (next() % 2 == 0).then(|| pick_u64(next())),
+                            expected_unit_price_cents: (next() % 2 == 0).then(|| pick_i64(next())),
+                        })
+                        .collect();
+                    let request = CheckoutRequest {
+                        items: lines,
+                        expected_total_cents: (next() % 2 == 0).then(|| pick_i64(next())),
+                        accept_changed: next() % 2 == 0,
+                    };
+                    let preview = world.preview_checkout(&profile, &request);
+                    assert!(
+                        world == before,
+                        "preview_checkout must not mutate world at step {step}"
+                    );
+                    let executed = world.execute_checkout(&profile, &request, world.world_time_ms);
+                    if executed.is_err() {
+                        assert!(
+                            world == before,
+                            "rejected execute_checkout must not mutate world at step {step}"
+                        );
+                    }
+                    Ok(preview.is_ok() || executed.is_ok())
+                }
+                2 => {
+                    let len = collection_len(next());
+                    record_collection_len(
+                        len,
+                        &mut saw_empty_collection,
+                        &mut saw_oversized_collection,
+                    );
+                    let lines = (0..len)
+                        .map(|_| BuybackLineRequest {
+                            instance_id: (next() % 2 == 0).then(|| pick_string(next(), "inst")),
+                            sku: (next() % 2 == 0).then(|| pick_string(next(), &sku)),
+                            qty: (next() % 2 == 0).then(|| pick_u64(next())),
+                            stack_id: None,
+                        })
+                        .collect();
+                    let request = BuybackRequest { items: lines };
+                    let preview = world.preview_buyback(&profile, &request);
+                    assert!(
+                        world == before,
+                        "preview_buyback must not mutate world at step {step}"
+                    );
+                    let executed = world.execute_buyback(&profile, &request, world.world_time_ms);
+                    if executed.is_err() {
+                        assert!(
+                            world == before,
+                            "rejected execute_buyback must not mutate world at step {step}"
+                        );
+                    }
+                    Ok(preview.is_ok() || executed.is_ok())
+                }
+                _ => {
+                    let request = WantedAdRequest {
+                        criteria: WantedCriteria {
+                            sku: (next() % 2 == 0).then(|| pick_string(next(), &sku)),
+                            base_id: (next() % 2 == 0).then(|| pick_string(next(), "base")),
+                            wear: (next() % 2 == 0).then(|| pick_string(next(), "fn")),
+                            edition: (next() % 2 == 0).then(|| pick_string(next(), "normal")),
+                            float_min_micro: (next() % 2 == 0).then(|| pick_i64(next())),
+                            float_max_micro: (next() % 2 == 0).then(|| pick_i64(next())),
+                            pattern_tier: (next() % 2 == 0).then(|| pick_string(next(), "tier1")),
+                            min_stickers: (next() % 2 == 0)
+                                .then(|| u8::try_from(next() % 256).unwrap_or(0)),
+                            required_sticker_sku: (next() % 2 == 0)
+                                .then(|| pick_string(next(), "sticker")),
+                            certified_only: next() % 2 == 0,
+                            featured_only: next() % 2 == 0,
+                            crafted_only: next() % 2 == 0,
+                        },
+                        quantity: pick_u64(next()),
+                        price_per_unit_cents: pick_i64(next()),
+                        partial_fill: next() % 2 == 0,
+                        duration_ms: (next() % 2 == 0).then(|| pick_i64(next())),
+                        title: pick_string(next(), "wanted"),
+                    };
+                    let created = world.create_wanted_ad(&profile, &request, world.world_time_ms);
+                    if let Ok(ref ad) = created {
+                        let _ = world.cancel_wanted_ad(&profile, &ad.id, world.world_time_ms);
+                    } else {
+                        assert!(
+                            world == before,
+                            "rejected create_wanted_ad must not mutate world at step {step}"
+                        );
+                    }
+                    Ok(created.is_ok())
+                }
             }
         }))
         .unwrap_or_else(|_| panic!("panic executing malformed command step {step}"));
@@ -313,6 +404,10 @@ fn malformed_command_corpus_never_panics_or_breaks_invariants() {
         }
     }
     assert_world_clean(&world, "fuzz command corpus final");
+    assert!(
+        saw_empty_collection && saw_oversized_collection,
+        "command corpus must explicitly exercise empty and oversized collections"
+    );
     assert!(
         rejected > 0,
         "malformed command corpus must include rejected inputs (accepted={accepted}, rejected={rejected})"
@@ -384,6 +479,11 @@ fn mutated_config_and_state_inputs_never_panic_or_break_hydration() {
                     world
                         .validate_invariants()
                         .expect("hydrated state passes intrinsic invariants");
+                    assert_eq!(
+                        money_supply(&world).conservation_residual_cents,
+                        0,
+                        "accepted current-schema hydrated state must conserve money"
+                    );
                     world.validate_supply_ledger().unwrap_or_else(|err| {
                         panic!("hydrated state invalid supply ledger: {err}")
                     });
@@ -425,6 +525,42 @@ fn mutated_config_and_state_inputs_never_panic_or_break_hydration() {
         started.elapsed().as_secs() < 120,
         "fuzz config/state suite exceeded 120s bound: {:?}",
         started.elapsed()
+    );
+}
+
+#[test]
+fn legacy_untracked_house_reserve_exemption_is_explicit_and_current_residual_rejected() {
+    let fixtures =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/snapshots");
+    for name in ["v2_current.json", "v1_pre_bump.json"] {
+        let text = std::fs::read_to_string(fixtures.join(name)).expect("read legacy fixture");
+        let value: Value = serde_json::from_str(&text).expect("parse legacy fixture");
+        let migrated = engine::world::migrate_snapshot(value).expect("migrate legacy fixture");
+        let legacy = World::from_snapshot_value(migrated).expect("legacy empty fixture allowed");
+        let supply = money_supply(&legacy);
+        assert_ne!(
+            supply.conservation_residual_cents, 0,
+            "{name}: legacy fixture exercises untracked house reserve allowance"
+        );
+        assert!(legacy.profiles.is_empty());
+        assert!(legacy.bots.bots.is_empty());
+        assert_eq!(supply.house_cents, supply.total_cents);
+        assert_eq!(supply.external_net_inflow_cents, 0);
+    }
+
+    // A populated current-schema world hydrates normally; corrupting tracked
+    // external inflow (or any wallet/economy balance) is rejected explicitly.
+    let (world, _profile, _sku) = fuzz_world(732);
+    assert_eq!(money_supply(&world).conservation_residual_cents, 0);
+    let mut broken = world.to_snapshot_value().expect("snapshot");
+    let inflow = broken["economy"]["external_net_inflow_cents"]
+        .as_i64()
+        .expect("tracked external inflow field");
+    broken["economy"]["external_net_inflow_cents"] = json!(inflow.saturating_add(1));
+    let err = World::from_snapshot_value(broken).expect_err("current residual must be rejected");
+    assert!(
+        err.to_string().contains("money conservation residual"),
+        "unexpected rejection: {err}"
     );
 }
 

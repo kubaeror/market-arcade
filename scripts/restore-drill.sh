@@ -73,6 +73,16 @@ checksum/archive verification and confirmation semantics.
 EOF
 }
 
+json_escape() {
+  local s="$1"
+  s="${s//\\/\\\\}"
+  s="${s//\"/\\\"}"
+  s="${s//$'\n'/\\n}"
+  s="${s//$'\r'/\\r}"
+  s="${s//$'\t'/\\t}"
+  printf '%s' "$s"
+}
+
 now_ms() {
   local ns
   ns="$(date +%N 2>/dev/null || true)"
@@ -172,6 +182,11 @@ if ((!DRY_RUN && !YES)); then
 fi
 
 DUMP_BASE="$(basename -- "$DUMP")"
+DUMP_BASE_JSON="$(json_escape "$DUMP_BASE")"
+
+# RTO clock includes archive verification, restore and the optional verify
+# command. Start it before --verify-only so verification time is counted.
+START_MS="$(now_ms)"
 
 # Always verify checksum/archive first without mutating anything.
 set +e
@@ -200,14 +215,13 @@ if ((DRY_RUN)); then
   fi
   if ((JSON)); then
     printf '{"schema":"restore_drill.v1","status":"dry_run_ok","dump":"%s","elapsed_ms":0,"rto_budget_ms":%s,"verified":true,"restored":false,"verify_cmd":%s}\n' \
-      "${DUMP_BASE//\"/}" "$RTO_BUDGET_MS" "$([[ -n "$VERIFY_CMD" ]] && printf true || printf false)"
+      "$DUMP_BASE_JSON" "$RTO_BUDGET_MS" "$([[ -n "$VERIFY_CMD" ]] && printf true || printf false)"
   else
     log "restore-drill dry-run ok"
   fi
   exit 0
 fi
 
-START_MS="$(now_ms)"
 set +e
 RESTORE_OUT="$(DATABASE_URL="$TARGET_URL" "$RESTORE_SCRIPT" --yes "$DUMP" 2>&1)"
 restore_rc=$?
@@ -240,7 +254,7 @@ fi
 
 if ((JSON)); then
   printf '{"schema":"restore_drill.v1","status":"ok","dump":"%s","elapsed_ms":%s,"rto_budget_ms":%s,"verified":true,"restored":true,"verify_cmd":%s}\n' \
-    "${DUMP_BASE//\"/}" "$ELAPSED_MS" "$RTO_BUDGET_MS" "$VERIFY_CMD_RAN"
+    "$DUMP_BASE_JSON" "$ELAPSED_MS" "$RTO_BUDGET_MS" "$VERIFY_CMD_RAN"
 else
   log "restore-drill ok elapsed_ms=${ELAPSED_MS} rto_budget_ms=${RTO_BUDGET_MS}"
 fi

@@ -52,6 +52,11 @@ function parseArgs(argv) {
   return opts;
 }
 
+function compareStrings(a, b) {
+  // Code-point comparison independent of locale/platform collation.
+  return a < b ? -1 : a > b ? 1 : 0;
+}
+
 function isObject(value) {
   return value !== null && typeof value === "object" && !Array.isArray(value);
 }
@@ -240,7 +245,7 @@ function validateReport(raw, label) {
     }
     seenDifficulties.add(agent.difficulty);
   }
-  agents.sort((a, b) => a.difficulty.localeCompare(b.difficulty));
+  agents.sort((a, b) => compareStrings(a.difficulty, b.difficulty));
   const invariantMatrix = validateInvariantMatrix(obj.invariant_matrix, `${label}.invariant_matrix`);
   return { seed, days, long, total_ms: totalMs, agents, invariantMatrix };
 }
@@ -293,6 +298,7 @@ function buildScenario(label, inputPath, rawBytes, parsed) {
     snapshot_roundtrip_ok: snapshotRoundtripOk,
     activity_ok: activityOk,
     population_ok: populationOk,
+    participants_ok: participantsMin > 0,
     wealth_gini_ok: giniMax <= WEALTH_GINI_MAX_BPS,
     wealth_gini_bps_max: giniMax,
     wealth_gini_bound_bps: WEALTH_GINI_MAX_BPS,
@@ -314,6 +320,7 @@ function buildScenario(label, inputPath, rawBytes, parsed) {
     "snapshot_roundtrip_ok",
     "activity_ok",
     "population_ok",
+    "participants_ok",
     "wealth_gini_ok",
     "wealth_top_1_share_ok",
     "wealth_top_10_share_ok",
@@ -351,7 +358,11 @@ function buildScenario(label, inputPath, rawBytes, parsed) {
       wealth_top_10_share_bps: agent.deep.wealth_top_10_share_bps,
       wealth_total_net_worth_cents: agent.deep.wealth_total_net_worth_cents,
     }))
-    .sort((a, b) => b.net_worth_cents - a.net_worth_cents || a.difficulty.localeCompare(b.difficulty));
+    .sort(
+      (a, b) =>
+        b.net_worth_cents - a.net_worth_cents ||
+        compareStrings(a.difficulty, b.difficulty),
+    );
 
   const totals = {
     total_net_worth_cents_max: maxOrZero(parsed.agents.map((agent) => agent.net_worth_cents)),
@@ -426,7 +437,7 @@ function buildScenario(label, inputPath, rawBytes, parsed) {
 }
 
 function buildReport(scenarios) {
-  const ordered = [...scenarios].sort((a, b) => a.label.localeCompare(b.label));
+  const ordered = [...scenarios].sort((a, b) => compareStrings(a.label, b.label));
   const baseline = ordered[0];
   const rows = ordered.map((scenario) => ({
     label: scenario.label,

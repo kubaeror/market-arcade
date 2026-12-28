@@ -52,7 +52,6 @@ struct FaultStore {
     healthy: Arc<AtomicBool>,
     fail_next_save: AtomicBool,
     fail_next_append: AtomicBool,
-    fail_load: AtomicBool,
 }
 
 impl FaultStore {
@@ -63,7 +62,6 @@ impl FaultStore {
             healthy: Arc::new(AtomicBool::new(true)),
             fail_next_save: AtomicBool::new(false),
             fail_next_append: AtomicBool::new(false),
-            fail_load: AtomicBool::new(false),
         })
     }
 
@@ -93,11 +91,6 @@ impl WorldStore for FaultStore {
     }
 
     async fn load(&self) -> Result<Option<StoredWorld>, StoreError> {
-        if self.fail_load.load(Ordering::SeqCst) {
-            return Err(StoreError::InvalidSnapshot(
-                "injected database disconnect during load".into(),
-            ));
-        }
         self.inner.load().await
     }
 

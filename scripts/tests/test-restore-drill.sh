@@ -41,6 +41,9 @@ for arg in "$@"; do
   [[ "$arg" == "--list" ]] && is_list=1
 done
 if ((is_list)); then
+  if [[ -n "${STUB_LIST_SLEEP:-}" ]]; then
+    sleep "$STUB_LIST_SLEEP"
+  fi
   if [[ "${STUB_PG_RESTORE_LIST_FAIL:-0}" == 1 ]]; then
     printf 'pg_restore: error: corrupt archive postgres://u:secret@db:5432/vault\n' >&2
     exit 1
@@ -184,6 +187,50 @@ test_verify_cmd_failure_and_rto_budget_exit_nonzero() {
   pass "restore drill fails on verification command failure and RTO overrun"
 }
 
+test_verification_failure_exit_and_rto_includes_verify() {
+  local dir="$TMPROOT/verify-dump-fail"
+  local dump
+  dump="$(make_backup "$dir/backups" "$TMPROOT/verify-dump-fail-backup.log")"
+  local log="$TMPROOT/verify-dump-fail.log"
+  run_env "$log" STUB_PG_RESTORE_LIST_FAIL=1 DATABASE_URL="$FAKE_SOURCE" \
+    "$DRILL_SCRIPT" --dump "$dump" --target-url "$FAKE_TARGET" --yes
+  assert_eq 5 "$RC" "archive verification failure exit code: $OUT"
+  assert_not_contains "$OUT" "secret" "verify failure redacts secrets"
+  assert_not_contains "$(cat "$log")" "RESTORE_ARGS" "verify failure must not restore"
+
+  local slow_log="$TMPROOT/rto-verify-included.log"
+  run_env "$slow_log" STUB_LIST_SLEEP=0.05 DATABASE_URL="$FAKE_SOURCE" \
+    "$DRILL_SCRIPT" --dump "$dump" --target-url "$FAKE_TARGET" --yes \
+    --rto-budget-ms 10
+  assert_eq 11 "$RC" "RTO budget must include dump verification time: $OUT"
+  pass "restore drill propagates verification failure (5) and counts verify time in RTO"
+}
+
+test_json_output_escapes_dump_basename() {
+  local dir="$TMPROOT/json-escape"
+  local base_dir="$TMPROOT/json-escape-src"
+  local dump
+  dump="$(make_backup "$base_dir/backups" "$TMPROOT/json-escape-backup.log")"
+  mkdir -p "$dir"
+  local weird_name='vault730-db-weird"name.dump'
+  local weird_dump="$dir/$weird_name"
+  cp -- "$dump" "$weird_dump"
+  (cd -- "$dir" && sha256sum -- "$weird_name" >"${weird_name}.sha256")
+  local log="$TMPROOT/json-escape.log"
+  run_env "$log" DATABASE_URL="$FAKE_SOURCE" "$DRILL_SCRIPT" \
+    --dump "$weird_dump" --target-url "$FAKE_TARGET" --dry-run --json
+  assert_eq 0 "$RC" "json escape dry-run exit code: $OUT"
+  local json_line=""
+  while IFS= read -r line; do
+    if [[ "$line" == *'"schema":"restore_drill.v1"'* ]]; then
+      json_line="$line"
+    fi
+  done <<<"$OUT"
+  assert_contains "$json_line" '"dump":"vault730-db-weird\"name.dump"' "JSON dump basename quote escaped"
+  assert_not_contains "$json_line" '"dump":"vault730-db-weird"name.dump"' "raw quote must not break JSON"
+  pass "restore drill JSON output escapes dump basename"
+}
+
 test_usage_guards_require_yes_and_distinct_target() {
   local dir="$TMPROOT/guards"
   local dump
@@ -204,6 +251,8 @@ test_success_runs_restore_and_verify_command
 test_tampered_checksum_refused_before_restore
 test_restore_failure_exits_nonzero
 test_verify_cmd_failure_and_rto_budget_exit_nonzero
+test_verification_failure_exit_and_rto_includes_verify
+test_json_output_escapes_dump_basename
 test_usage_guards_require_yes_and_distinct_target
 
 printf '%s tests passed\n' "$TESTS_RUN"

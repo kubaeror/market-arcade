@@ -12,20 +12,20 @@ production or the external network.
 
 | Job | Trigger | Content | Timeouts / budgets | Artifact (14 days) |
 | --- | --- | --- | --- | --- |
-| `rust-slow` | nightly `03:17 UTC` + dispatch | ignored release Postgres store/bootstrap, **`postgres_chaos`**, server perf, 30-day catch-up benchmark | job 60m; steps 10/10/10/20/10m | `nightly-rust-logs` |
+| `rust-slow` | nightly `03:17 UTC` + dispatch | ignored release Postgres store/bootstrap, **`postgres_chaos`**, server perf, 30-day catch-up benchmark | job 80m (20m margin); steps 10/10/10/20/10m = 60m | `nightly-rust-logs` |
 | `rust-harness` | same | full-sim invariants, x1000 fairness, 7-day soak, full-catalog harness probes | job 60m; steps 10/10/15/15m | `nightly-harness-logs` |
 | `harness-long` | same | 2-week balance harness per difficulty | job 45m; step 35m | `nightly-harness-long-logs` |
 | `soak-extended` | same | 14-day deterministic small-band soak + daily invariants/supply/wealth/scheduler checks | job 35m; step 30m; in-test budget **630 s** (45 s/day, release) | `nightly-soak-extended-logs` |
 | `soak-30-day` | manual dispatch `soak_profile=extended-30d` | 30-day deterministic soak (`VAULT730_RUN_30D_SOAK=1`) | job 45m; step 40m; in-test budget **1,350 s** (45 s/day, release) | `nightly-soak-30d-logs` |
-| `chaos-restore` | nightly + dispatch | persistence backup/restore equality, server crash/lock-loss/failed-save recovery, restore-drill/backup-restore stub script tests | job 20m; steps 10/10/5m | `nightly-chaos-restore-logs` |
+| `chaos-restore` | nightly + dispatch | persistence backup/restore equality, server crash/lock-loss/failed-save recovery, restore-drill/backup-restore stub script tests | job 35m (10m margin); steps 10/10/5m = 25m | `nightly-chaos-restore-logs` |
 
 The 14-day tier runs nightly; the 30-day tier is a manual dispatch option to
 keep the daily budget bounded. Debug builds use an 8x headroom multiplier for
 the fast one-day smoke test in `cargo test --workspace`; nightly release soaks
 assert the tighter 45 s/day release budget and print a JSON metrics line with
 `elapsed_ms`, `budget_ms`, `snapshot_uncompressed_bytes`,
-`max_daily_supply_growth_bps`, `supply_total_cents`, `bot_actions` and
-`max_fairness_gap_ticks`. Logs are tee'd to `nightly-logs/` and uploaded only
+`max_daily_supply_growth_abs_bps` (maximum absolute signed daily supply-change
+bps), `supply_total_cents`, `bot_actions` and `max_fairness_gap_ticks`. Logs are tee'd to `nightly-logs/` and uploaded only
 for 14 days; no production data or secrets are included.
 
 ### Local targeted commands

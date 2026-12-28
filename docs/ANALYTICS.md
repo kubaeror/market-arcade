@@ -15,19 +15,28 @@ external `cargo-fuzz` dependency required):
 
 - malformed JSON strings for order, checkout, buyback and wanted requests are
   parsed without panics;
-- deterministic `splitmix64`-seeded boundary commands (`i64::MIN/MAX`, negative
-  and zero quantities, empty/unknown/overlong/NUL SKUs and ids, extreme prices,
-  unknown kinds/sides, empty/long instance lists) exercise
-  `preview_order`/`place_order`, checkout preview/execute, buyback
-  preview/execute and wanted create/cancel; rejected inputs must not mutate
-  state, accepted inputs must preserve the shared invariant registry (sampled
-  `check_world`), exact money conservation, supply-ledger validation and
-  non-negative profile balances;
+- a real mutable `splitmix64` RNG stream (state advanced on every draw, not a
+  pure/correlated closure) generates boundary commands (`i64::MIN/MAX`,
+  negative/zero quantities, empty/unknown/overlong/NUL SKUs and ids, extreme
+  prices, unknown kinds/sides) with explicit empty (`0`) and oversized (`129`)
+  `items`/`instance_ids` collections exercising `preview_order`/`place_order`,
+  checkout preview/execute, buyback preview/execute and wanted create/cancel;
+  every preview-only call is snapshot-compared to assert zero mutation, every
+  rejected create/execute/place call is snapshot-compared to assert zero
+  mutation, and accepted inputs must preserve the shared invariant registry
+  (sampled `check_world`), exact money conservation, supply-ledger validation
+  and non-negative profile balances;
 - mutated curated `config.json` values are parsed/validated (rejected cleanly
   or accepted deterministically);
 - mutated world snapshot JSON inputs hydrate via `World::from_snapshot_value`
-  (clean rejection or an invariant-valid, stably round-tripping world) with no
-  panics.
+  (clean rejection or an invariant-valid, exactly money-conserving, stably
+  round-tripping world) with no panics. Current-schema hydrated snapshots with
+  nonzero money conservation residual are rejected unless the explicit
+  documented `legacy_untracked_house_reserve_exemption` applies (pristine empty
+  legacy fixture: no profiles/agents/inventory/orders/tape/wanted/quiet/lots/
+  predictions and zero tracked external counters, house-only default reserve);
+  an explicit test covers both the legacy exemption and rejection of corrupted
+  current-world conservation.
 
 Bounds: iteration count defaults to **64**, can be overridden with
 `VAULT730_FUZZ_ITERATIONS` and is clamped to **16..=512**; each test also
@@ -73,9 +82,10 @@ CI jobs in `.github/workflows/ci.yml`:
 - `replay-compare` downloads all `replay-fingerprint-*` artifacts with the
   pinned `actions/download-artifact` SHA and runs
   `scripts/compare_replay_fingerprints.sh replay-artifacts 3`, which
-  recursively validates scenario/seed/ticks/schema/fingerprint fields and
-  fails non-zero on any mismatch, malformed value, missing artifact or count
-  shortfall.
+  recursively validates scenario/seed/ticks/numeric schema_version/fingerprint
+  fields (artifact schema version is derived from `WORLD_SCHEMA_VERSION` and
+  asserted by the Rust test) and fails non-zero on any mismatch, malformed
+  value, missing artifact or count shortfall.
 
 Runner rationale: the `engine`/`domain` crates are pure Rust (no database,
 network, OS time or RNG in rules); the test reads only committed repository
@@ -139,8 +149,10 @@ Report output includes per-scenario `input_sha256`, sorted agents/maps,
   late/missed skips;
 - calibration bounds: Gini `<= 9500` bps, top-1 share `<= 8000` bps, top-10
   share `<= 9500` bps, `|inflation_supply_growth_bps| <= 1000 × days` bps (the
-  T58 harness bound), positive activity/population/participants, snapshot
-  round-trip equality. Violations mark `calibration.status = "warn"`; default
+  T58 harness bound), positive activity/population, `participants_ok`
+  (`wealth_participants_min > 0` across all difficulty agents), snapshot
+  round-trip equality. String sorting/keys use code-point comparison (no
+  locale/platform collation). Violations mark `calibration.status = "warn"`; default
   exit is 0 with the report emitted, `--strict` exits non-zero and reports the
   calibration warnings;
 - malformed/missing input or CLI misuse exits non-zero (`1`/`2`) with a clear

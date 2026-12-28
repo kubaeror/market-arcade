@@ -26,8 +26,9 @@ struct SoakPlan {
     days: u64,
     ticks: u64,
     budget_ms: u128,
-    /// Maximum daily supply growth allowed by the release harness bound.
-    max_daily_growth_bps: i64,
+    /// Maximum allowed absolute daily supply change (signed delta magnitude)
+    /// in bps, matching the release harness inflation/contraction bound.
+    max_daily_growth_abs_bps: i64,
 }
 
 fn soak_plan(days: u64, release: bool) -> SoakPlan {
@@ -45,7 +46,7 @@ fn soak_plan(days: u64, release: bool) -> SoakPlan {
         days,
         ticks: days * DAY_TICKS,
         budget_ms,
-        max_daily_growth_bps: 1_000,
+        max_daily_growth_abs_bps: 1_000,
     }
 }
 
@@ -143,7 +144,7 @@ fn run_extended_soak(days: u64, seed: u64, bands: BTreeMap<String, u32>, release
     let mut world = build_world(seed, bands);
     let start_supply = money_supply(&world);
     let mut prev_supply_total = start_supply.total_cents;
-    let mut max_daily_growth_bps = 0i64;
+    let mut max_daily_growth_abs_bps = 0i64;
     let mut day_boundaries = 0u64;
     for day in 0..plan.days {
         world.advance_ticks(DAY_TICKS);
@@ -151,17 +152,17 @@ fn run_extended_soak(days: u64, seed: u64, bands: BTreeMap<String, u32>, release
         let supply = money_supply(&world);
         assert_eq!(supply.conservation_residual_cents, 0);
         if prev_supply_total > 0 {
-            let growth_bps = engine::valuation::mul_div_sat(
+            let signed_growth_bps = engine::valuation::mul_div_sat(
                 supply.total_cents.saturating_sub(prev_supply_total),
                 10_000,
                 prev_supply_total,
             );
             assert!(
-                growth_bps.abs() <= plan.max_daily_growth_bps,
-                "soak day {day}: daily supply growth {growth_bps} bps exceeds inflation bound {} bps",
-                plan.max_daily_growth_bps
+                signed_growth_bps.abs() <= plan.max_daily_growth_abs_bps,
+                "soak day {day}: daily supply growth {signed_growth_bps} bps (signed) exceeds absolute bound {} bps",
+                plan.max_daily_growth_abs_bps
             );
-            max_daily_growth_bps = max_daily_growth_bps.max(growth_bps.abs());
+            max_daily_growth_abs_bps = max_daily_growth_abs_bps.max(signed_growth_bps.abs());
         }
         prev_supply_total = supply.total_cents;
         day_boundaries += 1;
@@ -214,7 +215,7 @@ fn run_extended_soak(days: u64, seed: u64, bands: BTreeMap<String, u32>, release
             "elapsed_ms": elapsed_ms,
             "budget_ms": plan.budget_ms,
             "snapshot_uncompressed_bytes": uncompressed_bytes,
-            "max_daily_supply_growth_bps": max_daily_growth_bps,
+            "max_daily_supply_growth_abs_bps": max_daily_growth_abs_bps,
             "supply_total_cents": prev_supply_total,
             "bot_actions": counters.total_actions,
             "max_fairness_gap_ticks": counters.max_fairness_gap_ticks,

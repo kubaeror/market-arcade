@@ -148,11 +148,18 @@ fn write_artifact(fingerprint_hex: &str) {
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent).expect("create fingerprint artifact dir");
     }
+    let schema_version = engine::world::WORLD_SCHEMA_VERSION;
+    assert!(schema_version >= 1, "world schema version is positive");
     let content = format!(
-        "scenario={SCENARIO}\nseed={SEED}\nticks={TICKS}\nschema_version={}\nfingerprint={fingerprint_hex}\ntarget_os={}\ntarget_arch={}\n",
-        engine::world::WORLD_SCHEMA_VERSION,
+        "scenario={SCENARIO}\nseed={SEED}\nticks={TICKS}\nschema_version={schema_version}\nfingerprint={fingerprint_hex}\ntarget_os={}\ntarget_arch={}\n",
         std::env::consts::OS,
         std::env::consts::ARCH,
+    );
+    assert!(
+        content
+            .lines()
+            .any(|line| line == format!("schema_version={schema_version}")),
+        "artifact must carry the derived world schema version"
     );
     std::fs::write(&path, content).expect("write replay fingerprint artifact");
 }

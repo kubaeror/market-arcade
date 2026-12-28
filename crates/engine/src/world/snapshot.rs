@@ -562,6 +562,58 @@ impl World {
         self.validate_liquidity_invariants()
     }
 
+    /// Validates tracked money conservation for hydrated snapshots.
+    ///
+    /// Current-schema snapshots with any activity must conserve exact cash
+    /// (`money_supply` total == tracked external net inflow). The only allowed
+    /// exception is a pristine legacy/synthetic empty snapshot (no profiles,
+    /// agents, inventory, orders, tape, wanted/quiet/lots/predictions activity
+    /// and no tracked external counters) whose sole balance is the default
+    /// untracked house reserve from pre-external-ledger fixtures; that explicit
+    /// exemption keeps legacy golden fixtures hydrating while rejecting
+    /// corrupted/mutated state on populated worlds.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`WorldError::Snapshot`] when a non-legacy snapshot has a
+    /// nonzero money conservation residual.
+    pub(crate) fn validate_hydrated_money_conservation(&self) -> Result<(), WorldError> {
+        let money = crate::economy::money_supply(self);
+        if money.conservation_residual_cents == 0 {
+            return Ok(());
+        }
+        if self.legacy_untracked_house_reserve_exemption(&money) {
+            return Ok(());
+        }
+        Err(WorldError::Snapshot(format!(
+            "snapshot money conservation residual {} cents (total {} vs tracked external net inflow {})",
+            money.conservation_residual_cents, money.total_cents, money.external_net_inflow_cents
+        )))
+    }
+
+    fn legacy_untracked_house_reserve_exemption(
+        &self,
+        money: &crate::economy::MoneySupplySnapshot,
+    ) -> bool {
+        money.external_net_inflow_cents == 0
+            && money.external_issuance_cents == 0
+            && money.external_remittance_cents == 0
+            && money.agents_cents == 0
+            && money.escrow_cents == 0
+            && money.prediction_pools_cents == 0
+            && money.house_cents == money.total_cents
+            && self.profiles.is_empty()
+            && self.bots.bots.is_empty()
+            && self.inventory.instances.is_empty()
+            && self.inventory.stacks.is_empty()
+            && self.market.orders.is_empty()
+            && self.tape.entries.is_empty()
+            && self.wanted.ads.is_empty()
+            && self.quiet.deals.is_empty()
+            && self.lots.lots.is_empty()
+            && self.predictions.markets.is_empty()
+    }
+
     /// Validates lock platform scope consistency across inventory and escrow
     /// records. A concrete `Market`/`NonMarket` scope must belong to a
     /// complete lock record (expiry timestamp and lock kind present).

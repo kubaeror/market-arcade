@@ -54,6 +54,10 @@ if [[ ! "$ref_fp" =~ ^[0-9a-f]{16}$ ]]; then
   printf '[compare-replay] ERROR: malformed fingerprint in %s: %s\n' "$ref_file" "$ref_fp" >&2
   exit 1
 fi
+if [[ ! "$ref_schema" =~ ^[0-9]+$ ]]; then
+  printf '[compare-replay] ERROR: malformed schema_version in %s: %s\n' "$ref_file" "$ref_schema" >&2
+  exit 1
+fi
 
 for file in "${FILES[@]:1}"; do
   scenario="$(read_field "$file" scenario)" || { printf '[compare-replay] ERROR: missing scenario in %s\n' "$file" >&2; exit 1; }
@@ -63,6 +67,10 @@ for file in "${FILES[@]:1}"; do
   fp="$(read_field "$file" fingerprint)" || { printf '[compare-replay] ERROR: missing fingerprint in %s\n' "$file" >&2; exit 1; }
   if [[ ! "$fp" =~ ^[0-9a-f]{16}$ ]]; then
     printf '[compare-replay] ERROR: malformed fingerprint in %s: %s\n' "$file" "$fp" >&2
+    exit 1
+  fi
+  if [[ ! "$schema" =~ ^[0-9]+$ ]]; then
+    printf '[compare-replay] ERROR: malformed schema_version in %s: %s\n' "$file" "$schema" >&2
     exit 1
   fi
   if [[ "$scenario" != "$ref_scenario" || "$seed" != "$ref_seed" || "$ticks" != "$ref_ticks" || "$schema" != "$ref_schema" ]]; then

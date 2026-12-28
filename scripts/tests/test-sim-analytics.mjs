@@ -42,6 +42,8 @@ assert.deepEqual(
 );
 for (const scenario of report.scenarios) {
   assert.equal(scenario.calibration.status, "pass", scenario.label);
+  assert.equal(scenario.calibration.participants_ok, true, scenario.label);
+  assert.ok(scenario.calibration.wealth_participants_min > 0);
   assert.equal(scenario.invariant_ok, true);
   assert.ok(scenario.input_sha256.length === 64);
   assert.ok(scenario.agents.length === 3);
@@ -83,6 +85,22 @@ try {
   const strict = run(["--input", warn, "--strict"]);
   assert.notEqual(strict.status, 0);
   assert.match(strict.stderr, /calibration/i);
+
+  // 3b. Zero wealth participants is a calibration warning and --strict fails.
+  const zeroParticipantsInput = JSON.parse(readFileSync(shortFixture, "utf8"));
+  for (const agent of zeroParticipantsInput.agents) {
+    agent.deep.wealth_participants = 0;
+  }
+  const zeroParticipants = join(temp, "zero-participants.json");
+  writeFileSync(zeroParticipants, JSON.stringify(zeroParticipantsInput));
+  const zeroNonStrict = run(["--input", zeroParticipants]);
+  assert.equal(zeroNonStrict.status, 0, zeroNonStrict.stderr);
+  const zeroReport = JSON.parse(zeroNonStrict.stdout);
+  assert.equal(zeroReport.scenarios[0].calibration.participants_ok, false);
+  assert.equal(zeroReport.scenarios[0].calibration.status, "warn");
+  const zeroStrict = run(["--input", zeroParticipants, "--strict"]);
+  assert.notEqual(zeroStrict.status, 0);
+  assert.match(zeroStrict.stderr, /calibration/i);
 
   // 4. Hard invariant failure always exits non-zero (even non-strict).
   const broken = JSON.parse(readFileSync(shortFixture, "utf8"));

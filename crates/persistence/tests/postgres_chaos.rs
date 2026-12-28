@@ -131,7 +131,10 @@ async fn postgres_crash_mid_commit_and_restore_from_backup_equality() {
         "checkpoint-3"
     );
 
-    // Simulate PostgreSQL restart/disconnect: close the pool and reconnect.
+    // Simulate a client connection loss/reconnect cycle: close every pooled
+    // connection and establish a fresh pool against the same database (the
+    // server-side PostgreSQL process/state is intentionally not restarted in
+    // this test; true server restart is covered by the nightly service/runbook).
     pool.close().await;
     let pool2 = connect(&url).await;
     run_migrations(&pool2).await.expect("ensure migrations");

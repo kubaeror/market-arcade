@@ -67,11 +67,16 @@ run_compare "$scenario_dir" 2
 [[ "$RC" != 0 ]] || fail "scenario mismatch should fail"
 printf 'ok - scenario mismatch fails\n'
 
-# Malformed fingerprint, missing artifacts and wrong expected count fail.
+# Malformed fingerprint/schema, missing artifacts and wrong expected count fail.
 malformed_dir="$TMPROOT/malformed"
 make_artifact "$malformed_dir/linux/replay-fingerprint.txt" "not-hex"
 run_compare "$malformed_dir" 1
 [[ "$RC" != 0 ]] || fail "malformed fingerprint should fail"
+malformed_schema_dir="$TMPROOT/malformed-schema"
+make_artifact "$malformed_schema_dir/linux/replay-fingerprint.txt" "ff387f43910acfe9"
+sed -i 's/^schema_version=2$/schema_version=abc/' "$malformed_schema_dir/linux/replay-fingerprint.txt"
+run_compare "$malformed_schema_dir" 1
+[[ "$RC" != 0 ]] || fail "malformed schema_version should fail"
 run_compare "$TMPROOT/missing" 1
 [[ "$RC" != 0 ]] || fail "missing artifacts should fail"
 run_compare "$case_dir" 4
