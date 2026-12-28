@@ -586,23 +586,25 @@ the release evidence).
 Measured on the final economy-depth branch with the committed release config
 (`population.enabled=true`, default 1,000 active agents, 2,000 stress) and
 seed 730. Full-catalog release harness short run (1 simulated day per
-difficulty, 15/15 invariant checks passing; `cargo test --offline --release -p
-importer --test full_harness -- --ignored --nocapture --test-threads=1`):
+difficulty, 15/15 invariant checks passing;
+`cargo test --locked --release -p importer --test full_harness
+machine_readable_harness_summary_serializes_invariant_matrix -- --ignored
+--nocapture`, `total_ms=489,156`):
 
 | Difficulty | `sim_ms` | Snapshot uncompressed | Snapshot compressed (stored) | Wealth participants / Gini / top1 / top10 | Supply growth |
 | --- | ---: | ---: | ---: | --- | ---: |
-| casual | 47,569 | 37,858,441 B | 2,316,222 B | 30 / 6,582 bps / 2,053 bps / 5,557 bps | 0 bps |
-| standard | 56,558 | 38,466,150 B | 2,358,010 B | 36 / 6,672 bps / 1,603 bps / 5,827 bps | 0 bps |
-| hardcore | 64,942 | 38,839,961 B | 2,387,154 B | 41 / 6,555 bps / 1,408 bps / 5,729 bps | 0 bps |
+| casual | 111,654 | 39,034,226 B | 3,239,921 B | 998 / 6,329 bps / 92 bps / 5,543 bps | 0 bps |
+| standard | 105,501 | 39,032,403 B | 3,238,566 B | 998 / 6,332 bps / 92 bps / 5,544 bps | 0 bps |
+| hardcore | 105,231 | 39,032,374 B | 3,238,882 B | 998 / 6,333 bps / 92 bps / 5,544 bps | 0 bps |
 
 Sticker Boom lifecycle with the normal scheduled event mix: 24 targets,
-reference 954 → peak 1,170 → end 918 cents (peak rise 2,264 bps, end move
-−377 bps), popularity 10,058 → 13,712 → 10,941 bps, demand 10,000 → 10,000 →
-11,082 bps, 241 tape prints, 774 bot actions, 24 supply injected, promo active
-(max discount 4,913 bps), event mix 19:6:5:0. Stress runs passed 30/30 checks
-with 16,492 / 17,947 / 18,777 sampled items across casual/standard/hardcore;
-corner impact 35/29 bps (casual/standard) and 57/632 bps (hardcore), flood
-`full_reached=true`.
+reference 954 → peak 1,180 → end 932 cents (peak rise 2,369 bps, end move
+−231 bps), popularity 9,985 → 13,383 → 9,041 bps, demand 10,000 → 10,107 →
+10,255 bps, 6,735 tape prints, 10,195 bot actions, 23 supply injected, promo
+active (max discount 4,913 bps), event mix 19:6:5:0. Stress runs passed 30/30
+checks per difficulty (108,920 sampled checks each; corner entry/exit impact
+−35/2,000 bps, flood `full_reached=true` immediately with 0 units sold under
+the 1,000-agent starting world).
 
 Production verification after the P0 release + write-choke fix (seed 730,
 1,000 active agents, PostgreSQL single writer):
@@ -619,6 +621,6 @@ Production verification after the P0 release + write-choke fix (seed 730,
   healthy.
 
 The 1k/2k scale snapshot budgets in T58 are measured on the curated fixture
-(full-catalog short harness snapshots above are ~37.9–38.8 MB uncompressed /
-~2.3–2.4 MB compressed); full-catalog 1k/2k extrapolation remains a documented
+(full-catalog short harness snapshots above are ~39.0 MB uncompressed /
+~3.24 MB compressed); full-catalog 1k/2k extrapolation remains a documented
 risk for T62/follow-up, not silently claimed as measured.

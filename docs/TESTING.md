@@ -125,10 +125,10 @@ are `#[ignore]` and run only in the bounded 60-minute `rust-harness` /
 `rust-slow` release jobs above (and the 45-minute `harness-long` job).
 
 The short CI harness runs in release mode against the full 38k catalog (debug
-mode exceeds the PR job budget); it runs in ~5 minutes once the release binary
-is built (measured 304.7 s `total_ms` for the full-catalog JSON harness and
-368.1 s for all four release `full_harness` probes locally), well within the
-20-minute CI step and 15-minute nightly probe limits.
+mode exceeds the PR job budget); it runs in ~8 minutes once the release
+binary is built (measured 489.2 s `total_ms` for the full-catalog JSON
+harness), well within the 20-minute CI step and 15-minute nightly probe
+limits.
 
 **Web E2E repeat is intentionally not duplicated nightly.** PR CI already runs
 the full Chromium E2E suite on every change; a nightly repeat-each run would

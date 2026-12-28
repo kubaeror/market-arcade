@@ -15,7 +15,7 @@ runtime secrets live in Coolify environment variables (they are not in the
 dump).
 
 The snapshot size depends on the catalog/history and codec state: T58
-full-catalog harness worlds measured ~37.9–38.8 MB logical JSON / ~2.3–2.4 MB
+full-catalog harness worlds measured ~39.0 MB logical JSON / ~3.24 MB
 zstd compressed, while the production seed-730 checkpoint measured ~6.7 MB
 serialized / ~0.66 MB stored `BYTEA` (see [`docs/BALANCE.md`](BALANCE.md)).
 The compressed custom-format dump remains small and fast enough for a daily

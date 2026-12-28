@@ -427,7 +427,8 @@ impl World {
             last_quote_at_ms: self.world_time_ms,
         });
         for sku in &active {
-            self.market.ensure_state(sku)?;
+            self.market
+                .ensure_state_with_boom_protection(sku, &self.world_events.active_booms)?;
         }
         let basis = self.seed_market_maker_inventory(&actor, &active, &config)?;
         self.market_maker.seeded_inventory_basis_cents = basis;
@@ -577,7 +578,9 @@ impl World {
         self.market_maker.active_skus.truncate(max_active);
         let active = self.market_maker.active_skus.clone();
         for sku in &active {
-            let _ = self.market.ensure_state(sku);
+            let _ = self
+                .market
+                .ensure_state_with_boom_protection(sku, &self.world_events.active_booms);
         }
         // Drop terminal/missing quote ids. Stray open MM orders are never
         // adopted: when inactive all open MM orders are cancelled, and when

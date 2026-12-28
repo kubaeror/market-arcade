@@ -232,6 +232,64 @@ fn prompt_stepdown_tiers_and_reserve_multipliers_are_monotonic() {
 }
 
 #[test]
+fn routine_supply_meta_pressure_is_capped_per_key_and_tick() {
+    let mut world = world();
+    world.ensure_vault_meta_initialized();
+    world.mib.pending.clear();
+    let stickers: Vec<String> = world
+        .catalog
+        .skus
+        .iter()
+        .filter(|(_, meta)| meta.category == "stickers")
+        .map(|(id, _)| id.clone())
+        .take(3)
+        .collect();
+    assert_eq!(stickers.len(), 3, "fixture needs three sticker SKUs");
+    let category_before = world.vault_popularity_bps("category:stickers");
+    assert_eq!(category_before, 10_000);
+    for sku in &stickers {
+        world.mib.pending.push(MibSignal::SupplyChange {
+            sku: sku.clone(),
+            delta_qty: 1,
+            source: "container_open".to_string(),
+            related_id: None,
+        });
+    }
+    let applied = world.apply_vault_meta_events();
+    assert_eq!(applied, 3);
+    let after_routine = world.vault_popularity_bps("category:stickers");
+    assert_eq!(
+        after_routine,
+        category_before - 20,
+        "routine supply meta pressure must be capped per key per tick"
+    );
+    // Event-driven supply keeps its stronger per-signal weight.
+    world.mib.pending.clear();
+    world.mib.pending.push(MibSignal::SupplyChange {
+        sku: stickers[0].clone(),
+        delta_qty: 1,
+        source: "armory_reward".to_string(),
+        related_id: None,
+    });
+    world.apply_vault_meta_events();
+    let after_armory = world.vault_popularity_bps("category:stickers");
+    assert_eq!(after_armory, after_routine - 160);
+    world.mib.pending.clear();
+    for sku in &stickers[..2] {
+        world.mib.pending.push(MibSignal::SupplyChange {
+            sku: sku.clone(),
+            delta_qty: 1,
+            source: "boom_supply_wave".to_string(),
+            related_id: None,
+        });
+    }
+    world.apply_vault_meta_events();
+    let after_wave = world.vault_popularity_bps("category:stickers");
+    assert_eq!(after_wave, after_armory - 160);
+    world.mib.pending.clear();
+}
+
+#[test]
 fn meta_popularity_mean_reverts_and_demand_smooths_with_event_hooks() {
     let mut world = world();
     world.ensure_vault_meta_initialized();
