@@ -83,6 +83,37 @@ fn patching_idempotency_snapshot_matches_full_value_fingerprint() {
     );
 }
 
+#[tokio::test]
+async fn newer_revision_prepare_matches_direct_encode_bytes_and_fingerprint() {
+    let data_dir =
+        std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../testdata/curated");
+    let catalog = crate::bootstrap::load_catalog_data(&data_dir).expect("catalog");
+    let content = crate::bootstrap::load_content_data(&data_dir.join("content")).expect("content");
+    let world =
+        engine::world::initialize_new_world(&catalog, &content, &content.config, 730, 1_000)
+            .expect("world");
+    let revision = world.revision;
+    assert!(revision >= 1);
+    let outcome =
+        crate::snapshot::prepare_snapshot_off_executor(world.clone(), revision - 1, Some(0))
+            .await
+            .expect("prepare snapshot");
+    assert_eq!(outcome.world.revision, revision);
+    let prepared = outcome.prepared.expect("newer revision must prepare");
+    let direct_value = world.to_snapshot_value().expect("direct value");
+    let direct =
+        persistence::StoredWorld::from_world_value(direct_value, prepared.snapshot.saved_at_ms)
+            .expect("direct encode");
+    assert_eq!(prepared.revision, revision);
+    assert_eq!(prepared.snapshot.revision, revision);
+    assert!(!prepared.bumped_revision);
+    assert_eq!(prepared.fingerprint, direct.fingerprint);
+    assert_eq!(prepared.fingerprint, prepared.snapshot.fingerprint);
+    assert_eq!(prepared.serialized_bytes, direct.uncompressed_bytes);
+    assert_eq!(prepared.stored_bytes, direct.stored_bytes());
+    assert_eq!(prepared.snapshot.state, direct.state);
+}
+
 #[test]
 fn persistence_stats_records_counters_and_durations() {
     let stats = PersistenceStats::default();
