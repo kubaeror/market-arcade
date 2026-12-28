@@ -7818,7 +7818,7 @@ Endpoints:
   accuracy, evaluated, firm id and capped at 128. With
   `simulation.realism.enabled=false` returns `enabled:false` and empty
   records/cycles without mutating state.
-- `GET /api/realism/overview` — public, read-only T56/T57 overview:
+- `GET /api/realism/overview` — public, read-only T56 overview:
   `{enabled, sponsor_contracts, sponsor_stories, total_sponsor_paid_cents,
   total_external_sponsor_cents, track_records, rumor_cycles, negotiations,
   negotiation_rounds, auction_events, prediction_depth, revision,

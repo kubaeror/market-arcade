@@ -2,7 +2,11 @@
 //! rumor cycles, negotiation/auction depth and cross-archetype prediction
 //! participation with bounded history.
 
-#![allow(clippy::too_many_lines, clippy::assert_is_empty)]
+#![allow(
+    clippy::too_many_lines,
+    clippy::assert_is_empty,
+    clippy::default_trait_access
+)]
 
 mod common;
 
@@ -741,4 +745,369 @@ fn auction_sniping_shades_bids_and_prediction_depth_covers_four_archetypes() {
     );
     let formatted = format_usd(10_000);
     assert!(formatted.contains('$'));
+}
+
+#[test]
+fn enabled_idle_realism_tick_omits_sparse_snapshot_state() {
+    let mut world = enabled_world(751, |cfg| {
+        cfg.simulation.realism.rumor_cycles_enabled = false;
+        cfg.simulation.realism.auction_strategy_enabled = false;
+    });
+    assert!(world.realism_enabled());
+    let before = world.to_snapshot_value().expect("snapshot");
+    assert!(before.get("realism").is_none());
+    world.on_realism_tick(T0 + TICK_MS);
+    assert!(world.realism.is_empty());
+    let after = world.to_snapshot_value().expect("snapshot after");
+    assert!(after.get("realism").is_none());
+    assert_eq!(
+        before, after,
+        "idle enabled realism tick stays snapshot-clean"
+    );
+}
+
+#[test]
+fn auction_strategy_tick_uses_current_time_and_never_future_dates_ledger() {
+    let mut world = enabled_world(747, |cfg| {
+        cfg.simulation.realism.max_auction_events = 8;
+    });
+    let lot_owner = world
+        .bots
+        .bots
+        .values()
+        .find(|bot| bot.is_active() && bot.archetype == "collector_fund")
+        .map(|bot| bot.actor_id.clone())
+        .expect("auction seller bot");
+    let unique_sku = world
+        .catalog
+        .skus
+        .iter()
+        .find(|(sku, meta)| {
+            !meta.stackable && meta.seed_price_cents > 0 && world.is_sku_tradable(sku)
+        })
+        .map(|(sku, _)| sku.clone())
+        .expect("unique sku");
+    let instance_id = world
+        .mint_instance(
+            &lot_owner,
+            &unique_sku,
+            100_000,
+            None,
+            None,
+            1_000,
+            "test_seed",
+            None,
+            None,
+        )
+        .expect("minted unique lot item");
+    let lot = world
+        .create_auction_lot(
+            &lot_owner,
+            &engine::lots::CreateAuctionRequest {
+                title: "Early auction lot".to_string(),
+                description: "Current-time auction strategy regression".to_string(),
+                instances: vec![instance_id],
+                stacks: Vec::new(),
+                start_price_cents: 5_000,
+                reserve_price_cents: None,
+                buy_now_cents: Some(50_000),
+                duration_ms: 21_600_000,
+            },
+            T0,
+        )
+        .expect("auction lot");
+    let bidders: Vec<String> = world
+        .bots
+        .bots
+        .values()
+        .filter(|bot| {
+            bot.is_active()
+                && bot.actor_id != lot_owner
+                && matches!(
+                    bot.archetype.as_str(),
+                    "sniper" | "flipper" | "whale" | "collector_fund"
+                )
+        })
+        .map(|bot| bot.actor_id.clone())
+        .collect();
+    assert!(!bidders.is_empty());
+    for actor in &bidders {
+        if world.venue_balance(actor, Wallet::Vault) < 1_000_000 {
+            fund(&mut world, actor, 1_000_000);
+        }
+    }
+    let now = T0 + 2 * TICK_MS;
+    assert!(
+        lot.end_at_ms - now > 600_000,
+        "early tick is far from lot end"
+    );
+    world.world_time_ms = now;
+    let ledger_before = world.ledger.len();
+    let placed = world.run_auction_strategy_tick(now);
+    assert!(placed > 0, "expected at least one shaded bid");
+    let (events, enabled) = world.auction_strategy_view();
+    assert!(enabled);
+    assert!(!events.is_empty());
+    assert!(
+        events.iter().all(|event| {
+            event.at_ms == now && !event.snipe_window && event.strategy == "shade"
+        }),
+        "auction tick must use current now, not synthetic near-end time: {events:?}"
+    );
+    assert!(
+        world.ledger[ledger_before..]
+            .iter()
+            .all(|entry| entry.at_ms <= now && entry.world_time_ms <= now),
+        "auction bids must not write future-dated ledger entries"
+    );
+    assert_conserved(&mut world, "early auction tick");
+}
+
+#[test]
+fn sponsor_contract_cap_payment_failure_leaves_state_unchanged() {
+    let mut world = enabled_world(748, |cfg| {
+        cfg.simulation.realism.max_sponsor_contracts = 1;
+        cfg.simulation.realism.max_sponsor_payment_cents = 100_000;
+    });
+    let firm = world
+        .bots
+        .bots
+        .values()
+        .find(|bot| bot.is_active() && bot.id.starts_with("firm_") && bot.archetype != "analyst")
+        .cloned()
+        .expect("active firm");
+    let completed = world
+        .create_sponsor_contract("external_sector", &firm.id, "sponsorship", 1_000, 1, 1, T0)
+        .expect("completed contract");
+    assert_eq!(completed.status, "completed");
+    engine::economy::open_venue_account(&mut world, "broke_cap_actor").expect("open broke");
+    let before = world.to_snapshot_value().expect("snapshot before");
+    let err = world
+        .create_sponsor_contract("broke_cap_actor", &firm.id, "sponsorship", 1_000, 1, 1, T0)
+        .expect_err("payment failure at cap");
+    assert!(matches!(err, WorldError::InsufficientFunds { .. }));
+    let after = world.to_snapshot_value().expect("snapshot after");
+    assert_eq!(
+        before, after,
+        "failed payment at contract cap must not prune or mutate contracts/stories"
+    );
+    assert_eq!(world.realism_view().sponsor_contracts.len(), 1);
+    assert_eq!(world.realism_view().sponsor_contracts[0].id, completed.id);
+}
+
+#[test]
+fn concurrent_rumor_cycles_resolve_from_matching_rumor_id_or_target_only() {
+    let mut world = enabled_world(749, |cfg| {
+        cfg.simulation.realism.max_active_rumor_cycles = 2;
+        cfg.simulation.realism.rumor_cycle_interval_ticks = 100_000;
+        cfg.simulation.realism.rumor_cycle_ttl_ticks = 5;
+    });
+    let mut skus: Vec<String> = world
+        .catalog
+        .skus
+        .iter()
+        .filter(|(sku, _)| world.is_sku_tradable(sku))
+        .map(|(sku, _)| sku.clone())
+        .collect();
+    skus.sort();
+    skus.dedup();
+    assert!(skus.len() >= 2);
+    let sku_a = skus[0].clone();
+    let sku_b = skus[1].clone();
+    let now = T0 + 10 * TICK_MS;
+    let event_at = T0 + 6 * TICK_MS;
+    for (index, (rumor_id, sku)) in [("rumor_conc_a", &sku_a), ("rumor_conc_b", &sku_b)]
+        .into_iter()
+        .enumerate()
+    {
+        world
+            .world_events
+            .rumors
+            .push(engine::world_events::state::RumorRecord {
+                id: rumor_id.to_string(),
+                template_id: "tpl_rumor_price_target".to_string(),
+                topic: "price_target".to_string(),
+                credibility_tier: "medium".to_string(),
+                credibility_bps: 5_000,
+                headline: format!("Concurrent rumor {index}"),
+                body: String::new(),
+                target_sku: Some(sku.clone()),
+                target_category: None,
+                status: "open".to_string(),
+                created_at_ms: T0,
+                resolved_at_ms: None,
+                article_id: None,
+            });
+        world
+            .realism
+            .rumor_cycles
+            .cycles
+            .push(engine::realism::RumorCycleRecord {
+                id: format!("rumor_cycle_{:06}", index + 1),
+                rumor_id: Some(rumor_id.to_string()),
+                analyst_id: None,
+                template_id: "tpl_rumor_price_target".to_string(),
+                topic: "price_target".to_string(),
+                target_sku: Some(sku.clone()),
+                credibility_bps: 5_000,
+                status: "open".to_string(),
+                opened_at_ms: T0,
+                resolves_at_ms: T0 + 5 * TICK_MS,
+                resolved_at_ms: None,
+                outcome_bps: 0,
+            });
+    }
+    world.realism.rumor_cycles.next_serial = 3;
+    world.realism.rumor_cycles.total_opened = 2;
+    // Cycle A event carries explicit rumor_id params; cycle B event relies on
+    // target matching only. Unrelated confirmed/denied events must not leak.
+    world
+        .world_events
+        .events
+        .push(engine::world_events::state::WorldEvent {
+            id: "wev_conc_a".to_string(),
+            template_id: "evt_rumor_confirmed".to_string(),
+            kind: "rumor_confirmed".to_string(),
+            name: "Concurrent rumor A confirmed".to_string(),
+            description: String::new(),
+            tier: "flash".to_string(),
+            source: "manual".to_string(),
+            start_at_ms: event_at,
+            end_at_ms: event_at + TICK_MS,
+            announced_at_ms: event_at,
+            params: serde_json::json!({
+                "rumor_id": "rumor_conc_a",
+                "target_sku": sku_a,
+            }),
+            targets: vec![sku_a.clone()],
+            categories: Vec::new(),
+            summary: String::new(),
+            headline: String::new(),
+            effects: Default::default(),
+            news_id: None,
+            finalized: true,
+            boom_id: None,
+        });
+    world
+        .world_events
+        .events
+        .push(engine::world_events::state::WorldEvent {
+            id: "wev_conc_b".to_string(),
+            template_id: "evt_rumor_denied".to_string(),
+            kind: "rumor_denied".to_string(),
+            name: "Concurrent rumor B denied".to_string(),
+            description: String::new(),
+            tier: "flash".to_string(),
+            source: "manual".to_string(),
+            start_at_ms: event_at,
+            end_at_ms: event_at + TICK_MS,
+            announced_at_ms: event_at,
+            params: serde_json::json!({}),
+            targets: vec![sku_b.clone()],
+            categories: Vec::new(),
+            summary: String::new(),
+            headline: String::new(),
+            effects: Default::default(),
+            news_id: None,
+            finalized: true,
+            boom_id: None,
+        });
+    world.on_realism_tick(now);
+    let view = world.realism_view();
+    let cycle_a = view
+        .rumor_cycles
+        .iter()
+        .find(|cycle| cycle.id == "rumor_cycle_000001")
+        .expect("cycle A");
+    let cycle_b = view
+        .rumor_cycles
+        .iter()
+        .find(|cycle| cycle.id == "rumor_cycle_000002")
+        .expect("cycle B");
+    assert_eq!(cycle_a.status, "confirmed");
+    assert_eq!(cycle_b.status, "denied");
+    assert_eq!(
+        world
+            .world_events
+            .rumors
+            .iter()
+            .find(|rumor| rumor.id == "rumor_conc_a")
+            .map(|rumor| rumor.status.as_str()),
+        Some("confirmed")
+    );
+    assert_eq!(
+        world
+            .world_events
+            .rumors
+            .iter()
+            .find(|rumor| rumor.id == "rumor_conc_b")
+            .map(|rumor| rumor.status.as_str()),
+        Some("denied")
+    );
+    assert_conserved(&mut world, "concurrent rumor cycles");
+}
+
+#[test]
+fn wanted_round_cap_survives_negotiation_record_eviction_and_snapshot_roundtrip() {
+    let mut world = enabled_world(750, |cfg| {
+        cfg.simulation.realism.max_negotiation_rounds = 2;
+        cfg.simulation.realism.max_negotiation_records = 1;
+    });
+    let buyer = profile(&mut world, "EvictBuyer", 1_000_000);
+    let seller = profile(&mut world, "EvictSeller", 100_000);
+    let sku = world
+        .catalog
+        .skus
+        .iter()
+        .find(|(sku, meta)| {
+            meta.stackable && meta.seed_price_cents > 0 && world.is_sku_tradable(sku)
+        })
+        .map(|(sku, _)| sku.clone())
+        .expect("stackable sku");
+    world
+        .mint_stack(&seller, &sku, 2, 10_000, "test_seed", None, None)
+        .expect("mint stack");
+    let ad = world
+        .create_wanted_ad(
+            &buyer,
+            &engine::wanted::WantedAdRequest {
+                criteria: engine::wanted::WantedCriteria {
+                    sku: Some(sku),
+                    ..Default::default()
+                },
+                quantity: 1,
+                price_per_unit_cents: 5_000,
+                partial_fill: true,
+                duration_ms: None,
+                title: "Eviction cap ad".to_string(),
+            },
+            T0,
+        )
+        .expect("wanted ad");
+    let first = world
+        .counter_wanted_ad(&seller, &ad.id, 5_200, T0 + TICK_MS)
+        .expect("round 1");
+    assert_eq!(first.round, 1);
+    let second = world
+        .counter_wanted_ad(&seller, &ad.id, 5_400, T0 + 2 * TICK_MS)
+        .expect("round 2");
+    assert_eq!(second.round, 2);
+    assert_eq!(
+        world.realism.negotiations.records.len(),
+        1,
+        "bounded negotiation records evicted round 1"
+    );
+    let err = world
+        .counter_wanted_ad(&seller, &ad.id, 5_600, T0 + 3 * TICK_MS)
+        .expect_err("round cap after record eviction");
+    assert!(matches!(err, WorldError::RealismRuleViolation(_)));
+    assert_eq!(world.realism_view().negotiation_rounds, 2);
+    let value = world.to_snapshot_value().expect("snapshot");
+    let mut decoded = World::from_snapshot_value(value).expect("decode");
+    let err = decoded
+        .counter_wanted_ad(&seller, &ad.id, 5_700, T0 + 4 * TICK_MS)
+        .expect_err("round cap survives snapshot hydration");
+    assert!(matches!(err, WorldError::RealismRuleViolation(_)));
+    assert_eq!(decoded.realism_view().negotiation_rounds, 2);
+    assert_conserved(&mut decoded, "wanted eviction cap");
 }

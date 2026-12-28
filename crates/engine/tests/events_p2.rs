@@ -571,3 +571,193 @@ fn legacy_hall_extends_with_season_champions_and_narrative_event_history() {
     );
     assert_eq!(disabled_hall.seasonal_arcs.len(), hall.seasonal_arcs.len());
 }
+
+#[test]
+fn enabled_idle_market_events_tick_omits_sparse_snapshot_state() {
+    let mut world = market_world(767, |cfg| {
+        fixture_config(cfg);
+        cfg.simulation.market_events.tournament_enabled = false;
+        cfg.simulation.market_events.regulatory_enabled = false;
+        cfg.simulation.market_events.narrative_enabled = false;
+    });
+    world.world_time_ms = T0 + TICK;
+    let before = world.to_snapshot_value().expect("snapshot");
+    assert!(before.get("market_events").is_none());
+    world.on_market_events_tick(T0 + TICK);
+    assert!(world.market_events.initialized);
+    assert!(world.market_events.is_empty());
+    let after = world.to_snapshot_value().expect("snapshot after");
+    assert!(after.get("market_events").is_none());
+    assert_eq!(
+        before, after,
+        "idle enabled event-market tick stays snapshot-clean"
+    );
+}
+
+#[test]
+fn weighted_auto_scheduling_is_deterministic_and_weight_aware() {
+    let configure = |cfg: &mut domain::content::config::GameConfig| {
+        fixture_config(cfg);
+        cfg.simulation.market_events.max_active_events = 2;
+        cfg.simulation.market_events.max_history_events = 128;
+        cfg.simulation.market_events.schedule_interval_ticks = 1;
+        cfg.simulation.market_events.lead_ticks = 0;
+        cfg.simulation.market_events.min_duration_ticks = 1;
+        cfg.simulation.market_events.max_duration_ticks = 1;
+    };
+    let mut world = market_world(768, configure);
+    let mut twin = market_world(768, configure);
+    for step in 1..=64_i64 {
+        let now = T0 + step * TICK;
+        world.world_time_ms = now;
+        world.on_market_events_tick(now);
+        twin.world_time_ms = now;
+        twin.on_market_events_tick(now);
+        assert_eq!(
+            world.market_events_view(),
+            twin.market_events_view(),
+            "deterministic weighted scheduling tick {step}"
+        );
+    }
+    let mut by_serial: BTreeMap<u64, String> = BTreeMap::new();
+    for event in world
+        .market_events
+        .history
+        .iter()
+        .chain(world.market_events.scheduled.iter())
+    {
+        by_serial.insert(event.serial, event.template_id.clone());
+    }
+    assert_eq!(by_serial.len(), 64);
+    let count = |template_id: &str| {
+        by_serial
+            .values()
+            .filter(|id| id.as_str() == template_id)
+            .count()
+    };
+    let major_count = count("tpl_esports_major_final");
+    let age_gate_count = count("tpl_regulatory_age_gate");
+    assert!(
+        major_count > age_gate_count,
+        "weight_bps=1000 template should be scheduled more than weight_bps=500: {by_serial:?}"
+    );
+    let rotation = [
+        "tpl_narrative_vault_anniversary",
+        "tpl_scandal_whale_audit",
+        "tpl_regulatory_age_gate",
+        "tpl_regulatory_trade_review",
+        "tpl_esports_major_final",
+        "tpl_esports_underdog_run",
+    ];
+    assert!(
+        by_serial.iter().any(|(serial, chosen)| {
+            let index = usize::try_from(*serial).unwrap_or(0) % rotation.len();
+            *chosen != rotation[index]
+        }),
+        "weighted selection must not be a plain serial modulo rotation"
+    );
+}
+
+#[test]
+fn late_settlement_after_history_eviction_uses_durable_resolution_index() {
+    let mut world = market_world(766, |cfg| {
+        fixture_config(cfg);
+        cfg.simulation.market_events.max_history_events = 1;
+    });
+    // Keep explicit scheduling deterministic; no background auto schedule.
+    world.market_events.last_schedule_tick = Some(u64::MAX / 2);
+    // Force the tournament event to resolve NO, which has no linked
+    // WorldEvent fallback; only the durable resolution record proves outcome.
+    if let Some(template) = world
+        .world_events
+        .content
+        .tournament_events
+        .iter_mut()
+        .find(|template| template.id == "tpl_esports_major_final")
+    {
+        template.outcome_yes_weight_bps = 1;
+    }
+    let starts_at = T0 + 2 * TICK;
+    let duration_ticks = 2u64;
+    let duration_ms = i64::try_from(duration_ticks).unwrap_or(0) * TICK;
+    let resolve1_time = starts_at + duration_ms;
+    let event1 = world
+        .schedule_market_event("tpl_esports_major_final", starts_at, duration_ticks, T0)
+        .expect("event 1");
+    let issuer = profile(&mut world, "LateSettleIssuer", 5_000_000);
+    let instrument = world
+        .create_event_instrument(
+            &issuer,
+            "esports_major_final_resolved",
+            20_000,
+            resolve1_time,
+            T0,
+        )
+        .expect("event instrument");
+    let prediction_id = insert_fixture_prediction(&mut world, "tournament", T0, resolve1_time);
+
+    world.world_time_ms = resolve1_time;
+    world.on_market_events_tick(resolve1_time);
+    let resolved1 = world
+        .market_events_view()
+        .history
+        .iter()
+        .find(|event| event.id == event1.id)
+        .cloned()
+        .expect("event 1 resolved");
+    assert_eq!(resolved1.outcome_yes, Some(false));
+
+    let starts2 = resolve1_time + TICK;
+    let event2 = world
+        .schedule_market_event(
+            "tpl_scandal_whale_audit",
+            starts2,
+            duration_ticks,
+            resolve1_time,
+        )
+        .expect("event 2");
+    let resolve2_time = starts2 + duration_ms;
+    world.world_time_ms = resolve2_time;
+    world.on_market_events_tick(resolve2_time);
+    let view = world.market_events_view();
+    assert_eq!(view.history.len(), 1, "bounded history evicts event 1");
+    assert_eq!(view.history[0].id, event2.id);
+    assert!(view.history.iter().all(|event| event.id != event1.id));
+    assert!(
+        world.market_events.resolutions.contains_key(&event1.id),
+        "durable resolution index retains evicted event"
+    );
+    assert_eq!(
+        world.market_event_outcome_for_kind("esports_major_final_resolved", T0, resolve1_time),
+        Some(false)
+    );
+    assert_eq!(
+        world.market_event_family_outcome("tournament", T0, resolve1_time),
+        Some(false)
+    );
+    let settled = world
+        .settle_instrument(&instrument.id, resolve2_time)
+        .expect("late instrument settlement");
+    assert_eq!(settled.status, InstrumentStatus::Settled);
+    assert_eq!(settled.resolved_outcome, Some(false));
+    world.world_time_ms = resolve2_time;
+    world.settle_prediction_market(&prediction_id, resolve2_time);
+    let market = world
+        .predictions
+        .markets
+        .get(&prediction_id)
+        .expect("prediction market")
+        .clone();
+    assert_eq!(market.status, PredictionMarketStatus::Resolved);
+    assert_eq!(market.resolved_outcome, Some(false));
+
+    let value = world.to_snapshot_value().expect("snapshot");
+    let decoded = World::from_snapshot_value(value).expect("snapshot decode");
+    assert_eq!(decoded.market_events.history.len(), 1);
+    assert_eq!(
+        decoded.market_event_family_outcome("tournament", T0, resolve1_time),
+        Some(false),
+        "durable resolutions survive snapshot roundtrip after history eviction"
+    );
+    assert_conserved(&mut world, "late settlement after eviction");
+}

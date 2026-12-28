@@ -55,8 +55,9 @@ routes unchanged when disabled. Enabled bounds: `max_sponsor_contracts=32`,
   Vault/Market accounts and `LedgerKind::Sponsorship/OwnershipStake/LeaguePrize`;
   external sponsors (`external_sector`/`investor:*`) use tracked
   `ExternalFundingKind::Sponsorship` + `LedgerKind::ExternalFlow` and increment
-  `minted_sponsorship_cents`. Insufficient funds default the contract without
-  negative balances; stories record bounded season-linked public narration.
+  `minted_sponsorship_cents`. Insufficient-funds and cap/payment errors leave
+  state unchanged without negative balances; stories record bounded
+  season-linked public narration.
 - **Analyst track records & rumor cycles.** Public track records read T44
   `forecasts.stats` and `analyst_forecast_metrics()` exactly (no second model);
   rumor cycles deterministically open/resolve bounded `RumorRecord`s linked to
@@ -86,19 +87,25 @@ defaults. Defaults: `schedule_interval_ticks=288`, `lead_ticks=0`,
   [`docs/CONTENT.md`](CONTENT.md). `validate-content`/`gen-content` validate
   and generate them deterministically.
 - **Scheduling & effects.** `World::on_market_events_tick` lazily schedules
-  deterministic events on the configured cadence, applies bounded reference,
+  deterministic events on the configured cadence using deterministic
+  `weight_bps`-weighted template selection, applies bounded reference,
   meta/attention and T53 signal effects at start (no money/item minting), and
   resolves deterministic YES/NO outcomes at scheduled time. Outcome state is
   hidden from public views and snapshots until resolution; no lookahead leaks.
+  Template `channels` are descriptive public audit tags and `params` are
+  validated content metadata not branched on by runtime effects.
 - **Settlement linkage.** A YES resolution publishes a `WorldEvent` with the
-  template `outcome_event_kind` and persists a resolution record. T45
-  event-linked instruments settle through their existing escrow/ledger path
+  template `outcome_event_kind` and persists a bounded durable event-id →
+  resolution record (independent of public history eviction). T45 event-linked
+  instruments settle through their existing escrow/ledger path
   (`resolve_instrument_outcome_at` consults T57 resolutions first) and
   prediction markets with `resolve_kind=market_event_outcome` read the
-  persisted family outcome through normal prediction settlement.
-- **Bounded state & legacy hall.** Live events/history/targets/effects are
-  capped and omitted from snapshots while empty or disabled; toggling the flag
-  off strips the snapshot field and clears stale state deterministically.
+  persisted family outcome through normal prediction settlement, including
+  late settlements after history rows have been evicted.
+- **Bounded state & legacy hall.** Live events/history/targets/effects and the
+  durable resolution index are capped and omitted from snapshots while empty
+  or disabled (enabled-but-idle tick guards do not emit state); toggling the
+  flag off strips the snapshot field and clears stale state deterministically.
   `GET /api/event-markets` exposes the bounded public view. The existing T33
   legacy hall is extended additively (`season_champions` and
   `narrative_event_history` in `GET /api/legacy-hall`/LegacyHall UI) rather

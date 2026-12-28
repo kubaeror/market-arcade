@@ -846,7 +846,7 @@ export interface RealismOverviewResponse {
   sponsor_stories: SponsorStoryView[]
   total_sponsor_paid_cents: number
   total_external_sponsor_cents: number
-  track_records: AnalystTrackRecordsResponse
+  track_records: AnalystTrackRecordsView
   rumor_cycles: RumorCycleRecord[]
   negotiations: NegotiationView[]
   negotiation_rounds: number
@@ -856,10 +856,13 @@ export interface RealismOverviewResponse {
   world_time_ms: number
 }
 
-export interface AnalystTrackRecordsResponse {
+export interface AnalystTrackRecordsView {
   enabled: boolean
   records: AnalystTrackRecordView[]
   metrics: ForecastMetricsView
+}
+
+export interface AnalystTrackRecordsResponse extends AnalystTrackRecordsView {
   rumor_cycles: RumorCycleRecord[]
   revision: number
   world_time_ms: number
