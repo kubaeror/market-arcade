@@ -40,7 +40,7 @@ enum Command {
 
 #[derive(Debug, Parser)]
 struct TraceArgs {
-    /// Serialized ReplayLog JSON file.
+    /// Serialized `ReplayLog` JSON file.
     #[arg(long)]
     log: PathBuf,
     /// Data directory containing catalog.json (resolves catalog display names).

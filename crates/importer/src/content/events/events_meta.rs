@@ -242,6 +242,7 @@ fn title(id: &str, name: &str, description: &str, kind: &str, hint: &str, reward
     }
 }
 
+#[allow(clippy::too_many_lines)]
 pub(super) fn prediction_templates() -> Vec<PredictionTemplate> {
     vec![
         prediction(

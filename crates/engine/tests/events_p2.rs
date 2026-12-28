@@ -1,11 +1,7 @@
 //! Task T57 config-gated narrative/regulatory/esports tournament markets,
 //! linked prediction/T45 settlement, bounded effects and legacy-hall extension.
 
-#![allow(
-    clippy::too_many_lines,
-    clippy::assert_is_empty,
-    clippy::default_trait_access
-)]
+#![allow(clippy::too_many_lines, clippy::default_trait_access)]
 
 mod common;
 

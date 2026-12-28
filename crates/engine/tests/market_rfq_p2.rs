@@ -1,10 +1,6 @@
 //! Task T39: config-gated RFQ/dark pool escrow/conservation/non-disclosure,
 //! deterministic bounded SOR and bounded order-book stream deltas.
-#![allow(
-    clippy::assert_is_empty,
-    clippy::items_after_statements,
-    clippy::too_many_lines
-)]
+#![allow(clippy::items_after_statements, clippy::too_many_lines)]
 
 mod common;
 

@@ -1,7 +1,5 @@
 //! Task T57 public event-market route and legacy-hall extension API tests.
 
-#![allow(clippy::assert_is_empty)]
-
 mod common;
 
 use axum::http::{Method, StatusCode};

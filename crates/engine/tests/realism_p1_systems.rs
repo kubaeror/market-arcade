@@ -2,11 +2,7 @@
 //! rumor cycles, negotiation/auction depth and cross-archetype prediction
 //! participation with bounded history.
 
-#![allow(
-    clippy::too_many_lines,
-    clippy::assert_is_empty,
-    clippy::default_trait_access
-)]
+#![allow(clippy::too_many_lines, clippy::default_trait_access)]
 
 mod common;
 

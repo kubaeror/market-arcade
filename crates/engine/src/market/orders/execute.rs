@@ -735,6 +735,7 @@ impl crate::world::World {
         Ok(trade)
     }
 
+    #[allow(clippy::too_many_lines)]
     fn fill_against_maker(
         &mut self,
         taker: &mut TakerState,

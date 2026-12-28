@@ -1,6 +1,6 @@
 //! Task T38: advanced order types, quote frictions, pegged quotes, fee/rebate
 //! conservation, deterministic latency queues and trade-hold profiles.
-#![allow(clippy::assert_is_empty, clippy::too_many_lines)]
+#![allow(clippy::too_many_lines)]
 
 mod common;
 
