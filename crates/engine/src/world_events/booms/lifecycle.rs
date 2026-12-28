@@ -294,7 +294,11 @@ impl World {
         let books = if runtimes.is_empty() {
             std::collections::HashMap::new()
         } else {
-            crate::valuation::top_of_book_by_sku(&self.market)
+            let targets: std::collections::BTreeSet<&str> = runtimes
+                .iter()
+                .flat_map(|boom| boom.targets.iter().map(String::as_str))
+                .collect();
+            crate::valuation::top_of_book_for_skus(&self.market, targets)
         };
         let mut kept: Vec<BoomRuntime> = Vec::new();
         let mut finished: Vec<BoomRuntime> = Vec::new();

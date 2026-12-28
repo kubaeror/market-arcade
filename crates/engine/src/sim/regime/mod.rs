@@ -150,7 +150,10 @@ impl World {
         let mut spread_count = 0i64;
         let mut depth_score = 0i64;
         let sku_ids = self.market_skus_by_liquidity_tier();
-        let best_books = crate::valuation::top_of_book_by_sku(&self.market);
+        let best_books = crate::valuation::top_of_book_for_skus(
+            &self.market,
+            sku_ids.iter().take(40).map(String::as_str),
+        );
         for sku in sku_ids.iter().take(40) {
             let (bid, ask) = best_books.get(sku).copied().unwrap_or((None, None));
             match (bid, ask) {
@@ -181,7 +184,7 @@ impl World {
         // agent risk/spread decisions coherent with T40 dynamics.
         let mut volatility = 0i64;
         let mut vol_count = 0i64;
-        for sku in self.market_skus_by_liquidity_tier().iter().take(64) {
+        for sku in sku_ids.iter().take(64) {
             if let Ok(derived) = self.derived_market_state(sku) {
                 volatility = volatility.saturating_add(derived.volatility_bps.clamp(0, 5_000));
                 vol_count += 1;

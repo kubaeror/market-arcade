@@ -222,6 +222,29 @@ pub fn top_of_book_by_sku(
     top_of_book_filtered(market, None)
 }
 
+/// Best bid/ask (price, aggregate qty) for the requested SKUs only.
+///
+/// Missing or unquoted SKUs map to `(None, None)`; duplicate inputs produce a
+/// single entry. Unlike [`top_of_book_by_sku`], this avoids visiting every
+/// indexed SKU when only a bounded subset is needed.
+#[must_use]
+pub fn top_of_book_for_skus<'a, I>(
+    market: &MarketState,
+    skus: I,
+) -> std::collections::HashMap<String, (BookSide, BookSide)>
+where
+    I: IntoIterator<Item = &'a str>,
+{
+    let mut out: std::collections::HashMap<String, (BookSide, BookSide)> =
+        std::collections::HashMap::new();
+    for sku in skus {
+        let bid = market.book_index.best_level(sku, OrderSide::Buy);
+        let ask = market.book_index.best_level(sku, OrderSide::Sell);
+        out.insert(sku.to_string(), (bid, ask));
+    }
+    out
+}
+
 /// Best bid/ask (price, aggregate qty) for every SKU excluding one owner's
 /// resting quotes, computed in a single pass over the book.
 #[must_use]
@@ -560,4 +583,70 @@ pub fn fvm_and_public_book_for_viewer_with_book(
     fvm_and_public_book_from_sides(
         market, sku, public_bid, public_ask, excl_bid, excl_ask, config,
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::market::order_state::{Order, OrderEscrow, OrderKind, OrderStatus};
+
+    fn resting_order(
+        id: &str,
+        sku: &str,
+        side: OrderSide,
+        price_cents: i64,
+        qty: u64,
+        seq: u64,
+    ) -> Order {
+        Order {
+            id: id.to_string(),
+            owner_id: "owner_test".to_string(),
+            sku: sku.to_string(),
+            side,
+            kind: OrderKind::Limit,
+            price_cents: Some(price_cents),
+            qty,
+            remaining_qty: qty,
+            filled_qty: 0,
+            filled_notional_cents: 0,
+            status: OrderStatus::Open,
+            created_at_ms: 0,
+            updated_at_ms: 0,
+            seq,
+            ladder_id: None,
+            iceberg_id: None,
+            escrow: OrderEscrow::default(),
+            budget_charged_cents: 0,
+            budget_week: 0,
+        }
+    }
+
+    fn market_with_books() -> MarketState {
+        let mut market = MarketState::default();
+        for order in [
+            resting_order("o1", "sku_a", OrderSide::Buy, 990, 3, 1),
+            resting_order("o2", "sku_a", OrderSide::Sell, 1010, 4, 2),
+            resting_order("o3", "sku_b", OrderSide::Buy, 500, 7, 3),
+            resting_order("o4", "sku_other", OrderSide::Sell, 700, 9, 4),
+        ] {
+            market.insert_stored_order(order);
+        }
+        market
+    }
+
+    #[test]
+    fn top_of_book_for_skus_matches_full_map_for_selected_skus() {
+        let market = market_with_books();
+        let full = top_of_book_by_sku(&market);
+        let selected = top_of_book_for_skus(
+            &market,
+            ["sku_a", "sku_b", "sku_missing", "sku_a"].into_iter(),
+        );
+
+        assert_eq!(selected.len(), 3);
+        assert_eq!(selected.get("sku_a"), full.get("sku_a"));
+        assert_eq!(selected.get("sku_b"), full.get("sku_b"));
+        assert_eq!(selected.get("sku_missing"), Some(&(None, None)));
+        assert!(!selected.contains_key("sku_other"));
+    }
 }
