@@ -198,7 +198,12 @@ fn reset_buyback_locked(world: &mut World, skus: &[String]) {
             .map_or_else(String::new, |meta| meta.category.clone());
         let _ = world.refresh_vault_category_state(&category);
     }
-    world.vault.house.treasury.reserve_cents = world.vault.house.treasury.target_cents.max(1);
+    world.vault.house.treasury.reserve_cents = world
+        .vault
+        .house
+        .treasury
+        .reserve_cents
+        .max(world.vault.house.treasury.target_cents.max(1));
 }
 
 async fn reset_buyback(state: &AppState, skus: &[String]) {
