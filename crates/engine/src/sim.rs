@@ -30,7 +30,7 @@ pub mod regime;
 pub mod speed;
 pub mod watchlist;
 
-pub use bots::BotStage;
+pub use bots::{BotStage, BotVenue, SchedulerStep};
 pub use deadlines::{DeadlineStage, DeadlineState, DeadlineTickStats};
 pub use speed::{
     SPEED_BPS, SpeedSemantics, diffusion_multiplier_bps, replay_key, volatility_multiplier_bps,
@@ -122,17 +122,46 @@ where
 pub fn run_one_tick_observed_with_bot_observer<F, B>(
     world: &mut World,
     tick_index: u64,
-    mut observer: F,
-    mut bot_observer: B,
+    observer: F,
+    bot_observer: B,
 ) where
     F: FnMut(DeadlineStage, TickStagePhase),
     B: FnMut(BotStage, TickStagePhase),
+{
+    run_one_tick_observed_full(world, tick_index, observer, bot_observer, |_, _, _, _| {});
+}
+
+/// Runs one tick like [`run_one_tick_observed_with_bot_observer`] while
+/// additionally forwarding pure scheduler step events
+/// `(SchedulerStep, TickStagePhase::Start/End, venue, archetype)` to
+/// `scheduler_observer`. The engine stays free of wall-clock APIs; timing is
+/// left to the caller.
+///
+/// Retry semantics on an atomicity abort are identical to
+/// [`run_one_tick_observed`] (all observers may see the aborted attempt's
+/// events followed by the retry's events).
+pub fn run_one_tick_observed_full<F, B, S>(
+    world: &mut World,
+    tick_index: u64,
+    mut observer: F,
+    mut bot_observer: B,
+    mut scheduler_observer: S,
+) where
+    F: FnMut(DeadlineStage, TickStagePhase),
+    B: FnMut(BotStage, TickStagePhase),
+    S: FnMut(SchedulerStep, TickStagePhase, Option<BotVenue>, &str),
 {
     let backup = world.clone();
     world.tick_safe_mode = false;
     world.order_mutation_started = false;
     let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        run_one_tick_inner(world, tick_index, &mut observer, &mut bot_observer);
+        run_one_tick_inner(
+            world,
+            tick_index,
+            &mut observer,
+            &mut bot_observer,
+            &mut scheduler_observer,
+        );
     }));
     match outcome {
         Ok(()) => {
@@ -148,7 +177,13 @@ pub fn run_one_tick_observed_with_bot_observer<F, B>(
                 world.tick_safe_mode = true;
                 world.order_mutation_started = false;
                 let retry = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                    run_one_tick_inner(world, tick_index, &mut observer, &mut bot_observer);
+                    run_one_tick_inner(
+                        world,
+                        tick_index,
+                        &mut observer,
+                        &mut bot_observer,
+                        &mut scheduler_observer,
+                    );
                 }));
                 world.tick_safe_mode = false;
                 world.order_mutation_started = false;
@@ -180,14 +215,16 @@ fn run_observed_stage<F, H>(
     observer(stage, TickStagePhase::End);
 }
 
-fn run_one_tick_inner<F, B>(
+fn run_one_tick_inner<F, B, S>(
     world: &mut World,
     tick_index: u64,
     observer: &mut F,
     bot_observer: &mut B,
+    scheduler_observer: &mut S,
 ) where
     F: FnMut(DeadlineStage, TickStagePhase),
     B: FnMut(BotStage, TickStagePhase),
+    S: FnMut(SchedulerStep, TickStagePhase, Option<BotVenue>, &str),
 {
     world.inventory.ensure_owner_index();
     let tick_ms = world.rules.tick_ms.max(1);
@@ -201,9 +238,15 @@ fn run_one_tick_inner<F, B>(
         w.on_venues_tick(tick_end_ms);
     });
     run_observed_stage(world, tick_index, observer, DeadlineStage::Bots, |w| {
-        w.on_sim_bots_actions_observed(tick_end_ms, |stage, phase| {
-            bot_observer(stage, phase);
-        });
+        w.on_sim_bots_actions_observed_full(
+            tick_end_ms,
+            |stage, phase| {
+                bot_observer(stage, phase);
+            },
+            |step, phase, venue, archetype| {
+                scheduler_observer(step, phase, venue, archetype);
+            },
+        );
     });
     run_observed_stage(world, tick_index, observer, DeadlineStage::Vault, |w| {
         w.on_vault_tick(tick_end_ms);
@@ -295,13 +338,39 @@ where
 pub fn advance_ticks_with_context_observed_full<F, B>(
     world: &mut World,
     ticks: u64,
-    _context: &SimContext,
-    mut observer: F,
-    mut bot_observer: B,
+    context: &SimContext,
+    observer: F,
+    bot_observer: B,
 ) -> SimDelta
 where
     F: FnMut(DeadlineStage, TickStagePhase),
     B: FnMut(BotStage, TickStagePhase),
+{
+    advance_ticks_with_context_observed_with_scheduler(
+        world,
+        ticks,
+        context,
+        observer,
+        bot_observer,
+        |_, _, _, _| {},
+    )
+}
+
+/// Observed variant of [`advance_ticks_with_context`] that forwards
+/// [`DeadlineStage`], [`BotStage`] and [`SchedulerStep`] boundaries from the
+/// same tick run.
+pub fn advance_ticks_with_context_observed_with_scheduler<F, B, S>(
+    world: &mut World,
+    ticks: u64,
+    _context: &SimContext,
+    mut observer: F,
+    mut bot_observer: B,
+    mut scheduler_observer: S,
+) -> SimDelta
+where
+    F: FnMut(DeadlineStage, TickStagePhase),
+    B: FnMut(BotStage, TickStagePhase),
+    S: FnMut(SchedulerStep, TickStagePhase, Option<BotVenue>, &str),
 {
     if ticks == 0 {
         return SimDelta::default();
@@ -321,11 +390,12 @@ where
                 .unwrap_or(i64::MAX)
                 .saturating_mul(tick_ms);
             world.world_time_ms = tick_end_ms;
-            run_one_tick_observed_with_bot_observer(
+            run_one_tick_observed_full(
                 world,
                 tick_index,
                 &mut observer,
                 &mut bot_observer,
+                &mut scheduler_observer,
             );
         }
         world.world_time_ms = batch_end_ms;

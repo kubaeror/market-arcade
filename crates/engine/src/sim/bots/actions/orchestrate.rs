@@ -2,7 +2,7 @@
 
 use super::*;
 
-use crate::sim::{BotStage, TickStagePhase};
+use crate::sim::{BotStage, BotVenue, SchedulerStep, TickStagePhase};
 
 impl World {
     /// Ensures bot Armory Pass and redemptions when credits are available.
@@ -22,9 +22,25 @@ impl World {
     /// substage of the normal bot path. Early returns (tick index already
     /// processed, or uninitialized bots with no active profile) emit no events.
     /// The observer does no timing or I/O on its own.
-    pub fn on_sim_bots_actions_observed<F>(&mut self, tick_end_ms: i64, mut observer: F)
+    pub fn on_sim_bots_actions_observed<F>(&mut self, tick_end_ms: i64, observer: F)
     where
         F: FnMut(BotStage, TickStagePhase),
+    {
+        self.on_sim_bots_actions_observed_full(tick_end_ms, observer, |_, _, _, _| {});
+    }
+
+    /// Observed variant of [`World::on_sim_bots_actions_observed`] that also
+    /// forwards pure scheduler step events
+    /// `(SchedulerStep, TickStagePhase::Start/End, venue, archetype)` from the
+    /// scheduler tick to `scheduler_observer`.
+    pub fn on_sim_bots_actions_observed_full<F, S>(
+        &mut self,
+        tick_end_ms: i64,
+        mut observer: F,
+        mut scheduler_observer: S,
+    ) where
+        F: FnMut(BotStage, TickStagePhase),
+        S: FnMut(SchedulerStep, TickStagePhase, Option<BotVenue>, &str),
     {
         self.bots.book_cache = None;
         self.bots.signal_board = None;
@@ -59,13 +75,14 @@ impl World {
         self.games.prune_inactive_npc_actors(&self.bots);
         observer(BotStage::NpcPrune, TickStagePhase::End);
         observer(BotStage::SchedulerTick, TickStagePhase::Start);
-        self.bot_run_scheduler_tick(
+        self.bot_run_scheduler_tick_observed(
             tick_index,
             tick_end_ms,
             &opp,
             scan,
             scheduler_index_rebuilds,
             active_agents_scanned,
+            &mut scheduler_observer,
         );
         observer(BotStage::SchedulerTick, TickStagePhase::End);
         self.bots.book_cache = None;

@@ -26,9 +26,9 @@ use std::ops::Bound;
 
 use serde::{Deserialize, Serialize};
 
-use super::{BotFirm, archetype_cadence, fnv1a_local};
+use super::{BotFirm, SchedulerStep, archetype_cadence, fnv1a_local};
 use crate::market::OrderSide;
-use crate::sim::SpeedSemantics;
+use crate::sim::{SpeedSemantics, TickStagePhase};
 use crate::valuation::mul_div_sat;
 use crate::wanted::{WantedAd, WantedStatus};
 use crate::world::World;
@@ -1277,7 +1277,7 @@ impl World {
     /// Runs one bounded fair scheduler tick over the persistent incremental
     /// active-agent index. Called from `on_sim_bots_actions` after bot
     /// initialization, index sync, and book-cache setup.
-    #[allow(clippy::too_many_lines)]
+    #[allow(dead_code)]
     pub(crate) fn bot_run_scheduler_tick(
         &mut self,
         tick_index: u64,
@@ -1287,6 +1287,34 @@ impl World {
         scheduler_index_rebuilds: u32,
         active_agents_scanned: u32,
     ) {
+        self.bot_run_scheduler_tick_observed(
+            tick_index,
+            now_ms,
+            opp,
+            scan,
+            scheduler_index_rebuilds,
+            active_agents_scanned,
+            |_, _, _, _| {},
+        );
+    }
+
+    /// Observed variant of [`World::bot_run_scheduler_tick`]: emits pure
+    /// `(SchedulerStep, TickStagePhase::Start/End, venue, archetype)` events
+    /// around action execution, post-action bookkeeping and finalize. The
+    /// observer performs no timing or I/O on its own.
+    #[allow(clippy::too_many_lines, clippy::too_many_arguments)]
+    pub(crate) fn bot_run_scheduler_tick_observed<F>(
+        &mut self,
+        tick_index: u64,
+        now_ms: i64,
+        opp: &BotOpportunityQueues,
+        scan: BotOpportunityScanStats,
+        scheduler_index_rebuilds: u32,
+        active_agents_scanned: u32,
+        mut observer: F,
+    ) where
+        F: FnMut(SchedulerStep, TickStagePhase, Option<BotVenue>, &str),
+    {
         if !self.bots.scheduler.index_ready {
             let scanned = self.rebuild_scheduler_agent_index(tick_index);
             // Fallback for direct callers; normal orchestration passes the
@@ -1566,11 +1594,23 @@ impl World {
                         .entry(venue.as_str().to_string())
                         .and_modify(|count| *count = count.saturating_add(1))
                         .or_insert(1);
+                    observer(
+                        SchedulerStep::ExecuteAction,
+                        TickStagePhase::Start,
+                        Some(venue),
+                        &firm.archetype,
+                    );
                     let outcome = if venue == primary_venue && primary_due {
                         self.execute_primary_action(&firm, &opp.hot_skus, tick_index, now_ms)
                     } else {
                         self.execute_secondary_action(&firm, venue, opp, tick_index, now_ms)
                     };
+                    observer(
+                        SchedulerStep::ExecuteAction,
+                        TickStagePhase::End,
+                        Some(venue),
+                        &firm.archetype,
+                    );
                     scheduler
                         .metrics
                         .record(venue, &firm.archetype, outcome, &firm.actor_id);
@@ -1589,6 +1629,12 @@ impl World {
                         &firm.actor_id,
                     );
                 }
+                observer(
+                    SchedulerStep::PostAction,
+                    TickStagePhase::Start,
+                    chosen_venue,
+                    &firm.archetype,
+                );
                 if outcome == BotActionOutcome::Success {
                     self.bot_note_action(&firm_id, now_ms);
                     let regime = self.sim_regime_label();
@@ -1616,8 +1662,15 @@ impl World {
                     .or_insert(0) += 1;
                 stats.total_actions = stats.total_actions.saturating_add(1);
                 total = total.saturating_add(1);
+                observer(
+                    SchedulerStep::PostAction,
+                    TickStagePhase::End,
+                    chosen_venue,
+                    &firm.archetype,
+                );
             }
         }
+        observer(SchedulerStep::Finalize, TickStagePhase::Start, None, "");
         let (violations, max_gap) = scheduler.fairness_snapshot(tick_index, fairness_window);
         stats.fairness_window_violations = violations;
         stats.fairness_max_gap_ticks = max_gap;
@@ -1656,6 +1709,7 @@ impl World {
         scheduler.runtime.last_tick = Some(tick_index);
         scheduler.runtime.stats = stats;
         self.bots.scheduler = scheduler;
+        observer(SchedulerStep::Finalize, TickStagePhase::End, None, "");
     }
 
     #[allow(clippy::too_many_arguments, clippy::too_many_lines)]

@@ -15,8 +15,9 @@ use std::time::{Duration, Instant};
 
 use domain::enums::Difficulty;
 use engine::sim::{
-    BotStage, DeadlineStage, SimContext, TickStagePhase, advance_ticks_with_context_observed,
-    advance_ticks_with_context_observed_full,
+    BotStage, BotVenue, DeadlineStage, SchedulerStep, SimContext, TickStagePhase,
+    advance_ticks_with_context_observed, advance_ticks_with_context_observed_full,
+    advance_ticks_with_context_observed_with_scheduler,
 };
 use engine::world::{World, initialize_new_world};
 use server::bootstrap::{default_data_dir, load_catalog_data, load_content_data};
@@ -542,4 +543,248 @@ fn perf_stage_a_bots_substage_200_ticks() {
         mean_ms(&residuals)
     );
     println!("perf_stage_a_bots: total_elapsed_ms={:.3}", to_ms(elapsed));
+}
+
+#[test]
+#[ignore = "release performance benchmark; run with --ignored --nocapture"]
+#[allow(clippy::too_many_lines)]
+fn perf_stage_a_scheduler_breakdown_200_ticks() {
+    const SCHED_TICKS: usize = 200;
+
+    let mut world = load_world();
+    let active_agents = world.active_agent_count();
+    assert!(
+        active_agents >= 1_000,
+        "seed 730 full config should seed at least 1000 active agents, got {active_agents}"
+    );
+    let profile = world
+        .create_profile("Stage A Trader", Difficulty::Standard, None, T0)
+        .expect("profile");
+    world.last_clock_real_ms = T0;
+    world
+        .select_session(&profile.id, false, T0)
+        .expect("active session");
+    println!("perf_stage_a_sched: seed=730 active_agents={active_agents} ticks={SCHED_TICKS}");
+
+    let ticks_before = world.ticks_processed;
+    let tick_ms = world.rules.tick_ms.max(1);
+    let mut category_samples: BTreeMap<(SchedulerStep, Option<BotVenue>, String), Vec<Duration>> =
+        BTreeMap::new();
+    let mut step_samples: BTreeMap<SchedulerStep, Vec<Duration>> = BTreeMap::new();
+    let mut scheduler_totals: Vec<Duration> = Vec::with_capacity(SCHED_TICKS);
+    let mut residuals: Vec<Duration> = Vec::with_capacity(SCHED_TICKS);
+    let mut finalize_count = 0_usize;
+    let overall_start = Instant::now();
+
+    for tick in 0..SCHED_TICKS {
+        world.world_time_ms = world.world_time_ms.saturating_add(tick_ms);
+        let mut scheduler_tick_duration: Option<Duration> = None;
+        let mut pending_bot: Option<(BotStage, Instant)> = None;
+        let mut pending_sched: Option<(SchedulerStep, Option<BotVenue>, String, Instant)> = None;
+        let mut tick_step_sum = Duration::ZERO;
+        let mut tick_finalize_count = 0_usize;
+        let summary = advance_ticks_with_context_observed_with_scheduler(
+            &mut world,
+            1,
+            &SimContext::default(),
+            |_, _| {},
+            |stage, phase| match phase {
+                TickStagePhase::Start => {
+                    assert!(pending_bot.is_none(), "nested bot Start for {stage:?}");
+                    pending_bot = Some((stage, Instant::now()));
+                }
+                TickStagePhase::End => {
+                    let (started_stage, started) =
+                        pending_bot.take().expect("bot End without Start");
+                    assert_eq!(started_stage, stage, "mismatched bot stage End");
+                    if started_stage == BotStage::SchedulerTick {
+                        scheduler_tick_duration = Some(started.elapsed());
+                    }
+                }
+            },
+            |step, phase, venue, archetype| match phase {
+                TickStagePhase::Start => {
+                    assert!(
+                        pending_sched.is_none(),
+                        "nested scheduler Start for {step:?}"
+                    );
+                    match step {
+                        SchedulerStep::ExecuteAction => {
+                            assert!(venue.is_some(), "ExecuteAction requires a venue");
+                            assert!(!archetype.is_empty(), "ExecuteAction requires archetype");
+                        }
+                        SchedulerStep::PostAction => {
+                            assert!(!archetype.is_empty(), "PostAction requires archetype");
+                        }
+                        SchedulerStep::Finalize => {
+                            assert!(venue.is_none(), "Finalize must not carry a venue");
+                            assert!(archetype.is_empty(), "Finalize must not carry archetype");
+                        }
+                    }
+                    pending_sched = Some((step, venue, archetype.to_string(), Instant::now()));
+                }
+                TickStagePhase::End => {
+                    let (started_step, started_venue, started_arch, started) =
+                        pending_sched.take().expect("scheduler End without Start");
+                    assert_eq!(started_step, step, "mismatched scheduler step End");
+                    assert_eq!(started_venue, venue, "mismatched scheduler venue End");
+                    assert_eq!(
+                        started_arch, archetype,
+                        "mismatched scheduler archetype End"
+                    );
+                    let duration = started.elapsed();
+                    tick_step_sum = tick_step_sum.saturating_add(duration);
+                    step_samples.entry(step).or_default().push(duration);
+                    if step == SchedulerStep::Finalize {
+                        tick_finalize_count += 1;
+                    } else {
+                        category_samples
+                            .entry((step, venue, started_arch))
+                            .or_default()
+                            .push(duration);
+                    }
+                }
+            },
+        );
+        assert!(pending_bot.is_none(), "missing bot End after tick {tick}");
+        assert!(
+            pending_sched.is_none(),
+            "missing scheduler End after tick {tick}"
+        );
+        assert_eq!(summary.ticks, 1, "tick {tick}");
+        world.revision = world.revision.saturating_add(1);
+
+        let scheduler_total = scheduler_tick_duration
+            .unwrap_or_else(|| panic!("scheduler_tick missing in tick {tick}"));
+        assert_eq!(
+            tick_finalize_count, 1,
+            "expected exactly one Finalize pair in tick {tick}"
+        );
+        finalize_count += tick_finalize_count;
+        scheduler_totals.push(scheduler_total);
+        residuals.push(scheduler_total.saturating_sub(tick_step_sum));
+    }
+    let elapsed = overall_start.elapsed();
+
+    assert_eq!(
+        world.ticks_processed,
+        ticks_before.saturating_add(u64::try_from(SCHED_TICKS).unwrap_or(u64::MAX)),
+        "all {SCHED_TICKS} ticks must be processed"
+    );
+    assert_eq!(scheduler_totals.len(), SCHED_TICKS);
+    assert_eq!(finalize_count, SCHED_TICKS, "one Finalize per tick");
+    assert_eq!(step_samples.len(), SchedulerStep::ALL.len());
+
+    let mut step_sum_ms: BTreeMap<SchedulerStep, f64> = BTreeMap::new();
+    for step in SchedulerStep::ALL {
+        let durations = step_samples.remove(&step).expect("step samples");
+        assert!(!durations.is_empty(), "step {step:?} has no samples");
+        let mut sorted = durations.clone();
+        sorted.sort_unstable();
+        let sum_ms: f64 = durations.iter().map(|duration| to_ms(*duration)).sum();
+        let mean = mean_ms(&durations);
+        let p95 = to_ms(percentile(&sorted, 95));
+        let max = to_ms(sorted.last().copied().unwrap_or_default());
+        assert!(sum_ms.is_finite() && mean.is_finite() && p95.is_finite() && max.is_finite());
+        assert!(sum_ms >= 0.0 && mean >= 0.0);
+        step_sum_ms.insert(step, sum_ms);
+        println!(
+            "perf_stage_a_sched: step={} count={} sum_ms={sum_ms:.3} mean_ms={mean:.3} p95_ms={p95:.3} max_ms={max:.3}",
+            step.as_str(),
+            durations.len(),
+        );
+    }
+
+    let mut category_rows: Vec<(
+        SchedulerStep,
+        Option<BotVenue>,
+        String,
+        usize,
+        f64,
+        f64,
+        f64,
+        f64,
+    )> = category_samples
+        .into_iter()
+        .map(|((step, venue, archetype), durations)| {
+            let mut sorted = durations.clone();
+            sorted.sort_unstable();
+            let sum_ms: f64 = durations.iter().map(|duration| to_ms(*duration)).sum();
+            let mean = mean_ms(&durations);
+            let p95 = to_ms(percentile(&sorted, 95));
+            let max = to_ms(sorted.last().copied().unwrap_or_default());
+            assert!(sum_ms.is_finite() && mean.is_finite() && p95.is_finite() && max.is_finite());
+            (
+                step,
+                venue,
+                archetype,
+                durations.len(),
+                sum_ms,
+                mean,
+                p95,
+                max,
+            )
+        })
+        .collect();
+    category_rows.sort_by(|left, right| {
+        right
+            .4
+            .total_cmp(&left.4)
+            .then_with(|| right.3.cmp(&left.3))
+            .then_with(|| left.0.cmp(&right.0).then_with(|| left.1.cmp(&right.1)))
+            .then_with(|| left.2.cmp(&right.2))
+    });
+    for (rank, (step, venue, archetype, count, sum_ms, mean, p95, max)) in
+        category_rows.iter().take(15).enumerate()
+    {
+        println!(
+            "perf_stage_a_sched: category_rank={} step={} venue={} archetype={} count={} sum_ms={sum_ms:.3} mean_ms={mean:.3} p95_ms={p95:.3} max_ms={max:.3}",
+            rank + 1,
+            step.as_str(),
+            venue.map_or("none", BotVenue::as_str),
+            archetype,
+            count,
+        );
+    }
+
+    let scheduler_sum_ms: f64 = scheduler_totals
+        .iter()
+        .map(|duration| to_ms(*duration))
+        .sum();
+    let scheduler_mean = mean_ms(&scheduler_totals);
+    let mut sorted_totals = scheduler_totals.clone();
+    sorted_totals.sort_unstable();
+    let scheduler_max = to_ms(sorted_totals.last().copied().unwrap_or_default());
+    let residual_sum_ms: f64 = residuals.iter().map(|duration| to_ms(*duration)).sum();
+    let residual_mean = mean_ms(&residuals);
+    let residual_max = to_ms(residuals.iter().copied().max().unwrap_or_default());
+    let execute_sum = step_sum_ms
+        .get(&SchedulerStep::ExecuteAction)
+        .copied()
+        .unwrap_or(0.0);
+    let post_sum = step_sum_ms
+        .get(&SchedulerStep::PostAction)
+        .copied()
+        .unwrap_or(0.0);
+    let finalize_sum = step_sum_ms
+        .get(&SchedulerStep::Finalize)
+        .copied()
+        .unwrap_or(0.0);
+    assert!(
+        scheduler_sum_ms.is_finite()
+            && execute_sum.is_finite()
+            && post_sum.is_finite()
+            && finalize_sum.is_finite()
+            && residual_sum_ms.is_finite()
+    );
+    assert!(residual_sum_ms >= 0.0);
+    let residual_share = if scheduler_sum_ms > 0.0 {
+        residual_sum_ms / scheduler_sum_ms * 100.0
+    } else {
+        0.0
+    };
+    println!(
+        "perf_stage_a_sched: scheduler_tick_sum_ms={scheduler_sum_ms:.3} scheduler_tick_mean_ms={scheduler_mean:.3} scheduler_tick_max_ms={scheduler_max:.3} execute_sum_ms={execute_sum:.3} post_action_sum_ms={post_sum:.3} finalize_sum_ms={finalize_sum:.3} residual_sum_ms={residual_sum_ms:.3} residual_mean_ms={residual_mean:.3} residual_max_ms={residual_max:.3} residual_share_pct={residual_share:.3} finalize_count={finalize_count}"
+    );
+    println!("perf_stage_a_sched: total_elapsed_ms={:.3}", to_ms(elapsed));
 }

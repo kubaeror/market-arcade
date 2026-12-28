@@ -93,6 +93,35 @@ impl BotStage {
     }
 }
 
+/// One inner step of the bounded bot scheduler tick observed with balanced
+/// `Start`/`End` events (see [`World::bot_run_scheduler_tick_observed`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum SchedulerStep {
+    /// Execution of a chosen venue action (`execute_primary_action` /
+    /// `execute_secondary_action`).
+    ExecuteAction,
+    /// Post-action bookkeeping for one scheduler iteration (notes, regime,
+    /// rivals, fairness turn marking and counters).
+    PostAction,
+    /// End-of-tick fairness snapshot, counters and stats commit.
+    Finalize,
+}
+
+impl SchedulerStep {
+    /// All steps in canonical execution order.
+    pub const ALL: [Self; 3] = [Self::ExecuteAction, Self::PostAction, Self::Finalize];
+
+    /// Stable `snake_case` key used by observers and benchmarks.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::ExecuteAction => "execute_action",
+            Self::PostAction => "post_action",
+            Self::Finalize => "finalize",
+        }
+    }
+}
+
 /// Maximum bot regime/index history points.
 pub const MAX_REGIME_HISTORY: usize = 600;
 /// Maximum whale alerts retained.
