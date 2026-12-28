@@ -246,9 +246,14 @@ impl World {
         }
         let firm_id = firm_id.trim();
         let sku = sku.trim();
-        if firm_id.is_empty() || sku.is_empty() || self.catalog.sku(sku).is_none() {
+        if firm_id.is_empty()
+            || sku.is_empty()
+            || firm_id.len() > MAX_FORECAST_FIRM_ID_LEN
+            || sku.len() > MAX_FORECAST_SKU_LEN
+        {
             return None;
         }
+        self.catalog.sku(sku)?;
         let firm = self.bots.bots.get(firm_id)?.clone();
         if !firm.is_active() {
             return None;
@@ -398,7 +403,16 @@ impl World {
         let evaluated: Vec<(AnalystForecast, i64)> = due
             .into_iter()
             .map(|forecast| {
-                let current = self.sku_fvm_cents(&forecast.sku).max(1);
+                // Evaluate at the forecast's maturity tick, not at the
+                // potentially later call-time FVM (no lookahead/late drift).
+                let horizon_ms = i64::try_from(forecast.horizon_tick)
+                    .unwrap_or(i64::MAX)
+                    .saturating_mul(tick_ms);
+                let current =
+                    match self.derived_market_state_at_world_time(&forecast.sku, horizon_ms) {
+                        Ok(state) => state.fvm_cents.max(1),
+                        Err(_) => self.sku_fvm_cents(&forecast.sku).max(1),
+                    };
                 let realized = mul_div_sat(
                     current.saturating_sub(forecast.base_fvm_cents),
                     10_000,
@@ -562,13 +576,10 @@ impl World {
         metrics
     }
 
-    /// Hydrates/clamps forecast state on snapshot load. Disabled configs clear
-    /// forecast state so disabled worlds stay snapshot-clean.
+    /// Hydrates/clamps forecast state on snapshot load. Disabled configs keep
+    /// existing sparse state (clamped) so historic forecasts are not destroyed;
+    /// new forecast writes remain blocked by disabled gates.
     pub(crate) fn hydrate_forecasts(&mut self) {
-        if !self.forecasts_enabled() {
-            self.forecasts = ForecastState::default().into();
-            return;
-        }
         self.forecasts.clamp_caps();
     }
 }

@@ -7932,6 +7932,7 @@ above.
   pending forecasts and per-firm accuracy/bias/score for T56 public display
   (`ForecastState` omitted while empty, hard caps 128 pending / 256 stats,
   idempotent per-tick hook). `plan_portfolio_hedge` / `execute_portfolio_hedge`
+  are manual-only engine APIs (not auto-scheduled by the simulation tick) that
   trim over-cap SKU exposure through normal Market IOC sells with real
   accounts/fees/ledger and rebalance cadence (omitted defaults/disabled
   configs return `None` and mutate nothing).
@@ -7950,7 +7951,10 @@ above.
   <= 128 positions per instrument). Ledger kinds `instrument_escrow`,
   `instrument_trade` and `instrument_settlement` are filterable in ledger
   endpoints; instrument pool+collateral escrow is counted in
-  `instrument_pools_cents` for money-supply conservation. T57 can create
+  `instrument_pools_cents` for money-supply conservation. Hydration preserves
+  and clamps non-empty escrow-backed state even if rules disable instruments
+  (blocking new creation/trading while allowing existing contracts to
+  settle/void; oversized non-empty position sets fail closed). T57 can create
   event contracts and feed oracle/observed outcomes through the exposed hooks.
 
 ## Office / HQ (Task 10, cosmetic)

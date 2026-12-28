@@ -1075,6 +1075,50 @@ impl World {
         points
     }
 
+    /// Hydrates/clamps persisted T44 fundamental state on snapshot load.
+    /// Demand-shock and hedge-cadence maps are bounded deterministically;
+    /// disabled configs preserve existing state (only clamped) instead of
+    /// discarding history.
+    pub(crate) fn hydrate_fundamentals(&mut self) {
+        let state = &mut *self.fundamentals;
+        for shock in state.demand_shocks.values_mut() {
+            shock.delta_bps = shock.delta_bps.clamp(-10_000, 10_000);
+            if shock.expires_at_ms < shock.started_at_ms {
+                shock.expires_at_ms = shock.started_at_ms;
+            }
+        }
+        while state.demand_shocks.len() > MAX_DEMAND_SHOCKS {
+            let victim = state
+                .demand_shocks
+                .iter()
+                .min_by(|(left_id, left), (right_id, right)| {
+                    left.expires_at_ms
+                        .cmp(&right.expires_at_ms)
+                        .then_with(|| left_id.cmp(right_id))
+                })
+                .map(|(id, _)| id.clone());
+            let Some(victim) = victim else {
+                break;
+            };
+            state.demand_shocks.remove(&victim);
+        }
+        while state.hedge_ticks.len() > MAX_HEDGE_ACTORS {
+            let victim = state
+                .hedge_ticks
+                .iter()
+                .min_by(|(left_id, left_tick), (right_id, right_tick)| {
+                    left_tick
+                        .cmp(right_tick)
+                        .then_with(|| left_id.cmp(right_id))
+                })
+                .map(|(id, _)| id.clone());
+            let Some(victim) = victim else {
+                break;
+            };
+            state.hedge_ticks.remove(&victim);
+        }
+    }
+
     /// Records a tracked supply-chain flow for `sku` into the sparse
     /// fundamental state. Zero/empty updates are ignored.
     pub(crate) fn record_fundamental_flow(

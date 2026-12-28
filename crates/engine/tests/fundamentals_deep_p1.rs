@@ -6,12 +6,14 @@
 mod common;
 
 use domain::enums::{Difficulty, Wallet};
-use engine::economy::money_supply;
+use engine::economy::{ExternalFundingKind, fund_external_contribution, money_supply};
 use engine::ledger::LedgerKind;
 use engine::market::requests::OrderRequest;
-use engine::sim::forecast::MAX_PENDING_FORECASTS;
+use engine::sim::forecast::{
+    MAX_FORECAST_FIRM_ID_LEN, MAX_FORECAST_SKU_LEN, MAX_PENDING_FORECASTS,
+};
 use engine::valuation::{
-    MAX_DEMAND_SHOCKS, MAX_FUNDAMENTAL_SERIES_POINTS, compute_fundamental_anchor,
+    MAX_DEMAND_SHOCKS, MAX_FUNDAMENTAL_SERIES_POINTS, MAX_HEDGE_ACTORS, compute_fundamental_anchor,
 };
 use engine::world::World;
 
@@ -24,10 +26,28 @@ fn setup(name: &str) -> (World, String) {
         .create_profile(name, Difficulty::Standard, None, T0)
         .expect("profile")
         .id;
-    if let Some(profile) = world.profile_mut(&profile) {
-        profile.balances.vault_cents = 500_000_000;
-        profile.balances.market_cents = 50_000_000;
-    }
+    fund_external_contribution(
+        &mut world,
+        &profile,
+        Wallet::Vault,
+        500_000_000,
+        ExternalFundingKind::ExternalTopUp,
+        None,
+        "fundamentals test funding",
+        T0,
+    )
+    .expect("vault funding");
+    fund_external_contribution(
+        &mut world,
+        &profile,
+        Wallet::Market,
+        50_000_000,
+        ExternalFundingKind::ExternalTopUp,
+        None,
+        "fundamentals test funding",
+        T0,
+    )
+    .expect("market funding");
     (world, profile)
 }
 
@@ -216,15 +236,41 @@ fn demand_cycles_default_off_keeps_legacy_anchor_and_series_bounded() {
         first.iter().any(|point| point.demand_cycle_bps > 0)
             && first.iter().any(|point| point.demand_cycle_bps < 0)
     );
-    // Sparse demand state caps and metrics remain bounded.
-    for index in 0..(MAX_DEMAND_SHOCKS + 20) {
-        let sku_name = format!("synthetic_{index}");
-        let _ = cyclic.record_fundamental_demand_shock(&sku_name, 500, 10, T0);
-        let _ = cyclic.record_fundamental_demand_shock(&sku, 500, 1_000, T0);
+    // Sparse demand state caps and metrics remain bounded. Use real catalog
+    // SKUs so the shock/write/cap/eviction path is exercised (not rejected).
+    let real_skus: Vec<String> = cyclic
+        .catalog
+        .skus
+        .keys()
+        .take(MAX_DEMAND_SHOCKS + 10)
+        .cloned()
+        .collect();
+    assert!(
+        real_skus.len() > MAX_DEMAND_SHOCKS,
+        "curated catalog must contain enough real SKUs for cap test"
+    );
+    for sku_name in &real_skus {
+        assert!(
+            cyclic.record_fundamental_demand_shock(sku_name, 500, 1_000, T0),
+            "real SKU shock must be accepted: {sku_name}"
+        );
     }
-    assert!(cyclic.fundamentals.demand_shocks.len() <= MAX_DEMAND_SHOCKS + 1);
+    assert_eq!(cyclic.fundamentals.demand_shocks.len(), MAX_DEMAND_SHOCKS);
+    assert!(
+        !cyclic
+            .fundamentals
+            .demand_shocks
+            .contains_key(&real_skus[0]),
+        "oldest deterministic shock must be evicted at cap"
+    );
+    assert!(
+        cyclic
+            .fundamentals
+            .demand_shocks
+            .contains_key(real_skus.last().expect("last real sku"))
+    );
     let metrics = cyclic.fundamental_metrics();
-    assert!(metrics.demand_shocks_recorded > 0);
+    assert!(metrics.demand_shocks_recorded > MAX_DEMAND_SHOCKS as u64);
     assert!(metrics.demand_cycles_enabled);
     assert!(metrics.active_demand_shocks <= cyclic.fundamentals.demand_shocks.len());
 }
@@ -379,10 +425,17 @@ fn hedging_trims_exposure_within_caps_and_conserves_ledger_and_supply() {
     let high_fvm = world.sku_fvm_cents(&high).max(1);
     let bid_price = (high_fvm / 4).max(1);
     let bid_qty = 500i64;
-    {
-        let buyer_profile = world.profile_mut(&buyer).expect("buyer profile");
-        buyer_profile.balances.market_cents = bid_price.saturating_mul(bid_qty).saturating_mul(2);
-    }
+    fund_external_contribution(
+        &mut world,
+        &buyer,
+        Wallet::Market,
+        bid_price.saturating_mul(bid_qty).saturating_mul(2),
+        ExternalFundingKind::ExternalTopUp,
+        None,
+        "hedge buyer funding",
+        T0,
+    )
+    .expect("buyer funding");
     world
         .place_order(
             &buyer,
@@ -399,6 +452,7 @@ fn hedging_trims_exposure_within_caps_and_conserves_ledger_and_supply() {
         .expect("resting bid");
 
     let before_supply = money_supply(&world);
+    assert_eq!(before_supply.conservation_residual_cents, 0);
     let before_house_fees = before_supply.house_fees_cents;
     let before_alice_market = world.venue_balance(&alice, Wallet::Market);
     let before_alice_high =
@@ -434,6 +488,7 @@ fn hedging_trims_exposure_within_caps_and_conserves_ledger_and_supply() {
         after_supply.conservation_residual_cents,
         before_supply.conservation_residual_cents
     );
+    assert_eq!(after_supply.conservation_residual_cents, 0);
     assert_eq!(
         after_supply.house_fees_cents,
         before_house_fees.saturating_add(execution.fee_cents)
@@ -516,4 +571,114 @@ fn demand_forecast_and_hedge_state_snapshot_roundtrips_bounded() {
     let fresh_value = fresh.to_snapshot_value().expect("fresh snapshot");
     assert!(fresh_value.get("forecasts").is_none());
     assert!(fresh_value.get("fundamentals").is_none());
+}
+
+#[test]
+fn forecast_late_evaluation_uses_horizon_fvm_and_length_caps_apply_on_write() {
+    let (mut early, _profile, firm_id) = setup_with_bots("DeepForecastHorizon");
+    let (mut late, _profile2, _firm2) = setup_with_bots("DeepForecastHorizon");
+    let sku = STICKER.to_string();
+    let early_forecast = early
+        .record_analyst_forecast(&firm_id, &sku, T0)
+        .expect("early forecast");
+    let _ = late
+        .record_analyst_forecast(&firm_id, &sku, T0)
+        .expect("late forecast");
+    let tick_ms = early.rules.tick_ms.max(1);
+    let horizon_ms = i64::try_from(early_forecast.horizon_tick)
+        .unwrap_or(i64::MAX)
+        .saturating_mul(tick_ms);
+    early.world_time_ms = horizon_ms;
+    assert_eq!(early.update_analyst_forecasts(horizon_ms), 1);
+    // Evaluate the same forecast much later; it must use the horizon FVM, not
+    // the call-time FVM, so stats match the on-time evaluation exactly.
+    let late_call_ms = horizon_ms.saturating_add(20 * tick_ms);
+    late.world_time_ms = late_call_ms;
+    assert_eq!(late.update_analyst_forecasts(late_call_ms), 1);
+    let early_stats = early.analyst_forecast_stats(&firm_id).expect("early stats");
+    let late_stats = late.analyst_forecast_stats(&firm_id).expect("late stats");
+    assert_eq!(
+        (
+            early_stats.score_bps,
+            early_stats.bias_bps,
+            early_stats.correct,
+            early_stats.sum_abs_error_bps,
+            early_stats.sum_signed_error_bps,
+        ),
+        (
+            late_stats.score_bps,
+            late_stats.bias_bps,
+            late_stats.correct,
+            late_stats.sum_abs_error_bps,
+            late_stats.sum_signed_error_bps,
+        ),
+        "late forecast evaluation must use maturity-time FVM"
+    );
+
+    // Overlong firm/SKU identifiers are rejected before state mutation.
+    let before_pending = early.forecasts.pending.len();
+    let before_issued = early.forecasts.total_issued;
+    let long_firm = "f".repeat(MAX_FORECAST_FIRM_ID_LEN + 1);
+    let long_sku = "s".repeat(MAX_FORECAST_SKU_LEN + 1);
+    assert!(
+        early
+            .record_analyst_forecast(&long_firm, &sku, T0)
+            .is_none()
+    );
+    assert!(
+        early
+            .record_analyst_forecast(&firm_id, &long_sku, T0)
+            .is_none()
+    );
+    assert_eq!(early.forecasts.pending.len(), before_pending);
+    assert_eq!(early.forecasts.total_issued, before_issued);
+}
+
+#[test]
+fn fundamentals_hydration_clamps_maps_and_preserves_disabled_forecasts() {
+    let (mut world, _profile, firm_id) = setup_with_bots("DeepHydrate");
+    let sku = STICKER.to_string();
+    world
+        .record_analyst_forecast(&firm_id, &sku, T0)
+        .expect("forecast");
+    {
+        let state = &mut *world.fundamentals;
+        for index in 0..(MAX_DEMAND_SHOCKS + 5) {
+            state.demand_shocks.insert(
+                format!("hydrate_shock_{index:04}"),
+                engine::valuation::FundamentalDemandShock {
+                    delta_bps: 99_999,
+                    started_at_ms: T0,
+                    expires_at_ms: T0 + 100,
+                },
+            );
+        }
+        for index in 0..(MAX_HEDGE_ACTORS + 5) {
+            state.hedge_ticks.insert(
+                format!("hydrate_actor_{index:04}"),
+                u64::try_from(index).unwrap_or(0),
+            );
+        }
+    }
+    // Simulate a snapshot loaded under disabled fundamentals: state must be
+    // preserved/clamped, not cleared.
+    world.rules.simulation.fundamentals.enabled = false;
+    let snapshot = world.to_snapshot_value().expect("snapshot");
+    let (catalog, content) = common::load_catalog_and_content(&common::curated_data_dir());
+    let mut loaded = World::from_snapshot_value(snapshot).expect("decode");
+    loaded
+        .hydrate_loaded_snapshot(&catalog, &content)
+        .expect("hydrate");
+    assert_eq!(loaded.fundamentals.demand_shocks.len(), MAX_DEMAND_SHOCKS);
+    assert_eq!(loaded.fundamentals.hedge_ticks.len(), MAX_HEDGE_ACTORS);
+    assert!(
+        loaded
+            .fundamentals
+            .demand_shocks
+            .values()
+            .all(|shock| shock.delta_bps.abs() <= 10_000)
+    );
+    assert_eq!(loaded.forecasts, world.forecasts);
+    assert!(loaded.record_analyst_forecast(&firm_id, &sku, T0).is_none());
+    assert_eq!(money_supply(&loaded).conservation_residual_cents, 0);
 }

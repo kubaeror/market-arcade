@@ -6,13 +6,18 @@ mod common;
 
 use domain::enums::{Difficulty, Wallet};
 use engine::WorldError;
-use engine::economy::{ExternalFundingKind, fund_external_contribution, money_supply};
+use engine::economy::{
+    ExternalFundingKind, fund_external_contribution, money_supply, open_venue_account,
+};
 use engine::instruments::{
-    InstrumentKind, InstrumentLeg, InstrumentResolution, InstrumentStatus, InstrumentTradeRequest,
-    MAX_INSTRUMENT_EVENTS, MAX_INSTRUMENT_PRICE_HISTORY, instrument_basket_value_cents,
+    InstrumentKind, InstrumentLeg, InstrumentPosition, InstrumentResolution, InstrumentStatus,
+    InstrumentTradeRequest, MAX_INSTRUMENT_EVENTS, MAX_INSTRUMENT_PRICE_HISTORY,
+    instrument_basket_value_cents,
 };
 use engine::ledger::LedgerKind;
+use engine::sim::advance_ticks;
 use engine::world::World;
+use serde_json::json;
 
 const T0: i64 = 1_700_006_400_000;
 
@@ -249,6 +254,12 @@ fn enabled_index_basket_create_trade_and_settle_conserves_wallets_and_ledger() {
     assert!(
         world.venue_balance(&trader, Wallet::Vault) < trader_before_buy,
         "round-trip buy+sell must not be riskless"
+    );
+    assert!(
+        world.ledger.iter().any(|entry| entry.profile_id == trader
+            && entry.kind == LedgerKind::InstrumentTrade
+            && entry.amount_cents > 0),
+        "instrument sell proceeds use the trade ledger kind"
     );
     let after_sell = money_supply(&world);
     assert_eq!(after_sell.total_cents, before_supply.total_cents);
@@ -593,4 +604,338 @@ fn instruments_respect_caps_expiry_and_are_bounded_and_snapshot_roundtrip() {
     let supply_before = money_supply(&loaded);
     assert!(supply_before.instrument_pools_cents > 0);
     assert_eq!(supply_before.conservation_residual_cents, 0);
+}
+
+#[test]
+fn advance_ticks_wires_instrument_observe_and_expiry_settlement() {
+    let mut world = enabled_world();
+    let tick_ms = world.rules.tick_ms.max(1);
+    let issuer = profile(&mut world, "TickIssuer", 5_000_000);
+    let trader = profile(&mut world, "TickTrader", 5_000_000);
+    let now_tick = world.world_time_ms.div_euclid(tick_ms);
+    let event_start = (now_tick + 1).saturating_mul(tick_ms);
+    let event_end = (now_tick + 10).saturating_mul(tick_ms);
+    let event_expiry = (now_tick + 3).saturating_mul(tick_ms);
+    let index_expiry = (now_tick + 2).saturating_mul(tick_ms);
+    world
+        .world_events
+        .events
+        .push(engine::world_events::WorldEvent {
+            id: "inst_observe_event_1".to_string(),
+            template_id: "inst_observe_event".to_string(),
+            kind: "inst_observe_event".to_string(),
+            name: "Instrument observe test event".to_string(),
+            description: "Test event kind".to_string(),
+            tier: "flash".to_string(),
+            source: "manual".to_string(),
+            start_at_ms: event_start,
+            end_at_ms: event_end,
+            announced_at_ms: event_start,
+            params: json!({}),
+            targets: Vec::new(),
+            categories: Vec::new(),
+            summary: String::new(),
+            headline: String::new(),
+            effects: engine::world_events::EventEffects::default(),
+            news_id: None,
+            finalized: false,
+            boom_id: None,
+        });
+    let event_inst = world
+        .create_event_instrument(&issuer, "inst_observe_event", 20_000, event_expiry, T0)
+        .expect("event instrument");
+    world
+        .execute_instrument_trade(
+            &trader,
+            &InstrumentTradeRequest {
+                instrument_id: event_inst.id.clone(),
+                ..buy(4_000, "yes")
+            },
+            T0,
+        )
+        .expect("event buy");
+    let index_inst = world
+        .create_index_instrument(
+            &issuer,
+            basket_legs(&world),
+            Some(0),
+            20_000,
+            index_expiry,
+            T0,
+        )
+        .expect("index instrument");
+    world
+        .execute_instrument_trade(
+            &trader,
+            &InstrumentTradeRequest {
+                instrument_id: index_inst.id.clone(),
+                ..buy(2_000, "yes")
+            },
+            T0,
+        )
+        .expect("index buy");
+    let before = money_supply(&world);
+    assert_eq!(before.conservation_residual_cents, 0);
+
+    world.world_time_ms = (now_tick + 4).saturating_mul(tick_ms);
+    advance_ticks(&mut world, 4);
+
+    let event_after = world
+        .instruments
+        .instruments
+        .get(&event_inst.id)
+        .expect("event stored")
+        .clone();
+    assert!(
+        event_after.observed_yes,
+        "tick hook must observe active event"
+    );
+    assert_eq!(event_after.status, InstrumentStatus::Settled);
+    assert_eq!(event_after.resolved_outcome, Some(true));
+    assert!(event_after.total_payout_cents > 0);
+    let index_after = world
+        .instruments
+        .instruments
+        .get(&index_inst.id)
+        .expect("index stored")
+        .clone();
+    assert_eq!(index_after.status, InstrumentStatus::Settled);
+    assert_eq!(index_after.resolved_outcome, Some(true));
+    let after = money_supply(&world);
+    assert_eq!(after.conservation_residual_cents, 0);
+    assert_eq!(after.instrument_pools_cents, 0);
+}
+
+#[test]
+fn hydrated_disabled_config_preserves_instrument_escrow_and_allows_settlement() {
+    let mut world = enabled_world();
+    let tick_ms = world.rules.tick_ms.max(1);
+    let expiry = T0 + 20 * tick_ms;
+    let issuer = profile(&mut world, "HydrateIssuer", 5_000_000);
+    let trader = profile(&mut world, "HydrateTrader", 5_000_000);
+    let inst = world
+        .create_event_instrument(&issuer, "hydrate_event", 20_000, expiry, T0)
+        .expect("instrument");
+    world
+        .execute_instrument_trade(
+            &trader,
+            &InstrumentTradeRequest {
+                instrument_id: inst.id.clone(),
+                ..buy(5_000, "yes")
+            },
+            T0,
+        )
+        .expect("buy");
+    let before_supply = money_supply(&world);
+    assert_eq!(before_supply.conservation_residual_cents, 0);
+    assert!(before_supply.instrument_pools_cents > 0);
+    let snapshot = world.to_snapshot_value().expect("snapshot");
+    let mut disabled_value = snapshot;
+    disabled_value["rules"]["simulation"]["instruments"]["enabled"] = json!(false);
+    let (catalog, content) = common::load_catalog_and_content(&common::curated_data_dir());
+    let mut loaded = World::from_snapshot_value(disabled_value).expect("decode disabled snapshot");
+    loaded
+        .hydrate_loaded_snapshot(&catalog, &content)
+        .expect("hydrate disabled snapshot");
+    assert!(!loaded.rules.simulation.instruments.enabled);
+    assert_eq!(loaded.instruments, world.instruments);
+    let after_hydrate = money_supply(&loaded);
+    assert_eq!(after_hydrate.total_cents, before_supply.total_cents);
+    assert_eq!(after_hydrate.conservation_residual_cents, 0);
+    assert_eq!(
+        after_hydrate.instrument_pools_cents,
+        before_supply.instrument_pools_cents
+    );
+    assert!(matches!(
+        loaded.create_event_instrument(&issuer, "blocked", 1_000, expiry, T0),
+        Err(WorldError::InstrumentDisabled)
+    ));
+    let settled = loaded
+        .settle_instrument(&inst.id, expiry)
+        .expect("existing instrument may settle under disabled rules");
+    assert_eq!(settled.status, InstrumentStatus::Settled);
+    let after_settle = money_supply(&loaded);
+    assert_eq!(after_settle.total_cents, before_supply.total_cents);
+    assert_eq!(after_settle.conservation_residual_cents, 0);
+    assert_eq!(after_settle.instrument_pools_cents, 0);
+    let reserialized = loaded.to_snapshot_value().expect("reencode");
+    assert!(reserialized.get("instruments").is_some());
+}
+
+#[test]
+fn venue_actors_can_issue_and_trade_instruments_conserving_supply() {
+    let mut world = enabled_world();
+    let tick_ms = world.rules.tick_ms.max(1);
+    let expiry = T0 + 20 * tick_ms;
+    open_venue_account(&mut world, "venue_inst_issuer").expect("issuer venue account");
+    open_venue_account(&mut world, "venue_inst_trader").expect("trader venue account");
+    fund(&mut world, "venue_inst_issuer", 1_000_000);
+    fund(&mut world, "venue_inst_trader", 1_000_000);
+    let before_supply = money_supply(&world);
+    assert_eq!(before_supply.conservation_residual_cents, 0);
+    let inst = world
+        .create_event_instrument("venue_inst_issuer", "venue_event", 20_000, expiry, T0)
+        .expect("venue-issued instrument");
+    world
+        .execute_instrument_trade(
+            "venue_inst_trader",
+            &InstrumentTradeRequest {
+                instrument_id: inst.id.clone(),
+                ..buy(5_000, "yes")
+            },
+            T0,
+        )
+        .expect("venue-trader buy");
+    world
+        .set_instrument_oracle_outcome(&inst.id, Some(true))
+        .expect("oracle");
+    let issuer_before = world.venue_balance("venue_inst_issuer", Wallet::Vault);
+    let trader_before = world.venue_balance("venue_inst_trader", Wallet::Vault);
+    let settled = world.settle_instrument(&inst.id, expiry).expect("settled");
+    assert_eq!(settled.status, InstrumentStatus::Settled);
+    assert!(world.venue_balance("venue_inst_issuer", Wallet::Vault) > issuer_before);
+    assert!(world.venue_balance("venue_inst_trader", Wallet::Vault) > trader_before);
+    let after_supply = money_supply(&world);
+    assert_eq!(after_supply.total_cents, before_supply.total_cents);
+    assert_eq!(after_supply.conservation_residual_cents, 0);
+    assert_eq!(after_supply.instrument_pools_cents, 0);
+}
+
+#[test]
+fn hydration_removes_empty_positions_and_rejects_oversized_positions() {
+    let mut world = enabled_world();
+    let tick_ms = world.rules.tick_ms.max(1);
+    let expiry = T0 + 20 * tick_ms;
+    let issuer = profile(&mut world, "PosIssuer", 5_000_000);
+    let inst = world
+        .create_event_instrument(&issuer, "pos_event", 20_000, expiry, T0)
+        .expect("instrument");
+    let (catalog, content) = common::load_catalog_and_content(&common::curated_data_dir());
+    {
+        let stored = world
+            .instruments
+            .instruments
+            .get_mut(&inst.id)
+            .expect("stored");
+        stored
+            .positions
+            .insert("empty_holder".to_string(), InstrumentPosition::default());
+    }
+    let snapshot = world.to_snapshot_value().expect("snapshot");
+    let loaded = World::from_snapshot_value(snapshot.clone()).expect("decode");
+    let mut loaded = loaded;
+    loaded
+        .hydrate_loaded_snapshot(&catalog, &content)
+        .expect("hydrate removes empty position");
+    assert!(
+        !loaded
+            .instruments
+            .instruments
+            .get(&inst.id)
+            .expect("instrument")
+            .positions
+            .contains_key("empty_holder")
+    );
+
+    // >128 non-empty positions fail closed instead of silently deleting
+    // escrow liabilities during hydration.
+    let mut oversized = snapshot;
+    if let Some(positions) =
+        oversized["instruments"]["instruments"][&inst.id]["positions"].as_object_mut()
+    {
+        for index in 0..=engine::instruments::MAX_INSTRUMENT_POSITIONS {
+            positions.insert(
+                format!("holder_{index:04}"),
+                json!({
+                    "yes_micro": 10_000,
+                    "no_micro": 0,
+                    "yes_cost_cents": 1,
+                    "no_cost_cents": 0,
+                    "realized_pnl_cents": 0
+                }),
+            );
+        }
+    }
+    let loaded = World::from_snapshot_value(oversized).expect("decode oversized");
+    let mut loaded = loaded;
+    let err = loaded
+        .hydrate_loaded_snapshot(&catalog, &content)
+        .expect_err("oversized non-empty positions must reject hydration");
+    assert!(err.to_string().contains("positions exceeding cap"));
+}
+
+#[test]
+fn shortfall_settlement_distributes_dust_and_never_loses_uncredited_payouts() {
+    let mut world = enabled_world();
+    let tick_ms = world.rules.tick_ms.max(1);
+    let expiry = T0 + 20 * tick_ms;
+    let issuer = profile(&mut world, "ShortIssuer", 5_000_000);
+    let trader = profile(&mut world, "ShortTrader", 5_000_000);
+    let second = profile(&mut world, "ShortSecond", 5_000_000);
+    let inst = world
+        .create_event_instrument(&issuer, "short_event", 20_000, expiry, T0)
+        .expect("instrument");
+    for actor in [&trader, &second] {
+        world
+            .execute_instrument_trade(
+                actor,
+                &InstrumentTradeRequest {
+                    instrument_id: inst.id.clone(),
+                    ..buy(3_000, "yes")
+                },
+                T0,
+            )
+            .expect("buy");
+    }
+    {
+        let stored = world
+            .instruments
+            .instruments
+            .get_mut(&inst.id)
+            .expect("stored");
+        // Simulate a corrupted/defaulted issuer escrow and a missing holder
+        // account so shortfall scaling, dust distribution and fallback credit
+        // are all exercised deterministically.
+        stored.pool_cash_cents = 100;
+        stored.collateral_cents = 0;
+        stored.positions.insert(
+            "ghost_holder".to_string(),
+            InstrumentPosition {
+                yes_micro: 5_000_000,
+                no_micro: 0,
+                yes_cost_cents: 100,
+                no_cost_cents: 0,
+                realized_pnl_cents: 0,
+            },
+        );
+    }
+    world
+        .set_instrument_oracle_outcome(&inst.id, Some(true))
+        .expect("oracle");
+    let before_supply = money_supply(&world);
+    // The synthetic escrow corruption changed escrow without a tracked cash
+    // movement, so conservation residual is constant (not necessarily zero);
+    // settlement itself must not change total money supply or the residual.
+    assert_eq!(before_supply.instrument_pools_cents, 100);
+    let before = (
+        world.venue_balance(&issuer, Wallet::Vault),
+        world.venue_balance(&trader, Wallet::Vault),
+        world.venue_balance(&second, Wallet::Vault),
+    );
+    let settled = world.settle_instrument(&inst.id, expiry).expect("settled");
+    assert_eq!(settled.status, InstrumentStatus::Settled);
+    assert_eq!(settled.total_payout_cents, 100);
+    assert!(!settled.positions.contains_key("ghost_holder"));
+    assert!(world.instruments.total_unpaid_cents > 0);
+    assert_eq!(world.instruments.total_issuer_refunds_cents, 0);
+    assert!(world.venue_balance(&issuer, Wallet::Vault) > before.0);
+    assert!(world.venue_balance(&trader, Wallet::Vault) > before.1);
+    assert!(world.venue_balance(&second, Wallet::Vault) > before.2);
+    let after_supply = money_supply(&world);
+    assert_eq!(after_supply.total_cents, before_supply.total_cents);
+    assert_eq!(
+        after_supply.conservation_residual_cents,
+        before_supply.conservation_residual_cents
+    );
+    assert_eq!(after_supply.instrument_pools_cents, 0);
 }

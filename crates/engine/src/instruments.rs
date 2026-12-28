@@ -342,7 +342,7 @@ impl InstrumentsState {
             && self.total_unpaid_cents == 0
     }
 
-    fn clamp_caps(&mut self, max_instruments: usize) {
+    fn clamp_caps(&mut self, max_instruments: usize) -> Result<(), WorldError> {
         if self.next_serial == 0 {
             self.next_serial = 1;
         }
@@ -353,18 +353,25 @@ impl InstrumentsState {
             let overflow = self.events.len() - MAX_INSTRUMENT_EVENTS;
             self.events.drain(0..overflow);
         }
-        if self.instruments.len() > max_instruments {
-            let overflow = self.instruments.len() - max_instruments;
-            let removable: Vec<String> = self
+        while self.instruments.len() > max_instruments {
+            let victim = self
                 .instruments
                 .iter()
                 .filter(|(_, instrument)| !instrument.status.is_open())
-                .map(|(id, _)| id.clone())
-                .take(overflow)
-                .collect();
-            for id in removable {
-                self.instruments.remove(&id);
-            }
+                .min_by(|(left_id, left), (right_id, right)| {
+                    left.settled_at_ms
+                        .unwrap_or(i64::MAX)
+                        .cmp(&right.settled_at_ms.unwrap_or(i64::MAX))
+                        .then_with(|| left_id.cmp(right_id))
+                })
+                .map(|(id, _)| id.clone());
+            let Some(victim) = victim else {
+                return Err(WorldError::Snapshot(format!(
+                    "snapshot has {} open instruments exceeding cap {max_instruments}",
+                    self.instruments.len()
+                )));
+            };
+            self.instruments.remove(&victim);
         }
         for instrument in self.instruments.values_mut() {
             instrument.price_yes_cents = instrument.price_yes_cents.clamp(0, 100);
@@ -376,27 +383,21 @@ impl InstrumentsState {
                 let overflow = instrument.price_history.len() - MAX_INSTRUMENT_PRICE_HISTORY;
                 instrument.price_history.drain(0..overflow);
             }
+            // Hydration only drops empty placeholder positions; any remaining
+            // non-empty positions beyond the hard cap fail closed instead of
+            // silently deleting escrow liabilities.
+            instrument
+                .positions
+                .retain(|_, position| !position.is_empty());
             if instrument.positions.len() > MAX_INSTRUMENT_POSITIONS {
-                while instrument.positions.len() > MAX_INSTRUMENT_POSITIONS {
-                    let victim = instrument
-                        .positions
-                        .iter()
-                        .filter(|(_, position)| position.is_empty())
-                        .min_by(|(left, _), (right, _)| left.cmp(right))
-                        .or_else(|| {
-                            instrument
-                                .positions
-                                .iter()
-                                .min_by(|(left, _), (right, _)| left.cmp(right))
-                        })
-                        .map(|(id, _)| id.clone());
-                    let Some(victim) = victim else {
-                        break;
-                    };
-                    instrument.positions.remove(&victim);
-                }
+                return Err(WorldError::Snapshot(format!(
+                    "instrument `{}` has {} positions exceeding cap {MAX_INSTRUMENT_POSITIONS}",
+                    instrument.id,
+                    instrument.positions.len()
+                )));
             }
         }
+        Ok(())
     }
 }
 
@@ -879,7 +880,6 @@ impl World {
         instrument_id: &str,
         outcome: Option<bool>,
     ) -> Result<(), WorldError> {
-        self.ensure_instruments_enabled()?;
         let instrument = self
             .instruments
             .instruments
@@ -1235,7 +1235,7 @@ impl World {
                     actor_id,
                     Wallet::Vault,
                     net,
-                    LedgerKind::InstrumentSettlement,
+                    LedgerKind::InstrumentTrade,
                     Some(instrument_id.clone()),
                     "Instrument trade sell",
                     now_ms,
@@ -1460,7 +1460,7 @@ impl World {
     /// Returns and records deterministic oracle observation for event-linked
     /// instruments (`observed_yes` when event active now). T57 hook.
     pub fn observe_instruments(&mut self, now_ms: i64) {
-        if !self.rules.simulation.instruments.enabled || self.instruments.instruments.is_empty() {
+        if self.instruments.instruments.is_empty() {
             return;
         }
         let active = self.current_active_event_kinds(now_ms);
@@ -1481,7 +1481,7 @@ impl World {
     /// Instrument tick hook: observes event-linked contracts and settles any
     /// open instrument whose expiry has been reached. Idempotent per state.
     pub fn on_instruments_tick(&mut self, tick_end_ms: i64) {
-        if !self.rules.simulation.instruments.enabled || self.instruments.instruments.is_empty() {
+        if self.instruments.instruments.is_empty() {
             return;
         }
         self.observe_instruments(tick_end_ms);
@@ -1508,7 +1508,6 @@ impl World {
         instrument_id: &str,
         now_ms: i64,
     ) -> Result<Instrument, WorldError> {
-        self.ensure_instruments_enabled()?;
         let Some(instrument) = self.instruments.instruments.get(instrument_id).cloned() else {
             return Err(WorldError::InstrumentNotFound(instrument_id.to_string()));
         };
@@ -1536,7 +1535,6 @@ impl World {
         reason: &str,
         now_ms: i64,
     ) -> Result<Instrument, WorldError> {
-        self.ensure_instruments_enabled()?;
         let Some(instrument) = self.instruments.instruments.get(instrument_id).cloned() else {
             return Err(WorldError::InstrumentNotFound(instrument_id.to_string()));
         };
@@ -1603,25 +1601,78 @@ impl World {
             .max(0)
             .saturating_add(instrument.collateral_cents.max(0));
         let shortfall = total_required > available && total_required > 0;
-        let mut total_payout = 0i64;
+        let mut allocations: Vec<(String, InstrumentPosition, i64, i64)> = required
+            .into_iter()
+            .map(|(actor_id, position, raw_payout)| {
+                let payout = if shortfall {
+                    mul_div_sat(raw_payout, available, total_required)
+                } else {
+                    raw_payout
+                };
+                (actor_id, position, raw_payout, payout)
+            })
+            .collect();
+        let mut total_payout = allocations
+            .iter()
+            .fold(0i64, |sum, (_, _, _, payout)| sum.saturating_add(*payout));
+        if shortfall && total_payout < available {
+            // Distribute shortfall rounding dust deterministically to positive
+            // holders instead of returning it to the defaulting issuer.
+            let mut dust = available.saturating_sub(total_payout);
+            while dust > 0 {
+                let before = dust;
+                for (_, _, raw_payout, payout) in &mut allocations {
+                    if dust == 0 {
+                        break;
+                    }
+                    if *raw_payout > 0 {
+                        *payout = payout.saturating_add(1);
+                        total_payout = total_payout.saturating_add(1);
+                        dust -= 1;
+                    }
+                }
+                if dust == before {
+                    break;
+                }
+            }
+            if dust > 0
+                && let Some((_, _, _, payout)) =
+                    allocations.iter_mut().find(|(_, _, raw, _)| *raw > 0)
+            {
+                *payout = payout.saturating_add(dust);
+                total_payout = total_payout.saturating_add(dust);
+            }
+        }
         let mut actor_updates = Vec::new();
-        for (actor_id, position, raw_payout) in required {
-            let payout = if shortfall {
-                mul_div_sat(raw_payout, available, total_required)
-            } else {
-                raw_payout
-            };
+        let issuer_exists = self.venue_account_exists(&instrument.issuer_id, Wallet::Vault);
+        let issuer_recipient = if issuer_exists {
+            instrument.issuer_id.clone()
+        } else {
+            crate::vault::state::HOUSE_TREASURY_ACTOR.to_string()
+        };
+        for (actor_id, position, _raw_payout, payout) in allocations {
             let basis = position.cost_basis_cents();
             let realized = payout.saturating_sub(basis);
-            total_payout = total_payout.saturating_add(payout);
             if payout > 0 {
+                let recipient = if self.venue_account_exists(&actor_id, Wallet::Vault) {
+                    actor_id.clone()
+                } else if issuer_exists {
+                    instrument.issuer_id.clone()
+                } else {
+                    crate::vault::state::HOUSE_TREASURY_ACTOR.to_string()
+                };
+                let note = if recipient == actor_id {
+                    format!("Instrument {} payout", status.as_str())
+                } else {
+                    format!("Instrument {} holder payout fallback", status.as_str())
+                };
                 self.credit_venue_wallet(
-                    &actor_id,
+                    &recipient,
                     Wallet::Vault,
                     payout,
                     LedgerKind::InstrumentSettlement,
                     Some(instrument_id.to_string()),
-                    &format!("Instrument {} payout", status.as_str()),
+                    &note,
                     now_ms,
                 );
             }
@@ -1634,10 +1685,14 @@ impl World {
             };
             actor_updates.push((actor_id, after));
         }
-        let residual = available.saturating_sub(total_payout).max(0);
+        let residual = if shortfall {
+            0
+        } else {
+            available.saturating_sub(total_payout).max(0)
+        };
         if residual > 0 {
             self.credit_venue_wallet(
-                &instrument.issuer_id,
+                &issuer_recipient,
                 Wallet::Vault,
                 residual,
                 LedgerKind::InstrumentSettlement,
@@ -1742,15 +1797,13 @@ impl World {
         total
     }
 
-    /// Hydrates/clamps instrument state. Disabled configs clear state so
-    /// snapshots stay clean.
-    pub(crate) fn hydrate_instruments(&mut self) {
+    /// Hydrates/clamps instrument state. Disabled configs preserve non-empty
+    /// escrow-backed state (clamped) so money supply/conservation is not
+    /// destroyed; only empty defaults remain omitted, and new creation/trading
+    /// stays blocked while existing contracts may settle/void.
+    pub(crate) fn hydrate_instruments(&mut self) -> Result<(), WorldError> {
         let cfg = self.rules.simulation.instruments.clone();
-        if !cfg.enabled {
-            self.instruments = InstrumentsState::default().into();
-            return;
-        }
         self.instruments
-            .clamp_caps(usize::try_from(cfg.max_instruments).unwrap_or(usize::MAX));
+            .clamp_caps(usize::try_from(cfg.max_instruments).unwrap_or(usize::MAX))
     }
 }

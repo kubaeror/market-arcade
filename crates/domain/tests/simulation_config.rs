@@ -346,6 +346,10 @@ fn every_simulation_section_validates_bounds() {
     assert_invalid(&config, "max_hedge_ratio_bps");
 
     let mut config = SimulationConfig::default();
+    config.fundamentals.demand_cycle_ticks = 3;
+    assert_invalid(&config, "demand_cycle_ticks");
+
+    let mut config = SimulationConfig::default();
     config.news_diffusion.min_delay_ticks = 10;
     config.news_diffusion.max_delay_ticks = 5;
     assert_invalid(&config, "max_delay_ticks");

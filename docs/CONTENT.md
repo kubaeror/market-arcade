@@ -424,7 +424,8 @@ optional P1/P2 surfaces stay disabled.
   optional T44 flags `demand_cycles_enabled` false and
   `forecast_tracking_enabled` false (omitted from serialized defaults; when
   enabled, deterministic demand/supply shocks, bounded forecast tracking and
-  portfolio hedging expose `ForecastState`/demand state omitted while empty).
+  manual-only portfolio hedging expose `ForecastState`/demand state omitted
+  while empty; `demand_cycle_ticks` minimum is 4).
 - `instruments` (T45, optional config-gated): `enabled` false,
   `max_instruments` 16, `max_basket_legs` 8, `max_position_cents` 1000000,
   `max_pool_cents` 10000000, `max_payout_cents` 10000000, `fee_bps` 100,

@@ -1,6 +1,10 @@
-//! Task T44 cross-SKU risk/exposure hedging strategies.
+//! Task T44 cross-SKU risk/exposure hedging strategies (manual-only API).
 //!
-//! The planner aggregates an actor's available inventory exposure across SKUs,
+//! Hedging is explicit/manual engine API only: the simulation tick does not
+//! auto-run hedges for agents/profiles; callers (operators, tests, future
+//! T56 agent strategies) explicitly invoke `plan_portfolio_hedge` /
+//! `execute_portfolio_hedge`. The planner aggregates an actor's available
+//! inventory exposure across SKUs,
 //! measures volatility-weighted risk from public derived market state, and
 //! emits bounded sell legs that trim any SKU weight above the configured
 //! retained-weight cap (`10_000 - max_hedge_ratio_bps`). Execution routes each
@@ -381,7 +385,7 @@ impl World {
                 }
             }
         }
-        if filled_units > 0 {
+        if !plan.legs.is_empty() {
             let tick_ms = self.rules.tick_ms.max(1);
             let tick = u64::try_from(now_ms.div_euclid(tick_ms).max(0)).unwrap_or(0);
             if !self.fundamentals.hedge_ticks.contains_key(actor_id)
