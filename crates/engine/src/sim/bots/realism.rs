@@ -660,17 +660,17 @@ impl World {
             .bots
             .bots
             .values()
-            .filter(|bot| bot.is_active())
+            .filter(|bot| bot.is_active() && bot.last_reputation_day != Some(day))
             .map(|bot| bot.id.clone())
             .collect();
+        if ids.is_empty() {
+            return 0;
+        }
         let mut changed = 0usize;
         for firm_id in ids {
             let Some(bot_snapshot) = self.bots.bots.get(&firm_id).cloned() else {
                 continue;
             };
-            if bot_snapshot.last_reputation_day == Some(day) {
-                continue;
-            }
             let realized_delta = bot_snapshot
                 .realized_pnl_cents
                 .saturating_sub(bot_snapshot.last_reputation_realized_pnl_cents);
@@ -767,17 +767,17 @@ impl World {
             .bots
             .bots
             .values()
-            .filter(|bot| bot.is_active())
+            .filter(|bot| bot.is_active() && bot.last_career_review_day != Some(day))
             .map(|bot| bot.id.clone())
             .collect();
+        if ids.is_empty() {
+            return 0;
+        }
         let mut changes = 0usize;
         for firm_id in ids {
             let Some(bot) = self.bots.bots.get(&firm_id).cloned() else {
                 continue;
             };
-            if bot.last_career_review_day == Some(day) {
-                continue;
-            }
             if let Some(stored) = self.bots.bots.get_mut(&firm_id) {
                 stored.last_career_review_day = Some(day);
             }
