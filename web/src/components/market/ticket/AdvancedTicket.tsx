@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react'
 
 import type { MarketOrderProfile, TriggerReference } from '../../../api/types'
+import { pluralize } from '../../../lib/format'
 import { advancedTicketKinds } from '../../../lib/marketProfile'
 import { Button } from '../../ui/Button'
 import { InlineError } from '../../ui/States'
@@ -212,7 +213,9 @@ export function AdvancedTicket({
           : kind === 'trailing_stop'
             ? 'Trailing stops track the best observed price and trigger after the configured retracement.'
             : 'Stop orders rest off-book with escrow locked until their trigger condition fires.'}
-        {profile.latency_ticks > 0 ? ` Orders queue for ${profile.latency_ticks} tick(s) before activation.` : ''}
+        {profile.latency_ticks > 0
+          ? ` Orders queue for ${pluralize(profile.latency_ticks, 'tick')} before activation.`
+          : ''}
       </p>
 
       {submission.error != null && <InlineError error={submission.error} />}

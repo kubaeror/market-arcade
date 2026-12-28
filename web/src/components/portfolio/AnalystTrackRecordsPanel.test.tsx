@@ -54,7 +54,7 @@ describe('AnalystTrackRecordsPanel', () => {
     expect(screen.getByText('Mara Research')).toBeInTheDocument()
     expect(screen.getByText('66.7%')).toBeInTheDocument()
     expect(screen.getByText('Recent rumor cycles')).toBeInTheDocument()
-    expect(screen.getByText('balance change')).toBeInTheDocument()
+    expect(screen.getByText('Balance change')).toBeInTheDocument()
     expect(screen.getByText(/Confirmed/)).toBeInTheDocument()
   })
 

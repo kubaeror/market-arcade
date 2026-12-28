@@ -10,6 +10,7 @@ import {
   formatPercentBps,
   formatQty,
   formatUsd,
+  pluralize,
 } from '../../../lib/format'
 
 export function PreviewSection({
@@ -178,7 +179,10 @@ export function OrderPreviewSummary({ preview }: { preview: OrderPreview }) {
           <Metric label="Peg offset" value={`${preview.peg_offset_bps} bps`} />
         )}
         {(preview.latency_ticks ?? 0) > 0 && (
-          <Metric label="Submission latency" value={`${preview.latency_ticks} tick(s)`} />
+          <Metric
+            label="Submission latency"
+            value={pluralize(preview.latency_ticks ?? 0, 'tick')}
+          />
         )}
         {(preview.buyer_fee_cents ?? 0) > 0 && (
           <Metric

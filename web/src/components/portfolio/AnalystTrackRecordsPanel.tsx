@@ -79,7 +79,7 @@ export function AnalystTrackRecordsPanel({
                 >
                   <div className="flex flex-wrap items-center justify-between gap-1.5">
                     <span className="font-medium text-text">
-                      {cycle.topic.replace(/_/g, ' ')}
+                      {humanizeKey(cycle.topic)}
                     </span>
                     <Badge tone={cycle.status === 'open' ? 'neutral' : 'info'}>
                       {humanizeKey(cycle.status)}
