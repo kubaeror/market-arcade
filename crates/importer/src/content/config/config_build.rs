@@ -11,8 +11,9 @@ use super::{
 use domain::content::config::{
     DEFAULT_POPULATION_BANDS, SimulationAgentBusinessConfig, SimulationAgentModelsConfig,
     SimulationCalendarConfig, SimulationConfig, SimulationFundamentalsConfig,
-    SimulationGameDemandConfig, SimulationLiquidityConfig, SimulationNewsDiffusionConfig,
-    SimulationOrderProfileConfig, SimulationPopulationConfig, SimulationRfqConfig,
+    SimulationGameDemandConfig, SimulationInstrumentsConfig, SimulationLiquidityConfig,
+    SimulationMarketEventsConfig, SimulationNewsDiffusionConfig, SimulationOrderProfileConfig,
+    SimulationPopulationConfig, SimulationRealismConfig, SimulationRfqConfig,
     SimulationRivalryConfig, SimulationScenarioConfig, SimulationSchedulerConfig,
     SimulationStreamConfig, SimulationTelemetryConfig, SimulationVolatilityConfig,
 };
@@ -567,6 +568,8 @@ pub fn build() -> ContentEnvelope<Config> {
                     scarcity_weight_bps: 2_000,
                     demand_sensitivity_bps: 2_500,
                     supply_pressure_weight_bps: 2_000,
+                    demand_cycles_enabled: false,
+                    forecast_tracking_enabled: false,
                 },
                 news_diffusion: SimulationNewsDiffusionConfig {
                     enabled: true,
@@ -671,6 +674,9 @@ pub fn build() -> ContentEnvelope<Config> {
                     max_events_per_run: 1_000,
                 },
                 agent_business: SimulationAgentBusinessConfig::default(),
+                instruments: SimulationInstrumentsConfig::default(),
+                realism: SimulationRealismConfig::default(),
+                market_events: SimulationMarketEventsConfig::default(),
             },
             comments: BTreeMap::from([
 
@@ -695,7 +701,7 @@ pub fn build() -> ContentEnvelope<Config> {
                 ("market_maker".to_owned(), "Display-only deterministic indicative Market Maker depth (spread by liquidity/supply tier/confidence/volatility, inventory skew, level step/weights and spread bounds) plus bounded ledger-backed venue quotes in large-catalog (at least 6,000 SKUs) worlds: capital, active SKU cap, levels, units, requote/TTL, inventory/category exposure, reserve and drawdown circuit breaker.".to_owned()),
                 ("promos".to_owned(), "CS.MONEY-style VAULT730 promotions: hero campaign cadence, featured stock top-ups, deep discounts up to 65% and clearance limits; R14 promo buyback guard still applies.".to_owned()),
                 ("booms".to_owned(), "Deterministic category/collection boom scheduler: cadence, duration window, active cap, cooldown and correction/bust chance; booms drive meta, reference/FVM, bots and promo campaigns.".to_owned()),
-                ("simulation".to_owned(), "Full-simulation contract: population bands (market_maker desks, analyst), scheduler/liquidity/volatility, agent models, fundamentals, news/rivalry, gated NPC game demand, calendar, order profiles, disabled RFQ/stream/telemetry/scenario, opt-in agent_business. Release config enables population (1,000 agents); serde fallback false; player EV/RTP unchanged.".to_owned()),
+                ("simulation".to_owned(), "Full-simulation contract: population bands, scheduler/liquidity/volatility, agent models, fundamentals, news/rivalry, NPC game demand, calendar, order profiles, RFQ/stream/telemetry/scenario, opt-in agent_business and default-disabled realism/instruments/market events. Release config enables population (1,000 agents); serde fallback false; player EV/RTP unchanged.".to_owned()),
             ]),
         },
     }

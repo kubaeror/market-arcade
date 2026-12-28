@@ -29,6 +29,9 @@ pub struct MoneySupplySnapshot {
     pub agents_cents: i64,
     /// Prediction market AMM pool cash held on behalf of open positions.
     pub prediction_pools_cents: i64,
+    /// Derivative instrument escrow (issuer collateral + pool cash, T45).
+    #[serde(default)]
+    pub instrument_pools_cents: i64,
     /// House Treasury reserve + Retail Book + Trade Desk cash.
     pub house_cents: i64,
     /// Cash held in escrow (profile + actor escrow), informational subset of
@@ -61,6 +64,10 @@ pub struct MoneySupplySnapshot {
     pub minted_investor_capital_cents: i64,
     /// Cumulative external investor capital returned via buybacks (T14).
     pub investor_buybacks_cents: i64,
+    /// Cumulative tracked external sponsorship/ownership/league-prize funding
+    /// (T56).
+    #[serde(default)]
+    pub minted_sponsorship_cents: i64,
     /// `total_cents - external_net_inflow_cents` (zero when conserved).
     pub conservation_residual_cents: i64,
     /// Number of wallets/books counted.
@@ -175,6 +182,20 @@ pub fn money_supply(world: &World) -> MoneySupplySnapshot {
         }
     }
 
+    // Non-profile RFQ buy-quote cash is debited from the finite actor/venue
+    // wallet and held in quote escrow until cancel/expiry/execution.
+    for quote in world.rfq.quotes.values() {
+        if quote.status == "open"
+            && quote.escrow.cash_cents > 0
+            && world.profile(&quote.provider_id).is_none()
+        {
+            let cash = quote.escrow.cash_cents;
+            market_cents = market_cents.saturating_add(cash);
+            agents_cents = agents_cents.saturating_add(cash);
+            escrow_cents = escrow_cents.saturating_add(cash);
+        }
+    }
+
     let mut prediction_pools_cents = 0i64;
     for market in world.predictions.markets.values() {
         let pool = market.pool_cash_cents.max(0);
@@ -183,6 +204,20 @@ pub fn money_supply(world: &World) -> MoneySupplySnapshot {
             vault_cents = vault_cents.saturating_add(pool);
             agents_cents = agents_cents.saturating_add(pool);
             escrow_cents = escrow_cents.saturating_add(pool);
+        }
+    }
+
+    let mut instrument_pools_cents = 0i64;
+    for instrument in world.instruments.instruments.values() {
+        let escrow = instrument
+            .pool_cash_cents
+            .max(0)
+            .saturating_add(instrument.collateral_cents.max(0));
+        if escrow > 0 {
+            instrument_pools_cents = instrument_pools_cents.saturating_add(escrow);
+            vault_cents = vault_cents.saturating_add(escrow);
+            agents_cents = agents_cents.saturating_add(escrow);
+            escrow_cents = escrow_cents.saturating_add(escrow);
         }
     }
 
@@ -210,6 +245,7 @@ pub fn money_supply(world: &World) -> MoneySupplySnapshot {
         profiles_cents,
         agents_cents,
         prediction_pools_cents,
+        instrument_pools_cents,
         house_cents,
         escrow_cents,
         external_net_inflow_cents,
@@ -225,6 +261,7 @@ pub fn money_supply(world: &World) -> MoneySupplySnapshot {
         credit_net_issuance_cents: economy.credit_net_issuance_cents,
         minted_investor_capital_cents: economy.minted_investor_capital_cents,
         investor_buybacks_cents: economy.investor_buybacks_cents,
+        minted_sponsorship_cents: economy.minted_sponsorship_cents,
         conservation_residual_cents,
         wallet_count,
         active_agent_count: world.bots.active_count(),

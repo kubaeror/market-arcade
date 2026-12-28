@@ -192,6 +192,35 @@ pub struct World {
         skip_serializing_if = "crate::valuation::FundamentalFlowState::is_empty"
     )]
     pub fundamentals: CowSlot<crate::valuation::FundamentalFlowState>,
+    /// Sparse bounded T44 analyst forecast state (omitted while empty).
+    #[serde(
+        default,
+        skip_serializing_if = "crate::sim::forecast::ForecastState::is_empty"
+    )]
+    pub forecasts: CowSlot<crate::sim::forecast::ForecastState>,
+    /// Config-gated T45 index/event derivative instruments state (omitted while
+    /// empty so disabled configs leave snapshots unchanged).
+    #[serde(
+        default,
+        skip_serializing_if = "crate::instruments::InstrumentsState::is_empty"
+    )]
+    pub instruments: CowSlot<crate::instruments::InstrumentsState>,
+    /// Sparse bounded T56 realism state (sponsorships, analyst track records/
+    /// rumor cycles, negotiation, auction strategy and prediction depth;
+    /// omitted while empty so disabled/legacy snapshots stay unchanged).
+    #[serde(
+        default,
+        skip_serializing_if = "crate::realism::RealismState::is_empty"
+    )]
+    pub realism: CowSlot<crate::realism::RealismState>,
+    /// Sparse bounded T57 event-market state (narrative/regulatory/tournament
+    /// market events; omitted while empty so disabled/legacy snapshots stay
+    /// unchanged).
+    #[serde(
+        default,
+        skip_serializing_if = "crate::market_events::MarketEventsState::is_empty"
+    )]
+    pub market_events: CowSlot<crate::market_events::MarketEventsState>,
     /// Transient sparse membership cache of the current Armory rotation offers
     /// (never serialized; rebuilt at init/hydration and rotation rollover).
     #[serde(skip, default)]
@@ -256,6 +285,12 @@ pub struct World {
         skip_serializing_if = "crate::auto_buy::AutoBuyState::is_empty"
     )]
     pub auto_buy: CowSlot<crate::auto_buy::AutoBuyState>,
+    /// Config-gated RFQ/dark-pool state (T39; omitted while empty/disabled).
+    #[serde(
+        default,
+        skip_serializing_if = "crate::market::rfq::RfqState::is_empty"
+    )]
+    pub rfq: CowSlot<crate::market::rfq::RfqState>,
     /// Bounded server idempotency-response cache for retried mutating
     /// commands; persisted so retries survive restarts.
     #[serde(default)]
@@ -437,6 +472,16 @@ impl World {
         {
             leagues.remove("narratives");
         }
+        if !self.realism_enabled()
+            && let Some(object) = value.as_object_mut()
+        {
+            object.remove("realism");
+        }
+        if !self.market_events_enabled()
+            && let Some(object) = value.as_object_mut()
+        {
+            object.remove("market_events");
+        }
         Ok(value)
     }
 
@@ -455,8 +500,11 @@ impl World {
         world.hydrate_agent_models();
         world.hydrate_agent_realism();
         world.hydrate_narratives();
+        world.hydrate_realism();
+        world.hydrate_market_events();
         world.rebuild_market_book_index();
         world.validate_invariants()?;
+        world.validate_hydrated_money_conservation()?;
         Ok(world)
     }
 

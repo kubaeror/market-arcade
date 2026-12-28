@@ -1,6 +1,6 @@
 //! Shared Axum application state and snapshot persistence helpers.
 
-use std::collections::{BTreeSet, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::future::Future;
 use std::path::PathBuf;
 use std::pin::Pin;
@@ -13,10 +13,11 @@ use axum::http::StatusCode;
 use domain::catalog::Catalog;
 use domain::content::ContentBundle;
 use domain::content::config::GameConfig;
+use engine::event_log::{AccountDelta, CommandLogMeta, MAX_EVENT_LOG_ACCOUNT_DELTAS, ReplayLog};
 use engine::games::GamesCatalog;
 use engine::idempotency::{IdempotencyEntry, IdempotencyState};
 use engine::world::WORLD_SCHEMA_VERSION;
-use engine::world::{World, WorldMarker};
+use engine::world::{World, WorldDelta, WorldMarker};
 use persistence::{StoreError, StoredWorld, WorldStore, WriterGuard};
 use serde_json::Value;
 use sqlx::PgPool;
@@ -604,6 +605,12 @@ pub struct AppState {
     pub(crate) economy_metrics_cache: Arc<StdMutex<EconomyMetricsCache>>,
     /// Bounded revision-keyed projection cache (serialized list read models).
     pub projections: Arc<ProjectionCache>,
+    /// Bounded structured command/event log with deterministic replay (T51).
+    pub event_log: Arc<StdMutex<ReplayLog>>,
+    /// Cheap persistence marker of the world state represented by the event log
+    /// head; a mismatch (external tick/clock/catch-up mutation) triggers a
+    /// deterministic rebase before the next logged command.
+    pub(crate) event_log_marker: Arc<StdMutex<Option<WorldMarker>>>,
     /// Runtime hardening state: trusted-proxy/session/lifetime config,
     /// bounded rate limiters and active SSE subscriber counter.
     pub hardening: Arc<HardeningState>,
@@ -620,6 +627,240 @@ impl AppState {
         self.observability.metrics().record_broadcast();
         self.event_hub.publish(event.clone());
         let _ = self.events.send(event);
+    }
+
+    fn event_log_head_revision(&self) -> u64 {
+        self.event_log
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .head_revision()
+    }
+
+    fn event_log_base_world(
+        &self,
+        base_revision: u64,
+        world: &World,
+        marker: &WorldMarker,
+    ) -> Option<World> {
+        let marker_matches = self
+            .event_log_marker
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .as_ref()
+            == Some(marker);
+        (self.event_log_head_revision() != base_revision || !marker_matches).then(|| world.clone())
+    }
+
+    fn bot_actor_for_id(world: &World, id: &str) -> Option<String> {
+        world
+            .bots
+            .bots
+            .values()
+            .find(|bot| bot.actor_id == id || bot.id == id)
+            .map(|bot| bot.actor_id.clone())
+    }
+
+    fn infer_event_venue(delta: &WorldDelta) -> Option<&'static str> {
+        for (field, venue) in [
+            ("market", "market"),
+            ("vault", "vault"),
+            ("quiet", "quiet"),
+            ("exchange", "exchange"),
+            ("wanted", "wanted"),
+            ("lots", "lots"),
+            ("predictions", "predictions"),
+            ("credit", "credit"),
+            ("office", "office"),
+            ("games", "games"),
+            ("active_session", "session"),
+            ("speed", "session"),
+            ("operator_paused", "operator"),
+            ("profiles", "profiles"),
+            ("ledger", "economy"),
+        ] {
+            if delta.sets.contains_key(field) || delta.removes.iter().any(|key| key == field) {
+                return Some(venue);
+            }
+        }
+        None
+    }
+
+    #[allow(clippy::too_many_arguments, clippy::too_many_lines)]
+    fn record_event_log_command(
+        &self,
+        command: &str,
+        explicit_meta: Option<&CommandLogMeta>,
+        base_revision: u64,
+        base_world: Option<&World>,
+        base_next_ledger_id: u64,
+        base_next_tape_id: u64,
+        delta: Option<&WorldDelta>,
+        after_world: &World,
+    ) {
+        let Some(delta) = delta else {
+            return;
+        };
+        let account_deltas: Vec<AccountDelta> =
+            if let Some(meta) = explicit_meta.filter(|meta| !meta.account_deltas.is_empty()) {
+                meta.account_deltas.clone()
+            } else {
+                after_world
+                    .ledger
+                    .iter()
+                    .filter(|entry| entry.id >= base_next_ledger_id)
+                    .take(MAX_EVENT_LOG_ACCOUNT_DELTAS)
+                    .map(|entry| {
+                        AccountDelta::new(
+                            &entry.profile_id,
+                            entry.wallet,
+                            entry.kind,
+                            entry.amount_cents,
+                            entry.balance_after_cents,
+                        )
+                    })
+                    .collect()
+            };
+        let mut refs = BTreeMap::new();
+        let mut fields: Vec<String> = delta
+            .sets
+            .keys()
+            .chain(delta.removes.iter())
+            .cloned()
+            .collect();
+        fields.sort();
+        fields.dedup();
+        if !fields.is_empty() {
+            refs.insert("fields".to_string(), fields.join(","));
+        }
+        if let Some(first) = account_deltas.first() {
+            refs.insert("profile_id".to_string(), first.profile_id.clone());
+        }
+        let mut account_id = explicit_meta
+            .and_then(|meta| meta.account_id.clone())
+            .or_else(|| account_deltas.first().map(|delta| delta.profile_id.clone()));
+        let mut agent_id = explicit_meta.and_then(|meta| meta.agent_id.clone());
+        if agent_id.is_none() {
+            for delta in &account_deltas {
+                if let Some(actor) = Self::bot_actor_for_id(after_world, &delta.profile_id) {
+                    agent_id = Some(actor);
+                    break;
+                }
+            }
+        }
+        let mut venue = explicit_meta
+            .and_then(|meta| meta.venue.clone())
+            .or_else(|| Self::infer_event_venue(delta).map(str::to_string));
+        let mut sku_slots = 0usize;
+        for tape in after_world
+            .tape
+            .entries
+            .iter()
+            .filter(|entry| entry.id >= base_next_tape_id)
+        {
+            if venue.is_none() {
+                venue = Some(tape.venue.as_str().to_string());
+            }
+            if account_id.is_none() {
+                account_id = (!tape.buyer_id.is_empty())
+                    .then(|| tape.buyer_id.clone())
+                    .or_else(|| (!tape.seller_id.is_empty()).then(|| tape.seller_id.clone()));
+            }
+            if agent_id.is_none() {
+                agent_id = Self::bot_actor_for_id(after_world, &tape.buyer_id)
+                    .or_else(|| Self::bot_actor_for_id(after_world, &tape.seller_id));
+            }
+            if sku_slots < 4 && !tape.sku.is_empty() {
+                let key = if sku_slots == 0 {
+                    "sku".to_string()
+                } else {
+                    format!("sku_{}", sku_slots + 1)
+                };
+                refs.entry(key).or_insert_with(|| tape.sku.clone());
+                sku_slots = sku_slots.saturating_add(1);
+            }
+        }
+        if let Some(meta) = explicit_meta {
+            for (key, value) in &meta.refs {
+                refs.insert(key.clone(), value.clone());
+            }
+        }
+        if !refs.contains_key("base_id")
+            && let Some((_, sku)) = refs
+                .iter()
+                .find(|(key, _)| key.as_str() == "sku" || key.starts_with("sku_"))
+            && let Some(meta) = after_world.catalog.sku(sku)
+            && !meta.base_id.is_empty()
+        {
+            refs.insert("base_id".to_string(), meta.base_id.clone());
+        }
+        let final_command = explicit_meta
+            .map(|meta| meta.command.trim())
+            .filter(|value| !value.is_empty())
+            .unwrap_or(command);
+        let meta = CommandLogMeta {
+            command: final_command.to_string(),
+            agent_id,
+            account_id,
+            venue,
+            amount_cents: explicit_meta.and_then(|meta| meta.amount_cents),
+            refs,
+            account_deltas,
+        };
+        let mut log = self
+            .event_log
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        if let Some(base) = base_world {
+            if let Err(err) = log.rebase_to_world(base) {
+                warn!(%err, "event log rebase failed");
+                return;
+            }
+        } else if log.head_revision() != base_revision
+            && let Err(err) = log.rebase_to_world(after_world)
+        {
+            warn!(%err, "event log rebase failed");
+            return;
+        }
+        match log.record_command(&meta, delta, after_world) {
+            Ok(_) => {
+                *self
+                    .event_log_marker
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner) =
+                    Some(after_world.persistence_marker());
+            }
+            Err(err) => {
+                warn!(%err, command, "event log command capture failed");
+            }
+        }
+    }
+
+    fn log_command_name<'a>(explicit: Option<&'a str>, delta: Option<&WorldDelta>) -> &'a str {
+        if let Some(command) = explicit {
+            return command;
+        }
+        let Some(delta) = delta else {
+            return "state.commit";
+        };
+        for (field, name) in [
+            ("profiles", "profile.mutation"),
+            ("market", "market.mutation"),
+            ("vault", "vault.mutation"),
+            ("quiet", "quiet.mutation"),
+            ("exchange", "exchange.mutation"),
+            ("wanted", "wanted.mutation"),
+            ("lots", "lots.mutation"),
+            ("predictions", "predictions.mutation"),
+            ("credit", "credit.mutation"),
+            ("ledger", "economy.ledger"),
+            ("operator_paused", "operator.pause"),
+            ("speed", "session.speed"),
+        ] {
+            if delta.sets.contains_key(field) || delta.removes.iter().any(|key| key == field) {
+                return name;
+            }
+        }
+        "state.commit"
     }
 
     /// Records one expensive read-model build (conditional-GET miss).
@@ -1431,8 +1672,45 @@ impl AppState {
     where
         F: FnOnce(&mut World) -> Result<T, ApiError>,
     {
-        self.commit_mutation_if(|world| Ok((apply(world)?, true)))
+        self.commit_mutation_logged(None, |world| Ok((apply(world)?, true)))
             .await
+    }
+
+    /// Like [`AppState::commit_mutation`] but records an explicit command name
+    /// in the bounded event/trace log (T51).
+    ///
+    /// # Errors
+    ///
+    /// Propagates `apply` errors (no save attempted) and returns generic `500`
+    /// errors on serialization or store failure.
+    pub async fn commit_mutation_command<T, F>(
+        &self,
+        command: &str,
+        apply: F,
+    ) -> Result<(T, u64, i64), ApiError>
+    where
+        F: FnOnce(&mut World) -> Result<T, ApiError>,
+    {
+        self.commit_mutation_logged(Some(command), |world| Ok((apply(world)?, true)))
+            .await
+    }
+
+    /// Named variant of [`AppState::commit_mutation_if`] for the event/trace
+    /// log command name.
+    ///
+    /// # Errors
+    ///
+    /// Propagates `apply` errors (no save attempted) and returns generic `500`
+    /// errors on serialization or store failure.
+    pub fn commit_mutation_command_if<'a, T, F>(
+        &'a self,
+        command: &'a str,
+        apply: F,
+    ) -> impl Future<Output = Result<(T, u64, i64), ApiError>> + 'a
+    where
+        F: FnOnce(&mut World) -> Result<(T, bool), ApiError> + 'a,
+    {
+        self.commit_mutation_logged(Some(command), apply)
     }
 
     /// Like [`AppState::commit_mutation`] but the closure reports whether it
@@ -1445,9 +1723,20 @@ impl AppState {
     ///
     /// Propagates `apply` errors (no save attempted) and returns generic `500`
     /// errors on serialization or store failure.
-    #[allow(clippy::too_many_lines)]
     pub fn commit_mutation_if<'a, T, F>(
         &'a self,
+        apply: F,
+    ) -> impl Future<Output = Result<(T, u64, i64), ApiError>> + 'a
+    where
+        F: FnOnce(&mut World) -> Result<(T, bool), ApiError> + 'a,
+    {
+        self.commit_mutation_logged(None, apply)
+    }
+
+    #[allow(clippy::too_many_lines)]
+    fn commit_mutation_logged<'a, T, F>(
+        &'a self,
+        command: Option<&'a str>,
         apply: F,
     ) -> impl Future<Output = Result<(T, u64, i64), ApiError>> + 'a
     where
@@ -1475,7 +1764,7 @@ impl AppState {
                 && world_guard.revision == last_revision
                 && saved_marker.as_ref() == Some(&current_marker)
             {
-                Some(current_marker)
+                Some(current_marker.clone())
             } else {
                 None
             };
@@ -1483,6 +1772,10 @@ impl AppState {
             let mut trial = world_guard.clone();
             let base_revision = world_guard.revision;
             let base_world_time = world_guard.world_time_ms;
+            let base_next_ledger_id = world_guard.next_ledger_id;
+            let base_next_tape_id = world_guard.tape.next_id;
+            let base_log_world =
+                self.event_log_base_world(base_revision, &world_guard, &current_marker);
             self.persistence_stats
                 .record_world_lock_hold(hold_start.elapsed());
             drop(world_guard);
@@ -1512,12 +1805,12 @@ impl AppState {
                 };
                 let PreparedDelta {
                     stored,
+                    delta,
                     serialize_ms,
                     uncompressed_bytes,
                     stored_bytes,
                     changed_cow_partitions,
                     raw_fields_written,
-                    ..
                 } = prepared;
                 let world_time_ms = trial.world_time_ms;
                 let persisted_revision = stored.revision;
@@ -1553,6 +1846,17 @@ impl AppState {
                 self.persistence_stats
                     .record_world_lock_wait(wait.elapsed());
                 let hold = Instant::now();
+                let command_name = Self::log_command_name(command, Some(&delta)).to_string();
+                self.record_event_log_command(
+                    &command_name,
+                    None,
+                    base_revision,
+                    base_log_world.as_ref(),
+                    base_next_ledger_id,
+                    base_next_tape_id,
+                    Some(&delta),
+                    &trial,
+                );
                 *world_guard = trial;
                 self.persistence_stats
                     .record_world_lock_hold(hold.elapsed());
@@ -1577,6 +1881,11 @@ impl AppState {
                 self.persistence_stats.record_skipped_unchanged();
                 return Ok((value, trial.revision, trial.world_time_ms));
             };
+            let mut trial = trial;
+            let log_delta = trial
+                .delta_since(&current_marker, last_revision)
+                .ok()
+                .flatten();
             self.ensure_writer_lock_healthy()?;
             self.probe_writer_lock_writable().await?;
             let prepared = PreparedWorld::from(prepared);
@@ -1616,6 +1925,17 @@ impl AppState {
             self.persistence_stats
                 .record_world_lock_wait(wait.elapsed());
             let hold = Instant::now();
+            let command_name = Self::log_command_name(command, log_delta.as_ref()).to_string();
+            self.record_event_log_command(
+                &command_name,
+                None,
+                base_revision,
+                base_log_world.as_ref(),
+                base_next_ledger_id,
+                base_next_tape_id,
+                log_delta.as_ref(),
+                &trial,
+            );
             *world_guard = trial;
             self.persistence_stats
                 .record_world_lock_hold(hold.elapsed());
@@ -1647,7 +1967,7 @@ impl AppState {
     ///
     /// Propagates validation/command errors and returns generic `500` errors
     /// on serialization or store failure (with no in-memory mutation).
-    #[allow(clippy::too_many_arguments, clippy::too_many_lines)]
+    #[allow(clippy::too_many_arguments)]
     pub fn commit_idempotent_mutation<'a, T, V, F, B>(
         &'a self,
         profile_id: &'a str,
@@ -1658,6 +1978,75 @@ impl AppState {
         validate: V,
         apply: F,
         build: B,
+    ) -> impl Future<Output = Result<IdempotentCommit, ApiError>> + 'a
+    where
+        V: FnOnce(&World) -> Result<(), ApiError> + 'a,
+        F: FnOnce(&mut World) -> Result<T, ApiError> + 'a,
+        B: FnOnce(T, u64, i64) -> Result<Value, ApiError> + 'a,
+    {
+        self.commit_idempotent_mutation_inner(
+            profile_id,
+            scope,
+            key,
+            request_hash,
+            status,
+            validate,
+            apply,
+            build,
+            None,
+        )
+    }
+
+    /// Like [`AppState::commit_idempotent_mutation`] with explicit sanitized
+    /// structured command metadata (venue/refs/amount) for the event trace log.
+    ///
+    /// # Errors
+    ///
+    /// Propagates validation/command errors and returns generic `500` errors
+    /// on serialization or store failure (with no in-memory mutation).
+    #[allow(clippy::too_many_arguments)]
+    pub fn commit_idempotent_mutation_with_metadata<'a, T, V, F, B>(
+        &'a self,
+        profile_id: &'a str,
+        scope: &'a str,
+        key: Option<&'a str>,
+        request_hash: u64,
+        status: StatusCode,
+        validate: V,
+        apply: F,
+        build: B,
+        metadata: CommandLogMeta,
+    ) -> impl Future<Output = Result<IdempotentCommit, ApiError>> + 'a
+    where
+        V: FnOnce(&World) -> Result<(), ApiError> + 'a,
+        F: FnOnce(&mut World) -> Result<T, ApiError> + 'a,
+        B: FnOnce(T, u64, i64) -> Result<Value, ApiError> + 'a,
+    {
+        self.commit_idempotent_mutation_inner(
+            profile_id,
+            scope,
+            key,
+            request_hash,
+            status,
+            validate,
+            apply,
+            build,
+            Some(metadata),
+        )
+    }
+
+    #[allow(clippy::too_many_arguments, clippy::too_many_lines)]
+    fn commit_idempotent_mutation_inner<'a, T, V, F, B>(
+        &'a self,
+        profile_id: &'a str,
+        scope: &'a str,
+        key: Option<&'a str>,
+        request_hash: u64,
+        status: StatusCode,
+        validate: V,
+        apply: F,
+        build: B,
+        metadata: Option<CommandLogMeta>,
     ) -> impl Future<Output = Result<IdempotentCommit, ApiError>> + 'a
     where
         V: FnOnce(&World) -> Result<(), ApiError> + 'a,
@@ -1705,12 +2094,17 @@ impl AppState {
                 && world_guard.revision == last_revision
                 && saved_marker.as_ref() == Some(&current_marker)
             {
-                Some(current_marker)
+                Some(current_marker.clone())
             } else {
                 None
             };
             let cow_bytes_before = engine::cow::partition_copy_bytes();
             let mut trial = world_guard.clone();
+            let base_revision = world_guard.revision;
+            let base_next_ledger_id = world_guard.next_ledger_id;
+            let base_next_tape_id = world_guard.tape.next_id;
+            let base_log_world =
+                self.event_log_base_world(base_revision, &world_guard, &current_marker);
             self.persistence_stats
                 .record_world_lock_hold(hold_start.elapsed());
             drop(world_guard);
@@ -1796,12 +2190,12 @@ impl AppState {
                 };
                 let PreparedDelta {
                     stored,
+                    delta,
                     serialize_ms,
                     uncompressed_bytes,
                     stored_bytes,
                     changed_cow_partitions,
                     raw_fields_written,
-                    ..
                 } = prepared;
                 let persisted_revision = stored.revision;
                 let cow_copy_bytes =
@@ -1835,6 +2229,16 @@ impl AppState {
                 self.persistence_stats
                     .record_world_lock_wait(wait.elapsed());
                 let hold = Instant::now();
+                self.record_event_log_command(
+                    scope,
+                    metadata.as_ref(),
+                    base_revision,
+                    base_log_world.as_ref(),
+                    base_next_ledger_id,
+                    base_next_tape_id,
+                    Some(&delta),
+                    &trial,
+                );
                 *world_guard = trial;
                 self.persistence_stats
                     .record_world_lock_hold(hold.elapsed());
@@ -1944,6 +2348,11 @@ impl AppState {
                     world_time_ms: trial.world_time_ms,
                 });
             };
+            let mut trial = trial;
+            let log_delta = trial
+                .delta_since(&current_marker, last_revision)
+                .ok()
+                .flatten();
             self.ensure_writer_lock_healthy()?;
             self.probe_writer_lock_writable().await?;
             let prepared = PreparedWorld::from(prepared);
@@ -1976,6 +2385,16 @@ impl AppState {
             self.persistence_stats
                 .record_world_lock_wait(wait.elapsed());
             let hold = Instant::now();
+            self.record_event_log_command(
+                scope,
+                metadata.as_ref(),
+                base_revision,
+                base_log_world.as_ref(),
+                base_next_ledger_id,
+                base_next_tape_id,
+                log_delta.as_ref(),
+                &trial,
+            );
             *world_guard = trial;
             self.persistence_stats
                 .record_world_lock_hold(hold.elapsed());
@@ -2032,6 +2451,8 @@ impl AppState {
                         return Err(persistence_error(message));
                     }
                 };
+            let new_event_log = ReplayLog::new(&new_world)
+                .map_err(|err| persistence_error(format!("event log reset failed: {err}")))?;
             self.ensure_writer_lock_healthy()?;
             self.probe_writer_lock_writable().await?;
             let prepared = PreparedWorld::from(prepared);
@@ -2086,6 +2507,14 @@ impl AppState {
                 .unwrap_or_else(PoisonError::into_inner)
                 .clear();
             self.projections.clear();
+            *self
+                .event_log
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner) = new_event_log;
+            *self
+                .event_log_marker
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner) = Some(world.persistence_marker());
             drop(world);
             Ok(prepared.revision)
         })

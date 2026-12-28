@@ -64,9 +64,29 @@ fn unlock(world: &mut World, profile: &str, contact: ContactId, level: u8) {
 }
 
 fn fund_profile(world: &mut World, profile: &str, vault: i64, market: i64) {
-    let profile = world.profile_mut(profile).expect("profile");
-    profile.balances.vault_cents = vault;
-    profile.balances.market_cents = market;
+    let now = world.world_time_ms;
+    let (current_vault, current_market) = {
+        let balances = &world.profile(profile).expect("profile").balances;
+        (balances.vault_cents, balances.market_cents)
+    };
+    for (wallet, target, current) in [
+        (Wallet::Vault, vault, current_vault),
+        (Wallet::Market, market, current_market),
+    ] {
+        if target > current {
+            engine::economy::fund_external_contribution(
+                world,
+                profile,
+                wallet,
+                target - current,
+                engine::economy::ExternalFundingKind::EntrantCapital,
+                Some(format!("test_fund:{profile}:{wallet:?}")),
+                "test funding",
+                now,
+            )
+            .expect("fund profile");
+        }
+    }
 }
 
 /// World containing a non-stackable, non-tradable collectible SKU for unique
@@ -1639,15 +1659,18 @@ fn unlock_otc_liquidity(world: &mut World, profile: &str) -> (String, Wallet, i6
     } else {
         Wallet::Vault
     };
-    world.credit_venue_wallet(
+    let now = world.world_time_ms;
+    engine::economy::fund_external_contribution(
+        world,
         &desk.actor_id,
         wallet,
         500_000_000,
-        engine::ledger::LedgerKind::ExternalFlow,
-        None,
+        engine::economy::ExternalFundingKind::EntrantCapital,
+        Some("test desk funding".to_string()),
         "test desk funding",
-        world.world_time_ms,
-    );
+        now,
+    )
+    .expect("fund desk");
     (desk.actor_id, wallet, desk.min_ticket_cents)
 }
 

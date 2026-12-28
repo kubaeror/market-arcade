@@ -53,6 +53,18 @@ pub struct OrderRequest {
     /// can narrow fills to the selected level without changing this contract.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub quote_id: Option<String>,
+    /// Stop/stop-limit trigger price in cents (T38, config-gated).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub trigger_price_cents: Option<i64>,
+    /// Trigger observation source: `reference` (default), `last` or `trade`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub trigger_on: Option<String>,
+    /// Trailing-stop distance in bps (T38, config-gated).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub trail_offset_bps: Option<i64>,
+    /// Signed pegged/relative quote offset from reference in bps (T38).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub peg_offset_bps: Option<i64>,
 }
 
 impl OrderRequest {
@@ -70,6 +82,10 @@ impl OrderRequest {
             max_price_per_unit_cents: leg.max_price_per_unit_cents,
             min_price_per_unit_cents: leg.min_price_per_unit_cents,
             quote_id: None,
+            trigger_price_cents: leg.trigger_price_cents,
+            trigger_on: leg.trigger_on.clone(),
+            trail_offset_bps: leg.trail_offset_bps,
+            peg_offset_bps: leg.peg_offset_bps,
         }
     }
 }
@@ -148,6 +164,18 @@ pub struct BasketLegRequest {
     /// Ladder id for `kind == "cancel_ladder"`.
     #[serde(default)]
     pub ladder_id: Option<String>,
+    /// Optional stop trigger price for advanced order legs (T38).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub trigger_price_cents: Option<i64>,
+    /// Optional trigger source (`reference`/`last`/`trade`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub trigger_on: Option<String>,
+    /// Optional trailing distance bps.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub trail_offset_bps: Option<i64>,
+    /// Optional pegged offset bps.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub peg_offset_bps: Option<i64>,
 }
 
 /// Ordered basket of legs executed sequentially (not atomic across SKUs).
@@ -170,10 +198,19 @@ pub enum RequestOrderKind {
     Market,
     /// Iceberg limit order with hidden reserve.
     Iceberg,
+    /// Stop-market order (T38, config-gated).
+    Stop,
+    /// Stop-limit order (T38, config-gated).
+    StopLimit,
+    /// Trailing stop-market order (T38, config-gated).
+    TrailingStop,
+    /// Pegged/relative limit quote (T38, config-gated).
+    Pegged,
 }
 
 impl RequestOrderKind {
-    /// Parses `limit`, `market` or `iceberg`.
+    /// Parses `limit`, `market`, `iceberg`, `stop`, `stop_limit`,
+    /// `trailing_stop` or `pegged`.
     ///
     /// # Errors
     ///
@@ -183,6 +220,10 @@ impl RequestOrderKind {
             "limit" => Ok(Self::Limit),
             "market" => Ok(Self::Market),
             "iceberg" => Ok(Self::Iceberg),
+            "stop" => Ok(Self::Stop),
+            "stop_limit" | "stop-limit" => Ok(Self::StopLimit),
+            "trailing_stop" | "trailing-stop" => Ok(Self::TrailingStop),
+            "pegged" => Ok(Self::Pegged),
             other => Err(crate::WorldError::InvalidOrderKind(other.to_string())),
         }
     }
@@ -194,6 +235,10 @@ impl RequestOrderKind {
             Self::Limit => "limit",
             Self::Market => "market",
             Self::Iceberg => "iceberg",
+            Self::Stop => "stop",
+            Self::StopLimit => "stop_limit",
+            Self::TrailingStop => "trailing_stop",
+            Self::Pegged => "pegged",
         }
     }
 }

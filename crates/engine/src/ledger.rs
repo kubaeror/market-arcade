@@ -47,6 +47,12 @@ pub enum LedgerKind {
     PredictionTrade,
     /// Prediction market settlement payout to Vault Balance.
     PredictionPayout,
+    /// Derivative instrument collateral escrow lock/release (T45).
+    InstrumentEscrow,
+    /// Derivative instrument trade buy/sell cash movement (T45).
+    InstrumentTrade,
+    /// Derivative instrument settlement payout/residual (T45).
+    InstrumentSettlement,
     /// Credit loan disbursement to Vault Balance (not external inflow).
     CreditDisbursement,
     /// Credit repayment from Vault Balance (not external inflow).
@@ -83,6 +89,12 @@ pub enum LedgerKind {
     InvestorContribution,
     /// External investor capital buyback out of an agent.
     InvestorBuyback,
+    /// Sponsor contract payment/ownership funding transfer (T56).
+    Sponsorship,
+    /// Ownership stake capital contribution (T56).
+    OwnershipStake,
+    /// League prize payment to a winning firm/profile (T56).
+    LeaguePrize,
     /// Any other movement.
     Other,
 }
@@ -123,6 +135,9 @@ impl LedgerKind {
             "fee" => Self::Fee,
             "prediction_trade" => Self::PredictionTrade,
             "prediction_payout" => Self::PredictionPayout,
+            "instrument_escrow" => Self::InstrumentEscrow,
+            "instrument_trade" => Self::InstrumentTrade,
+            "instrument_settlement" => Self::InstrumentSettlement,
             "credit_disbursement" => Self::CreditDisbursement,
             "credit_repayment" => Self::CreditRepayment,
             "credit_fee" => Self::CreditFee,
@@ -141,6 +156,9 @@ impl LedgerKind {
             "dividend" => Self::Dividend,
             "investor_contribution" => Self::InvestorContribution,
             "investor_buyback" => Self::InvestorBuyback,
+            "sponsorship" => Self::Sponsorship,
+            "ownership_stake" => Self::OwnershipStake,
+            "league_prize" => Self::LeaguePrize,
             "other" => Self::Other,
             _ => return None,
         };

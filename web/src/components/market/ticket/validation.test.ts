@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest'
 import {
   parsePositiveInt,
   requestKey,
+  validateAdvancedTicket,
   validateIcebergTicket,
   validateLadderTicket,
   validateLimitTicket,
@@ -290,5 +291,101 @@ describe('validateLadderTicket', () => {
   it('produces stable request keys', () => {
     expect(requestKey({ a: 1 })).toBe(requestKey({ a: 1 }))
     expect(requestKey({ a: 1 })).not.toBe(requestKey({ a: 2 }))
+  })
+})
+
+describe('validateAdvancedTicket', () => {
+  const base = {
+    sku: 'sku_1',
+    side: 'buy' as const,
+    kind: 'stop_limit' as const,
+    price: '12.00',
+    triggerPrice: '11.00',
+    triggerOn: 'last' as const,
+    trailOffsetBps: '500',
+    pegOffsetBps: '-100',
+    maxPeggedOffsetBps: 500,
+    qty: '2',
+    unique: false,
+    selectedIds: [] as string[],
+    availableStack: null as number | null,
+  }
+
+  it('builds stop-limit requests with trigger and source', () => {
+    const valid = validateAdvancedTicket(base)
+    expect(valid.valid).toBe(true)
+    expect(valid.request).toEqual({
+      kind: 'stop_limit',
+      side: 'buy',
+      sku: 'sku_1',
+      price_cents: 1200,
+      qty: 2,
+      trigger_price_cents: 1100,
+      trigger_on: 'last',
+      instance_ids: null,
+    })
+  })
+
+  it('requires price and trigger for stop-limit and valid trigger for stop', () => {
+    const missing = validateAdvancedTicket({ ...base, price: '', triggerPrice: '' })
+    expect(missing.errors.price).toBeTruthy()
+    expect(missing.errors.triggerPrice).toBeTruthy()
+    const stop = validateAdvancedTicket({
+      ...base,
+      kind: 'stop',
+      price: '',
+      triggerOn: 'reference',
+    })
+    expect(stop.valid).toBe(true)
+    expect(stop.request).toMatchObject({
+      kind: 'stop',
+      trigger_price_cents: 1100,
+      trigger_on: 'reference',
+      qty: 2,
+    })
+  })
+
+  it('validates trailing stop bps bounds', () => {
+    const zero = validateAdvancedTicket({
+      ...base,
+      kind: 'trailing_stop',
+      price: '',
+      trailOffsetBps: '0',
+    })
+    expect(zero.errors.trailOffsetBps).toBeTruthy()
+    const huge = validateAdvancedTicket({ ...base, kind: 'trailing_stop', price: '', trailOffsetBps: '10001' })
+    expect(huge.errors.trailOffsetBps).toBeTruthy()
+    const ok = validateAdvancedTicket({ ...base, kind: 'trailing_stop', price: '', trailOffsetBps: '500' })
+    expect(ok.valid).toBe(true)
+    expect(ok.request).toMatchObject({ kind: 'trailing_stop', trail_offset_bps: 500 })
+  })
+
+  it('validates pegged offset sign and configured band', () => {
+    const over = validateAdvancedTicket({ ...base, kind: 'pegged', price: '', pegOffsetBps: '600' })
+    expect(over.errors.pegOffsetBps).toContain('±500')
+    const notInt = validateAdvancedTicket({ ...base, kind: 'pegged', price: '', pegOffsetBps: '1.5' })
+    expect(notInt.errors.pegOffsetBps).toBeTruthy()
+    const ok = validateAdvancedTicket({ ...base, kind: 'pegged', price: '', pegOffsetBps: '-100' })
+    expect(ok.valid).toBe(true)
+    expect(ok.request).toMatchObject({ kind: 'pegged', peg_offset_bps: -100, qty: 2 })
+  })
+
+  it('requires owned instance selection for unique sells', () => {
+    const noSelection = validateAdvancedTicket({
+      ...base,
+      side: 'sell',
+      unique: true,
+      selectedIds: [],
+    })
+    expect(noSelection.errors.instances).toBeTruthy()
+    const ok = validateAdvancedTicket({
+      ...base,
+      side: 'sell',
+      unique: true,
+      selectedIds: ['i1', 'i2'],
+    })
+    expect(ok.valid).toBe(true)
+    expect(ok.request?.instance_ids).toEqual(['i1', 'i2'])
+    expect(ok.request?.qty).toBe(2)
   })
 })

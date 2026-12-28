@@ -5,6 +5,8 @@ mod advanced;
 mod orders;
 mod read;
 pub(crate) mod read_list;
+mod rfq;
+mod stream;
 mod tape;
 
 use std::collections::BTreeMap;
@@ -25,10 +27,31 @@ pub fn router() -> Router<AppState> {
         .route("/market/items", get(read_list::list_items))
         .route("/market/facets", get(read::facets))
         .route("/market/movers", get(read::movers))
+        .route("/market/order-profile", get(read::order_profile))
         .route("/market/items/{sku}", get(read::item_detail))
         .route("/market/items/{sku}/book", get(read::item_book))
+        .route("/market/items/{sku}/book/stream", get(stream::book_stream))
         .route("/market/items/{sku}/trades", get(read::item_trades))
         .route("/market/items/{sku}/candles", get(read::item_candles))
+        .route("/market/sor/preview", post(rfq::sor_preview))
+        .route("/market/rfq", get(rfq::rfq_view))
+        .route("/market/rfq/requests", post(rfq::create_rfq_request))
+        .route(
+            "/market/rfq/requests/{id}/cancel",
+            post(rfq::cancel_rfq_request),
+        )
+        .route(
+            "/market/rfq/requests/{id}/quotes",
+            post(rfq::submit_rfq_quote),
+        )
+        .route(
+            "/market/rfq/quotes/{id}/cancel",
+            post(rfq::cancel_rfq_quote),
+        )
+        .route(
+            "/market/rfq/quotes/{id}/accept",
+            post(rfq::accept_rfq_quote),
+        )
         .route("/market/orders/preview", post(orders::preview_order))
         .route(
             "/market/orders",

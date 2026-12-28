@@ -219,6 +219,56 @@ async fn write_reset_snapshot(
     }
 }
 
+/// Options for the offline `vault730-server trace` replay debugger CLI.
+#[derive(Debug, Clone)]
+pub struct TraceOptions {
+    /// Path to a serialized `ReplayLog` JSON file.
+    pub log_path: std::path::PathBuf,
+    /// Optional data directory used to resolve catalog display names.
+    pub data_dir: Option<std::path::PathBuf>,
+    /// Exact revision to reconstruct.
+    pub revision: Option<u64>,
+    /// Tick to reconstruct (last retained entry at or before the tick).
+    pub tick: Option<u64>,
+    /// Emit JSON instead of the human-readable text report.
+    pub json: bool,
+}
+
+/// Renders an offline event-log trace report for the CLI.
+///
+/// # Errors
+///
+/// Returns an error when the log file cannot be read/validated, the requested
+/// revision/tick is unavailable or output serialization fails.
+pub fn run_trace_cli(options: &TraceOptions) -> anyhow::Result<String> {
+    if options.revision.is_some() && options.tick.is_some() {
+        bail!("specify either --revision or --tick, not both");
+    }
+    let bytes = std::fs::read(&options.log_path)
+        .with_context(|| format!("read event log `{}`", options.log_path.display()))?;
+    let log = engine::event_log::ReplayLog::from_json_bytes(&bytes)
+        .map_err(|err| anyhow::anyhow!("invalid event log: {err} ({})", err.code()))?;
+    let catalog = match &options.data_dir {
+        Some(data_dir) => Some(
+            load_catalog_data(data_dir).map_err(|err| anyhow::anyhow!("load catalog: {err}"))?,
+        ),
+        None => None,
+    };
+    let response = crate::event_trace::build_offline_trace(
+        &log,
+        options.revision,
+        options.tick,
+        catalog.as_ref(),
+    )
+    .map_err(|err| anyhow::anyhow!("replay failed: {err} ({})", err.code()))?;
+    if options.json {
+        serde_json::to_string_pretty(&response)
+            .map_err(|err| anyhow::anyhow!("serialize trace: {err}"))
+    } else {
+        Ok(crate::event_trace::render_trace_text(&response))
+    }
+}
+
 /// Validates that a data directory exists and contains readable files.
 ///
 /// # Errors

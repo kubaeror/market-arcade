@@ -167,6 +167,17 @@ impl crate::world::World {
                 "cannot counter your own outgoing offer".to_string(),
             ));
         }
+        let max_rounds =
+            if self.realism_enabled() && self.rules.simulation.realism.negotiation_depth_enabled {
+                u32::from(self.rules.simulation.realism.max_negotiation_rounds.max(1))
+            } else {
+                u32::MAX
+            };
+        if self.exchange_negotiation_depth(offer_id).saturating_add(1) > max_rounds {
+            return Err(WorldError::RealismRuleViolation(
+                "negotiation round cap reached".to_string(),
+            ));
+        }
         let mut new_offer = self.create_exchange_offer(profile_id, request, now_ms)?;
         new_offer.counter_of = Some(offer_id.to_string());
         if let Some(stored) = self.exchange.offers.get_mut(&new_offer.id) {
@@ -176,6 +187,13 @@ impl crate::world::World {
             stored_old.status = OfferStatus::Declined;
             stored_old.decline_reason = Some("countered by profile".to_string());
         }
+        self.note_exchange_negotiation(
+            offer_id,
+            &new_offer.id,
+            profile_id,
+            &old.partner_id,
+            now_ms,
+        )?;
         self.revision = self.revision.saturating_add(1);
         Ok(new_offer)
     }

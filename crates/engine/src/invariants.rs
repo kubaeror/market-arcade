@@ -870,10 +870,18 @@ fn check_escrow_and_locks(
                 ),
             ));
         }
-        if order.kind != crate::market::OrderKind::Limit || order.price_cents.is_none() {
+        if !matches!(
+            order.kind,
+            crate::market::OrderKind::Limit
+                | crate::market::OrderKind::Stop
+                | crate::market::OrderKind::StopLimit
+                | crate::market::OrderKind::TrailingStop
+                | crate::market::OrderKind::PendingLimit
+        ) || order.price_cents.is_none()
+        {
             return Err(fail(
                 "escrow_and_lock_balance",
-                format!("open order `{}` is not a priced limit order", order.id),
+                format!("open order `{}` is not a priced supported order", order.id),
             ));
         }
         let price = order.price_cents.unwrap_or(0).max(0);
@@ -988,7 +996,20 @@ fn check_escrow_and_locks(
         }
         samples = samples.saturating_add(1);
     }
-    // Profile market escrow must equal open buy order cash + hidden iceberg cash.
+    // Open RFQ buy quotes lock provider Market cash outside the order book;
+    // include that commitment in the profile escrow reconciliation.
+    for quote in world.rfq.quotes.values() {
+        if quote.status == "open"
+            && quote.escrow.cash_cents > 0
+            && world.profile(&quote.provider_id).is_some()
+        {
+            *profile_market_escrow
+                .entry(quote.provider_id.as_str())
+                .or_insert(0) += quote.escrow.cash_cents;
+        }
+    }
+    // Profile market escrow must equal open buy order cash + hidden iceberg cash
+    // + open RFQ buy-quote escrow.
     for profile in &world.profiles {
         let expected = profile_market_escrow
             .get(profile.id.as_str())
@@ -998,7 +1019,7 @@ fn check_escrow_and_locks(
             return Err(fail(
                 "escrow_and_lock_balance",
                 format!(
-                    "profile `{}` market escrow {} != open order/iceberg escrow {}",
+                    "profile `{}` market escrow {} != open order/iceberg/rfq escrow {}",
                     profile.id, profile.escrow.market_cents, expected
                 ),
             ));
@@ -1034,6 +1055,23 @@ fn check_escrow_and_locks(
                 return Err(fail(
                     "escrow_and_lock_balance",
                     format!("instance `{id}` references missing/open-less quiet deal `{deal_id}`"),
+                ));
+            }
+        } else if let Some(quote_id) = marker.strip_prefix("rfq:") {
+            let live_ok = world.rfq.quotes.get(quote_id).is_some_and(|quote| {
+                quote.status == "open"
+                    && quote.provider_id
+                        == world
+                            .inventory
+                            .instances
+                            .get(id)
+                            .map_or("", |instance| instance.owner_id.as_str())
+                    && quote.escrow.instance_ids.iter().any(|item| item == id)
+            });
+            if !live_ok {
+                return Err(fail(
+                    "escrow_and_lock_balance",
+                    format!("instance `{id}` references missing/open-less rfq quote `{quote_id}`"),
                 ));
             }
         }

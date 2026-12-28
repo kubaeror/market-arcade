@@ -19,26 +19,36 @@ impl World {
     /// Parses prediction templates from `events.json` when the world was
     /// loaded from an older snapshot or freshly initialized.
     pub fn hydrate_predictions_content(&mut self, content: &ContentBundle) {
-        if !self.predictions.templates.is_empty() {
-            return;
-        }
-        let Some(events) = content.raw("events") else {
-            return;
-        };
-        let Some(array) = events.get("predictions").and_then(Value::as_array) else {
-            return;
-        };
-        let mut templates = Vec::new();
-        for item in array {
-            if let Ok(template) = serde_json::from_value::<PredictionTemplate>(item.clone())
-                && !template.id.is_empty()
-                && !template.resolve_kind.is_empty()
-            {
-                templates.push(template);
+        if let Some(events) = content.raw("events")
+            && let Some(array) = events.get("predictions").and_then(Value::as_array)
+        {
+            let mut by_id: BTreeMap<String, PredictionTemplate> = self
+                .predictions
+                .templates
+                .drain(..)
+                .map(|template| (template.id.clone(), template))
+                .collect();
+            for item in array {
+                if let Ok(template) = serde_json::from_value::<PredictionTemplate>(item.clone())
+                    && !template.id.is_empty()
+                    && !template.resolve_kind.is_empty()
+                {
+                    by_id.insert(template.id.clone(), template);
+                }
             }
+            let mut templates: Vec<PredictionTemplate> = by_id.into_values().collect();
+            templates.sort_by(|a, b| a.id.cmp(&b.id));
+            self.predictions.templates = templates;
         }
-        templates.sort_by(|a, b| a.id.cmp(&b.id));
-        self.predictions.templates = templates;
+        self.filter_prediction_templates_for_config();
+    }
+
+    fn filter_prediction_templates_for_config(&mut self) {
+        if !self.market_events_enabled() {
+            self.predictions
+                .templates
+                .retain(|template| template.resolve_kind != "market_event_outcome");
+        }
     }
 
     fn prediction_category_list(&self) -> Vec<String> {
@@ -104,12 +114,19 @@ impl World {
             .unwrap_or("selected")
             .replace('_', " ");
         let regime = params.regime.as_deref().unwrap_or("calm");
+        let event_label = match params.event_kind.as_deref() {
+            Some("tournament") => "esports tournament",
+            Some("regulatory") => "regulatory",
+            Some("narrative") => "narrative",
+            _ => "scheduled",
+        };
         template
             .question_template
             .replace("{category}", &category)
             .replace("{item}", &item)
             .replace("{threshold}", &threshold)
             .replace("{when}", &when)
+            .replace("{event}", event_label)
             .replace("{rumor}", "the latest market rumor")
             .replace("{rival}", &rival)
             .replace("{regime}", regime)
@@ -349,6 +366,17 @@ impl World {
                     .copied()?;
                 params.regime = Some(regime.to_string());
                 params.regime_source = Some("sim_regime".to_string());
+            }
+            "market_event_outcome" => {
+                let family = template
+                    .resolve_params
+                    .get("event_kind")
+                    .and_then(Value::as_str)
+                    .unwrap_or("tournament");
+                if !self.market_events_enabled() {
+                    return None;
+                }
+                params.event_kind = Some(family.to_string());
             }
             _ => {}
         }

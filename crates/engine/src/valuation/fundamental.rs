@@ -73,20 +73,99 @@ pub struct SkuFundamentalFlow {
     pub notional_cents: i64,
 }
 
-/// Sparse world-level map of supply-chain flow counters (omitted when empty).
+/// One active deterministic demand shock for a SKU (Task T44).
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct FundamentalDemandShock {
+    /// Signed demand shift in bps (clamped to configured sensitivity).
+    #[serde(default)]
+    pub delta_bps: i64,
+    /// Game timestamp when the shock starts.
+    #[serde(default)]
+    pub started_at_ms: i64,
+    /// Game timestamp when the shock expires.
+    #[serde(default)]
+    pub expires_at_ms: i64,
+}
+
+/// Sparse world-level map of supply-chain flow counters and T44 demand/hedge
+/// state (omitted when empty).
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub struct FundamentalFlowState {
     /// Per-SKU flow counters in deterministic SKU order.
     #[serde(default)]
     pub skus: BTreeMap<String, SkuFundamentalFlow>,
+    /// Active/recent demand shocks keyed by SKU (bounded).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub demand_shocks: BTreeMap<String, FundamentalDemandShock>,
+    /// Last executed hedge tick per actor for rebalance cadence (bounded).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub hedge_ticks: BTreeMap<String, u64>,
+    /// Cumulative demand shocks accepted (bounded paired with map caps).
+    #[serde(default, skip_serializing_if = "is_zero_u64")]
+    pub demand_shocks_recorded: u64,
+    /// Cumulative supply shock notifications accepted.
+    #[serde(default, skip_serializing_if = "is_zero_u64")]
+    pub supply_shocks_recorded: u64,
+}
+
+#[allow(clippy::trivially_copy_pass_by_ref)]
+const fn is_zero_u64(value: &u64) -> bool {
+    *value == 0
 }
 
 impl FundamentalFlowState {
-    /// Whether no SKU flow has been recorded.
+    /// Whether no fundamental flow/demand/hedge state has been recorded.
     #[must_use]
     pub fn is_empty(&self) -> bool {
         self.skus.is_empty()
+            && self.demand_shocks.is_empty()
+            && self.hedge_ticks.is_empty()
+            && self.demand_shocks_recorded == 0
+            && self.supply_shocks_recorded == 0
     }
+}
+
+/// Hard cap on sparse persisted demand-shock entries.
+pub const MAX_DEMAND_SHOCKS: usize = 256;
+/// Hard cap on persisted hedge cadence actor entries.
+pub const MAX_HEDGE_ACTORS: usize = 256;
+/// Hard cap on observable fundamental series points.
+pub const MAX_FUNDAMENTAL_SERIES_POINTS: usize = 120;
+
+/// Read-only aggregate fundamental counters for T50/T58 observability.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct FundamentalMetrics {
+    /// SKUs with recorded supply-chain flow counters.
+    pub tracked_flow_skus: usize,
+    /// Currently active demand shocks at world time.
+    pub active_demand_shocks: usize,
+    /// Cumulative accepted demand shocks.
+    pub demand_shocks_recorded: u64,
+    /// Cumulative accepted supply shock notifications.
+    pub supply_shocks_recorded: u64,
+    /// Sum of tracked minted flow units.
+    pub total_flow_minted_units: u64,
+    /// Sum of tracked burned flow units.
+    pub total_flow_burned_units: u64,
+    /// Sum of tracked flow demand events.
+    pub total_demand_events: u64,
+    /// Whether T44 demand cycles/shocks are enabled.
+    pub demand_cycles_enabled: bool,
+}
+
+/// One point in the bounded observable fundamental series for a SKU.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FundamentalSeriesPoint {
+    /// Game timestamp of the sample.
+    pub at_ms: i64,
+    /// Anchor cents at that demand phase with current market state.
+    pub anchor_cents: i64,
+    /// Cyclic demand component in bps.
+    pub demand_cycle_bps: i64,
+    /// Active demand shock component in bps.
+    pub demand_shock_bps: i64,
+    /// Combined bounded demand adjustment in bps.
+    pub demand_adjustment_bps: i64,
 }
 
 /// Captured deterministic inputs for one fundamental anchor computation.
@@ -155,6 +234,15 @@ pub struct FundamentalInputs {
     pub supply_scarcity_bps: i64,
     /// Sparse supply-chain flow pressure in bps (also fed to T40 dynamics).
     pub supply_pressure_bps: i64,
+    /// T44 cyclic demand component in bps (zero unless enabled).
+    #[serde(default)]
+    pub demand_cycle_bps: i64,
+    /// T44 active demand shock component in bps (zero unless enabled).
+    #[serde(default)]
+    pub demand_shock_bps: i64,
+    /// Combined bounded demand adjustment in bps (zero unless enabled).
+    #[serde(default)]
+    pub demand_adjustment_bps: i64,
     /// Blended fundamental value/anchor in cents (bounded positive).
     pub fundamental_value_cents: i64,
 }
@@ -184,6 +272,15 @@ pub struct FundamentalAnchor {
     pub supply_scarcity_bps: i64,
     /// Sparse supply-chain flow pressure in bps.
     pub supply_pressure_bps: i64,
+    /// T44 cyclic demand component in bps.
+    #[serde(default)]
+    pub demand_cycle_bps: i64,
+    /// T44 active demand shock component in bps.
+    #[serde(default)]
+    pub demand_shock_bps: i64,
+    /// Combined bounded demand adjustment in bps.
+    #[serde(default)]
+    pub demand_adjustment_bps: i64,
     /// Anchor deviation from market FVM in bps (clamped to `[-10 000, 10 000]`).
     pub dev_from_market_bps: i64,
     /// Deterministic confidence in bps based on available components.
@@ -321,6 +418,7 @@ fn anchor_from_final_inputs(inputs: &FundamentalInputs) -> FundamentalAnchor {
     let scarcity_adjust = normalized
         .supply_scarcity_bps
         .saturating_add(normalized.supply_pressure_bps)
+        .saturating_add(normalized.demand_adjustment_bps)
         .clamp(-10_000, 10_000);
     let scarcity_target = crate::valuation::mul_div_sat(
         normalized.intrinsic_expected_value_cents.max(1),
@@ -405,6 +503,9 @@ fn anchor_from_final_inputs(inputs: &FundamentalInputs) -> FundamentalAnchor {
         armory_redemption_cost_cents: final_inputs.armory_redemption_cost_cents,
         supply_scarcity_bps: final_inputs.supply_scarcity_bps,
         supply_pressure_bps: final_inputs.supply_pressure_bps,
+        demand_cycle_bps: final_inputs.demand_cycle_bps,
+        demand_shock_bps: final_inputs.demand_shock_bps,
+        demand_adjustment_bps: final_inputs.demand_adjustment_bps,
         dev_from_market_bps: dev,
         confidence_bps: confidence.clamp(0, 10_000),
         inputs: final_inputs,
@@ -426,6 +527,15 @@ fn market_only_inputs(world: &World, sku: &str) -> FundamentalInputs {
 
 #[allow(clippy::too_many_lines)]
 fn build_fundamental_state(world: &World, sku: &str) -> (FundamentalInputs, FundamentalAnchor) {
+    build_fundamental_state_at(world, sku, world.world_time_ms)
+}
+
+#[allow(clippy::too_many_lines)]
+fn build_fundamental_state_at(
+    world: &World,
+    sku: &str,
+    demand_at_ms: i64,
+) -> (FundamentalInputs, FundamentalAnchor) {
     let cfg = &world.rules.simulation.fundamentals;
     if !cfg.enabled {
         let inputs = market_only_inputs(world, sku);
@@ -557,6 +667,11 @@ fn build_fundamental_state(world: &World, sku: &str) -> (FundamentalInputs, Fund
         .cloned()
         .unwrap_or_default();
     let supply_pressure_bps = world.fundamental_pressure_bps(sku);
+    let demand_cycle_bps = world.demand_cycle_bps_at(sku, demand_at_ms);
+    let demand_shock_bps = world.demand_shock_bps_at(sku, demand_at_ms);
+    let demand_adjustment_bps = demand_cycle_bps
+        .saturating_add(demand_shock_bps)
+        .clamp(-10_000, 10_000);
     let scarcity_cap = clamp_cfg_weight(cfg.scarcity_weight_bps);
     let rarity_tier = meta
         .as_ref()
@@ -628,6 +743,9 @@ fn build_fundamental_state(world: &World, sku: &str) -> (FundamentalInputs, Fund
         market_weight_bps: 10_000,
         supply_scarcity_bps,
         supply_pressure_bps,
+        demand_cycle_bps,
+        demand_shock_bps,
+        demand_adjustment_bps,
         fundamental_value_cents: 0,
     };
     let production_target = production_target_from_inputs(&inputs);
@@ -727,6 +845,280 @@ impl World {
         i64::try_from(clamped).unwrap_or(0)
     }
 
+    /// Deterministic T44 demand cycle in bps at `at_ms` (zero unless
+    /// `simulation.fundamentals.enabled && demand_cycles_enabled`).
+    #[must_use]
+    pub fn demand_cycle_bps_at(&self, sku: &str, at_ms: i64) -> i64 {
+        let cfg = &self.rules.simulation.fundamentals;
+        if !cfg.enabled || !cfg.demand_cycles_enabled || sku.trim().is_empty() {
+            return 0;
+        }
+        let amplitude = clamp_cfg_weight(cfg.demand_amplitude_bps);
+        if amplitude == 0 {
+            return 0;
+        }
+        let cycle_ticks = cfg.demand_cycle_ticks.max(1);
+        let tick_ms = self.rules.tick_ms.max(1);
+        let tick = u64::try_from(at_ms.div_euclid(tick_ms).max(0)).unwrap_or(0);
+        let offset = fnv1a_local(self.seed, sku.as_bytes()) % cycle_ticks;
+        let position = tick.wrapping_add(offset) % cycle_ticks;
+        let wave = demand_triangle_wave_bps(position, cycle_ticks);
+        crate::valuation::mul_div_sat(wave, amplitude, 10_000)
+    }
+
+    /// Deterministic T44 demand cycle in bps at the current world time.
+    #[must_use]
+    pub fn demand_cycle_bps(&self, sku: &str) -> i64 {
+        self.demand_cycle_bps_at(sku, self.world_time_ms)
+    }
+
+    /// Active T44 demand shock in bps for `sku` at `at_ms` (zero unless
+    /// `simulation.fundamentals.enabled && demand_cycles_enabled`).
+    #[must_use]
+    pub fn demand_shock_bps_at(&self, sku: &str, at_ms: i64) -> i64 {
+        let cfg = &self.rules.simulation.fundamentals;
+        if !cfg.enabled || !cfg.demand_cycles_enabled {
+            return 0;
+        }
+        let Some(shock) = self.fundamentals.demand_shocks.get(sku) else {
+            return 0;
+        };
+        if at_ms < shock.started_at_ms || at_ms >= shock.expires_at_ms {
+            return 0;
+        }
+        let cap = clamp_cfg_weight(cfg.demand_sensitivity_bps);
+        shock.delta_bps.clamp(-cap, cap)
+    }
+
+    /// Active T44 demand shock in bps at the current world time.
+    #[must_use]
+    pub fn demand_shock_bps(&self, sku: &str) -> i64 {
+        self.demand_shock_bps_at(sku, self.world_time_ms)
+    }
+
+    /// Combined T44 demand cycle + shock adjustment in bps at `at_ms`.
+    #[must_use]
+    pub fn demand_adjustment_bps_at(&self, sku: &str, at_ms: i64) -> i64 {
+        self.demand_cycle_bps_at(sku, at_ms)
+            .saturating_add(self.demand_shock_bps_at(sku, at_ms))
+            .clamp(-10_000, 10_000)
+    }
+
+    /// Combined T44 demand adjustment in bps at the current world time.
+    #[must_use]
+    pub fn demand_adjustment_bps(&self, sku: &str) -> i64 {
+        self.demand_adjustment_bps_at(sku, self.world_time_ms)
+    }
+
+    /// Records a bounded deterministic demand shock for `sku` lasting
+    /// `duration_ticks` game ticks from `now_ms`. Shocks accumulate per SKU by
+    /// replacing the active shock with the latest bounded value. Returns
+    /// `false` when disabled or invalid.
+    #[must_use]
+    pub fn record_fundamental_demand_shock(
+        &mut self,
+        sku: &str,
+        delta_bps: i64,
+        duration_ticks: u64,
+        now_ms: i64,
+    ) -> bool {
+        let cfg = self.rules.simulation.fundamentals.clone();
+        if !cfg.enabled
+            || !cfg.demand_cycles_enabled
+            || sku.trim().is_empty()
+            || duration_ticks == 0
+        {
+            return false;
+        }
+        if self.catalog.sku(sku).is_none() {
+            return false;
+        }
+        let cap = clamp_cfg_weight(cfg.demand_sensitivity_bps);
+        if cap <= 0 {
+            return false;
+        }
+        let delta = delta_bps.clamp(-cap, cap);
+        if delta == 0 {
+            return false;
+        }
+        let tick_ms = self.rules.tick_ms.max(1);
+        let duration_ms = i64::try_from(duration_ticks)
+            .unwrap_or(i64::MAX / tick_ms.max(1))
+            .saturating_mul(tick_ms);
+        let expires_at_ms = now_ms.saturating_add(duration_ms.max(1));
+        // Drop expired entries first, then deterministically evict the oldest
+        // (earliest expiry, lexical SKU) entry when at the hard cap.
+        let now = now_ms;
+        self.fundamentals
+            .demand_shocks
+            .retain(|_, shock| shock.expires_at_ms > now);
+        if !self.fundamentals.demand_shocks.contains_key(sku)
+            && self.fundamentals.demand_shocks.len() >= MAX_DEMAND_SHOCKS
+            && let Some(victim) = self
+                .fundamentals
+                .demand_shocks
+                .iter()
+                .min_by(|(left_id, left), (right_id, right)| {
+                    left.expires_at_ms
+                        .cmp(&right.expires_at_ms)
+                        .then_with(|| left_id.cmp(right_id))
+                })
+                .map(|(id, _)| id.clone())
+        {
+            self.fundamentals.demand_shocks.remove(&victim);
+        }
+        self.fundamentals.demand_shocks.insert(
+            sku.to_string(),
+            FundamentalDemandShock {
+                delta_bps: delta,
+                started_at_ms: now_ms,
+                expires_at_ms,
+            },
+        );
+        self.fundamentals.demand_shocks_recorded =
+            self.fundamentals.demand_shocks_recorded.saturating_add(1);
+        true
+    }
+
+    /// Records a tracked supply shock (minted/burned units and notional) into
+    /// the sparse fundamental state. Returns `false` when fundamentals are
+    /// disabled or the shock is empty.
+    #[must_use]
+    pub fn record_fundamental_supply_shock(
+        &mut self,
+        sku: &str,
+        minted_units: u64,
+        burned_units: u64,
+        notional_cents: i64,
+    ) -> bool {
+        if !self.rules.simulation.fundamentals.enabled
+            || sku.trim().is_empty()
+            || (minted_units == 0 && burned_units == 0 && notional_cents <= 0)
+            || self.catalog.sku(sku).is_none()
+        {
+            return false;
+        }
+        self.record_fundamental_flow(sku, minted_units, burned_units, notional_cents);
+        self.fundamentals.supply_shocks_recorded =
+            self.fundamentals.supply_shocks_recorded.saturating_add(1);
+        true
+    }
+
+    /// Current aggregate fundamental counters for T50/T58 observability.
+    #[must_use]
+    pub fn fundamental_metrics(&self) -> FundamentalMetrics {
+        let mut metrics = FundamentalMetrics {
+            tracked_flow_skus: self.fundamentals.skus.len(),
+            demand_shocks_recorded: self.fundamentals.demand_shocks_recorded,
+            supply_shocks_recorded: self.fundamentals.supply_shocks_recorded,
+            demand_cycles_enabled: self.rules.simulation.fundamentals.enabled
+                && self.rules.simulation.fundamentals.demand_cycles_enabled,
+            ..FundamentalMetrics::default()
+        };
+        for flow in self.fundamentals.skus.values() {
+            metrics.total_flow_minted_units = metrics
+                .total_flow_minted_units
+                .saturating_add(flow.minted_units);
+            metrics.total_flow_burned_units = metrics
+                .total_flow_burned_units
+                .saturating_add(flow.burned_units);
+            metrics.total_demand_events = metrics
+                .total_demand_events
+                .saturating_add(flow.demand_events);
+        }
+        metrics.active_demand_shocks = self
+            .fundamentals
+            .demand_shocks
+            .values()
+            .filter(|shock| {
+                shock.started_at_ms <= self.world_time_ms
+                    && self.world_time_ms < shock.expires_at_ms
+            })
+            .count();
+        metrics
+    }
+
+    /// Bounded deterministic fundamental series for `sku` ending at the
+    /// current world time (at most [`MAX_FUNDAMENTAL_SERIES_POINTS`] points).
+    #[must_use]
+    pub fn fundamental_series(&self, sku: &str, count: usize) -> Vec<FundamentalSeriesPoint> {
+        let count = count.clamp(1, MAX_FUNDAMENTAL_SERIES_POINTS);
+        let tick_ms = self.rules.tick_ms.max(1);
+        let cycle_ticks = i64::try_from(self.rules.simulation.fundamentals.demand_cycle_ticks)
+            .unwrap_or(1)
+            .max(1);
+        let step_ms = tick_ms
+            .saturating_mul(cycle_ticks)
+            .checked_div(12)
+            .unwrap_or(tick_ms)
+            .max(tick_ms);
+        let tail = i64::try_from(count.saturating_sub(1))
+            .unwrap_or(i64::MAX)
+            .saturating_mul(step_ms);
+        let start_ms = self.world_time_ms.saturating_sub(tail);
+        let mut points = Vec::with_capacity(count);
+        for index in 0..count {
+            let at_ms = start_ms.saturating_add(
+                i64::try_from(index)
+                    .unwrap_or(i64::MAX)
+                    .saturating_mul(step_ms),
+            );
+            let anchor = build_fundamental_state_at(self, sku, at_ms).1;
+            points.push(FundamentalSeriesPoint {
+                at_ms,
+                anchor_cents: anchor.anchor_cents,
+                demand_cycle_bps: anchor.demand_cycle_bps,
+                demand_shock_bps: anchor.demand_shock_bps,
+                demand_adjustment_bps: anchor.demand_adjustment_bps,
+            });
+        }
+        points
+    }
+
+    /// Hydrates/clamps persisted T44 fundamental state on snapshot load.
+    /// Demand-shock and hedge-cadence maps are bounded deterministically;
+    /// disabled configs preserve existing state (only clamped) instead of
+    /// discarding history.
+    pub(crate) fn hydrate_fundamentals(&mut self) {
+        let state = &mut *self.fundamentals;
+        for shock in state.demand_shocks.values_mut() {
+            shock.delta_bps = shock.delta_bps.clamp(-10_000, 10_000);
+            if shock.expires_at_ms < shock.started_at_ms {
+                shock.expires_at_ms = shock.started_at_ms;
+            }
+        }
+        while state.demand_shocks.len() > MAX_DEMAND_SHOCKS {
+            let victim = state
+                .demand_shocks
+                .iter()
+                .min_by(|(left_id, left), (right_id, right)| {
+                    left.expires_at_ms
+                        .cmp(&right.expires_at_ms)
+                        .then_with(|| left_id.cmp(right_id))
+                })
+                .map(|(id, _)| id.clone());
+            let Some(victim) = victim else {
+                break;
+            };
+            state.demand_shocks.remove(&victim);
+        }
+        while state.hedge_ticks.len() > MAX_HEDGE_ACTORS {
+            let victim = state
+                .hedge_ticks
+                .iter()
+                .min_by(|(left_id, left_tick), (right_id, right_tick)| {
+                    left_tick
+                        .cmp(right_tick)
+                        .then_with(|| left_id.cmp(right_id))
+                })
+                .map(|(id, _)| id.clone());
+            let Some(victim) = victim else {
+                break;
+            };
+            state.hedge_ticks.remove(&victim);
+        }
+    }
+
     /// Records a tracked supply-chain flow for `sku` into the sparse
     /// fundamental state. Zero/empty updates are ignored.
     pub(crate) fn record_fundamental_flow(
@@ -749,4 +1141,41 @@ impl World {
         entry.demand_events = entry.demand_events.saturating_add(1);
         entry.notional_cents = entry.notional_cents.saturating_add(notional_cents.max(0));
     }
+}
+
+fn fnv1a_local(seed: u64, bytes: &[u8]) -> u64 {
+    let mut hash = 0xCBF2_9CE4_8422_2325u64 ^ seed;
+    for byte in bytes {
+        hash ^= u64::from(*byte);
+        hash = hash.wrapping_mul(0x0000_0100_0000_01B3);
+    }
+    hash
+}
+
+/// Deterministic integer triangle wave in `[-10 000, 10 000]`: starts at 0,
+/// peaks at +10 000 at 1/4 cycle, crosses 0 at 1/2, troughs at 3/4 and returns
+/// to 0 at the cycle end.
+fn demand_triangle_wave_bps(position: u64, cycle: u64) -> i64 {
+    let period = cycle.max(4);
+    let pos = position % period;
+    let quarter = period / 4;
+    let half = period / 2;
+    let three_quarter = (period * 3) / 4;
+    let segment_span = quarter.max(1);
+    let value = if pos < quarter {
+        i64::try_from(pos.saturating_mul(10_000) / segment_span).unwrap_or(0)
+    } else if pos < half {
+        let frac = pos - quarter;
+        let offset = i64::try_from(frac.saturating_mul(10_000) / segment_span).unwrap_or(10_000);
+        10_000_i64.saturating_sub(offset)
+    } else if pos < three_quarter {
+        let frac = pos - half;
+        -i64::try_from(frac.saturating_mul(10_000) / segment_span).unwrap_or(10_000)
+    } else {
+        let frac = pos - three_quarter;
+        let span = period.saturating_sub(three_quarter).max(1);
+        let offset = i64::try_from(frac.saturating_mul(10_000) / span).unwrap_or(10_000);
+        -10_000_i64.saturating_add(offset)
+    };
+    value.clamp(-10_000, 10_000)
 }

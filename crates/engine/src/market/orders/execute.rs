@@ -63,19 +63,37 @@ fn validate_required_cash(
         return Ok(());
     }
     let required = match parsed.kind {
-        RequestOrderKind::Market => sim.gross_cents,
-        RequestOrderKind::Limit | RequestOrderKind::Iceberg => {
+        RequestOrderKind::Market | RequestOrderKind::Stop | RequestOrderKind::TrailingStop => {
+            sim.gross_cents
+        }
+        RequestOrderKind::Limit
+        | RequestOrderKind::Iceberg
+        | RequestOrderKind::StopLimit
+        | RequestOrderKind::Pegged => {
             let rest_notional = parsed
                 .price_cents
                 .unwrap_or(0)
                 .saturating_mul(i64::try_from(sim.remaining_qty).unwrap_or(i64::MAX));
-            sim.gross_cents.saturating_add(rest_notional)
+            let rest_fee_reserve = world.maker_fee_reserve_cents(rest_notional);
+            sim.gross_cents
+                .saturating_add(rest_notional)
+                .saturating_add(rest_fee_reserve)
         }
     };
     let available = world.owner_available_cash(owner_id);
-    if available < required {
+    let required_total = if world.rules.simulation.order_profile.advanced_fees_active() {
+        let taker_bps =
+            i64::try_from(world.rules.simulation.order_profile.taker_fee_bps).unwrap_or(0);
+        let buyer_fee = domain::money::mul_div_half_up(sim.gross_cents, taker_bps, 10_000)
+            .unwrap_or(0)
+            .max(0);
+        required.saturating_add(buyer_fee)
+    } else {
+        required
+    };
+    if available < required_total {
         return Err(WorldError::InsufficientFunds {
-            required_cents: required,
+            required_cents: required_total,
             available_cents: available,
         });
     }
@@ -83,7 +101,7 @@ fn validate_required_cash(
 }
 
 impl crate::world::World {
-    fn apply_sell_plan_for_taker(
+    pub(crate) fn apply_sell_plan_for_taker(
         &mut self,
         owner_id: &str,
         order_id: &str,
@@ -206,11 +224,11 @@ impl crate::world::World {
             }
             return result;
         }
-        if self.liquidity_executable_enabled() && self.request_may_fill_derived(owner_id, request) {
-            // Account-backed derived fills can touch multiple desks, wallets,
-            // inventory and supply ledger entries; commit the complete order
-            // placement atomically on a trial clone so any failure leaves zero
-            // partial mint/settlement/escrow mutation.
+        if self.request_may_match(owner_id, request) {
+            // Matching orders (real book or account-backed derived liquidity)
+            // can touch multiple makers, wallets, inventory and supply ledger
+            // entries; commit the complete placement atomically on a trial
+            // clone so any failure leaves zero partial mutation.
             let mut trial = self.clone();
             trial.order_mutation_started = false;
             let result = trial.place_order_internal_inner(
@@ -248,9 +266,10 @@ impl crate::world::World {
         result
     }
 
-    /// Cheap pre-check so orders that cannot touch derived liquidity skip the
-    /// trial-clone transaction path (resting/non-crossing bot orders).
-    fn request_may_fill_derived(&self, owner_id: &str, request: &OrderRequest) -> bool {
+    /// Cheap pre-check so resting/non-crossing orders skip the trial-clone
+    /// transaction path while any potentially matching order is committed
+    /// atomically.
+    fn request_may_match(&self, owner_id: &str, request: &OrderRequest) -> bool {
         let Ok(parsed) = self.parse_order_request(request) else {
             return false;
         };
@@ -270,9 +289,7 @@ impl crate::world::World {
             false,
             parsed.quote_id.as_deref(),
         );
-        sim.fills
-            .iter()
-            .any(|fill| crate::market::is_liquidity_quote_id(&fill.maker_order_id))
+        !sim.fills.is_empty()
     }
 
     #[allow(clippy::too_many_lines)]
@@ -286,9 +303,38 @@ impl crate::world::World {
     ) -> Result<PlaceOrderOutcome, WorldError> {
         validate_owner_actor(self, owner_id)?;
         let parsed = self.parse_order_request_with_selection(request, selection)?;
+        let order_profile = self.rules.simulation.order_profile.clone();
         let max_pending = self.rules.max_pending_orders.max(1);
         if self.open_order_count(owner_id) >= max_pending {
             return Err(WorldError::OrderLimit { max: max_pending });
+        }
+        if order_profile.advanced_orders_enabled {
+            let max_working = u64::from(order_profile.max_working_orders_per_agent.max(1));
+            if self.open_order_count(owner_id) >= max_working {
+                return Err(WorldError::OrderLimit { max: max_working });
+            }
+        }
+        let latency_queue = parsed.kind == RequestOrderKind::Limit
+            && order_profile.advanced_orders_enabled
+            && order_profile
+                .latency_ticks
+                .min(order_profile.max_latency_ticks)
+                > 0;
+        if matches!(
+            parsed.kind,
+            RequestOrderKind::Stop
+                | RequestOrderKind::StopLimit
+                | RequestOrderKind::TrailingStop
+                | RequestOrderKind::Pegged
+        ) || latency_queue
+        {
+            let outcome = self.place_advanced_order(owner_id, &parsed, now_ms)?;
+            if bump_revision {
+                self.revision = self.revision.saturating_add(1);
+            }
+            self.prune_terminal_orders();
+            self.refresh_agent_accounting_if_bot(owner_id);
+            return Ok(outcome);
         }
         let price_limit =
             crate::market::orders::parse::order_price_limit_with_selection(&parsed, true)?;
@@ -395,6 +441,7 @@ impl crate::world::World {
             filled_qty: 0,
             filled_notional_cents: 0,
             escrow: taker_escrow,
+            peg_offset_bps: parsed.peg_offset_bps,
         };
         let trades =
             self.run_taker_matching(&mut taker, price_limit, parsed.quote_id.as_deref(), now_ms)?;
@@ -437,7 +484,7 @@ impl crate::world::World {
             self.refresh_agent_accounting_if_bot(&actor);
         }
         Ok(PlaceOrderOutcome {
-            order: crate::market::book::order_view(&order),
+            order: self.enriched_order_view(&order),
             iceberg,
             trades,
         })
@@ -663,6 +710,7 @@ impl crate::world::World {
             filled_qty: 0,
             filled_notional_cents: 0,
             escrow: OrderEscrow::default(),
+            peg_offset_bps: None,
         };
         let mut trades = Vec::new();
         let filled = self.fill_against_maker(
@@ -687,6 +735,7 @@ impl crate::world::World {
         Ok(trade)
     }
 
+    #[allow(clippy::too_many_lines)]
     fn fill_against_maker(
         &mut self,
         taker: &mut TakerState,
@@ -711,6 +760,31 @@ impl crate::world::World {
             ));
         };
         let maker_buy = maker_snapshot.side == OrderSide::Buy;
+        let (buyer_id_pre, seller_id_pre) = if maker_buy {
+            (maker_snapshot.owner_id.clone(), taker.owner_id.clone())
+        } else {
+            (taker.owner_id.clone(), maker_snapshot.owner_id.clone())
+        };
+        let (buyer_fee_pre, _seller_fee_pre, _rebate_pre) =
+            self.compute_market_fill_fees(gross_cents, taker.side, &seller_id_pre);
+        let required_pre = if maker_buy {
+            buyer_fee_pre
+        } else {
+            gross_cents.saturating_add(buyer_fee_pre)
+        };
+        let available_pre = self.owner_available_cash(&buyer_id_pre);
+        if available_pre < required_pre {
+            return Err(WorldError::InsufficientFunds {
+                required_cents: required_pre,
+                available_cents: available_pre,
+            });
+        }
+        if maker_buy && maker_snapshot.escrow.cash_cents < gross_cents {
+            return Err(WorldError::InsufficientFunds {
+                required_cents: gross_cents,
+                available_cents: maker_snapshot.escrow.cash_cents,
+            });
+        }
         let sold_units = if maker_buy {
             consume_sell_escrow(&mut taker.escrow, fill_qty)?
         } else {
@@ -767,6 +841,7 @@ impl crate::world::World {
                 maker_buy,
                 related_ids,
                 now_ms,
+                venue: domain::enums::Venue::Market,
             },
             sold_units,
         )?;

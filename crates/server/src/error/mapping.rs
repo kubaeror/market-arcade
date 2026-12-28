@@ -85,11 +85,14 @@ impl From<WorldError> for ApiError {
                 | WorldError::InvalidWantedAd(_) | WorldError::OtcPriceOutOfRange
                 | WorldError::OtcMinTicket | WorldError::InvalidQuietDeal(_)
                 | WorldError::LotSelfBid | WorldError::InvalidLot(_)
-                | WorldError::InvalidPrediction(_) | WorldError::InvalidCollateral(_)
+                | WorldError::InvalidPrediction(_) | WorldError::InstrumentRuleViolation(_)
+                | WorldError::InvalidCollateral(_)
                 | WorldError::InvalidCreditAmount(_)
                 | WorldError::InterbankRuleViolation(_)
                 | WorldError::InsuranceRuleViolation(_)
                 | WorldError::BusinessRuleViolation(_)
+                | WorldError::RealismRuleViolation(_)
+                | WorldError::MarketEventsRuleViolation(_)
                 | WorldError::InvalidOfficeLayout(_)
                 | WorldError::InvalidTradeJournal(_)
                 | WorldError::InvalidGameRequest(_)
@@ -100,7 +103,8 @@ impl From<WorldError> for ApiError {
                 | WorldError::UpgradeTargetTooCheap
                 | WorldError::UpgradeChanceTooLow
                 | WorldError::UpgradeTooManyItems
-                | WorldError::UpgradeItemUnavailable(_) => BAD_REQUEST;
+                | WorldError::UpgradeItemUnavailable(_)
+                | WorldError::RfqRuleViolation(_) => BAD_REQUEST;
             WorldError::InsufficientFunds { required_cents, available_cents } => BAD_REQUEST { "required_cents": required_cents, "available_cents": available_cents };
             WorldError::GameResultActionFailed { item_id, code: item_code, message: _ } => BAD_REQUEST { "item_id": item_id, "item_code": item_code };
             WorldError::InsufficientItems { sku, requested, available } => BAD_REQUEST { "sku": sku, "requested": requested, "available": available };
@@ -123,9 +127,13 @@ impl From<WorldError> for ApiError {
                 | WorldError::AgentNotFound(_)
                 | WorldError::RivalNotFound(_) | WorldError::ChallengeNotFound(_)
                 | WorldError::PredictionMarketNotFound(_)
+                | WorldError::InstrumentNotFound(_)
                 | WorldError::InterbankOfferNotFound
                 | WorldError::InterbankLoanNotFound
                 | WorldError::InsurancePolicyNotFound
+                | WorldError::RfqRequestNotFound
+                | WorldError::RfqQuoteNotFound
+                | WorldError::StreamDisabled
                 | WorldError::GameCaseNotFound(_) => NOT_FOUND;
             WorldError::InstanceNotFound { instance_id } => NOT_FOUND { "instance_id": instance_id };
             WorldError::PartnerNotFound(partner) => NOT_FOUND { "partner": partner };
@@ -150,7 +158,10 @@ impl From<WorldError> for ApiError {
                 | WorldError::LotNotOpen | WorldError::LotHasBids
                 | WorldError::ChallengeNotAvailable(_) | WorldError::AlreadyInLeague
                 | WorldError::NotInLeague | WorldError::MarketClosed
-                | WorldError::PredictionCapExceeded(_) | WorldError::CreditNoLoan
+                | WorldError::PredictionCapExceeded(_)
+                | WorldError::InstrumentDisabled
+                | WorldError::InstrumentCapExceeded(_)
+                | WorldError::CreditNoLoan
                 | WorldError::CreditLoanExists
                 | WorldError::GameCaseUnavailableSeason(_)
                 | WorldError::GameCaseUnavailableEvent(_)
@@ -158,6 +169,10 @@ impl From<WorldError> for ApiError {
                 | WorldError::InsuranceDisabled
                 | WorldError::InsuranceInsolvent
                 | WorldError::BusinessDisabled
+                | WorldError::RealismDisabled
+                | WorldError::MarketEventsDisabled
+                | WorldError::RfqDisabled
+                | WorldError::RfqNotOpen
                 | WorldError::StaleSeasonClaim => CONFLICT;
             WorldError::InsufficientBattleBots { requested, available } => CONFLICT { "requested": requested, "available": available };
             WorldError::VaultOfferStale { offer_id, reason } => CONFLICT { "offer_id": offer_id, "reason": reason };

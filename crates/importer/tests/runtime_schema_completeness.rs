@@ -376,6 +376,36 @@ fn committed_content_matches_runtime_schema_and_counts() {
         imp_events.rival_challenges.len()
     );
     assert_eq!(
+        engine_events.tournament_events.len(),
+        imp_events.tournament_events.len()
+    );
+    assert_eq!(
+        engine_events.regulatory_events.len(),
+        imp_events.regulatory_events.len()
+    );
+    assert_eq!(
+        engine_events.narrative_events.len(),
+        imp_events.narrative_events.len()
+    );
+    assert_eq!(
+        raw_events["tournament_events"]
+            .as_array()
+            .map_or(0, Vec::len),
+        imp_events.tournament_events.len()
+    );
+    assert_eq!(
+        raw_events["regulatory_events"]
+            .as_array()
+            .map_or(0, Vec::len),
+        imp_events.regulatory_events.len()
+    );
+    assert_eq!(
+        raw_events["narrative_events"]
+            .as_array()
+            .map_or(0, Vec::len),
+        imp_events.narrative_events.len()
+    );
+    assert_eq!(
         engine_events.news.wire_templates.len(),
         imp_events.news.wire_templates.len()
     );

@@ -65,6 +65,62 @@ describe('LegacyHall', () => {
     )
   })
 
+  it('renders additive season champions and narrative event market history', () => {
+    hoisted.useLegacyHall.mockReturnValue({
+      data: makeLegacyHall({
+        season_champions: [
+          {
+            season_index: 7,
+            season_title: 'Season 8 Rotation',
+            rotation: 'Winter Circuit',
+            theme: 'Storm',
+            division_id: 'bronze',
+            participant_id: 'firm_aurora',
+            participant_type: 'bot',
+            name: 'Aurora Capital',
+            points_cents: 123456,
+          },
+        ],
+        narrative_event_history: [
+          {
+            id: 'mevent_000001',
+            template_id: 'tpl_esports_major_final',
+            family: 'tournament',
+            name: 'Esports Major Final',
+            description: 'An esports major reaches its final.',
+            outcome_event_kind: 'esports_major_final_resolved',
+            linked_prediction_template: 'pred_tournament_outcome',
+            target_categories: ['stickers'],
+            targets: ['sticker-1_stack'],
+            target_names: ['Sticker | Basilisk (Foil)'],
+            starts_at_ms: 1_700_006_400_000,
+            resolves_at_ms: 1_700_007_400_000,
+            duration_ticks: 4,
+            demand_shock_bps: 300,
+            supply_shock_bps: 100,
+            attention_bps: 500,
+            effects_applied: true,
+            status: 'resolved',
+            outcome_yes: true,
+            resolved_at_ms: 1_700_007_400_000,
+            season_index: 7,
+          },
+        ],
+      }),
+      isLoading: false,
+      isError: false,
+      error: null,
+      refetch: vi.fn(),
+    })
+    renderLegacyHall()
+    expect(screen.getByText('League season champions')).toBeInTheDocument()
+    expect(screen.getAllByText(/Season 8 Rotation/).length).toBeGreaterThan(0)
+    expect(screen.getByText(/\$1,234\.56 points/)).toBeInTheDocument()
+    expect(screen.getByText('Esports Major Final')).toBeInTheDocument()
+    expect(screen.getByText('YES')).toBeInTheDocument()
+    expect(screen.getByText(/Sticker \| Basilisk \(Foil\)/)).toBeInTheDocument()
+  })
+
   it('shows accessible loading, error and disabled/empty states', () => {
     hoisted.useLegacyHall.mockReturnValue({
       data: undefined,

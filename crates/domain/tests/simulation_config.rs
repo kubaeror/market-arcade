@@ -74,6 +74,10 @@ fn defaults_are_staged_and_band_counts_are_exact() {
     assert_eq!(config.volatility.speed_amplification_max_bps, 35_000);
 
     assert!(!config.game_demand.enabled);
+    assert!(!config.realism.enabled);
+    assert!(config.realism.is_default());
+    assert!(!config.market_events.enabled);
+    assert!(config.market_events.is_default());
     assert!(!config.rfq.enabled);
     assert!(!config.stream.enabled);
     assert!(!config.telemetry.enabled);
@@ -143,6 +147,8 @@ fn partial_and_legacy_json_deserialize_with_nested_defaults() {
     assert_eq!(partial.stream, defaults.stream);
     assert_eq!(partial.telemetry, defaults.telemetry);
     assert_eq!(partial.scenario, defaults.scenario);
+    assert_eq!(partial.realism, defaults.realism);
+    assert_eq!(partial.market_events, defaults.market_events);
     assert_eq!(partial.narratives_enabled, defaults.narratives_enabled);
 
     // A legacy `GameConfig` without a `simulation` section still parses with
@@ -170,6 +176,74 @@ fn partial_and_legacy_json_deserialize_with_nested_defaults() {
     }))
     .expect("legacy config without simulation");
     assert_eq!(legacy.simulation, SimulationConfig::default());
+}
+
+#[test]
+fn realism_config_defaults_disabled_roundtrips_and_validates_bounds() {
+    let config = SimulationConfig::default();
+    let realism = &config.realism;
+    assert!(!realism.enabled);
+    assert!(realism.is_default());
+    assert_eq!(realism.max_negotiation_rounds, 3);
+    assert_eq!(realism.max_sponsor_payment_cents, 1_000_000);
+
+    let encoded = serde_json::to_value(realism).expect("serialize realism");
+    let decoded: domain::content::config::SimulationRealismConfig =
+        serde_json::from_value(encoded).expect("deserialize realism");
+    assert_eq!(&decoded, realism);
+    // Default section is omitted from serialized defaults.
+    assert!(
+        serde_json::to_value(&config)
+            .expect("simulation json")
+            .get("realism")
+            .is_none()
+    );
+
+    let mut bad = config.clone();
+    bad.realism.max_negotiation_rounds = 0;
+    assert_invalid(&bad, "max_negotiation_rounds");
+    let mut bad = config.clone();
+    bad.realism.max_active_rumor_cycles = 40;
+    assert_invalid(&bad, "max_active_rumor_cycles");
+    let mut bad = config;
+    bad.realism.auction_snipe_shade_bps = 1_001;
+    assert_invalid(&bad, "auction_snipe_shade_bps");
+
+    let unknown: serde_json::Error =
+        serde_json::from_str::<SimulationConfig>(r#"{"realism": {"mystery": 1}}"#)
+            .expect_err("unknown nested realism field");
+    assert!(unknown.to_string().contains("unknown field"));
+}
+
+#[test]
+fn market_events_config_defaults_disabled_roundtrips_and_validates_bounds() {
+    let config = SimulationConfig::default();
+    let market_events = &config.market_events;
+    assert!(!market_events.enabled);
+    assert!(market_events.is_default());
+    assert_eq!(market_events.max_active_events, 4);
+    assert_eq!(market_events.max_history_events, 32);
+    let encoded = serde_json::to_value(market_events).expect("serialize market events");
+    let decoded: domain::content::config::SimulationMarketEventsConfig =
+        serde_json::from_value(encoded).expect("deserialize market events");
+    assert_eq!(&decoded, market_events);
+    assert!(
+        serde_json::to_value(&config)
+            .expect("simulation json")
+            .get("market_events")
+            .is_none()
+    );
+
+    let mut bad = config.clone();
+    bad.market_events.max_active_events = 0;
+    assert_invalid(&bad, "max_active_events");
+    let mut bad = config.clone();
+    bad.market_events.min_duration_ticks = 10;
+    bad.market_events.max_duration_ticks = 5;
+    assert_invalid(&bad, "durations");
+    let mut bad = config;
+    bad.market_events.max_supply_shock_bps = 5_001;
+    assert_invalid(&bad, "max_supply_shock_bps");
 }
 
 #[test]
@@ -346,6 +420,10 @@ fn every_simulation_section_validates_bounds() {
     assert_invalid(&config, "max_hedge_ratio_bps");
 
     let mut config = SimulationConfig::default();
+    config.fundamentals.demand_cycle_ticks = 3;
+    assert_invalid(&config, "demand_cycle_ticks");
+
+    let mut config = SimulationConfig::default();
     config.news_diffusion.min_delay_ticks = 10;
     config.news_diffusion.max_delay_ticks = 5;
     assert_invalid(&config, "max_delay_ticks");
@@ -400,6 +478,65 @@ fn every_simulation_section_validates_bounds() {
         .insert("unknown_archetype".to_string(), 15_000);
     assert_invalid(&config, "archetype_activity_multipliers_bps");
 
+    // T44 optional flags default off and serialize only when enabled.
+    assert!(
+        !SimulationConfig::default()
+            .fundamentals
+            .demand_cycles_enabled
+    );
+    assert!(
+        !SimulationConfig::default()
+            .fundamentals
+            .forecast_tracking_enabled
+    );
+    let mut deep = SimulationConfig::default();
+    deep.fundamentals.demand_cycles_enabled = true;
+    deep.fundamentals.forecast_tracking_enabled = true;
+    let encoded = serde_json::to_value(&deep).expect("serialize deep flags");
+    assert_eq!(
+        encoded["fundamentals"]["demand_cycles_enabled"],
+        json!(true)
+    );
+    assert_eq!(
+        encoded["fundamentals"]["forecast_tracking_enabled"],
+        json!(true)
+    );
+    let decoded: SimulationConfig = serde_json::from_value(encoded).expect("decode deep flags");
+    assert_eq!(decoded, deep);
+    assert!(
+        serde_json::to_value(SimulationConfig::default())
+            .expect("default")
+            .get("instruments")
+            .is_none(),
+        "default instruments section is omitted"
+    );
+
+    // T45 instruments section is config-gated, validated and roundtrips.
+    assert!(!SimulationConfig::default().instruments.enabled);
+    let mut instruments = SimulationConfig::default();
+    instruments.instruments.enabled = true;
+    instruments.instruments.max_basket_legs = 0;
+    assert_invalid(&instruments, "max_basket_legs");
+    let mut instruments = SimulationConfig::default();
+    instruments.instruments.max_instruments = 0;
+    assert_invalid(&instruments, "max_instruments");
+    let mut instruments = SimulationConfig::default();
+    instruments.instruments.fee_bps = 10_001;
+    assert_invalid(&instruments, "fee_bps");
+    let mut instruments = SimulationConfig::default();
+    instruments.instruments.price_min_cents = 50;
+    instruments.instruments.price_max_cents = 10;
+    assert_invalid(&instruments, "price bounds");
+    let mut instruments = SimulationConfig::default();
+    instruments.instruments.enabled = true;
+    instruments.instruments.max_basket_legs = 4;
+    instruments.instruments.max_instruments = 8;
+    let value = serde_json::to_value(&instruments).expect("serialize instruments");
+    assert_eq!(value["instruments"]["enabled"], json!(true));
+    let decoded: SimulationConfig =
+        serde_json::from_value(value).expect("decode instruments config");
+    assert_eq!(decoded, instruments);
+
     let mut config = SimulationConfig::default();
     config
         .calendar
@@ -448,4 +585,40 @@ fn every_simulation_section_validates_bounds() {
     let mut config = SimulationConfig::default();
     config.scenario.max_days = 0;
     assert_invalid(&config, "max_days");
+}
+
+#[test]
+fn trade_hold_profile_duration_cross_checks_and_active_selector() {
+    let config = parse_content(&content_texts())
+        .expect("committed content parses")
+        .config;
+    config.validate().expect("default config valid");
+    assert_eq!(
+        config.simulation.order_profile.active_trade_hold_ms(),
+        1_800_000
+    );
+    assert!(!config.simulation.order_profile.uses_realism_trade_hold());
+
+    let mut bad_game = config.clone();
+    bad_game.simulation.order_profile.trade_hold_ms = 123_456;
+    let err = bad_game.validate().expect_err("game_30m duration mismatch");
+    assert!(err.to_string().contains("trade_hold_ms"), "{err}");
+
+    let mut realism = config.clone();
+    realism.simulation.order_profile.trade_hold_profile = "realism_7d".to_string();
+    realism
+        .validate()
+        .expect("realism profile valid with default durations");
+    assert_eq!(
+        realism.simulation.order_profile.active_trade_hold_ms(),
+        604_800_000
+    );
+    assert!(realism.simulation.order_profile.uses_realism_trade_hold());
+
+    let mut bad_realism = realism.clone();
+    bad_realism.simulation.order_profile.realism_trade_hold_ms = bad_realism.locks.purchase_lock_ms;
+    let err = bad_realism
+        .validate()
+        .expect_err("realism duration must exceed legacy lock");
+    assert!(err.to_string().contains("realism_trade_hold_ms"), "{err}");
 }

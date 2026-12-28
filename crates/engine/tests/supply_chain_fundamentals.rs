@@ -45,9 +45,40 @@ fn setup(name: &str) -> (World, String) {
         .create_profile(name, Difficulty::Standard, None, T0)
         .expect("profile")
         .id;
-    if let Some(profile) = world.profile_mut(&profile) {
-        profile.balances.vault_cents = 500_000_000;
-        profile.balances.market_cents = 50_000_000;
+    for (wallet, field, target, reference) in [
+        (
+            domain::enums::Wallet::Vault,
+            "vault",
+            500_000_000_i64,
+            "test_setup_vault",
+        ),
+        (
+            domain::enums::Wallet::Market,
+            "market",
+            50_000_000_i64,
+            "test_setup_market",
+        ),
+    ] {
+        let current = world.profile(&profile).map_or(0, |profile| {
+            if field == "vault" {
+                profile.balances.vault_cents
+            } else {
+                profile.balances.market_cents
+            }
+        });
+        if target > current {
+            engine::economy::fund_external_contribution(
+                &mut world,
+                &profile,
+                wallet,
+                target - current,
+                engine::economy::ExternalFundingKind::EntrantCapital,
+                Some(reference.to_string()),
+                "test setup profile funding",
+                T0,
+            )
+            .expect("fund test profile");
+        }
     }
     (world, profile)
 }

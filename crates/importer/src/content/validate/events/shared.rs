@@ -50,7 +50,7 @@ pub(super) const TITLE_KINDS: [&str; 7] = [
     "award",
     "certificate",
 ];
-pub(super) const RESOLVE_KINDS: [&str; 9] = [
+pub(super) const RESOLVE_KINDS: [&str; 10] = [
     "category_intake_state",
     "reference_price_above",
     "market_mid_above",
@@ -60,6 +60,7 @@ pub(super) const RESOLVE_KINDS: [&str; 9] = [
     "intake_reopen_before",
     "profile_upper_half",
     "regime_equals",
+    "market_event_outcome",
 ];
 pub(super) fn check_event_text(name: &str, description: &str, label: &str) -> Result<()> {
     check_text(name, &format!("{label} name"), 80)?;

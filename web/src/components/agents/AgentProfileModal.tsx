@@ -21,6 +21,7 @@ import {
   humanizeKey,
 } from '../../lib/format'
 import { resolveSkuName } from '../../lib/itemNames'
+import { AgentProfileRealism } from './AgentProfileRealism'
 import { AgentStatusBadge } from './AgentStatusBadge'
 import { Avatar } from '../ui/Avatar'
 import { Badge } from '../ui/Badge'
@@ -324,6 +325,11 @@ export function AgentProfileModal({
               </Table>
             )}
           </div>
+
+          <AgentProfileRealism
+            sponsorships={profile.sponsorships}
+            trackRecord={profile.analyst_track_record}
+          />
 
           {(profile.npc_rivalries ?? []).length > 0 && (
             <div>

@@ -880,8 +880,13 @@ fn purge_retired_profiles_respects_retention_limit_quiescence_and_cleans_maps() 
     let retained_ledger_entries = world.ledger.len().saturating_sub(baseline_ledger_entries);
     assert_eq!(
         retained_ledger_entries,
-        ids.len() * 2,
-        "only the two starting-balance ledger entries per smoke profile remain"
+        ids.len() * 4,
+        "two starting-balance entries plus two external-remittance entries per purged profile remain"
+    );
+    assert_eq!(
+        engine::economy::money_supply(&world).conservation_residual_cents,
+        0,
+        "purge must remit residual balances with exact conservation"
     );
     let after_len = world.to_snapshot_value().expect("snap").to_string().len();
     assert!(

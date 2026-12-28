@@ -1,0 +1,169 @@
+//! Optional T62 PostgreSQL chaos/restore-drill integration test.
+//!
+//! Requires a throwaway PostgreSQL database (`TEST_DATABASE_URL`), clears
+//! `world_state`/`world_journal` like the other ignored persistence tests, and
+//! runs sequentially with them in the nightly `rust-slow` job.
+//! `TEST_DATABASE_URL=postgres://vault:vault@127.0.0.1:5432/vault \
+//!   cargo test --locked -p persistence --test postgres_chaos -- --ignored --nocapture`
+
+use std::collections::BTreeMap;
+use std::time::Duration;
+
+use engine::world::{WORLD_SCHEMA_VERSION, WorldDelta};
+use persistence::{PgWorldStore, StoredDelta, StoredWorld, WorldStore, run_migrations};
+
+fn snapshot_value(revision: u64, marker: &str) -> serde_json::Value {
+    serde_json::json!({
+        "schema_version": WORLD_SCHEMA_VERSION,
+        "revision": revision,
+        "marker": marker,
+    })
+}
+
+fn delta(base: u64, revision: u64, marker: &str) -> StoredDelta {
+    let mut sets = BTreeMap::new();
+    sets.insert("revision".to_string(), serde_json::json!(revision));
+    sets.insert("marker".to_string(), serde_json::json!(marker));
+    StoredDelta::from_world_delta(
+        &WorldDelta {
+            base_revision: base,
+            revision,
+            sets,
+            removes: Vec::new(),
+        },
+        WORLD_SCHEMA_VERSION,
+        5_000 + i64::try_from(revision).unwrap_or(0),
+    )
+    .expect("delta")
+}
+
+async fn connect(url: &str) -> sqlx::PgPool {
+    let mut last_err = None;
+    for _ in 0..20 {
+        match persistence::db::connect(url).await {
+            Ok(pool) => return pool,
+            Err(err) => {
+                last_err = Some(err);
+                tokio::time::sleep(Duration::from_millis(250)).await;
+            }
+        }
+    }
+    panic!("could not connect to throwaway test database: {last_err:?}");
+}
+
+#[tokio::test]
+#[ignore = "requires a reachable PostgreSQL database (TEST_DATABASE_URL)"]
+#[allow(clippy::too_many_lines)]
+async fn postgres_crash_mid_commit_and_restore_from_backup_equality() {
+    let url = std::env::var("TEST_DATABASE_URL")
+        .or_else(|_| std::env::var("DATABASE_URL"))
+        .expect("set TEST_DATABASE_URL or DATABASE_URL");
+    let pool = connect(&url).await;
+    run_migrations(&pool).await.expect("migrate");
+    let store = PgWorldStore::new(pool.clone());
+    store.clear().await.expect("clear prior world");
+
+    let base =
+        StoredWorld::from_world_value(snapshot_value(1, "base"), 1_000).expect("base snapshot");
+    store.save(base).await.expect("save base");
+    let backup_bytes = store
+        .load()
+        .await
+        .expect("load base")
+        .expect("base row")
+        .state;
+
+    // Commit a golden journal delta at rev 2, then checkpoint rev 3.
+    store
+        .append_delta(delta(1, 2, "journal-2"))
+        .await
+        .expect("append delta");
+    let rev2 = store.load().await.expect("load rev2").expect("row rev2");
+    assert_eq!(rev2.revision, 2);
+    assert_eq!(rev2.decoded_value().expect("decode")["marker"], "journal-2");
+    let checkpoint = StoredWorld::from_world_value(snapshot_value(3, "checkpoint-3"), 3_000)
+        .expect("checkpoint snapshot");
+    store
+        .save_checkpoint(checkpoint)
+        .await
+        .expect("checkpoint rev3");
+    assert_eq!(store.journal_len().await.expect("journal len"), 0);
+    assert_eq!(
+        store
+            .load()
+            .await
+            .expect("load rev3")
+            .expect("row")
+            .revision,
+        3
+    );
+
+    // Simulate a crash mid-commit: a transaction that inserts a journal row
+    // and then loses its connection (rollback on drop) must leave no partial
+    // row and the last committed revision unchanged.
+    {
+        let mut tx = pool.begin().await.expect("begin tx");
+        sqlx::query(
+            "INSERT INTO world_journal (revision, base_revision, saved_at, state) \
+             VALUES ($1, $2, now(), $3)",
+        )
+        .bind(4_i64)
+        .bind(3_i64)
+        .bind(vec![0xDE_u8, 0xAD_u8])
+        .execute(&mut *tx)
+        .await
+        .expect("insert uncommitted journal row");
+        drop(tx); // rollback simulates connection loss before COMMIT
+    }
+    assert_eq!(
+        store
+            .load()
+            .await
+            .expect("load after crash")
+            .expect("row")
+            .revision,
+        3,
+        "uncommitted journal row must not advance durable state"
+    );
+    let ready_after_crash = store.load().await.expect("load").expect("row");
+    assert_eq!(
+        ready_after_crash.decoded_value().expect("decode")["marker"],
+        "checkpoint-3"
+    );
+
+    // Simulate a client connection loss/reconnect cycle: close every pooled
+    // connection and establish a fresh pool against the same database (the
+    // server-side PostgreSQL process/state is intentionally not restarted in
+    // this test; true server restart is covered by the nightly service/runbook).
+    pool.close().await;
+    let pool2 = connect(&url).await;
+    run_migrations(&pool2).await.expect("ensure migrations");
+    let store2 = PgWorldStore::new(pool2.clone());
+    let after_reconnect = store2
+        .load()
+        .await
+        .expect("load after reconnect")
+        .expect("row after reconnect");
+    assert_eq!(after_reconnect.revision, 3);
+    assert_eq!(
+        after_reconnect.decoded_value().expect("decode")["marker"],
+        "checkpoint-3"
+    );
+
+    // Restore the original backup envelope byte-for-byte into the target DB
+    // and verify decoded state equality with the pre-mutation source.
+    let restored = StoredWorld::from_encoded(backup_bytes.clone(), 4_000).expect("restore");
+    store2.replace(restored).await.expect("replace with backup");
+    let loaded = store2
+        .load()
+        .await
+        .expect("load restored")
+        .expect("restored row");
+    assert_eq!(loaded.state, backup_bytes);
+    assert_eq!(
+        loaded.decoded_value().expect("decode restored"),
+        snapshot_value(1, "base")
+    );
+    store2.clear().await.expect("cleanup");
+    pool2.close().await;
+}

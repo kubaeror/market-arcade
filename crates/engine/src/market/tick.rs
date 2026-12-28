@@ -216,6 +216,8 @@ impl crate::world::World {
             }
         }
         self.on_market_maker_tick(tick_end_ms);
+        self.expire_rfq(tick_end_ms);
+        self.process_advanced_orders_tick(tick_end_ms);
         self.requote_liquidity(tick_end_ms);
         self.on_auto_buy_tick(tick_end_ms);
         self.cancel_overpriced_automated_buy_orders_tick(tick_end_ms);

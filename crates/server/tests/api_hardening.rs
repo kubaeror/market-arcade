@@ -427,6 +427,61 @@ async fn sse_subscriber_cap_rejects_excess_and_releases_on_drop() {
 }
 
 #[tokio::test]
+async fn book_stream_uses_sse_cap_and_releases_on_drop() {
+    let (app, state) = app_with_hardening(46, |hardening| {
+        hardening.sse_max_subscribers = 1;
+    })
+    .await;
+    let sku = {
+        let mut world = state.world.lock().await;
+        world.rules.simulation.stream.enabled = true;
+        world
+            .catalog
+            .skus
+            .keys()
+            .find(|sku| world.is_sku_tradable(sku))
+            .cloned()
+            .expect("tradable sku")
+    };
+    let uri = format!("/api/market/items/{sku}/book/stream");
+    let first = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri(&uri)
+                .body(Body::empty())
+                .expect("request"),
+        )
+        .await
+        .expect("first book stream response");
+    assert_eq!(first.status(), StatusCode::OK);
+    assert_eq!(state.hardening.active_sse_subscribers(), 1);
+
+    let rejected = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri(&uri)
+                .body(Body::empty())
+                .expect("request"),
+        )
+        .await
+        .expect("rejected book stream response");
+    assert_eq!(rejected.status(), StatusCode::SERVICE_UNAVAILABLE);
+    let bytes = rejected
+        .into_body()
+        .collect()
+        .await
+        .expect("body")
+        .to_bytes();
+    let json: Value = serde_json::from_slice(&bytes).expect("json");
+    assert_eq!(json["error"]["code"], "sse_unavailable");
+
+    drop(first);
+    assert_eq!(state.hardening.active_sse_subscribers(), 0);
+}
+
+#[tokio::test]
 async fn secure_cookie_flag_respects_trusted_proxy_headers_setting() {
     for trust_proxy_headers in [true, false] {
         let (app, state) = app_with_hardening(46, |hardening| {

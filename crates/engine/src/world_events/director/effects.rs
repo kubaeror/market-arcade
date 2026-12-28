@@ -63,6 +63,25 @@ impl World {
         let mut rng = StreamRng::derive(self.seed, "world_event_effects", serial);
         let (effects, targets, categories, summary) =
             self.event_kind_effects(&event, event_id, &mut rng);
+        let mut event_params = event.params.clone();
+        if matches!(event.kind.as_str(), "rumor_confirmed" | "rumor_denied")
+            && let Some(rumor) = self.world_events.rumors.iter().rev().find(|rumor| {
+                rumor.resolved_at_ms == Some(event.start_at_ms)
+                    && matches!(rumor.status.as_str(), "confirmed" | "denied")
+            })
+            && let Some(params) = event_params.as_object_mut()
+        {
+            params.insert(
+                "rumor_id".to_string(),
+                serde_json::Value::String(rumor.id.clone()),
+            );
+            if let Some(sku) = rumor.target_sku.as_deref() {
+                params.insert(
+                    "target_sku".to_string(),
+                    serde_json::Value::String(sku.to_string()),
+                );
+            }
+        }
         // Apply channels.
         for sku in &targets {
             if effects.reference_shock_bps != 0 {
@@ -97,6 +116,7 @@ impl World {
             .find(|e| e.id == event_id)
         {
             stored.effects = effects.clone();
+            stored.params = event_params;
             stored.targets.clone_from(&targets);
             stored.categories.clone_from(&categories);
             stored.summary.clone_from(&summary);

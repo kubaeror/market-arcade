@@ -41,6 +41,8 @@ pub enum ExternalFundingKind {
     HouseRecap,
     /// External investor capital contribution into an agent (Task T14).
     InvestorContribution,
+    /// External sponsor/ownership/league-prize contract funding (Task T56).
+    Sponsorship,
     /// Any other tracked external contribution.
     Other,
 }
@@ -91,6 +93,10 @@ pub struct EconomyState {
     /// Cumulative external investor capital buybacks returned out (T14).
     #[serde(default)]
     pub investor_buybacks_cents: i64,
+    /// Cumulative tracked external sponsorship/ownership/league-prize funding
+    /// (T56).
+    #[serde(default)]
+    pub minted_sponsorship_cents: i64,
     /// Agent business costs, dividends, ownership and investor ledger (T14).
     #[serde(
         default,
@@ -119,6 +125,7 @@ impl Default for EconomyState {
             credit_net_issuance_cents: 0,
             minted_investor_capital_cents: 0,
             investor_buybacks_cents: 0,
+            minted_sponsorship_cents: 0,
             business: super::business::BusinessState::default(),
         }
     }
@@ -140,6 +147,7 @@ impl EconomyState {
             && self.credit_net_issuance_cents == 0
             && self.minted_investor_capital_cents == 0
             && self.investor_buybacks_cents == 0
+            && self.minted_sponsorship_cents == 0
             && self.business.is_empty()
             && (self.external_sector_actor_id.is_empty()
                 || self.external_sector_actor_id == EXTERNAL_SECTOR_ACTOR)
@@ -188,6 +196,10 @@ fn apply_funding_kind(economy: &mut EconomyState, kind: ExternalFundingKind, amo
         ExternalFundingKind::InvestorContribution => {
             economy.minted_investor_capital_cents =
                 economy.minted_investor_capital_cents.saturating_add(amount);
+        }
+        ExternalFundingKind::Sponsorship => {
+            economy.minted_sponsorship_cents =
+                economy.minted_sponsorship_cents.saturating_add(amount);
         }
     }
 }

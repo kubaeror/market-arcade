@@ -111,11 +111,25 @@ fn container_open_attributes_are_unique_bounded_and_deterministic() {
             .create_profile(name, Difficulty::Standard, None, T0)
             .expect("profile")
             .id;
-        world
-            .profile_mut(&profile)
-            .expect("profile exists")
+        let current = world
+            .profile(&profile)
+            .expect("profile")
             .balances
-            .vault_cents = 10_000_000;
+            .vault_cents;
+        if 10_000_000 > current {
+            let now = world.world_time_ms;
+            engine::economy::fund_external_contribution(
+                world,
+                &profile,
+                domain::enums::Wallet::Vault,
+                10_000_000 - current,
+                engine::economy::ExternalFundingKind::EntrantCapital,
+                Some("test_float_funding".to_string()),
+                "test float funding",
+                now,
+            )
+            .expect("fund test profile");
+        }
         world
             .mint_stack(&profile, CASE_SKU, 24, 2_400, "test", None, None)
             .expect("cases");

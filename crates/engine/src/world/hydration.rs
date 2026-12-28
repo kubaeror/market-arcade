@@ -119,9 +119,14 @@ impl World {
             })?;
         }
         self.hydrate_agent_models();
+        self.hydrate_fundamentals();
+        self.hydrate_forecasts();
+        self.hydrate_instruments()?;
         self.hydrate_agent_realism();
         self.rebuild_agent_indexes();
         self.hydrate_narratives();
+        self.hydrate_realism();
+        self.hydrate_market_events();
         self.rebuild_liquidity_index();
         self.rebuild_market_book_index();
         Ok(())

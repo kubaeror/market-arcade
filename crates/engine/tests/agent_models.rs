@@ -8,8 +8,7 @@ use std::collections::BTreeSet;
 
 use domain::content::config::SimulationAgentModelsConfig;
 use domain::enums::{Difficulty, Venue, Wallet};
-use engine::economy::money_supply;
-use engine::ledger::LedgerKind;
+use engine::economy::{ExternalFundingKind, fund_external_contribution, money_supply};
 use engine::market::{OrderSide, OrderStatus};
 use engine::mib::MibSignal;
 use engine::sim::bots::{
@@ -136,15 +135,17 @@ fn isolated_market_maker_world(
             now.saturating_add(86_400_000),
         );
     }
-    let _ = world.credit_venue_wallet(
+    fund_external_contribution(
+        &mut world,
         &actor_id,
         Wallet::Market,
         100_000_000,
-        LedgerKind::ExternalFlow,
-        None,
+        ExternalFundingKind::EntrantCapital,
+        Some("agent_model_test_funding".to_string()),
         "agent model test funding",
         now,
-    );
+    )
+    .expect("fund isolated market maker");
     let unit_price = world
         .catalog
         .sku(&sku)

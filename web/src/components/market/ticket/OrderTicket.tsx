@@ -5,8 +5,10 @@ import type { MarketItemSummary, OrderSide } from '../../../api/types'
 import { useResetOnChange } from '../../../hooks/useResetOnChange'
 import { cn } from '../../../lib/cn'
 import { formatUsd } from '../../../lib/format'
+import { DEFAULT_MARKET_ORDER_PROFILE, advancedTicketKinds } from '../../../lib/marketProfile'
 import { Badge } from '../../ui/Badge'
 import { Tabs } from '../../ui/Tabs'
+import { AdvancedTicket } from './AdvancedTicket'
 import { IcebergTicket } from './IcebergTicket'
 import { LadderTicket } from './LadderTicket'
 import { LimitTicket } from './LimitTicket'
@@ -15,7 +17,7 @@ import { SideToggle } from './TicketParts'
 import { useOwnedInventory } from './useOwnedInventory'
 import type { TicketPrefill } from './types'
 
-export type TicketMode = 'limit' | 'market' | 'ladder' | 'iceberg'
+export type TicketMode = 'limit' | 'market' | 'ladder' | 'iceberg' | 'advanced'
 
 export function OrderTicket({
   item,
@@ -36,9 +38,17 @@ export function OrderTicket({
   worldTimeMs?: number
   prefill?: TicketPrefill | null
 }) {
-  const [mode, setMode] = useState<TicketMode>(
-    prefill ? 'limit' : (initialMode ?? 'limit'),
+  const profile = item.order_profile ?? DEFAULT_MARKET_ORDER_PROFILE
+  const advancedKinds = advancedTicketKinds(profile)
+  const clampMode = (candidate: TicketMode | undefined): TicketMode =>
+    candidate === 'advanced' && advancedKinds.length === 0
+      ? 'limit'
+      : (candidate ?? 'limit')
+  const [mode, setMode] = useState<TicketMode>(() =>
+    prefill ? 'limit' : clampMode(initialMode),
   )
+  const activeMode: TicketMode =
+    mode === 'advanced' && advancedKinds.length === 0 ? 'limit' : mode
   const [side, setSide] = useState<OrderSide>(
     prefill?.side ?? initialSide ?? 'buy',
   )
@@ -115,7 +125,7 @@ export function OrderTicket({
           variant="segment"
           size="sm"
           fullWidth
-          value={mode}
+          value={activeMode}
           onChange={(value) => setMode(value as TicketMode)}
           items={[
             {
@@ -150,27 +160,46 @@ export function OrderTicket({
                 </span>
               ),
             },
+            ...(advancedKinds.length > 0
+              ? [
+                  {
+                    id: 'advanced',
+                    label: (
+                      <span className="inline-flex items-center gap-1">
+                        <TrendingUp className="size-3.5" aria-hidden /> Advanced
+                      </span>
+                    ),
+                  },
+                ]
+              : []),
           ]}
           className="rounded-control border border-line bg-canvas/50 p-1"
         />
 
-        {mode === 'limit' && (
+        {activeMode === 'limit' && (
           <LimitTicket
             key={`limit-${side}-${item.sku}-${prefill?.nonce ?? 0}`}
             {...common}
           />
         )}
-        {mode === 'market' && (
+        {activeMode === 'market' && (
           <MarketTicket
             key={`market-${side}-${item.sku}-${prefill?.nonce ?? 0}`}
             {...common}
           />
         )}
-        {mode === 'ladder' && (
+        {activeMode === 'ladder' && (
           <LadderTicket key={`ladder-${side}-${item.sku}`} {...common} />
         )}
-        {mode === 'iceberg' && (
+        {activeMode === 'iceberg' && (
           <IcebergTicket key={`iceberg-${side}-${item.sku}`} {...common} />
+        )}
+        {activeMode === 'advanced' && advancedKinds.length > 0 && (
+          <AdvancedTicket
+            key={`advanced-${side}-${item.sku}`}
+            {...common}
+            profile={profile}
+          />
         )}
       </div>
     </section>

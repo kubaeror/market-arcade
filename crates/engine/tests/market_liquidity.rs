@@ -76,9 +76,41 @@ fn funded_profile(world: &mut World, name: &str) -> String {
         .create_profile(name, Difficulty::Standard, None, T0)
         .expect("profile")
         .id;
-    let profile = world.profile_mut(&id).expect("profile exists");
-    profile.balances.market_cents = 1_000_000_000;
-    profile.balances.vault_cents = 1_000_000_000;
+    for (wallet, field, target, reference) in [
+        (
+            domain::enums::Wallet::Market,
+            "market",
+            1_000_000_000_i64,
+            "test_market_liquidity_market",
+        ),
+        (
+            domain::enums::Wallet::Vault,
+            "vault",
+            1_000_000_000_i64,
+            "test_market_liquidity_vault",
+        ),
+    ] {
+        let current = world.profile(&id).map_or(0, |profile| {
+            if field == "market" {
+                profile.balances.market_cents
+            } else {
+                profile.balances.vault_cents
+            }
+        });
+        if target > current {
+            engine::economy::fund_external_contribution(
+                world,
+                &id,
+                wallet,
+                target - current,
+                engine::economy::ExternalFundingKind::EntrantCapital,
+                Some(reference.to_string()),
+                "test liquidity profile funding",
+                T0,
+            )
+            .expect("fund test profile");
+        }
+    }
     id
 }
 

@@ -212,6 +212,38 @@ fn populate_synthetic_world(world: &mut World, accounts: usize) {
         };
         world.bots.bots.insert(firm.id.clone(), firm);
     }
+    // The synthetic fixture replaces profiles with directly populated
+    // wallets; align the tracked external counters so hydrated snapshots keep
+    // exact money conservation.
+    let residual = engine::economy::money_supply(world).conservation_residual_cents;
+    if residual > 0 {
+        world.economy.external_net_inflow_cents = world
+            .economy
+            .external_net_inflow_cents
+            .saturating_add(residual);
+        world.economy.external_issuance_cents = world
+            .economy
+            .external_issuance_cents
+            .saturating_add(residual);
+        world.economy.external_sector_balance_cents = world
+            .economy
+            .external_sector_balance_cents
+            .saturating_sub(residual);
+    } else if residual < 0 {
+        let remitted = residual.saturating_neg();
+        world.economy.external_net_inflow_cents = world
+            .economy
+            .external_net_inflow_cents
+            .saturating_sub(remitted);
+        world.economy.external_remittance_cents = world
+            .economy
+            .external_remittance_cents
+            .saturating_add(remitted);
+        world.economy.external_sector_balance_cents = world
+            .economy
+            .external_sector_balance_cents
+            .saturating_add(remitted);
+    }
 }
 
 async fn synthetic_app(

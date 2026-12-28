@@ -242,6 +242,7 @@ fn title(id: &str, name: &str, description: &str, kind: &str, hint: &str, reward
     }
 }
 
+#[allow(clippy::too_many_lines)]
 pub(super) fn prediction_templates() -> Vec<PredictionTemplate> {
     vec![
         prediction(
@@ -324,6 +325,33 @@ pub(super) fn prediction_templates() -> Vec<PredictionTemplate> {
             &[],
             10_800_000,
             "Resolves from the regime classifier at the stated reset.",
+        ),
+        prediction(
+            "pred_tournament_outcome",
+            "esports_tournament",
+            "Will the scheduled {event} tournament event resolve YES before {when}?",
+            "market_event_outcome",
+            &[("event_kind", p("tournament"))],
+            3_600_000,
+            "Resolves from the persisted deterministic tournament/event-market outcome; YES only when the scheduled event resolves YES inside the market window.",
+        ),
+        prediction(
+            "pred_regulatory_outcome",
+            "regulatory",
+            "Will the scheduled {event} regulatory event resolve YES before {when}?",
+            "market_event_outcome",
+            &[("event_kind", p("regulatory"))],
+            3_600_000,
+            "Resolves from the persisted deterministic regulatory event-market outcome; YES only when the scheduled event resolves YES inside the market window.",
+        ),
+        prediction(
+            "pred_narrative_outcome",
+            "narrative",
+            "Will the scheduled {event} narrative event resolve YES before {when}?",
+            "market_event_outcome",
+            &[("event_kind", p("narrative"))],
+            3_600_000,
+            "Resolves from the persisted deterministic narrative event-market outcome; YES only when the scheduled event resolves YES inside the market window.",
         ),
     ]
 }

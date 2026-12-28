@@ -56,6 +56,31 @@ pub enum OrderKind {
     Limit,
     /// Market IOC order (never rests; kept in history).
     Market,
+    /// Stop-market order: waits off-book until its trigger condition fires.
+    Stop,
+    /// Stop-limit order: waits off-book, then becomes a limit order.
+    StopLimit,
+    /// Trailing stop-market order whose trigger trails an observed extreme.
+    TrailingStop,
+    /// Latency-pending limit order queued off-book until its activation tick.
+    PendingLimit,
+}
+
+impl OrderKind {
+    /// Whether the order is a resting book limit order (plain or pegged).
+    #[must_use]
+    pub const fn is_book_limit(self) -> bool {
+        matches!(self, Self::Limit)
+    }
+
+    /// Whether the order waits off-book for a trigger/activation tick.
+    #[must_use]
+    pub const fn is_off_book(self) -> bool {
+        matches!(
+            self,
+            Self::Stop | Self::StopLimit | Self::TrailingStop | Self::PendingLimit
+        )
+    }
 }
 
 /// Order lifecycle status.
@@ -70,13 +95,15 @@ pub enum OrderStatus {
     Filled,
     /// Cancelled (including IOC remainder cancellations).
     Cancelled,
+    /// A stop/trailing order whose trigger condition fired.
+    Triggered,
 }
 
 impl OrderStatus {
     /// Whether no further fills can happen.
     #[must_use]
     pub const fn is_terminal(self) -> bool {
-        matches!(self, Self::Filled | Self::Cancelled)
+        matches!(self, Self::Filled | Self::Cancelled | Self::Triggered)
     }
 
     /// Whether the order is currently open in the book.
@@ -93,8 +120,90 @@ impl OrderStatus {
             Self::PartiallyFilled => "partially_filled",
             Self::Filled => "filled",
             Self::Cancelled => "cancelled",
+            Self::Triggered => "triggered",
         }
     }
+}
+
+/// Reference price source used to evaluate stop/trailing trigger conditions.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TriggerReference {
+    /// Simulated Steam reference price.
+    #[default]
+    Reference,
+    /// Last trade price (falls back to reference when no print exists).
+    Last,
+    /// Trade print price (same fallback as `last`, explicit trade source).
+    Trade,
+}
+
+impl TriggerReference {
+    /// Parses `reference`, `last` or `trade`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`WorldError::InvalidOrderKind`] naming the unknown trigger
+    /// reference.
+    pub fn parse(value: &str) -> Result<Self, WorldError> {
+        match value.trim().to_ascii_lowercase().as_str() {
+            "" | "reference" => Ok(Self::Reference),
+            "last" => Ok(Self::Last),
+            "trade" => Ok(Self::Trade),
+            other => Err(WorldError::InvalidOrderKind(format!(
+                "trigger_on `{other}`"
+            ))),
+        }
+    }
+
+    /// Canonical lowercase key.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Reference => "reference",
+            Self::Last => "last",
+            Self::Trade => "trade",
+        }
+    }
+}
+
+/// Persisted trigger/trail metadata for stop, stop-limit and trailing orders.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StopTriggerMeta {
+    /// Stop trigger price in cents (`None` for trailing stops).
+    #[serde(default)]
+    pub trigger_price_cents: Option<i64>,
+    /// Observed price source used to evaluate the trigger.
+    #[serde(default)]
+    pub trigger_reference: TriggerReference,
+    /// Trailing distance in bps for trailing stops.
+    #[serde(default)]
+    pub trailing_offset_bps: Option<u32>,
+    /// Best observed extreme price tracked since placement (cents).
+    #[serde(default)]
+    pub trail_extreme_cents: Option<i64>,
+    /// Whether the trigger has fired.
+    #[serde(default)]
+    pub triggered: bool,
+    /// Activated child order id after triggering, when one was created.
+    #[serde(default)]
+    pub activated_order_id: Option<String>,
+}
+
+/// Persisted peg metadata for pegged/relative quote orders.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PegMeta {
+    /// Signed offset from reference price in bps (positive above reference).
+    pub offset_bps: i64,
+}
+
+/// Persisted latency queue metadata for pending limit orders.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PendingOrderMeta {
+    /// Tick index at which the order enters the book.
+    pub activate_tick: u64,
+    /// Tick index at which the order was queued (TTL origin).
+    pub queued_tick: u64,
 }
 
 /// Escrow held by one order or iceberg hidden reserve.

@@ -33,6 +33,92 @@ Authoritative field-by-field contracts live in [`docs/API.md`](API.md),
   flippers, snipers, collector funds, whales, unboxer/alchemists, casual
   cohorts and analysts.
 
+## P1 realism systems (T56, config-gated)
+
+`simulation.realism` is disabled by default (`enabled=false`, default section
+omitted from serialized `config.json`) and leaves state, snapshots and read
+routes unchanged when disabled. Enabled bounds: `max_sponsor_contracts=32`,
+`max_sponsor_payments=128`, `max_sponsor_stories=32`,
+`max_sponsor_payment_cents=1_000_000`, `max_sponsor_duration_ticks=4032`,
+`max_negotiation_rounds=3`, `max_negotiation_records=128`,
+`max_auction_events=32`, `auction_snipe_shade_bps=250`,
+`max_prediction_participation_records=64`,
+`prediction_information_bonus_cap_bps=500`, `rumor_cycle_interval_ticks=288`,
+`rumor_cycle_ttl_ticks=288`, `max_active_rumor_cycles=4`,
+`max_rumor_cycles=32`.
+
+- **Server scope note:** `create_sponsor_contract` and Wanted
+  `counter_wanted_ad` / `respond_wanted_counter` are engine-only manual APIs in
+  this release (no HTTP mutation routes or automatic tick/bot callers).
+  Auction-strategy planning/execution APIs are engine-only and also run
+  automatically from the realism tick when enabled.
+  `/api/realism/overview`, `/api/analyst/track-records` and agent profile fields
+  are read-only views and show sponsorship/negotiation state created through
+  those engine APIs.
+- **Sponsorships / ownership / league prizes.** `World::create_sponsor_contract`
+  supports `sponsorship`, `ownership_stake` and `league_prize` contracts with
+  caps, installment schedule and expiry. First installment pays immediately for
+  sponsorship/ownership; league prizes pay once at expiry to the deterministic
+  league leader (or explicit recipient). Internal sponsors use real
+  Vault/Market accounts and `LedgerKind::Sponsorship/OwnershipStake/LeaguePrize`;
+  external sponsors (`external_sector`/`investor:*`) use tracked
+  `ExternalFundingKind::Sponsorship` + `LedgerKind::ExternalFlow` and increment
+  `minted_sponsorship_cents`. Insufficient-funds and cap/payment errors leave
+  state unchanged without negative balances; stories record bounded
+  season-linked public narration.
+- **Analyst track records & rumor cycles.** Public track records read T44
+  `forecasts.stats` and `analyst_forecast_metrics()` exactly (no second model);
+  rumor cycles deterministically open/resolve bounded `RumorRecord`s linked to
+  analysts, publish T53 `Rumor` signals/news and never expose outcomes before
+  their scheduled resolution.
+- **Negotiation, auctions and prediction depth.** Exchange/Quiet/Wanted
+  counteroffers are bounded by `max_negotiation_rounds`; Wanted counteroffers
+  adjust escrow and settle real matching inventory at the negotiated price.
+  Auction strategy produces shaded/sniping bids via `plan_auction_bid` and real
+  `place_lot_bid` (anti-snipe extensions preserved). Prediction trades record
+  per-market/per-archetype participation and bounded information scores across
+  all participating agent archetypes. All T56 history/state is capped and
+  omission-safe in snapshots.
+
+## P2 narrative/regulatory/tournament event markets (T57, config-gated)
+
+`simulation.market_events` is disabled by default and omitted from serialized
+defaults. Defaults: `schedule_interval_ticks=288`, `lead_ticks=0`,
+`min_duration_ticks=2`, `max_duration_ticks=144`, `max_active_events=4`,
+`max_history_events=32`, `max_target_skus=4`, `max_demand_shock_bps=1500`,
+`max_supply_shock_bps=500`, `max_attention_bps=2500`, family toggles
+`tournament_enabled`/`regulatory_enabled`/`narrative_enabled=true`.
+
+- **Content.** `events.json` carries `tournament_events` (2),
+  `regulatory_events` (2) and `narrative_events` (2) templates plus three
+  linked `market_event_outcome` prediction templates; see
+  [`docs/CONTENT.md`](CONTENT.md). `validate-content`/`gen-content` validate
+  and generate them deterministically.
+- **Scheduling & effects.** `World::on_market_events_tick` lazily schedules
+  deterministic events on the configured cadence using deterministic
+  `weight_bps`-weighted template selection, applies bounded reference,
+  meta/attention and T53 signal effects at start (no money/item minting), and
+  resolves deterministic YES/NO outcomes at scheduled time. Outcome state is
+  hidden from public views and snapshots until resolution; no lookahead leaks.
+  Template `channels` are descriptive public audit tags and `params` are
+  validated content metadata not branched on by runtime effects.
+- **Settlement linkage.** A YES resolution publishes a `WorldEvent` with the
+  template `outcome_event_kind` and persists a bounded durable event-id →
+  resolution record (independent of public history eviction). T45 event-linked
+  instruments settle through their existing escrow/ledger path
+  (`resolve_instrument_outcome_at` consults T57 resolutions first) and
+  prediction markets with `resolve_kind=market_event_outcome` read the
+  persisted family outcome through normal prediction settlement, including
+  late settlements after history rows have been evicted.
+- **Bounded state & legacy hall.** Live events/history/targets/effects and the
+  durable resolution index are capped and omitted from snapshots while empty
+  or disabled (enabled-but-idle tick guards do not emit state); toggling the
+  flag off strips the snapshot field and clears stale state deterministically.
+  `GET /api/event-markets` exposes the bounded public view. The existing T33
+  legacy hall is extended additively (`season_champions` and
+  `narrative_event_history` in `GET /api/legacy-hall`/LegacyHall UI) rather
+  than duplicating the hall.
+
 ## Money, accounting and supply
 
 - **Tracked money supply.** Every cash leg (starting capital, entrant funding,
@@ -168,11 +254,17 @@ The full typed schema and all defaults live in
   archetypes must be present with positive counts, and both the band total
   and stress-scaled total must fit within `max_active` (`total > max_active`
   is rejected).
-- `scheduler`, `liquidity`, `volatility`, `agent_models`, `fundamentals`,
-  `news_diffusion`, `rivalry`, `calendar`, `narratives_enabled=true` and
-  `agent_business` (disabled by default) are validated identically by domain
-  and importer. `game_demand` and optional `rfq`/`stream`/`telemetry`/
-  `scenario`/advanced-order contracts stay disabled by default.
+- `scheduler`, `liquidity`, `volatility`, `agent_models`, `fundamentals`
+  (with optional T44 `demand_cycles_enabled`/`forecast_tracking_enabled`,
+  default false), `news_diffusion`, `rivalry`, `calendar`,
+  `narratives_enabled=true`, `agent_business` (disabled by default), optional
+  `instruments` (T45, disabled by default and omitted from serialized
+  defaults), `realism` (T56, disabled by default) and `market_events` (T57,
+  disabled by default) are validated identically by domain and importer.
+  `game_demand`
+  and optional `rfq`/`stream`/`telemetry`/`scenario`/advanced-order contracts
+  stay disabled by default. T44/T45 runtime state is bounded and omitted while
+  empty; both are engine-only APIs (no HTTP/web surface in this release).
 - Content/catalog counts at release: 17,969 base items, 38,330 SKUs, 473
   containers (unreleased 2026 capsules and excluded music kits removed).
 - Domain money fields are integer cents/bps with checked/saturating helpers;
@@ -197,6 +289,15 @@ The full typed schema and all defaults live in
   ~6.7 MB serialized / ~0.66 MB stored at the release checkpoint. Exact
   commands, budgets and wealth/inflation observations are in
   [`docs/TESTING.md`](TESTING.md) and [`docs/BALANCE.md`](BALANCE.md).
+- T62 operations gates: 14-day nightly / manual 30-day extended deterministic
+  soak (`soak_extended`), chaos/crash/lock-loss/failed-save recovery tests,
+  persistence backup/restore equality, restore-drill script and runbooks in
+  [`docs/RUNBOOKS.md`](RUNBOOKS.md).
+- T63 quality gates: bounded fuzz/mutation property suite (`fuzz_mutation`),
+  cross-platform replay fingerprint matrix/compare (`replay_determinism` +
+  `scripts/compare_replay_fingerprints.sh`) and deterministic simulation
+  analytics calibration (`scripts/sim_analytics.mjs`); see
+  [`docs/ANALYTICS.md`](ANALYTICS.md).
 
 ## Known boundaries and deferred backlog
 
@@ -204,17 +305,34 @@ Implemented P0 surfaces include the 1,000-agent population, isolated accounts,
 conserved money/supply, indexed books, account-backed liquidity, all-SKU
 dynamics, bounded scheduler/deadlines, compact snapshot + COW journal,
 paginated reads/caches, operator metrics/controls/dashboard, news/rivalry,
-seasonality, NPC game demand, credit/interbank/insurance and the UI flows
-through T33/T50. The following P1/P2 backlog tasks were explicitly deferred
-from this release and remain unshipped (not documented as active features):
-`T38` advanced order/friction profile, `T39` RFQ/dark-pool/streaming/SOR,
-`T44` equilibrium/forecast hedging depth, `T45` index baskets/event
-derivatives, `T51` event-log/time-travel replay debugger, `T52` multi-world
-sharding/telemetry export/scenario editor, `T56` sponsorships/richer
-negotiation/prediction depth, `T57` tournaments/narrative markets, `T62`
-nightly extended chaos/restore drills, `T63` fuzz/mutation/cross-platform
-replay analytics. Their config schemas exist only as disabled/staged
-contracts where noted in `docs/CONTENT.md`. The 1k/2k snapshot budgets are
-measured on the curated fixture; full-catalog 1k/2k extrapolation remains a
-documented pre-release risk. See [`docs/DEFERRED.md`](DEFERRED.md) for the
-maintained backlog inventory.
+seasonality, NPC game demand, credit/interbank/insurance, the T38
+config-gated advanced order/friction profile (stops, stop-limits, trailing
+stops, pegged quotes, maker/taker fees with house-funded rebates, bounded
+latency queues and `game_30m`/`realism_7d` trade-hold selectors), the T39
+config-gated RFQ/dark pool, bounded SSE book snapshot/delta stream and
+deterministic fee-net SOR preview, T44 deep fundamentals (demand cycles/shocks,
+forecast accuracy tracking, bounded manual portfolio hedging), T45 config-gated
+index-basket/event-linked derivative instruments (engine-only, omitted from
+serialized defaults while empty), T51 bounded structured event/command log +
+deterministic checkpoint+log replay + redacted operator trace endpoint and
+offline replay CLI, the config-gated T52 scenario runner/strict overrides/
+capped redacted telemetry export/`vault730-importer scenario` CLI, and the UI
+flows through T33/T50. All T38/T39/T44/T45/T51/T52 surfaces default disabled
+(except read-only profile/SOR/preview endpoints) and preserve legacy behavior
+when off. Trade-hold selection is reflected consistently in `/api/me`
+`lock_rules` (`purchase_lock_ms = world.purchase_lock_ms()`) and
+`/api/market/order-profile` `trade_hold_ms`; RFQ/dark-pool retention caps
+bound terminal requests/quotes/trades without pruning open escrowed state.
+T56 realism (sponsorships/ownership/league prizes, public analyst track
+records/rumor cycles, negotiation/auction/prediction depth with
+`/api/realism/overview` and `/api/analyst/track-records`) and T57 narrative/
+regulatory/tournament event markets (`/api/event-markets`, T45/T57 content
+hooks and legacy-hall extension) are implemented and documented above and in
+`docs/CONTENT.md`/`docs/API.md`; both default disabled. Still deferred:
+`T52` production multi-world sharding and the optional web `ScenarioEditor.tsx`
+editor. The 1k/2k snapshot
+budgets are measured on the curated fixture; full-catalog 1k/2k extrapolation
+remains a documented pre-release risk. T62/T63 operations/quality gates are
+implemented and documented in [`docs/RUNBOOKS.md`](RUNBOOKS.md) and
+[`docs/ANALYTICS.md`](ANALYTICS.md). See [`docs/DEFERRED.md`](DEFERRED.md) for
+the maintained backlog inventory.

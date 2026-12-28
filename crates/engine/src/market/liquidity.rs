@@ -1881,6 +1881,7 @@ impl World {
                 maker_buy: false,
                 related_ids,
                 now_ms,
+                venue: domain::enums::Venue::Market,
             },
             sold_units,
         )?;

@@ -675,6 +675,7 @@ impl World {
     /// Public legacy hall read model: archived former stats/old aliases,
     /// obituaries and seasonal arcs. Empty when narratives are disabled.
     #[must_use]
+    #[allow(clippy::too_many_lines)]
     pub fn legacy_hall_view(&self, now_ms: i64) -> LegacyHallView {
         if !self.narratives_enabled() {
             return LegacyHallView::default();
@@ -729,11 +730,75 @@ impl World {
             let overflow = obituaries.len() - 200;
             obituaries.drain(0..overflow);
         }
+        let mut season_champions: Vec<super::state::SeasonChampionView> = Vec::new();
+        for season in self.leagues.league.seasons.iter().rev().take(12) {
+            let mut champions: Vec<&super::state::SeasonChampion> =
+                season.champions.values().collect();
+            champions.sort_by(|a, b| {
+                a.division_id
+                    .cmp(&b.division_id)
+                    .then_with(|| a.name.cmp(&b.name))
+            });
+            for champion in champions.into_iter().take(8) {
+                let participant_type = if champion.bot_id.is_some() {
+                    "bot"
+                } else if champion.profile_id.is_some() {
+                    "profile"
+                } else {
+                    "unknown"
+                };
+                let participant_id = champion
+                    .bot_id
+                    .clone()
+                    .or_else(|| champion.profile_id.clone())
+                    .unwrap_or_else(|| champion.name.clone());
+                season_champions.push(super::state::SeasonChampionView {
+                    season_index: season.season_index,
+                    season_title: if season.title.is_empty() {
+                        format!("Season {}", season.season_index.saturating_add(1))
+                    } else {
+                        season.title.clone()
+                    },
+                    rotation: season.rotation.clone(),
+                    theme: season.theme.clone(),
+                    division_id: champion.division_id.clone(),
+                    participant_id,
+                    participant_type: participant_type.to_string(),
+                    name: champion.name.clone(),
+                    points_cents: champion.points_cents,
+                });
+                if season_champions.len() >= 24 {
+                    break;
+                }
+            }
+            if season_champions.len() >= 24 {
+                break;
+            }
+        }
+        let narrative_event_history = if self.market_events_enabled() {
+            let mut history: Vec<crate::market_events::MarketEventView> = self
+                .market_events_view()
+                .history
+                .into_iter()
+                .rev()
+                .take(16)
+                .collect();
+            history.sort_by(|a, b| {
+                b.resolved_at_ms
+                    .cmp(&a.resolved_at_ms)
+                    .then_with(|| a.id.cmp(&b.id))
+            });
+            history
+        } else {
+            Vec::new()
+        };
         LegacyHallView {
             enabled: true,
             entries,
             obituaries,
             seasonal_arcs,
+            season_champions,
+            narrative_event_history,
             generated_at_ms: now_ms,
         }
     }

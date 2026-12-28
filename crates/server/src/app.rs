@@ -18,13 +18,21 @@ pub const MAX_JSON_BODY_BYTES: usize = 64 * 1024;
 
 /// Builds the full router for the API: `/api/*` REST + SSE, operator routes
 /// protected by constant-time bearer auth, and safe static `/images/{file}`.
+#[allow(clippy::too_many_lines)]
 pub fn build_router(state: AppState) -> Router {
-    let operator = routes::operator::router()
-        .merge(routes::economy::operator_router())
-        .route_layer(middleware::from_fn_with_state(
-            state.clone(),
-            require_operator,
-        ));
+    let scenario_enabled = state.config.simulation.scenario.enabled;
+    let telemetry_enabled = state.config.simulation.telemetry.enabled;
+    let mut operator = routes::operator::router().merge(routes::economy::operator_router());
+    if scenario_enabled {
+        operator = operator.merge(routes::scenario::scenario_router());
+        if telemetry_enabled {
+            operator = operator.merge(routes::scenario::telemetry_router());
+        }
+    }
+    let operator = operator.route_layer(middleware::from_fn_with_state(
+        state.clone(),
+        require_operator,
+    ));
     let client_errors = Router::new()
         .route(
             "/client-errors",
@@ -90,6 +98,7 @@ pub fn build_router(state: AppState) -> Router {
         .merge(routes::news::router())
         .merge(routes::rivals::router())
         .merge(routes::analyst::router())
+        .merge(routes::realism::router())
         .merge(routes::league::router())
         .merge(routes::predictions::router())
         .merge(routes::credit::router())

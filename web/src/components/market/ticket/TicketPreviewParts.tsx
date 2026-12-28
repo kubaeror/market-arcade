@@ -10,6 +10,7 @@ import {
   formatPercentBps,
   formatQty,
   formatUsd,
+  pluralize,
 } from '../../../lib/format'
 
 export function PreviewSection({
@@ -150,6 +151,52 @@ export function OrderPreviewSummary({ preview }: { preview: OrderPreview }) {
         <Metric label="Available cash" value={formatUsd(preview.available_cash_cents)} />
         {preview.tip_qty != null && (
           <Metric label="Visible tip" value={`${formatQty(preview.tip_qty)} units`} tone="lavender-dim" />
+        )}
+        {preview.trigger_price_cents != null && (
+          <Metric
+            label="Trigger price"
+            value={formatUsd(preview.trigger_price_cents)}
+            tone="lavender"
+          />
+        )}
+        {preview.trigger_reference != null && (
+          <Metric label="Trigger source" value={preview.trigger_reference} />
+        )}
+        {preview.pegged_price_cents != null && (
+          <Metric
+            label="Pegged price"
+            value={formatUsd(preview.pegged_price_cents)}
+            tone="lavender"
+          />
+        )}
+        {preview.trail_offset_bps != null && (
+          <Metric
+            label="Trailing distance"
+            value={`${formatQty(preview.trail_offset_bps)} bps`}
+          />
+        )}
+        {preview.peg_offset_bps != null && (
+          <Metric label="Peg offset" value={`${preview.peg_offset_bps} bps`} />
+        )}
+        {(preview.latency_ticks ?? 0) > 0 && (
+          <Metric
+            label="Submission latency"
+            value={pluralize(preview.latency_ticks ?? 0, 'tick')}
+          />
+        )}
+        {(preview.buyer_fee_cents ?? 0) > 0 && (
+          <Metric
+            label="Buyer fee"
+            value={formatUsd(preview.buyer_fee_cents ?? 0)}
+            tone="warn"
+          />
+        )}
+        {preview.trade_hold_profile != null && (
+          <Metric
+            label="Hold profile"
+            value={`${preview.trade_hold_profile} · ${formatDuration(preview.trade_hold_ms ?? preview.lock_ms)}`}
+            tone="lavender-dim"
+          />
         )}
       </MetricGrid>
 

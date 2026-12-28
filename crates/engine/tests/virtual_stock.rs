@@ -205,11 +205,20 @@ fn funded_profile(world: &mut World, name: &str) -> String {
         .create_profile(name, Difficulty::Standard, None, T0)
         .expect("profile")
         .id;
-    world
-        .profile_mut(&id)
-        .expect("profile exists")
-        .balances
-        .vault_cents = 5_000_000_000;
+    let current = world.profile(&id).expect("profile").balances.vault_cents;
+    if 5_000_000_000 > current {
+        engine::economy::fund_external_contribution(
+            world,
+            &id,
+            domain::enums::Wallet::Vault,
+            5_000_000_000 - current,
+            engine::economy::ExternalFundingKind::EntrantCapital,
+            Some("test_virtual_stock_funding".to_string()),
+            "test virtual stock funding",
+            T0,
+        )
+        .expect("fund test profile");
+    }
     id
 }
 

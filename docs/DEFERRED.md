@@ -1,38 +1,30 @@
 # VAULT730 Known Issues & Deferred Inventory
 
-## Post-release economy-depth backlog (2026-12-27)
+## Post-release economy-depth P1/P2 status
 
-The P0 economy-depth release and full 1,000-agent simulation shipped with the
-following explicitly deferred P1/P2 plan tasks. They were not implemented or
-documented as active features; their configuration schemas exist only as
-disabled/staged contracts where noted in [`docs/CONTENT.md`](CONTENT.md):
+Shipped in the backlog follow-up (all config-gated/default-disabled where applicable; schemas and contracts in [`docs/CONTENT.md`](CONTENT.md) and [`docs/API.md`](API.md)):
 
-- **T38** advanced order/friction profile (stops, pegged quotes, maker-taker,
-  latency/trade-hold realism; `simulation.order_profile` contract only).
-- **T39** RFQ/dark pool/streaming/SOR extensions (`rfq`/`stream` config
-  contracts stay disabled by default).
-- **T44** equilibrium/demand-cycle/forecast-accuracy/hedging depth.
-- **T45** index baskets/event-linked derivatives/hedging instruments.
-- **T51** incremental event log and time-travel replay debugger.
-- **T52** multi-world sharding, telemetry export and offline scenario editor
-  (`telemetry`/`scenario` contracts stay disabled by default).
-- **T56** sponsorships, richer negotiation/analyst forecasts and prediction
-  depth.
-- **T57** tournaments, narrative markets and legacy-hall extensions.
-- **T62** nightly extended chaos/restore/alert drills.
-- **T63** fuzz/mutation/cross-platform replay and simulation analytics
-  calibration.
-- **T59 deferred matrix:** the exhaustive new Playwright E2E matrix for every
-  economy-depth page/flow (grouping/bulk/directory/economy dashboard/order
-  book) beyond the existing suite and focused component/unit coverage.
+- **T38** advanced order/friction profile: stops/stop-limits/trailing stops, pegged quotes, maker/taker fees with house-funded rebates, bounded latency, `game_30m`/`realism_7d` trade-hold selectors.
+- **T39** RFQ/dark pool, bounded order-book SSE snapshot/delta stream and deterministic fee-net SOR preview.
+- **T44** deep fundamentals: demand cycles/shocks, forecast accuracy/bias/score tracking and bounded manual portfolio hedging (engine-only).
+- **T45** config-gated index-basket/event-linked derivative instruments with real collateral escrow/CPMM/settlement (engine-only).
+- **T51** bounded structured event/command log, deterministic checkpoint+log replay, redacted operator trace endpoint and offline replay CLI.
+- **T52 (partial)** config-gated offline/operator scenario runner, strict override validation, capped/redacted telemetry export routes and `vault730-importer scenario` CLI.
+- **T56** realism systems: sponsorships/ownership/league prizes, public analyst forecast track records and rumor cycles, negotiation/counteroffers/auction/prediction depth, read-only `/api/realism/overview` / `/api/analyst/track-records` and profile/analyst web panels. Sponsorship creation and Wanted counteroffer/response mutation APIs are engine-only manual APIs in this release (no HTTP mutation routes or automatic tick/bot callers).
+- **T57** narrative/regulatory/tournament event markets: `events.json` templates, `/api/event-markets`, T45/prediction settlement linkage and legacy-hall extension.
+- **T62** nightly extended soak/chaos/restore drills and runbooks (`docs/RUNBOOKS.md`).
+- **T63** bounded fuzz/mutation suite, cross-platform replay parity CI and simulation analytics (`docs/ANALYTICS.md`).
+
+Still deferred after this pass:
+
+- **T52 (remaining)** production multi-world sharding and the optional web `ScenarioEditor.tsx` operator editor.
+- **T59 deferred matrix** exhaustive new Playwright E2E matrix beyond the existing suite and focused coverage.
 
 Known release boundaries: the curated test fixture keeps
 `population.enabled=false` (and its own `config.json`) to test legacy 28-bot
 fallback determinism while the committed generated `data/content/config.json`
 enables the 1,000-agent population; 1k/2k snapshot budgets are measured on the
-curated fixture and full-catalog 1k/2k extrapolation remains a documented risk;
-nightly extended chaos/restore drills (T62) and fuzz/analytics (T63) remain
-manual follow-ups. See [`docs/ECONOMY_SIMULATION.md`](ECONOMY_SIMULATION.md).
+curated fixture and full-catalog 1k/2k extrapolation remains a documented risk.
 
 ## 2026-12-21/22 deferred-minor pass
 

@@ -537,6 +537,9 @@ variable (otherwise `404 not_found`).
 | `GET` | `/api/legacy-hall` | public | `routes::narratives::legacy_hall` |
 | `GET` | `/api/analyst/consensus` | public | `consensus` |
 | `GET` | `/api/analyst/sentiment` | public | `sentiment` |
+| `GET` | `/api/analyst/track-records` | public | `track_records` |
+| `GET` | `/api/realism/overview` | public | `overview` |
+| `GET` | `/api/event-markets` | public | `event_markets` |
 | `GET` | `/api/armory` | optional cookie | `status` |
 | `GET` | `/api/armory/challenges` | optional cookie | `challenges` |
 | `GET` | `/api/armory/history` | optional cookie | `history` |
@@ -665,12 +668,21 @@ variable (otherwise `404 not_found`).
 | `GET` | `/api/market/items` | public | `read_list::list_items` |
 | `GET` | `/api/market/items/{sku}` | public | `read::item_detail` |
 | `GET` | `/api/market/items/{sku}/book` | public | `read::item_book` |
+| `GET` | `/api/market/items/{sku}/book/stream` | public | `stream::book_stream` |
 | `GET` | `/api/market/items/{sku}/candles` | public | `read::item_candles` |
 | `GET` | `/api/market/items/{sku}/trades` | public | `read::item_trades` |
 | `POST` | `/api/market/ladders` | session cookie | `advanced::create_ladder` |
 | `POST` | `/api/market/ladders/preview` | session cookie | `advanced::preview_ladder` |
 | `DELETE` | `/api/market/ladders/{id}` | session cookie | `advanced::cancel_ladder` |
 | `GET` | `/api/market/movers` | public | `read::movers` |
+| `GET` | `/api/market/order-profile` | public | `read::order_profile` |
+| `GET` | `/api/market/rfq` | session cookie | `rfq::rfq_view` |
+| `POST` | `/api/market/rfq/quotes/{id}/accept` | session cookie | `rfq::accept_rfq_quote` |
+| `POST` | `/api/market/rfq/quotes/{id}/cancel` | session cookie | `rfq::cancel_rfq_quote` |
+| `POST` | `/api/market/rfq/requests` | session cookie | `rfq::create_rfq_request` |
+| `POST` | `/api/market/rfq/requests/{id}/cancel` | session cookie | `rfq::cancel_rfq_request` |
+| `POST` | `/api/market/rfq/requests/{id}/quotes` | session cookie | `rfq::submit_rfq_quote` |
+| `POST` | `/api/market/sor/preview` | optional cookie | `rfq::sor_preview` |
 | `GET` | `/api/market-data/status` | public | `routes::market_data::status` |
 | `GET` | `/api/market/orders` | session cookie | `orders::my_orders` |
 | `POST` | `/api/market/orders` | session cookie | `orders::place_order` |
@@ -706,8 +718,11 @@ variable (otherwise `404 not_found`).
 | `GET` | `/api/operator/economy/metrics` | Bearer operator | `routes::economy::metrics` |
 | `POST` | `/api/operator/economy/pause` | Bearer operator | `routes::economy::pause` |
 | `POST` | `/api/operator/economy/population` | Bearer operator | `routes::economy::population` |
+| `POST` | `/api/operator/economy/scenarios/run` | Bearer operator | `routes::scenario::run` |
 | `POST` | `/api/operator/economy/step` | Bearer operator | `routes::economy::step` |
 | `GET` | `/api/operator/economy/summary` | Bearer operator | `routes::economy::summary` |
+| `POST` | `/api/operator/economy/telemetry/export` | Bearer operator | `routes::scenario::export_telemetry` |
+| `GET` | `/api/operator/economy/trace` | Bearer operator | `routes::economy::event_trace` |
 | `POST` | `/api/operator/lots/{id}/cancel` | Bearer operator | `crate::routes::lots::operator_cancel_lot` |
 | `GET` | `/api/operator/profiles` | Bearer operator | `list_profiles` |
 | `POST` | `/api/operator/profiles/purge` | Bearer operator | `purge_retired_profiles` |
@@ -825,17 +840,17 @@ server-side.
 
 | HTTP | `error.code` values |
 | --- | --- |
-| 400 Bad Request | `confirmation_required`, `game_result_action_failed`, `insufficient_funds`, `insufficient_items`, `insufficient_shares`, `invalid`, `invalid_amount`, `invalid_auto_buy_rule`, `invalid_auto_file_rule`, `invalid_avatar`, `invalid_basket`, `invalid_business_request`, `invalid_channel`, `invalid_choice`, `invalid_code_definition`, `invalid_collateral`, `invalid_credit_amount`, `invalid_credits`, `invalid_difficulty`, `invalid_distribution`, `invalid_event_kinds`, `invalid_game_preferences`, `invalid_game_request`, `invalid_group_by`, `invalid_iceberg`, `invalid_insurance_request`, `invalid_interbank_request`, `invalid_interval`, `invalid_issue`, `invalid_ladder`, `invalid_locker`, `invalid_lot`, `invalid_name`, `invalid_offer`, `invalid_office_layout`, `invalid_offset`, `invalid_order_kind`, `invalid_path`, `invalid_prediction`, `invalid_price`, `invalid_profile_preferences`, `invalid_qty`, `invalid_quiet_deal`, `invalid_request`, `invalid_side`, `invalid_sort`, `invalid_sort_dir`, `invalid_speed`, `invalid_sticker_craft`, `invalid_sticker_scrape`, `invalid_ticks`, `invalid_trade_journal`, `invalid_trade_up`, `invalid_trust_level`, `invalid_upgrade_plan`, `invalid_venue`, `invalid_wallet`, `invalid_wanted_ad`, `item_locked`, `lot_bid_too_low`, `lot_self_bid`, `missing_keys`, `no_liquidity`, `office_item_not_owned`, `otc_min_ticket`, `otc_price_out_of_range`, `profile_confirmation_mismatch`, `provenance_ineligible`, `self_match`, `upgrade_chance_too_low`, `upgrade_item_unavailable`, `upgrade_target_invalid`, `upgrade_target_too_cheap`, `upgrade_too_many_items`, `wanted_criteria_mismatch`, `wanted_no_match` |
+| 400 Bad Request | `confirmation_required`, `game_result_action_failed`, `insufficient_funds`, `insufficient_items`, `insufficient_shares`, `invalid`, `invalid_amount`, `invalid_auto_buy_rule`, `invalid_auto_file_rule`, `invalid_avatar`, `invalid_basket`, `invalid_business_request`, `invalid_channel`, `invalid_choice`, `invalid_code_definition`, `invalid_collateral`, `invalid_credit_amount`, `invalid_credits`, `invalid_difficulty`, `invalid_distribution`, `invalid_event_kinds`, `invalid_game_preferences`, `invalid_game_request`, `invalid_group_by`, `invalid_iceberg`, `invalid_instrument`, `invalid_insurance_request`, `invalid_interbank_request`, `invalid_interval`, `invalid_issue`, `invalid_ladder`, `invalid_locker`, `invalid_lot`, `invalid_market_event_request`, `invalid_name`, `invalid_offer`, `invalid_office_layout`, `invalid_offset`, `invalid_order_kind`, `invalid_path`, `invalid_prediction`, `invalid_price`, `invalid_profile_preferences`, `invalid_qty`, `invalid_quiet_deal`, `invalid_realism_request`, `invalid_event_log`, `invalid_request`, `invalid_rfq_request`, `invalid_scenario`, `invalid_side`, `invalid_sort`, `invalid_sort_dir`, `invalid_speed`, `invalid_sticker_craft`, `invalid_sticker_scrape`, `invalid_ticks`, `invalid_trade_journal`, `invalid_trade_up`, `invalid_trust_level`, `invalid_upgrade_plan`, `invalid_venue`, `invalid_wallet`, `invalid_wanted_ad`, `item_locked`, `lot_bid_too_low`, `lot_self_bid`, `missing_keys`, `no_liquidity`, `office_item_not_owned`, `otc_min_ticket`, `otc_price_out_of_range`, `profile_confirmation_mismatch`, `provenance_ineligible`, `scenario_limit_exceeded`, `self_match`, `upgrade_chance_too_low`, `upgrade_item_unavailable`, `upgrade_target_invalid`, `upgrade_target_too_cheap`, `upgrade_too_many_items`, `wanted_criteria_mismatch`, `wanted_no_match` |
 | 401 Unauthorized | `unauthorized` |
 | 403 Forbidden | `contact_locked`, `forbidden`, `path_locked`, `prerequisites_not_met`, `trust_too_low` |
-| 404 Not Found | `agent_not_found`, `armory_offer_not_found`, `auto_buy_rule_not_found`, `challenge_not_found`, `code_not_found`, `collection_not_found`, `contact_not_found`, `container_not_openable`, `event_not_found`, `game_case_not_found`, `gazette_not_found`, `image_not_found`, `instance_not_found`, `insurance_policy_not_found`, `interbank_loan_not_found`, `interbank_offer_not_found`, `ladder_not_found`, `locker_not_found`, `lot_not_found`, `news_not_found`, `not_found`, `offer_not_found`, `order_not_found`, `otc_desk_not_found`, `partner_not_found`, `prediction_market_not_found`, `profile_not_found`, `quest_not_found`, `quiet_deal_not_found`, `rival_not_found`, `rule_not_found`, `sku_not_found`, `wanted_ad_not_found` |
-| 409 Conflict | `already_certified`, `already_in_league`, `already_redeemed`, `armory_insufficient_credits`, `armory_pass_limit`, `armory_redeem_limit`, `business_disabled`, `catching_up`, `certification_limit`, `challenge_limit`, `challenge_not_available`, `choice_required`, `code_exists`, `collateral_locked`, `credit_loan_exists`, `credit_no_loan`, `daily_contract_limit`, `game_case_unavailable_event`, `game_case_unavailable_season`, `house_credit_budget_exceeded`, `idempotency_key_reused`, `insufficient_battle_bots`, `insufficient_shop_value`, `insurance_disabled`, `insurance_insolvent`, `interbank_disabled`, `item_not_tradable`, `job_limit`, `limit_reached`, `locker_limit`, `lot_has_bids`, `lot_limit`, `lot_not_open`, `ltv_exceeded`, `margin_grace_active`, `market_closed`, `market_quote_stale`, `no_active_session`, `not_in_league`, `offer_not_pending`, `office_item_locked`, `order_limit`, `order_not_open`, `otc_limit`, `paused_required`, `population_already_initialized`, `population_disabled`, `population_not_initialized`, `prediction_cap_exceeded`, `pricebook_busy`, `profile_already_retired`, `profile_delete_blocked`, `profile_limit`, `profile_name_taken`, `profile_retired`, `quest_not_available`, `quest_not_completed`, `quiet_cooling_off`, `quiet_deal_not_pending`, `quiet_limit`, `session_active`, `session_mismatch`, `shop_trade_conflict`, `stale_season_claim`, `tracker_full`, `vault_buyback_suspended`, `vault_checkout_conflict`, `vault_intake_full`, `vault_offer_stale`, `vault_out_of_stock`, `vault_quota_exceeded`, `vault_reserve_low`, `wanted_ad_closed` |
+| 404 Not Found | `agent_not_found`, `armory_offer_not_found`, `auto_buy_rule_not_found`, `challenge_not_found`, `code_not_found`, `collection_not_found`, `contact_not_found`, `container_not_openable`, `event_not_found`, `game_case_not_found`, `gazette_not_found`, `image_not_found`, `instance_not_found`, `instrument_not_found`, `insurance_policy_not_found`, `interbank_loan_not_found`, `interbank_offer_not_found`, `ladder_not_found`, `locker_not_found`, `lot_not_found`, `news_not_found`, `not_found`, `offer_not_found`, `order_not_found`, `otc_desk_not_found`, `partner_not_found`, `prediction_market_not_found`, `profile_not_found`, `quest_not_found`, `quiet_deal_not_found`, `rfq_quote_not_found`, `rfq_request_not_found`, `rival_not_found`, `rule_not_found`, `sku_not_found`, `stream_disabled`, `trace_revision_unavailable`, `trace_tick_unavailable`, `wanted_ad_not_found` |
+| 409 Conflict | `already_certified`, `already_in_league`, `already_redeemed`, `armory_insufficient_credits`, `armory_pass_limit`, `armory_redeem_limit`, `business_disabled`, `catching_up`, `certification_limit`, `challenge_limit`, `challenge_not_available`, `choice_required`, `code_exists`, `collateral_locked`, `credit_loan_exists`, `credit_no_loan`, `daily_contract_limit`, `game_case_unavailable_event`, `game_case_unavailable_season`, `house_credit_budget_exceeded`, `idempotency_key_reused`, `insufficient_battle_bots`, `insufficient_shop_value`, `instrument_cap_exceeded`, `instrument_disabled`, `insurance_disabled`, `insurance_insolvent`, `interbank_disabled`, `item_not_tradable`, `job_limit`, `limit_reached`, `locker_limit`, `lot_has_bids`, `lot_limit`, `lot_not_open`, `ltv_exceeded`, `margin_grace_active`, `market_closed`, `market_events_disabled`, `market_quote_stale`, `no_active_session`, `not_in_league`, `offer_not_pending`, `office_item_locked`, `order_limit`, `order_not_open`, `otc_limit`, `paused_required`, `population_already_initialized`, `population_disabled`, `population_not_initialized`, `prediction_cap_exceeded`, `pricebook_busy`, `profile_already_retired`, `profile_delete_blocked`, `profile_limit`, `profile_name_taken`, `profile_retired`, `quest_not_available`, `quest_not_completed`, `quiet_cooling_off`, `quiet_deal_not_pending`, `quiet_limit`, `realism_disabled`, `rfq_disabled`, `rfq_not_open`, `scenario_disabled`, `session_active`, `session_mismatch`, `shop_trade_conflict`, `stale_season_claim`, `telemetry_disabled`, `tracker_full`, `vault_buyback_suspended`, `vault_checkout_conflict`, `vault_intake_full`, `vault_offer_stale`, `vault_out_of_stock`, `vault_quota_exceeded`, `vault_reserve_low`, `wanted_ad_closed` |
 | 410 Gone | `armory_offer_expired`, `code_revoked`, `expired` |
 | 413 Payload Too Large | `payload_too_large` |
 | 415 Unsupported Media Type | `unsupported_media_type` |
 | 422 Unprocessable Entity | `invalid_request` (JSON decoded but required field/type invalid) |
 | 429 Too Many Requests | `rate_limited` (read/mutation rate limit, client-error reporting or operator-auth throttling; includes `Retry-After`) |
-| 500 Internal Server Error | `cookie_error`, `image_unavailable`, `internal_error` |
+| 500 Internal Server Error | `cookie_error`, `image_unavailable`, `internal_error`, `telemetry_export_too_large` |
 | 503 Service Unavailable | `games_unavailable`, `sse_unavailable` (concurrent `/api/events` subscriber cap reached), `writer_lock_lost` (mutating API calls after this process lost the PostgreSQL writer lock; `/api/ready` also uses HTTP 503 with its readiness JSON shape) |
 | 504 Gateway Timeout | `request_timeout` (safe non-SSE `GET`/`HEAD` request exceeded `REQUEST_TIMEOUT_SECS`; mutations are not cancelled) |
 
@@ -855,7 +870,7 @@ Liveness, database reachability and loaded data versions/counts. No auth.
   "catalog_version": "1.0.0",
   "content_version": "1.0.0",
   "catalog_counts": { "categories": 17, "rarities": 19, "collections": 110, "base_items": 17969, "skus": 38330, "containers": 473 },
-  "content_counts": { "contacts": 12, "quests": 271, "titles": 28, "world_events": 5, "flash_events": 19, "macro_events": 6, "predictions": 9, "rival_challenges": 8, "firms": 28, "office_items": 28 }
+  "content_counts": { "contacts": 12, "quests": 271, "titles": 28, "world_events": 5, "flash_events": 19, "macro_events": 6, "predictions": 12, "rival_challenges": 8, "firms": 28, "office_items": 28 }
 }
 ```
 
@@ -1144,7 +1159,7 @@ Public config subset for the app shell and profile picker. No auth.
     "world_events": 5,
     "flash_events": 19,
     "macro_events": 6,
-    "predictions": 9,
+    "predictions": 12,
     "rival_challenges": 8,
     "firms": 28,
     "office_items": 28
@@ -1654,9 +1669,12 @@ rows include `read` (server-persisted) and `read_at_ms` (real UTC ms or
 `null`); `trade_lock_expired` rows additionally include optional `lock_scope`
 (`market|non_market|both`), omitted for unrelated kinds. `contacts` is keyed
 by the twelve fixed contact ids. `lock_rules` are
-the active game-time lock durations (purchase 30 game minutes, reward 6 game
-hours, offer expiry 12 game hours) plus the default trade-lock multiplier in
-bps.
+the active game-time lock durations: `purchase_lock_ms` is the effective
+selected trade-hold duration from `world.purchase_lock_ms()` (30 game minutes
+for default `game_30m`, or `realism_trade_hold_ms` / 7 days when
+`trade_hold_profile` is `realism_7d`, including the active trade-lock
+multiplier), plus reward 6 game hours, offer expiry 12 game hours and the
+default trade-lock multiplier in bps.
 
 **Errors:** `401 unauthorized`; `409 no_active_session`, `409
 session_mismatch`, `409 profile_retired`.
@@ -2087,7 +2105,9 @@ as retire (speed → x1, `session_ended_at_ms` set, deferred catch-up window
 preserved). The complete retirement cleanup runs first (cancel/refund open
 Market orders/ladders/icebergs, Exchange offers, Wanted ads, Quiet deals, Lot
 House lots/bids, prediction positions, credit loans/collateral, office/league
-rival state and residual escrow). If any open reference still remains after
+rival state and residual escrow; any remaining profile Market/Vault Balance is
+remitted back to the external sector with explicit ledger entries so total
+cash stays equal to tracked external net inflow). If any open reference still remains after
 cleanup the endpoint fails closed with `409 profile_delete_blocked` and a
 `blockers` array (for example `["active_session"]`, `["market_orders"]`,
 `["wanted_ads"]`, `["live_lots_or_bids"]`) without partial mutation. On
@@ -2214,7 +2234,8 @@ Read-only operator money-supply and macro-ledger summary. Requires
 `Authorization: Bearer <OPERATOR_KEY>`. Reports the total cash in profile,
 agent/venue and house wallets (including escrow), wallet splits, tracked
 external-sector net inflow/issuance/remittance, house fees, minted capital
-categories, prediction-pool and credit-issuance tracking, conservation residual (`total_cents - external_net_inflow_cents`,
+categories, prediction-pool, config-gated instrument escrow (`instrument_pools_cents`)
+and credit-issuance tracking, conservation residual (`total_cents - external_net_inflow_cents`,
 zero for a conserved fresh world), wallet/active-agent counts and macro-account
 mirrors. No secrets, profile names or PII are included.
 
@@ -2232,6 +2253,7 @@ mirrors. No secrets, profile names or PII are included.
   "profiles_cents": 0,
   "agents_cents": 104820000,
   "prediction_pools_cents": 0,
+  "instrument_pools_cents": 0,
   "house_cents": 27000000,
   "escrow_cents": 0,
   "external_net_inflow_cents": 131820000,
@@ -2406,6 +2428,173 @@ writer_lock_lost`. Response: `{ revision, world_time_ms, mode, stress,
 active_agents_before, active_agents_after, active_delta, by_archetype, warning
 }`. Broadcasts a `revision` SSE event with `reason:
 "operator_economy_population"` and logs an audit line.
+
+### `GET /api/operator/economy/trace`
+
+Operator-auth bounded event/command trace and time-travel replay debugger
+(T51). The engine records every committed mutation/operator command into a
+bounded structured log (`crates/engine/src/event_log.rs`): monotonic `seq`,
+`revision`, `tick`, `world_time_ms`, sanitized `command`, optional
+`agent_id`/`account_id`/`venue`/`amount_cents`, sanitized `refs` (sensitive
+keys such as tokens, cookies, sessions, secrets, passwords and keys are stored
+as `<redacted>`), per-command `account_deltas` from the new ledger rows,
+deterministic entry `fingerprint` and the deterministic top-level world patch
+used for replay. Entries are capped by count (default 512, max 4096) and
+serialized bytes (default 24 MiB, max 64 MiB, checkpoint excluded); when caps
+are exceeded the oldest entries are pruned deterministically, their patches
+advance the embedded checkpoint, and an entry whose patch alone exceeds the
+cap deterministically rebases the checkpoint instead of retaining an oversized
+patch. T47 journal/snapshot durability remains unchanged. Server capture derives
+account deltas from newly appended ledger rows; `venue` from an explicit route
+metadata hint or inferred from changed world partitions; `agent_id` when a
+profile/account or new tape actor resolves to an autonomous agent; SKU refs
+from new tape prints and explicit operator/player command metadata (for example
+`market.order.create` records `sku`, catalog-enriched `base_id`, kind/side and
+integer-cent amount); optional fields may be absent for commands that do not
+have them. Log validation checks checkpoint revision/schema/fingerprint,
+checkpoint tick vs embedded `ticks_processed`, hydrated checkpoint invariant
+validity, entry seq/revision/tick/world-time monotonicity, delta chain, entry
+fingerprints, retained byte total and caps.
+
+Query parameters (`BTreeMap` query parsing through the shared pagination
+helpers): `limit` (default 50, cap 200), offset `cursor` (`p:<offset>`),
+`command` exact case-insensitive filter, `venue`, `profile_id`, and exactly
+one of `revision` or `tick` for reconstruction (`revision=<n>` reconstructs the
+exact retained/checkpoint revision; `tick=<n>` replays to the last retained
+entry with `tick <= n`, falling back to the checkpoint outcome when no retained
+entry has `tick <= n` and `n == checkpoint_tick`). Both `revision` and `tick`
+together or malformed numbers return `400 invalid_request`; unavailable
+reconstruction targets return `404 trace_revision_unavailable` or
+`404 trace_tick_unavailable`; corrupt or invalid logs return
+`400 invalid_event_log`. The response is read-only and
+operator-auth (`auth_class: "operator_bearer"`,
+`redaction: "aggregate_trace_no_secrets"`) with:
+
+- `revision`, `world_time_ms`, `server_time_ms`, `total`, `limit`,
+  `next_cursor`, `has_more` and the incremental aggregate `projection`
+  (`entry_count`, `by_command`, `by_venue`, `total_amount_cents`,
+  `account_delta_count`, `account_delta_total_cents`, `last_seq`,
+  `last_revision`, `first_revision`).
+- `reconstruction`: `{ requested_revision, requested_tick, revision, tick,
+  world_time_ms, state_fingerprint, matches_live_world, entries_replayed }`;
+  `state_fingerprint` is the deterministic 16-hex FNV-1a snapshot fingerprint
+  of the reconstructed world and `matches_live_world` is true only when both
+  the fingerprint and revision equal the live world.
+- `items` newest-first: sanitized metadata, `account_name`/`agent_name`
+  resolved from profiles/firms, `refs` plus `resolved_refs` (SKU/base/container
+  catalog display names and profile/firm names), `amount_cents`/`amount_usd`
+  (`$` formatted USD) and `account_deltas` with `profile_id`, `profile_name`,
+  `wallet`, `kind`, `amount_cents`, `amount_usd`, `balance_after_cents`,
+  `balance_after_usd`. Raw world patches/deltas, cookies, session ids,
+  operator/session secrets and log checkpoint snapshots are never returned.
+
+Offline CLI debugging reads the same bounded log format:
+`vault730-server trace --log <replay-log.json> [--data-dir data] [--revision N]
+[--tick T] [--json]` replays the log deterministically, resolves names/USD and
+refuses invalid/non-monotonic/corrupt logs with a nonzero exit and structured
+error text. `cargo test -p engine --test replay_debugger` covers
+checkpoint+log identical fingerprints, invalid/non-monotonic/corrupt
+rejection, retention caps, redaction, incremental projections and 64-bit
+integer money.
+
+**Errors:** `400 invalid_request`, `400 invalid_event_log`,
+`404 trace_revision_unavailable`, `404 trace_tick_unavailable`,
+`401 unauthorized`, `403 forbidden`, `429 rate_limited`.
+
+### `POST /api/operator/economy/scenarios/run`
+
+Config-gated multi-world offline scenario runner (T52) mounted only when
+`simulation.scenario.enabled` is true in the loaded content config; without
+the flag the route is absent (404) and default API/state/metrics are
+unchanged. Each scenario builds an isolated deterministic in-memory world from
+the loaded catalog/content/config at a fixed scenario epoch and advances the
+requested days; the live production world and persistence store are never
+locked, mutated or saved (`live_world_untouched: true`), and production remains
+single-writer. Request body is a strict `ScenarioBatch` JSON object
+`{ "scenarios": [ScenarioSpec, ...] }` with `deny_unknown_fields` at every
+level: `ScenarioSpec { id, seed, days, speed?, population?, volatility?,
+rules? }`. `id` is 1..=64 safe ASCII chars and unique per batch; `days` is
+1..=`simulation.scenario.max_days` (hard cap 365); effective `speed`
+(`speed` override or `clock.default_speed`) must be an allowed
+`clock.speed_presets` entry and `clock.default_speed` itself must also be an
+allowed preset; effective `clock.tick_ms` (including a `rules.tick_ms`
+override) must be positive and divide `86,400,000` ms (one game day) exactly
+(no floor rounding); `population` overrides `enabled`,
+`include_founders`, `bands` (canonical archetype keys, positive counts merged
+over defaults), `stress_multiplier_bps`, `max_active`, `max_archived`;
+`volatility` overrides `daily_drift_max_bps`, `daily_mean_reversion_bps`,
+`tick_mean_reversion_bps`, `max_tick_move_bps`, `event_shock_max_bps`,
+`momentum_weight_bps`, `speed_amplification_max_bps`; `rules` overrides
+`tick_ms`, `max_profiles`, `max_order_units`, `max_pending_orders`,
+`trade_lock_multiplier_default_bps`. The effective cloned config must pass the
+full config validator (otherwise `400 invalid_scenario`). Batch limit is
+`simulation.scenario.max_scenarios` (exceeding returns `400
+scenario_limit_exceeded`); empty/duplicate ids/unknown fields/bad ranges/unknown
+archetypes return `400 invalid_scenario`. The runner is sequential/deterministic
+(offline `max_concurrent_runs` is a future concurrency cap; no shared worlds or
+threads are used).
+
+Response: `{ count, redaction: "aggregate_only_no_pii",
+live_world_untouched: true, results: [{ scenario_id, seed, days, speed,
+metrics }] }` in request order. `metrics` contains deterministic integer
+`ticks_processed`, `world_time_ms`, `active_agents`, `population_bands`,
+`total_money_cents`, `external_net_inflow_cents`,
+`conservation_residual_cents`, `conservation_ok`, `house_fees_cents`,
+`tape_fills`, `tape_volume_cents`, `predictions_resolved`, `volatility_bps`,
+`index_value_micros`, `index_change_24h_bps` and
+`metrics.state_fingerprint`. Telemetry is omitted from this response.
+
+**Errors:** `400 invalid_scenario`, `400 scenario_limit_exceeded`,
+`409 scenario_disabled` (defensive check if flag changes), `401 unauthorized`,
+`403 forbidden`, `429 rate_limited`, `500 internal_error`.
+
+### `POST /api/operator/economy/telemetry/export`
+
+Config-gated telemetry export (T52) mounted only when both
+`simulation.scenario.enabled` and `simulation.telemetry.enabled` are true;
+otherwise the route is absent (404). Request body has the same strict
+`ScenarioBatch` schema and validation as `scenarios/run`. Each scenario runs in
+an isolated world and returns a bounded, redacted telemetry document. Sampling
+uses `simulation.telemetry.{sample_interval_ticks, retention_ticks}`: one
+aggregate sample at most per sampled tick (so `max_events_per_tick >= 1` is
+respected with the fixed 11-field aggregate series schema; `max_series` remains
+a validated upper bound for future wider series and does not shrink this fixed
+schema), retained samples are `retention_ticks / sample_interval_ticks` capped
+at 512 and by `simulation.scenario.max_events_per_run`; older samples are
+dropped deterministically when retention is exceeded (`samples_total`,
+`samples_retained`, `truncated`). Each export has fixed field ordering and
+only aggregate integer fields: `format_version: 1`, `redaction:
+"aggregate_only_no_pii"`, `scenario_id`, `seed`, `days`, `speed`,
+`sample_interval_ticks`, `samples_total`, `samples_retained`, `truncated`,
+`state_fingerprint` and ascending-`tick` `samples` with `tick`,
+`world_time_ms`, `total_money_cents`, `external_net_inflow_cents`,
+`conservation_residual_cents`, `active_agents`, `tape_fills`,
+`tape_volume_cents`, `volatility_bps`, `index_value_micros`,
+`index_change_24h_bps`. No profile names/ids, accounts, labels, cookies,
+sessions, tokens, operator keys, raw actor ids or secrets are included.
+`TelemetryExport::to_json_string_bounded` deterministically drops the oldest
+samples until the JSON fits the 256 KiB per-export byte cap (or returns `500
+telemetry_export_too_large` if even metadata cannot fit). Response:
+`{ count, format_version: 1, redaction: "aggregate_only_no_pii", exports:
+[...] }` (maximum `max_scenarios` × per-export cap). Offline equivalent:
+`vault730-importer scenario --data-dir data --input scenarios.json
+[--telemetry] [--pretty]` prints the same metrics/telemetry JSON and fails
+with `scenario_disabled`/`telemetry_disabled`/`invalid_scenario` structured
+errors when the config gate is off or validation fails.
+
+**Scenario editor scope decision:** T52's optional web `ScenarioEditor.tsx`
+operator UI is intentionally not shipped (engine + CLI + operator routes only).
+Rationale: the feature is an offline/operator test tool disabled by default,
+must not change the default web bundle/routes, and the existing operator
+workflow already has authenticated HTTP/CLI access; adding a new frontend
+route and dependency surface for a config-gated P2 tool is outside the minimal
+risk scope. The strict schema/validation, deterministic runner, caps and
+redaction contracts above are the complete supported surface.
+
+**Errors:** `400 invalid_scenario`, `400 scenario_limit_exceeded`,
+`409 scenario_disabled`, `409 telemetry_disabled`,
+`500 telemetry_export_too_large`, `401 unauthorized`, `403 forbidden`,
+`429 rate_limited`, `500 internal_error`.
 
 ### `GET /api/operator/world`
 
@@ -3429,6 +3618,151 @@ Execute response (flattened): `revision`, `world_time_ms`, `stop_on_failure`,
 **Errors (basket shape/before running):** auth/session errors;
 `400 invalid_basket` (empty, too many legs). Per-leg errors are returned inside
 `legs[].error` using the same Market error codes.
+
+### `GET /api/market/order-profile`
+
+Public config-gated feature/capability summary for Market tickets and panels:
+`advanced_orders_enabled`, `pegged_orders_enabled`, `stop_orders_enabled`,
+`trailing_stop_enabled`, `maker_fee_bps`, `taker_fee_bps`, `maker_rebate_bps`,
+`latency_ticks`, `max_latency_ticks`, `max_working_orders_per_agent`,
+`max_queue_depth_per_level`, `queue_ttl_ticks`, `trade_hold_profile`,
+`trade_hold_ms`, `max_pegged_offset_bps`, `max_stop_slippage_bps`,
+`trigger_check_interval_ticks`, `rfq_enabled`, `stream_enabled`, `rfq` caps
+(`max_open_requests_per_agent`, `request_ttl_ticks`, `min_quote_size_units`,
+`max_quote_size_units`, `max_quotes_per_request`, `price_improvement_cap_bps`,
+`exposure_cap_cents`) and `stream` caps (`max_queue_events`,
+`event_ttl_ticks`, `max_events_per_tick`, `heartbeat_ticks`). The same object
+is embedded as `order_profile` on `GET /api/market/items/{sku}`. Defaults keep
+all advanced/RFQ/stream flags disabled, `trade_hold_profile: "game_30m"`,
+`trade_hold_ms: 1800000`, maker fee/rebate 0, taker fee 300 bps and
+`latency_ticks: 0`.
+
+### Advanced Market orders (T38, config-gated)
+
+`POST /api/market/orders/preview` and `POST /api/market/orders` accept the
+additive fields `trigger_price_cents`, `trigger_on` (`reference`|`last`|`trade`),
+`trail_offset_bps` and `peg_offset_bps` with order kinds `stop`, `stop_limit`,
+`trailing_stop` and `pegged` in addition to `limit`/`market`/`iceberg`. When the
+corresponding `simulation.order_profile` flags are disabled (default) these
+kinds return `400 invalid_order_kind` and legacy orders/fees/locks are
+unchanged. When `advanced_orders_enabled` is true:
+
+- Stops rest off-book with escrow locked (buys at the stop slippage cap, sells
+  in item escrow) and trigger only on their configured observed price
+  condition; the original order becomes `triggered` and an activated child
+  order executes atomically (stop-limit as a limit at `price_cents`, stop and
+  trailing stop as bounded-slippage market orders; failed activation releases
+  escrow). Trailing stops persist and update `trail_extreme_cents` from the
+  observed extreme and trigger on the configured retracement bps.
+- Pegged quotes are resting limit orders with `peg_offset_bps`; they reposition
+  with the reference inside `max_pegged_offset_bps` bounds without crossing the
+  book (buy escrow tracks price×qty).
+- Maker/taker fees use `maker_fee_bps`/`taker_fee_bps` on the maker/taker sides;
+  `maker_rebate_bps` is paid to the maker from collected house fees, conserving
+  cash with non-negative house net fee. Trade views add `buyer_fee_cents`,
+  `seller_fee_cents`, `maker_rebate_cents` (`fee_cents` keeps seller fee).
+  Previews include immediate buyer taker fees and the resting-buy maker-fee
+  reserve in `escrow_required_cents`; placement requires that available cash,
+  and the maker fee is checked before any fill mutation so insufficient buyer
+  fee leaves the resting order/escrow untouched.
+- Deterministic submission latency queues limit orders for `latency_ticks`
+  (bounded by `max_latency_ticks`, `max_queue_depth_per_level` queue cap,
+  `queue_ttl_ticks` expiry with escrow release) before they enter the book.
+- `trade_hold_profile` selects the purchase hold duration (`game_30m` uses the
+  legacy `locks.purchase_lock_ms` / 30-minute default; `realism_7d` selects
+  `realism_trade_hold_ms` / 7 days) across previews, fills and item locks.
+- `GET /api/market/orders` returns persisted trigger/peg/pending metadata on
+  `OrderView` (`trigger_price_cents`, `trigger_reference`, `trail_offset_bps`,
+  `trail_extreme_cents`, `triggered`, `activated_order_id`, `peg_offset_bps`,
+  `pending_until_tick`; `status` can be `triggered`). Cancelling a pending/
+  stop/pegged order clears its persisted advanced-order metadata entry;
+  triggered/filled terminal history entries are pruned with order history.
+
+### `GET /api/market/items/{sku}/book/stream` (T39, config-gated SSE)
+
+Disabled config returns `404 stream_disabled`. When `simulation.stream.enabled`
+is true this SSE endpoint (optional `depth` 1..=20) reuses the global
+`<epoch>-<seq>` event ids, bounded replay ring and coalescing semantics. It
+emits named `book_snapshot` frames (`type:"book_snapshot"`, `sku`, `revision`,
+`world_time_ms`, `depth`, bounded `bids`/`asks` levels `{price_cents, qty,
+order_count}`, `truncated`, `resync`, `resumed`), `book_delta` frames
+(`type:"book_delta"`, changed/removed level lists, `resync_required:false`,
+`truncated`), and `resync_required` frames (`reason`, `current_event_id`,
+`revision`) followed by a fresh snapshot when the `Last-Event-ID` is
+malformed/from another epoch/evicted or the client lags. `Last-Event-ID`
+resume semantics are snapshot-resume, not historical delta replay: a valid
+same-epoch id within the hub ring (or the latest id) produces a fresh bounded
+snapshot marked `resumed:true` and advances the cursor boundary (the hub
+records replay classification/metrics), while invalid/evicted/other-epoch ids
+emit `resync_required`. Per-SKU historical deltas are not retained. Deltas
+reconstruct the full snapshot exactly (including `truncated`); truncation-state
+changes, changes over the bounded delta budget (`depth*2`, capped by
+`stream.max_queue_events`) or oversized/backpressured bursts fall back to a
+full snapshot; payloads are bounded (`depth` ≤ 20).
+
+### RFQ / dark pool (T39, config-gated)
+
+All RFQ routes require a session cookie. When `simulation.rfq.enabled` is
+false every route returns `409 rfq_disabled` and creates no state or snapshot
+fields.
+
+- `POST /api/market/rfq/requests` — body `{sku, side, qty, price_cents,
+  client_request_id?}`; validates tradable SKU, qty min/max, exposure cap and
+  open-request cap; idempotent by trimmed `client_request_id` and
+  `X-Idempotency-Key`. Expiry/prune runs first; replay lookup then resolves
+  before status/cap/market validation so retries stay stable after reference
+  moves, cap changes or a filled request while the keyed record is still
+  retained (same key + matching body returns the existing request; a different
+  body returns `400 invalid_rfq_request`). If expiry or bounded retention has
+  already evicted the record, normal create validation applies instead.
+  Returns `{revision, world_time_ms, request}`.
+- `POST /api/market/rfq/requests/{id}/cancel` — requester cancels and releases
+  all open quotes' escrow; returns the cancelled request view even when the
+  just-cancelled terminal record is immediately evicted by retention pruning.
+- `POST /api/market/rfq/requests/{id}/quotes` — provider submits body
+  `{price_cents, qty?, client_quote_id?}`; side is opposite the request, price
+  respects the request limit and `price_improvement_cap_bps` reference band,
+  qty matches request, and the provider's side is escrowed upfront (items for
+  sells, Market cash for buys). Idempotency by trimmed `client_quote_id` and
+  `X-Idempotency-Key` resolves after expiry/prune but before
+  request-status/reference-band/cap checks so retries after reference moves or
+  request fills return the existing quote while it remains retained; if expiry
+  or bounded retention already evicted it, normal validation applies. Returns
+  `{revision, world_time_ms, quote}`.
+- `POST /api/market/rfq/quotes/{id}/cancel` — provider cancels and releases
+  escrow; returns the cancelled quote view even when retention pruning evicts
+  the newly terminal quote immediately.
+- `POST /api/market/rfq/quotes/{id}/accept` — requester executes atomically
+  (`X-Idempotency-Key` supported); settles via the fill pipeline, consumes
+  escrow, releases every sibling open quote for the request with terminal
+  `cancelled` status and full provider escrow refund, updates supply ledger
+  and tape, and returns `{revision, world_time_ms, trade, fill}`. Executed
+  trades print to the Global Tape under venue `otc` with related ids
+  `rfq_request:<id>`, `rfq_quote:<id>`, `rfq_trade:<id>` and receipt
+  `attribution: "otc_tape_rfq_receipt"`; quote price/provider stay dark to
+  unrelated accounts until execution.
+- `GET /api/market/rfq` — viewer-scoped `{enabled, requests, quotes, trades,
+  revision, world_time_ms}`; open requests are visible as a board, quotes only
+  to the requester and provider, receipts only to buyer/seller; all lists are
+  bounded to 100 entries. Persisted state is bounded too: oldest terminal
+  requests (and their terminal quotes), terminal quotes and executed trades are
+  pruned to `MAX_RFQ_REQUESTS=32`, `MAX_RFQ_QUOTES=64` and
+  `MAX_RFQ_TRADES=32`; open/escrowed records are never pruned. Expired open
+  requests/quotes are released deterministically on tick/operation.
+
+### `POST /api/market/sor/preview`
+
+Public read-only (optional session cookie supplies acting owner for self-trade
+exclusion). Body `{sku, side, qty, limit_price_cents?, fee_bps?,
+exclude_owner_id?, include_derived? (default true)}`. Walks bounded executable
+book levels (real orders + optional derived account-backed quotes, max 20
+levels), honors limit price and explicit fee bps (defaults to active advanced
+taker fee, else 0), excludes acting-owner liquidity and returns `{revision,
+world_time_ms, preview}` with `qty_requested/qty_filled/qty_unfilled`,
+`fee_bps`, `gross_cents`, `fee_cents`, `net_cents`, average price/net,
+`limit_price_cents`, `levels[]` (`price_cents`, `qty`, `gross_cents`,
+`fee_cents`, `net_cents`, `sources`, `owner_labels`, `quote_ids`), `sources`,
+`fully_routed`, `ownership_excluded`, `derived_included`.
 
 ### `GET /api/tape`
 
@@ -7481,6 +7815,42 @@ Endpoints:
   bullish_bps, bearish_bps, neutral_bps, sample_size, updated_at_ms,
   analysts, signal_board, revision, world_time_ms}`; sentiment samples active
   registered firms (content fallback before initialization).
+- `GET /api/analyst/track-records` — public, read-only T56 view:
+  `{enabled, records: [AnalystTrackRecordView], metrics: ForecastMetrics,
+  rumor_cycles: [RumorCycleRecord], revision, world_time_ms}`. Records are
+  derived from T44 `forecasts.stats` (issued/updates/evaluated/correct,
+  accuracy_bps=correct*10000/evaluated, score_bps, bias_bps) and `metrics` is
+  the exact T44 aggregate; no duplicate model is maintained. Sorted by score,
+  accuracy, evaluated, firm id and capped at 128. With
+  `simulation.realism.enabled=false` returns `enabled:false` and empty
+  records/cycles without mutating state.
+- T56 mutation APIs (`create_sponsor_contract`, `counter_wanted_ad`,
+  `respond_wanted_counter`) are engine-only manual APIs in this release (no
+  HTTP mutation routes or automatic tick/bot callers); auction-strategy APIs
+  are engine-only and also run automatically on the realism tick when enabled.
+  The HTTP surfaces below are read-only views.
+- `GET /api/realism/overview` — public, read-only T56 overview:
+  `{enabled, sponsor_contracts, sponsor_stories, total_sponsor_paid_cents,
+  total_external_sponsor_cents, track_records, rumor_cycles, negotiations,
+  negotiation_rounds, auction_events, prediction_depth, revision,
+  world_time_ms}`. Sponsor/league stories and negotiation rows expose public
+  labels and USD-ready integer cents only. Disabled config returns an empty
+  `enabled:false` view and never mutates state or revision. `GET
+  /api/agents/{id}` additively includes `sponsorships` and
+  `analyst_track_record` when T56 is enabled.
+- `GET /api/event-markets` — public, read-only T57 view:
+  `{enabled, scheduled: [MarketEventView], history: [MarketEventView],
+  total_scheduled, total_resolved, total_yes, total_no, effects_applied_count,
+  revision, world_time_ms}`. Each row carries template/family/name,
+  target SKUs and display names, scheduled start/resolve times, bounded
+  demand/supply/attention bps, `status` (`scheduled`/`active`/`resolved`),
+  `effects_applied`, and `outcome_yes` (`null` until the scheduled resolution
+  time, then boolean). `GET /api/legacy-hall` additively exposes bounded
+  `season_champions` and `narrative_event_history` (empty while T57 is
+  disabled). With `simulation.market_events.enabled=false` the event-markets
+  route returns an empty `enabled:false` view without mutation and the
+  legacy-hall history array is empty. T57 state is sparse and snapshot-omitted
+  while empty.
 
 ### Trader leagues, seasons and leaderboard
 
@@ -7911,6 +8281,55 @@ explicit operations and leaves tick/state/snapshot unchanged. New ledger kinds
 `investor_buyback`, `interbank_lending`, `interbank_repayment`,
 `interbank_interest`, `insurance_premium`, `insurance_claim` and
 `default_auction_proceeds` are filterable in both ledger endpoints.
+
+## Deep fundamentals and derivative instruments (Tasks T44/T45, engine-only)
+
+Tasks T44/T45 are implemented as engine-only, config-gated APIs in this
+release; no HTTP routes, DTOs or web panels are added. Disabled defaults leave
+snapshots byte-identical (fields omitted while empty) and return no state/API
+delta; the server only maps the new engine error codes (`400
+invalid_instrument`, `404 instrument_not_found`, `409 instrument_disabled`,
+`409 instrument_cap_exceeded`) and exposes the additive money-supply field
+above.
+
+- **T44 deep fundamentals** (`crates/engine/src/valuation/fundamental.rs`,
+  `crates/engine/src/sim/{forecast,hedge}.rs`): `simulation.fundamentals`
+  gains optional booleans `demand_cycles_enabled` and
+  `forecast_tracking_enabled` (both default false and omitted from serialized
+  defaults). When enabled, deterministic cycle/demand shocks and supply shocks
+  move fundamental anchors/agent fair values within existing collars;
+  `record_fundamental_demand_shock`, `record_fundamental_supply_shock`,
+  `fundamental_series` (bounded <= 120 points) and `fundamental_metrics`
+  expose observable state. `record_analyst_forecast`,
+  `update_analyst_forecasts`, `latest_analyst_forecast`,
+  `analyst_forecast_stats` and `analyst_forecast_metrics` track bounded
+  pending forecasts and per-firm accuracy/bias/score for T56 public display
+  (`ForecastState` omitted while empty, hard caps 128 pending / 256 stats,
+  idempotent per-tick hook). `plan_portfolio_hedge` / `execute_portfolio_hedge`
+  are manual-only engine APIs (not auto-scheduled by the simulation tick) that
+  trim over-cap SKU exposure through normal Market IOC sells with real
+  accounts/fees/ledger and rebalance cadence (omitted defaults/disabled
+  configs return `None` and mutate nothing).
+- **T45 derivative instruments** (`crates/engine/src/instruments.rs`): optional
+  `simulation.instruments` config section (default disabled and omitted from
+  serialized defaults) with `max_instruments`, `max_basket_legs`,
+  `max_position_cents`, `max_pool_cents`, `max_payout_cents`, `fee_bps` and
+  price bounds validated in domain/importer. `create_index_instrument`
+  (weighted basket legs summing 10 000 bps), `create_event_instrument`
+  (event-linked/oracle hook), `preview_instrument_trade` /
+  `execute_instrument_trade` (integer CPMM YES/NO shares, Vault Balance debit,
+  House fees), `settle_instrument`, `void_instrument`,
+  `set_instrument_oracle_outcome`, `observe_instruments` and
+  `on_instruments_tick` implement real collateral escrow, deterministic
+  settlement/refund and bounded state (<= 64 price points, <= 256 events,
+  <= 128 positions per instrument). Ledger kinds `instrument_escrow`,
+  `instrument_trade` and `instrument_settlement` are filterable in ledger
+  endpoints; instrument pool+collateral escrow is counted in
+  `instrument_pools_cents` for money-supply conservation. Hydration preserves
+  and clamps non-empty escrow-backed state even if rules disable instruments
+  (blocking new creation/trading while allowing existing contracts to
+  settle/void; oversized non-empty position sets fail closed). T57 can create
+  event contracts and feed oracle/observed outcomes through the exposed hooks.
 
 ## Office / HQ (Task 10, cosmetic)
 

@@ -1757,24 +1757,19 @@ fn legacy_hydration_defers_bot_cancel_and_wallet_side_effects_to_tick() {
         .map(|bot| bot.actor_id.clone())
         .expect("bot");
     // Fund the bot for both escrows and place overpriced wanted + buy order.
-    old.credit_venue_wallet(
-        &bot_actor,
-        Wallet::Vault,
-        overpriced.saturating_mul(4),
-        engine::ledger::LedgerKind::ExternalFlow,
-        None,
-        "test funding",
-        T0,
-    );
-    old.credit_venue_wallet(
-        &bot_actor,
-        Wallet::Market,
-        overpriced.saturating_mul(4),
-        engine::ledger::LedgerKind::ExternalFlow,
-        None,
-        "test funding",
-        T0,
-    );
+    for wallet in [Wallet::Vault, Wallet::Market] {
+        engine::economy::fund_external_contribution(
+            &mut old,
+            &bot_actor,
+            wallet,
+            overpriced.saturating_mul(4),
+            engine::economy::ExternalFundingKind::EntrantCapital,
+            Some("promo_booms_hydration_test_funding".to_string()),
+            "test funding",
+            T0,
+        )
+        .expect("fund bot");
+    }
     let ad = old
         .create_actor_wanted_ad(
             &bot_actor,

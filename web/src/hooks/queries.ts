@@ -187,6 +187,15 @@ export function useMarketItems(params: MarketItemsQuery, enabled = true) {
   })
 }
 
+export function useMarketOrderProfile() {
+  return useQuery({
+    queryKey: ['market', 'order-profile'],
+    queryFn: () => marketApi.orderProfile(),
+    staleTime: 60_000,
+    retry: false,
+  })
+}
+
 export function useMarketDetail(sku: string | undefined) {
   return useQuery({
     queryKey: queryKeys.market.detail(sku ?? ''),

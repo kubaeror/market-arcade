@@ -50,6 +50,8 @@ enum Command {
     ValidateGames(ValidateGamesArgs),
     /// Run the headless balance harness (scripted profiles + bots, metrics)
     Harness(HarnessArgs),
+    /// Run config-gated offline deterministic scenarios and optional telemetry export
+    Scenario(ScenarioArgs),
 }
 
 #[derive(Debug, Args)]
@@ -191,6 +193,22 @@ struct HarnessArgs {
     population: String,
 }
 
+#[derive(Debug, Args)]
+struct ScenarioArgs {
+    /// Data directory containing catalog.json and content/
+    #[arg(long, default_value = "data")]
+    data_dir: PathBuf,
+    /// Strict scenario batch JSON file ({"scenarios":[...]})
+    #[arg(long)]
+    input: PathBuf,
+    /// Emit capped/redacted aggregate telemetry export instead of metrics only
+    #[arg(long)]
+    telemetry: bool,
+    /// Pretty-print JSON output
+    #[arg(long)]
+    pretty: bool,
+}
+
 fn main() {
     let cli = Cli::parse();
     if let Err(err) = run(cli) {
@@ -211,7 +229,19 @@ fn run(cli: Cli) -> anyhow::Result<()> {
         Command::GenGames(args) => run_gen_games_command(&args),
         Command::ValidateGames(args) => run_validate_games_command(&args),
         Command::Harness(args) => run_harness_command(&args),
+        Command::Scenario(args) => run_scenario_command(&args),
     }
+}
+
+fn run_scenario_command(args: &ScenarioArgs) -> anyhow::Result<()> {
+    let output = importer::scenario::run_scenario_cli(&importer::scenario::ScenarioCliOptions {
+        data_dir: args.data_dir.clone(),
+        input: args.input.clone(),
+        telemetry: args.telemetry,
+        pretty: args.pretty,
+    })?;
+    println!("{output}");
+    Ok(())
 }
 
 fn print_pricebook_summary(label: &str, summary: &PriceBookValidationSummary) {
