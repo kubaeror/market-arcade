@@ -276,6 +276,10 @@ fn malformed_command_corpus_never_panics_or_breaks_invariants() {
                         max_price_per_unit_cents: (next() % 2 == 0).then(|| pick_i64(next())),
                         min_price_per_unit_cents: (next() % 2 == 0).then(|| pick_i64(next())),
                         quote_id: (next() % 2 == 0).then(|| pick_string(next(), "quote_1")),
+                        trigger_price_cents: (next() % 2 == 0).then(|| pick_i64(next())),
+                        trigger_on: (next() % 2 == 0).then(|| pick_string(next(), "last")),
+                        trail_offset_bps: (next() % 2 == 0).then(|| pick_i64(next())),
+                        peg_offset_bps: (next() % 2 == 0).then(|| pick_i64(next())),
                     };
                     let preview = world.preview_order(&profile, &request);
                     assert!(
