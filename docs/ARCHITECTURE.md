@@ -731,7 +731,9 @@ Exchange offers shared with another local profile). Private state removed:
 owned inventory, progression, office/guestbook rows, credit account, trade
 journal, offline report, league/rival/Quiet records, private Exchange/OTC
 history, rolling vault intake quotas, idempotency cache entries and MIB
-signals. Missing/already-deleted
+signals. Remaining profile Market/Vault balances are remitted to the external
+sector with explicit ledger entries before the wallet row is removed, keeping
+money conservation exact. Missing/already-deleted
 profiles return `ProfileNotFound`. `World::purge_retired_profiles(before_ms,
 limit)` (operator `POST /api/operator/profiles/purge`) removes quiesced
 retired profiles in deterministic oldest-first batches applying the same

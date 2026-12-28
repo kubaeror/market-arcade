@@ -2105,7 +2105,9 @@ as retire (speed → x1, `session_ended_at_ms` set, deferred catch-up window
 preserved). The complete retirement cleanup runs first (cancel/refund open
 Market orders/ladders/icebergs, Exchange offers, Wanted ads, Quiet deals, Lot
 House lots/bids, prediction positions, credit loans/collateral, office/league
-rival state and residual escrow). If any open reference still remains after
+rival state and residual escrow; any remaining profile Market/Vault Balance is
+remitted back to the external sector with explicit ledger entries so total
+cash stays equal to tracked external net inflow). If any open reference still remains after
 cleanup the endpoint fails closed with `409 profile_delete_blocked` and a
 `blockers` array (for example `["active_session"]`, `["market_orders"]`,
 `["wanted_ads"]`, `["live_lots_or_bids"]`) without partial mutation. On
