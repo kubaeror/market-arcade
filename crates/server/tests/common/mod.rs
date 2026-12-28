@@ -78,7 +78,7 @@ pub fn test_config_with_helpers(seed: u64, test_helpers: bool) -> ServerConfig {
 /// `/api/session/select` cannot trigger an unintended synchronous catch-up
 /// tick in fast tests. Restarts preserve the persisted clock for monotonic
 /// recovery assertions.
-async fn align_fresh_world_clock(state: &AppState) {
+pub async fn align_fresh_world_clock(state: &AppState) {
     let mut world = state.world.lock().await;
     let tick_ms = world.rules.tick_ms.max(1);
     let now = server::state::now_ms();
