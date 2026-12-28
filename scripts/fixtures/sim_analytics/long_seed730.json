@@ -1,0 +1,250 @@
+{
+  "long": true,
+  "seed": 730,
+  "days": 14,
+  "total_ms": 654321,
+  "agents": [
+    {
+      "difficulty": "casual",
+      "ticks": 4032,
+      "realized_profit_cents": 24500,
+      "net_worth_cents": 321500,
+      "bot_active": 1000,
+      "bot_actions": 74200,
+      "quiet_share_bps": 360,
+      "inflation_supply_growth_bps": 4200,
+      "snapshot_compressed_bytes": 2480000,
+      "tape_fills_total": 48900,
+      "population_bands": {
+        "analyst": 50,
+        "casual_cohort": 250,
+        "collector_fund": 90,
+        "flipper": 220,
+        "market_maker": 100,
+        "sniper": 120,
+        "unboxer_alchemist": 120,
+        "whale": 50
+      },
+      "venue_fills": {
+        "exchange": 2100,
+        "lot": 700,
+        "market": 31000,
+        "quiet": 1500,
+        "vault": 13600
+      },
+      "venue_volume_cents": {
+        "exchange": 70000000,
+        "lot": 33000000,
+        "market": 1200000000,
+        "quiet": 19000000,
+        "vault": 560000000
+      },
+      "deep": {
+        "scenario": "casual",
+        "cash_conservation_residual_cents": 0,
+        "supply_total_cents": 275000000,
+        "external_net_inflow_cents": 275000000,
+        "house_fees_cents": 6200000,
+        "ledger_live_units": 210000,
+        "ledger_minted_units": 260000,
+        "ledger_burned_units": 50000,
+        "ledger_live_unique_instances": 31000,
+        "snapshot_compressed_bytes": 2480000,
+        "snapshot_uncompressed_bytes": 39200000,
+        "snapshot_roundtrip_equal": true,
+        "deadline_ticks": 4032,
+        "deadline_stage_runs": 52416,
+        "deadline_late_skips": 0,
+        "deadline_missed_stage_ticks": 0,
+        "tape_entries": 48900,
+        "ledger_entries": 210000,
+        "archived_agents": 24,
+        "frozen_agents": 12,
+        "wealth_participants": 1000,
+        "wealth_gini_bps": 3600,
+        "wealth_top_1_share_bps": 2100,
+        "wealth_top_10_share_bps": 4600,
+        "wealth_total_net_worth_cents": 268000000
+      },
+      "invariants": {
+        "runs": 2,
+        "checks_run": 30,
+        "checks_passed": 30,
+        "registry_size": 15,
+        "scope_skus": 96,
+        "total_samples": 8192,
+        "check_samples": {},
+        "checks": {}
+      }
+    },
+    {
+      "difficulty": "standard",
+      "ticks": 4032,
+      "realized_profit_cents": 18900,
+      "net_worth_cents": 309400,
+      "bot_active": 1000,
+      "bot_actions": 76800,
+      "quiet_share_bps": 350,
+      "inflation_supply_growth_bps": 4200,
+      "snapshot_compressed_bytes": 2492000,
+      "tape_fills_total": 50200,
+      "population_bands": {
+        "analyst": 50,
+        "casual_cohort": 250,
+        "collector_fund": 90,
+        "flipper": 220,
+        "market_maker": 100,
+        "sniper": 120,
+        "unboxer_alchemist": 120,
+        "whale": 50
+      },
+      "venue_fills": {
+        "exchange": 2200,
+        "lot": 750,
+        "market": 31900,
+        "quiet": 1600,
+        "vault": 13750
+      },
+      "venue_volume_cents": {
+        "exchange": 73000000,
+        "lot": 35000000,
+        "market": 1240000000,
+        "quiet": 20000000,
+        "vault": 580000000
+      },
+      "deep": {
+        "scenario": "standard",
+        "cash_conservation_residual_cents": 0,
+        "supply_total_cents": 276000000,
+        "external_net_inflow_cents": 276000000,
+        "house_fees_cents": 6500000,
+        "ledger_live_units": 211000,
+        "ledger_minted_units": 261000,
+        "ledger_burned_units": 50000,
+        "ledger_live_unique_instances": 31500,
+        "snapshot_compressed_bytes": 2492000,
+        "snapshot_uncompressed_bytes": 39400000,
+        "snapshot_roundtrip_equal": true,
+        "deadline_ticks": 4032,
+        "deadline_stage_runs": 52416,
+        "deadline_late_skips": 0,
+        "deadline_missed_stage_ticks": 0,
+        "tape_entries": 50200,
+        "ledger_entries": 214000,
+        "archived_agents": 24,
+        "frozen_agents": 12,
+        "wealth_participants": 1000,
+        "wealth_gini_bps": 3700,
+        "wealth_top_1_share_bps": 2200,
+        "wealth_top_10_share_bps": 4700,
+        "wealth_total_net_worth_cents": 268800000
+      },
+      "invariants": {
+        "runs": 2,
+        "checks_run": 30,
+        "checks_passed": 30,
+        "registry_size": 15,
+        "scope_skus": 96,
+        "total_samples": 8192,
+        "check_samples": {},
+        "checks": {}
+      }
+    },
+    {
+      "difficulty": "hardcore",
+      "ticks": 4032,
+      "realized_profit_cents": 9800,
+      "net_worth_cents": 284100,
+      "bot_active": 1000,
+      "bot_actions": 79100,
+      "quiet_share_bps": 330,
+      "inflation_supply_growth_bps": 4200,
+      "snapshot_compressed_bytes": 2505000,
+      "tape_fills_total": 51600,
+      "population_bands": {
+        "analyst": 50,
+        "casual_cohort": 250,
+        "collector_fund": 90,
+        "flipper": 220,
+        "market_maker": 100,
+        "sniper": 120,
+        "unboxer_alchemist": 120,
+        "whale": 50
+      },
+      "venue_fills": {
+        "exchange": 2300,
+        "lot": 800,
+        "market": 32800,
+        "quiet": 1700,
+        "vault": 14000
+      },
+      "venue_volume_cents": {
+        "exchange": 76000000,
+        "lot": 37000000,
+        "market": 1280000000,
+        "quiet": 21000000,
+        "vault": 600000000
+      },
+      "deep": {
+        "scenario": "hardcore",
+        "cash_conservation_residual_cents": 0,
+        "supply_total_cents": 277000000,
+        "external_net_inflow_cents": 277000000,
+        "house_fees_cents": 6800000,
+        "ledger_live_units": 212000,
+        "ledger_minted_units": 262000,
+        "ledger_burned_units": 50000,
+        "ledger_live_unique_instances": 32000,
+        "snapshot_compressed_bytes": 2505000,
+        "snapshot_uncompressed_bytes": 39600000,
+        "snapshot_roundtrip_equal": true,
+        "deadline_ticks": 4032,
+        "deadline_stage_runs": 52416,
+        "deadline_late_skips": 0,
+        "deadline_missed_stage_ticks": 0,
+        "tape_entries": 51600,
+        "ledger_entries": 219000,
+        "archived_agents": 24,
+        "frozen_agents": 12,
+        "wealth_participants": 1000,
+        "wealth_gini_bps": 3800,
+        "wealth_top_1_share_bps": 2250,
+        "wealth_top_10_share_bps": 4800,
+        "wealth_total_net_worth_cents": 269500000
+      },
+      "invariants": {
+        "runs": 2,
+        "checks_run": 30,
+        "checks_passed": 30,
+        "registry_size": 15,
+        "scope_skus": 96,
+        "total_samples": 8192,
+        "check_samples": {},
+        "checks": {}
+      }
+    }
+  ],
+  "invariant_matrix": {
+    "money_conservation": {
+      "category": "accounting",
+      "passed": true,
+      "runs": 8,
+      "samples": 12,
+      "failures": 0
+    },
+    "non_negative_balances": {
+      "category": "cash",
+      "passed": true,
+      "runs": 8,
+      "samples": 4000,
+      "failures": 0
+    },
+    "supply_ledger_consistency": {
+      "category": "supply",
+      "passed": true,
+      "runs": 8,
+      "samples": 180,
+      "failures": 0
+    }
+  }
+}

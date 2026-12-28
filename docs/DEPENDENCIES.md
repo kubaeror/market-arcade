@@ -225,7 +225,8 @@ cancellation and a `workflow_dispatch` trigger.
 | --- | --- | --- | --- | --- | --- |
 | `actions/checkout` | CI, Images | `@v4` | `@v7` | `3d3c42e5aac5ba805825da76410c181273ba90b1` | release `v7.0.1` |
 | `actions/setup-node` | CI (web, e2e) | `@v4` | `@v7` | `8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce` | release `v7.2.0`; Node 26 cached via npm lock |
-| `actions/upload-artifact` | CI (E2E failure) | `@v4` | `@v7` | `cf430e030ddbb5b0abf93d22962f4752f3646cd9` | release `v7.0.2` |
+| `actions/upload-artifact` | CI (E2E failure, replay matrix), Nightly (logs) | `@v4` | `@v7` | `cf430e030ddbb5b0abf93d22962f4752f3646cd9` | release `v7.0.2` |
+| `actions/download-artifact` | CI (`replay-compare`) | — | `@v8` | `9000827ccba6bdab643e8b6fd33ac0654aef8333` | release `v8.0.2`; downloads cross-platform replay fingerprint artifacts |
 | `Swatinem/rust-cache` | CI (rust, postgres, e2e) | `@v2` | `@v2` | `d1527c8f67ef9af357290475d4af4b0fab8f12e0` | release `v2.9.3` |
 | `dtolnay/rust-toolchain` | CI (rust, postgres, audit, e2e) | `@stable` | `stable` branch commit | `e3de266d830a87de7ef0d2a8fd0427848d6e58f1` | toolchain input pinned to `1.98.1` (matches `rust-version = "1.98"`) |
 | `taiki-e/install-action` | CI (audit, new) | — | `@v2` | `cb21635faa06ceaf680d847699fdb2eecaf38b39` | release `v2.91.6`; installs `cargo-audit` |

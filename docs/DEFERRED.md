@@ -19,9 +19,6 @@ disabled/staged contracts where noted in [`docs/CONTENT.md`](CONTENT.md):
 - **T56** sponsorships, richer negotiation/analyst forecasts and prediction
   depth.
 - **T57** tournaments, narrative markets and legacy-hall extensions.
-- **T62** nightly extended chaos/restore/alert drills.
-- **T63** fuzz/mutation/cross-platform replay and simulation analytics
-  calibration.
 - **T59 deferred matrix:** the exhaustive new Playwright E2E matrix for every
   economy-depth page/flow (grouping/bulk/directory/economy dashboard/order
   book) beyond the existing suite and focused component/unit coverage.
@@ -30,9 +27,10 @@ Known release boundaries: the curated test fixture keeps
 `population.enabled=false` (and its own `config.json`) to test legacy 28-bot
 fallback determinism while the committed generated `data/content/config.json`
 enables the 1,000-agent population; 1k/2k snapshot budgets are measured on the
-curated fixture and full-catalog 1k/2k extrapolation remains a documented risk;
-nightly extended chaos/restore drills (T62) and fuzz/analytics (T63) remain
-manual follow-ups. See [`docs/ECONOMY_SIMULATION.md`](ECONOMY_SIMULATION.md).
+curated fixture and full-catalog 1k/2k extrapolation remains a documented risk.
+T62 nightly extended soak/chaos/restore drills and T63 fuzz/mutation/replay
+and analytics are documented in [`docs/RUNBOOKS.md`](RUNBOOKS.md) and
+[`docs/TESTING.md`](TESTING.md). See [`docs/ECONOMY_SIMULATION.md`](ECONOMY_SIMULATION.md).
 
 ## 2026-12-21/22 deferred-minor pass
 

@@ -463,6 +463,7 @@ impl World {
         world.hydrate_narratives();
         world.rebuild_market_book_index();
         world.validate_invariants()?;
+        world.validate_hydrated_money_conservation()?;
         Ok(world)
     }
 

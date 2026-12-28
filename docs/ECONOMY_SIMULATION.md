@@ -197,6 +197,15 @@ The full typed schema and all defaults live in
   ~6.7 MB serialized / ~0.66 MB stored at the release checkpoint. Exact
   commands, budgets and wealth/inflation observations are in
   [`docs/TESTING.md`](TESTING.md) and [`docs/BALANCE.md`](BALANCE.md).
+- T62 operations gates: 14-day nightly / manual 30-day extended deterministic
+  soak (`soak_extended`), chaos/crash/lock-loss/failed-save recovery tests,
+  persistence backup/restore equality, restore-drill script and runbooks in
+  [`docs/RUNBOOKS.md`](RUNBOOKS.md).
+- T63 quality gates: bounded fuzz/mutation property suite (`fuzz_mutation`),
+  cross-platform replay fingerprint matrix/compare (`replay_determinism` +
+  `scripts/compare_replay_fingerprints.sh`) and deterministic simulation
+  analytics calibration (`scripts/sim_analytics.mjs`); see
+  [`docs/ANALYTICS.md`](ANALYTICS.md).
 
 ## Known boundaries and deferred backlog
 
@@ -221,10 +230,10 @@ remain unshipped (not documented as active features):
 `T44` equilibrium/forecast hedging depth, `T45` index baskets/event
 derivatives, `T51` event-log/time-travel replay debugger, `T52` multi-world
 sharding/telemetry export/scenario editor, `T56` sponsorships/richer
-negotiation/prediction depth, `T57` tournaments/narrative markets, `T62`
-nightly extended chaos/restore drills, `T63` fuzz/mutation/cross-platform
-replay analytics. Their config schemas exist only as disabled/staged
-contracts where noted in `docs/CONTENT.md`. The 1k/2k snapshot budgets are
-measured on the curated fixture; full-catalog 1k/2k extrapolation remains a
-documented pre-release risk. See [`docs/DEFERRED.md`](DEFERRED.md) for the
-maintained backlog inventory.
+negotiation/prediction depth, `T57` tournaments/narrative markets. Their
+config schemas exist only as disabled/staged contracts where noted in
+`docs/CONTENT.md`. The 1k/2k snapshot budgets are measured on the curated
+fixture; full-catalog 1k/2k extrapolation remains a documented pre-release
+risk. T62/T63 operations/quality gates are implemented and documented in
+[`docs/RUNBOOKS.md`](RUNBOOKS.md) and [`docs/ANALYTICS.md`](ANALYTICS.md).
+See [`docs/DEFERRED.md`](DEFERRED.md) for the maintained backlog inventory.
