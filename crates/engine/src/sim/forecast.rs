@@ -408,11 +408,19 @@ impl World {
                 let horizon_ms = i64::try_from(forecast.horizon_tick)
                     .unwrap_or(i64::MAX)
                     .saturating_mul(tick_ms);
-                let current =
+                let current = if self.market.skus.contains_key(&forecast.sku) {
+                    // Materialized/traded (touched) SKUs have an actual market
+                    // FVM stored on state; use it consistently instead of the
+                    // pure baseline series. The per-tick forecast hook matures
+                    // at the horizon tick, and direct delayed evaluation uses
+                    // the persisted touched market state deterministically.
+                    self.sku_fvm_cents(&forecast.sku).max(1)
+                } else {
                     match self.derived_market_state_at_world_time(&forecast.sku, horizon_ms) {
                         Ok(state) => state.fvm_cents.max(1),
                         Err(_) => self.sku_fvm_cents(&forecast.sku).max(1),
-                    };
+                    }
+                };
                 let realized = mul_div_sat(
                     current.saturating_sub(forecast.base_fvm_cents),
                     10_000,
