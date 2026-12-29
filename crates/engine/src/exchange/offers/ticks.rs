@@ -1,9 +1,7 @@
 //! Deterministic Exchange offer tick hooks: autonomous incoming offers and
 //! expiry/desk recapitalization.
 
-use super::super::partners::{
-    PartnerItemSide, list_partners, partner_inventory, partner_line_value_cents,
-};
+use super::super::partners::{list_partners, partner_stack_offer_values};
 use super::super::state::{ExchangeOfferRequest, OfferInitiator, OfferStatus};
 use crate::progression::time::day_index;
 use crate::util::fnv1a;
@@ -44,18 +42,23 @@ impl crate::world::World {
         let profile_count = u64::try_from(profile_ids.len()).unwrap_or(1).max(1);
         let start = usize::try_from(day.wrapping_mul(8) % profile_count).unwrap_or(0);
         profile_ids.rotate_left(start);
+        let mut recent_offer_profiles: std::collections::HashSet<String> = self
+            .exchange
+            .offers
+            .values()
+            .filter(|offer| {
+                offer.initiator == OfferInitiator::Partner
+                    && (offer.status.is_open()
+                        || offer.created_at_ms.saturating_add(43_200_000) > now)
+            })
+            .map(|offer| offer.profile_id.clone())
+            .collect();
         let mut created_total = 0usize;
         for profile_id in profile_ids {
             if created_total >= 8 {
                 break;
             }
-            let recent_offer = self.exchange.offers.values().any(|offer| {
-                offer.profile_id == profile_id
-                    && offer.initiator == OfferInitiator::Partner
-                    && (offer.status.is_open()
-                        || offer.created_at_ms.saturating_add(43_200_000) > now)
-            });
-            if recent_offer {
+            if recent_offer_profiles.contains(&profile_id) {
                 continue;
             }
             let vault_balance = self.venue_balance(&profile_id, Wallet::Vault).max(0);
@@ -81,24 +84,11 @@ impl crate::world::World {
             let mut rng = StreamRng::derive(self.seed, "exchange_incoming_offer", salt);
             rng.shuffle(&mut partners);
             for info in partners.into_iter().take(4) {
-                let mut options: Vec<(i64, String)> = partner_inventory(self, &info.partner)
-                    .into_iter()
-                    .filter(|item| item.kind == "stack" && item.qty > 0)
-                    .map(|item| {
-                        (
-                            partner_line_value_cents(
-                                self,
-                                info.partner.model,
-                                &item.sku,
-                                None,
-                                1,
-                                PartnerItemSide::PartnerGives,
-                            )
-                            .max(1),
-                            item.sku,
-                        )
-                    })
-                    .collect();
+                let mut options: Vec<(i64, String)> =
+                    partner_stack_offer_values(self, &info.partner)
+                        .into_iter()
+                        .map(|(sku, unit_value)| (unit_value, sku))
+                        .collect();
                 options.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.cmp(&b.1)));
                 let margin = info.partner.model.margin_bps().max(0);
                 let commission_bps = self.exchange_commission_bps();
@@ -122,6 +112,7 @@ impl crate::world::World {
                 if let Ok(offer) = self.create_incoming_exchange_offer(&profile_id, &request, now)
                     && offer.status.is_open()
                 {
+                    recent_offer_profiles.insert(profile_id.clone());
                     created_total += 1;
                     break;
                 }
@@ -146,25 +137,32 @@ impl crate::world::World {
         let lower = start
             .as_deref()
             .map_or(std::ops::Bound::Unbounded, std::ops::Bound::Included);
+        let mut expired_ids: Vec<String> = Vec::new();
         let mut first_open: Option<String> = None;
-        let mut last_seen: Option<String> = None;
+        let mut last_seen: Option<&str> = None;
         for (id, offer) in self
             .exchange
             .offers
-            .range_mut::<str, _>((lower, std::ops::Bound::Unbounded))
+            .range::<str, _>((lower, std::ops::Bound::Unbounded))
         {
-            last_seen = Some(id.clone());
+            last_seen = Some(id.as_str());
             if offer.status.is_open() {
                 if offer.expires_at_ms <= now {
-                    offer.status = OfferStatus::Expired;
-                    offer.decline_reason = Some("offer expired".to_string());
-                    changed = true;
+                    expired_ids.push(id.clone());
                 } else if first_open.is_none() {
                     first_open = Some(id.clone());
                 }
             }
         }
-        self.venue_expiry_cursors.exchange_offers = first_open.or(last_seen);
+        self.venue_expiry_cursors.exchange_offers =
+            first_open.or_else(|| last_seen.map(str::to_owned));
+        for id in expired_ids {
+            if let Some(offer) = self.exchange.offers.get_mut(id.as_str()) {
+                offer.status = OfferStatus::Expired;
+                offer.decline_reason = Some("offer expired".to_string());
+                changed = true;
+            }
+        }
         let target = self.vault.house.treasury.target_cents.max(0);
         let floor = target / 25;
         let treasury = &self.vault.house.treasury;

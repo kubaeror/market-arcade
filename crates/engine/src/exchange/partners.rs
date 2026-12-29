@@ -10,8 +10,8 @@ mod resolve;
 mod types;
 mod valuation;
 
-pub(crate) use queries::partner_stack_candidates;
 pub use queries::{list_partners, list_partners_page, partner_info, partner_inventory};
+pub(crate) use queries::{partner_stack_candidates, partner_stack_offer_values};
 pub use resolve::{partner_name, resolve_partner};
 pub use types::{
     PARTNER_INVENTORY_MAX_ITEMS, PARTNER_PAGE_DEFAULT_LIMIT, PARTNER_PAGE_MAX_LIMIT,

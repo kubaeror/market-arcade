@@ -248,45 +248,33 @@ impl crate::world::World {
                 String,
                 crate::vault::promos::PromoBuyCap,
             > = std::collections::BTreeMap::new();
+            let mut ids: Vec<String> = Vec::new();
             for (_, ad) in self
                 .wanted
                 .ads
                 .range::<str, _>((lower, std::ops::Bound::Unbounded))
             {
-                if ad.status == WantedStatus::Open
-                    && ad.poster_profile_id.is_none()
-                    && ad.poster_kind != "profile"
-                    && let Some(sku) = ad.criteria.sku.as_deref()
-                    && !retail_asks.contains_key(sku)
+                if ad.status != WantedStatus::Open
+                    || ad.poster_profile_id.is_some()
+                    || ad.poster_kind == "profile"
                 {
-                    let retail = crate::vault::pricing::effective_retail_ask_cents(self, sku);
-                    retail_asks.insert(sku.to_string(), retail);
-                    promo_caps.insert(
-                        sku.to_string(),
-                        crate::vault::promos::PromoBuyCap::for_sku(self, sku, now_ms),
-                    );
+                    continue;
+                }
+                let Some(sku) = ad.criteria.sku.as_deref() else {
+                    continue;
+                };
+                let retail = *retail_asks.entry(sku.to_string()).or_insert_with(|| {
+                    crate::vault::pricing::effective_retail_ask_cents(self, sku)
+                });
+                let promo_cap = *promo_caps.entry(sku.to_string()).or_insert_with(|| {
+                    crate::vault::promos::PromoBuyCap::for_sku(self, sku, now_ms)
+                });
+                let promo_capped = promo_cap.apply(ad.price_per_unit_cents);
+                if ad.price_per_unit_cents > Self::apply_retail_ask_cap(promo_capped, retail) {
+                    ids.push(ad.id.clone());
                 }
             }
-            self.wanted
-                .ads
-                .range::<str, _>((lower, std::ops::Bound::Unbounded))
-                .map(|(_, ad)| ad)
-                .filter(|ad| {
-                    ad.status == WantedStatus::Open
-                        && ad.poster_profile_id.is_none()
-                        && ad.poster_kind != "profile"
-                        && ad.criteria.sku.as_deref().is_some_and(|sku| {
-                            let retail = retail_asks.get(sku).copied().flatten();
-                            let promo_capped =
-                                promo_caps.get(sku).map_or(ad.price_per_unit_cents, |cap| {
-                                    cap.apply(ad.price_per_unit_cents)
-                                });
-                            ad.price_per_unit_cents
-                                > Self::apply_retail_ask_cap(promo_capped, retail)
-                        })
-                })
-                .map(|ad| ad.id.clone())
-                .collect()
+            ids
         };
         if !ids.is_empty() {
             self.bump_wanted_cache_epoch();
@@ -412,13 +400,13 @@ impl crate::world::World {
             .map_or(std::ops::Bound::Unbounded, std::ops::Bound::Included);
         let mut ids: Vec<String> = Vec::new();
         let mut first_open: Option<String> = None;
-        let mut last_seen: Option<String> = None;
+        let mut last_seen: Option<&str> = None;
         for (id, ad) in self
             .wanted
             .ads
             .range::<str, _>((lower, std::ops::Bound::Unbounded))
         {
-            last_seen = Some(id.clone());
+            last_seen = Some(id.as_str());
             if ad.status == WantedStatus::Open {
                 if ad.expires_at_ms <= now {
                     ids.push(id.clone());
@@ -427,7 +415,7 @@ impl crate::world::World {
                 }
             }
         }
-        self.venue_expiry_cursors.wanted_ads = first_open.or(last_seen);
+        self.venue_expiry_cursors.wanted_ads = first_open.or_else(|| last_seen.map(str::to_owned));
         if ids.is_empty() {
             return;
         }

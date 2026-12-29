@@ -358,18 +358,7 @@ impl crate::world::World {
         }
         self.lots.last_tick_index = Some(tick_index);
         let now = self.world_time_ms.max(tick_end_ms);
-        self.sweep_lot_ending_alerts(now);
-        let start = self.venue_expiry_cursors.lots_live.clone();
-        let lower = start
-            .as_deref()
-            .map_or(std::ops::Bound::Unbounded, std::ops::Bound::Included);
-        let mut due: Vec<String> = self
-            .lots
-            .lots
-            .range::<str, _>((lower, std::ops::Bound::Unbounded))
-            .filter(|(_, lot)| lot.status == LotStatus::Live && lot.end_at_ms <= now)
-            .map(|(_, lot)| lot.id.clone())
-            .collect();
+        let mut due = self.sweep_lot_ending_alerts(now);
         due.sort();
         for lot_id in due {
             let _ = self.settle_due_lot(&lot_id, now);
@@ -385,30 +374,38 @@ impl crate::world::World {
     }
 
     /// Notifies owners, watchers and active bidders once per lot when an
-    /// auction/liquidation lot enters its final 30 game minutes.
-    fn sweep_lot_ending_alerts(&mut self, now_ms: i64) {
+    /// auction/liquidation lot enters its final 30 game minutes, returning the
+    /// live lots due for settlement in the scanned window.
+    #[allow(clippy::too_many_lines)]
+    fn sweep_lot_ending_alerts(&mut self, now_ms: i64) -> Vec<String> {
         const ENDING_SOON_MS: i64 = 1_800_000;
         let start = self.venue_expiry_cursors.lots_live.clone();
         let lower = start
             .as_deref()
             .map_or(std::ops::Bound::Unbounded, std::ops::Bound::Included);
         let mut candidates: Vec<(String, String, String, i64, Vec<String>)> = Vec::new();
+        let mut due: Vec<String> = Vec::new();
         let mut first_live: Option<String> = None;
-        let mut last_seen: Option<String> = None;
+        let mut last_seen: Option<&str> = None;
+        let mut scanned_any = false;
         for (id, lot) in self
             .lots
             .lots
             .range::<str, _>((lower, std::ops::Bound::Unbounded))
         {
-            last_seen = Some(id.clone());
+            scanned_any = true;
+            last_seen = Some(id.as_str());
             if lot.status != LotStatus::Live {
                 continue;
             }
             if first_live.is_none() {
                 first_live = Some(id.clone());
             }
+            if lot.end_at_ms <= now_ms {
+                due.push(id.clone());
+                continue;
+            }
             if !matches!(lot.kind, LotKind::CollectorAuction | LotKind::Liquidation)
-                || lot.end_at_ms <= now_ms
                 || lot.end_at_ms.saturating_sub(now_ms) > ENDING_SOON_MS
                 || self.lots.ending_notified.contains(&lot.id)
             {
@@ -439,7 +436,18 @@ impl crate::world::World {
                 recipients,
             ));
         }
-        self.venue_expiry_cursors.lots_live = first_live.or(last_seen);
+        self.venue_expiry_cursors.lots_live = first_live.or_else(|| last_seen.map(str::to_owned));
+        if !scanned_any {
+            // Preserve the historical fallback when an empty scanned window
+            // reset the cursor to None: the following due scan covered all lots.
+            due = self
+                .lots
+                .lots
+                .values()
+                .filter(|lot| lot.status == LotStatus::Live && lot.end_at_ms <= now_ms)
+                .map(|lot| lot.id.clone())
+                .collect();
+        }
         candidates.sort_by(|a, b| a.0.cmp(&b.0));
         let world_time_ms = self.world_time_ms;
         let mut created = 0usize;
@@ -485,6 +493,7 @@ impl crate::world::World {
         if created > 0 {
             self.revision = self.revision.saturating_add(1);
         }
+        due
     }
 
     /// Convenience helper to list active lots for a profile (used by tests).
