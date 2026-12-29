@@ -690,7 +690,8 @@ pub struct AppState {
     /// mutex) and final write/bookkeeping, so its off-lock serialization/final
     /// store I/O avoid ticker engine contention; capture can still wait behind
     /// a ticker slice on `world`, and that wait is reported as world-lock wait
-    /// rather than `persist_wait_save_lock_ms`.
+    /// rather than `persist_save_lock_wait_ms`, though it still counts toward
+    /// total save latency.
     pub save_lock: Arc<Mutex<()>>,
     /// Serializes ticker slices with trial-based world commits (mutations,
     /// catch-up finish, operator reset) so a tick slice cannot interleave

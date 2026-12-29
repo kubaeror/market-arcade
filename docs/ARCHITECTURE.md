@@ -800,8 +800,8 @@ Snapshot save/load and tick performance are measured in release mode by
   slice: its unchanged check, serialization and final store write/bookkeeping
   avoid ticker engine contention, while its capture can still wait behind a
   ticker slice on the world mutex (reported as world-lock wait, not
-  `persist_wait_save_lock_ms`). Global lock order is `tick_commit_lock` →
-  `save_lock` → `world`.
+  `persist_save_lock_wait_ms`, but still included in total save latency).
+  Global lock order is `tick_commit_lock` → `save_lock` → `world`.
 - **Immediate vs coalesced durability:** HTTP mutations
   (`commit_mutation`/`commit_mutation_if`/`commit_idempotent_mutation`),
   idle-session end, operator reset, catch-up checkpoints (every 200 ticks) and
@@ -1091,9 +1091,9 @@ Snapshot save/load and tick performance are measured in release mode by
   unchanged check, off-lock serialization and final store write/bookkeeping
   avoid ticker engine contention, while capture can still wait on the world
   mutex for a ticker slice to finish (recorded as world-lock wait, not
-  `persist_wait_save_lock_ms`). The `tick_wait_save_lock_ms` histogram name is
-  retained for API compatibility and records the per-slice wait for
-  `tick_commit_lock`. The idle watchdog runs
+  `persist_save_lock_wait_ms`, but still included in total save latency). The
+  `tick_wait_save_lock_ms` histogram name is retained for API compatibility
+  and records the per-slice wait for `tick_commit_lock`. The idle watchdog runs
   every second, ends a session after the configured inactivity window (30 s),
   returns speed to x1 and persists the session change immediately. Speed
   presets are `[1,5,10,25,100,250,1000]`; offline catch-up is always x1.

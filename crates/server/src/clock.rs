@@ -135,8 +135,9 @@ pub async fn shutdown_background_tasks(state: &AppState, tasks: Vec<JoinHandle<(
 /// final store write/bookkeeping avoid ticker engine contention. Capture still
 /// acquires `save_lock` and then the world mutex, so it can wait for a ticker
 /// slice to release `world` (that wait is recorded as a world-lock wait, not
-/// `persist_wait_save_lock_ms`); captures also defer while a sliced online batch
-/// is pending. One coalesced `tick` event and snapshot-persist request are
+/// `persist_save_lock_wait_ms`, but still counts toward total save latency);
+/// captures also defer while a sliced online batch is pending. One coalesced
+/// `tick` event and snapshot-persist request are
 /// emitted only after the batch has its single final revision bump. Whole-pass
 /// tick counters stay on `record_tick_latency`, while breakdown histograms are
 /// recorded per slice. The `wait_save_lock` histogram records the per-slice
