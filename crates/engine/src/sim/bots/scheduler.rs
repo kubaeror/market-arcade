@@ -1469,7 +1469,7 @@ impl World {
                 else {
                     break;
                 };
-                let Some(firm) = self.bots.bots.get(&firm_id).cloned() else {
+                let Some(firm) = self.bot_firm_snapshot(&firm_id) else {
                     stale_checks = stale_checks.saturating_add(1);
                     late_skips_this_tick = late_skips_this_tick.saturating_add(1);
                     scheduler.remove_agent(&firm_id, &archetype);
@@ -1637,9 +1637,18 @@ impl World {
                 );
                 if outcome == BotActionOutcome::Success {
                     self.bot_note_action(&firm_id, now_ms);
-                    let regime = self.sim_regime_label();
-                    if let Some(bot) = self.bots.bots.get_mut(&firm_id) {
-                        bot.memory.last_regime = regime;
+                    let regime_changed = {
+                        let regime = self.sim_regime_label_ref();
+                        self.bots
+                            .bots
+                            .get(&firm_id)
+                            .is_some_and(|bot| bot.memory.last_regime != regime)
+                    };
+                    if regime_changed {
+                        let regime = self.sim_regime_label_ref().to_string();
+                        if let Some(bot) = self.bots.bots.get_mut(&firm_id) {
+                            bot.memory.last_regime = regime;
+                        }
                     }
                 }
                 if rival_checked.insert(firm_id.clone()) {

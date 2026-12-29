@@ -106,5 +106,6 @@ impl crate::world::World {
             stored.escrow_remaining_cents = 0;
             stored.status = WantedStatus::Expired;
         }
+        self.bump_wanted_cache_epoch();
     }
 }

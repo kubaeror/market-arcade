@@ -806,17 +806,16 @@ impl World {
         }
 
         // Auto-schedule on the configured cadence when live capacity allows.
-        let templates = self.templates_for_schedule();
-        if !templates.is_empty() {
-            let interval = cfg.schedule_interval_ticks.max(1);
-            let due_schedule = self
-                .market_events
-                .last_schedule_tick
-                .is_none_or(|last| tick.saturating_sub(last) >= interval);
-            let max_live = usize::from(cfg.max_active_events.max(1)).min(MAX_MARKET_EVENTS_LIVE);
+        let interval = cfg.schedule_interval_ticks.max(1);
+        let due_schedule = self
+            .market_events
+            .last_schedule_tick
+            .is_none_or(|last| tick.saturating_sub(last) >= interval);
+        let max_live = usize::from(cfg.max_active_events.max(1)).min(MAX_MARKET_EVENTS_LIVE);
+        if due_schedule && self.market_events.scheduled.len() < max_live {
+            let templates = self.templates_for_schedule();
             let serial = self.market_events.next_serial.max(1);
-            if due_schedule
-                && self.market_events.scheduled.len() < max_live
+            if !templates.is_empty()
                 && let Some(selected) = self.select_scheduled_template(&templates, serial)
             {
                 let template = &selected.1;

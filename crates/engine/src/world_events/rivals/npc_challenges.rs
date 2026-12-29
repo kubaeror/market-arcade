@@ -21,8 +21,8 @@ impl World {
     /// Refreshes bounded NPC challenge records from active rivalry stats.
     #[allow(clippy::similar_names, clippy::too_many_lines)]
     pub(crate) fn update_npc_challenges(&mut self, now_ms: i64, day: u64) {
-        let mut challenges = self.leagues.npc_challenges.clone();
-        let records = self.leagues.npc_rivalries.clone();
+        let mut challenges = std::mem::take(&mut self.leagues.npc_challenges);
+        let records = std::mem::take(&mut self.leagues.npc_rivalries);
         for challenge in &mut challenges {
             if challenge.status != "offered" && challenge.status != "active" {
                 continue;
@@ -93,30 +93,30 @@ impl World {
                 open_keys.insert(challenge.key.clone());
             }
         }
-        let mut candidates: Vec<(i64, String)> = records
+        let mut candidates: Vec<(i64, &str)> = records
             .iter()
             .filter(|(key, record)| {
                 record.status == "active"
                     && record.competition_score >= NPC_CHALLENGE_MIN_SCORE
-                    && !open_keys.contains(*key)
+                    && !open_keys.contains(key.as_str())
                     && self.firm_is_active(&record.firm_a)
                     && self.firm_is_active(&record.firm_b)
                     && self
                         .leagues
                         .npc_rivalry_daily_guards
-                        .get(*key)
+                        .get(key.as_str())
                         .and_then(|guard| guard.last_challenge_day)
                         != Some(day)
             })
-            .map(|(key, record)| (record.competition_score, key.clone()))
+            .map(|(key, record)| (record.competition_score, key.as_str()))
             .collect();
-        candidates.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
+        candidates.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(b.1)));
         let mut created = 0usize;
         for (_, key) in candidates {
             if created >= MAX_NEW_CHALLENGES_PER_REFRESH {
                 break;
             }
-            let Some(record) = records.get(&key) else {
+            let Some(record) = records.get(key) else {
                 continue;
             };
             let (challenger, challenged) =
@@ -143,7 +143,7 @@ impl World {
             };
             challenges.push(NpcChallengeRecord {
                 id: format!("npc_chal_{serial}"),
-                key: key.clone(),
+                key: key.to_string(),
                 firm_a: record.firm_a.clone(),
                 firm_b: record.firm_b.clone(),
                 challenger: challenger.clone(),
@@ -160,14 +160,17 @@ impl World {
             });
             *active_counts.entry(challenger).or_insert(0) += 1;
             *active_counts.entry(challenged).or_insert(0) += 1;
-            if let Some(guard) = self.leagues.npc_rivalry_daily_guards.get_mut(&key) {
+            if let Some(guard) = self.leagues.npc_rivalry_daily_guards.get_mut(key) {
                 guard.last_challenge_day = Some(day);
                 guard.last_seen_ms = guard.last_seen_ms.max(now_ms);
             }
             created += 1;
         }
+        self.leagues.npc_rivalries = records;
         Self::trim_npc_challenges(&mut challenges);
-        challenges.sort_by(|a, b| a.id.cmp(&b.id));
+        if created > 0 || challenges.windows(2).any(|pair| pair[0].id > pair[1].id) {
+            challenges.sort_by(|a, b| a.id.cmp(&b.id));
+        }
         self.leagues.npc_challenges = challenges;
     }
 

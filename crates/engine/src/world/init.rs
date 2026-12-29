@@ -441,8 +441,8 @@ pub fn initialize_new_world_with_pricebook(
         ticks_processed: 0,
         bots: BotsState::default().into(),
         agent_identities: content.agent_identities.clone().into(),
-        agent_actor_index: BTreeMap::new().into(),
-        agent_alias_index: BTreeMap::new().into(),
+        agent_actor_index: std::collections::HashMap::new().into(),
+        agent_alias_index: std::collections::HashMap::new().into(),
         online_batch_pending: false,
         market: MarketState::from_catalog(catalog).into(),
         market_maker: crate::market::MarketMakerVenueState::default().into(),
@@ -492,6 +492,12 @@ pub fn initialize_new_world_with_pricebook(
         order_mutation_started: false,
         tick_checkpoint_snapshot: crate::tick_checkpoint::TickCheckpointSnapshot::default(),
         tick_checkpoint_meta: crate::tick_checkpoint::TickCheckpointMeta::default(),
+        accounting_index_cache: crate::economy::accounts::AccountingIndexCache::default(),
+        venue_expiry_cursors: crate::venues::VenueExpiryCursors::default(),
+        npc_rivalry_tightening_index:
+            crate::world_events::state::NpcRivalryTighteningIndex::default(),
+        wanted_sku_index_cache: crate::wanted::WantedSkuIndexCache::default(),
+        transient_caches: crate::transient_cache::TransientCaches::default(),
     };
     let tick_ms = world.rules.tick_ms.max(1);
     world.market.dynamics_last_tick =

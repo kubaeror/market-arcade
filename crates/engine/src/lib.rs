@@ -17,6 +17,7 @@ pub mod chunked_vec;
 pub mod codes;
 pub mod contacts;
 pub mod cow;
+pub(crate) mod transient_cache;
 pub use cow::CowSlotIdentity;
 pub mod credit;
 pub mod economy;

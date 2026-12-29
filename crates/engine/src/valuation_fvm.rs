@@ -638,10 +638,7 @@ mod tests {
     fn top_of_book_for_skus_matches_full_map_for_selected_skus() {
         let market = market_with_books();
         let full = top_of_book_by_sku(&market);
-        let selected = top_of_book_for_skus(
-            &market,
-            ["sku_a", "sku_b", "sku_missing", "sku_a"].into_iter(),
-        );
+        let selected = top_of_book_for_skus(&market, ["sku_a", "sku_b", "sku_missing", "sku_a"]);
 
         assert_eq!(selected.len(), 3);
         assert_eq!(selected.get("sku_a"), full.get("sku_a"));

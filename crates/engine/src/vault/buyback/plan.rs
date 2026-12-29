@@ -85,6 +85,7 @@ pub(super) struct BuybackPlan {
     pub(super) total_cents: i64,
     pub(super) item_count: u64,
     pub(super) quota_before: QuotaSummary,
+    pub(super) first_bid_depth_units: u64,
 }
 
 #[allow(clippy::too_many_lines)]
@@ -109,7 +110,9 @@ pub(super) fn plan_buyback(
     let mut seen_stack_ids = BTreeSet::new();
     let mut seen_exact_skus = BTreeSet::new();
     let mut planned_sku_units: BTreeMap<String, u64> = BTreeMap::new();
+    let mut category_statuses: BTreeMap<String, crate::vault::CategoryCapStatus> = BTreeMap::new();
     let mut lines = Vec::new();
+    let mut first_bid_depth_units = 0u64;
     let now = world.world_time_ms;
     let min_margin = i64::try_from(world.rules.vault.min_buyback_margin_bps)
         .unwrap_or(300)
@@ -179,13 +182,17 @@ pub(super) fn plan_buyback(
                 )));
             }
             let quote = instance_quote(world, instance, Some(profile_id))?;
-            let availability = world.vault_buyback_availability(profile_id, &instance.sku);
-            if !availability.category_state.accepts_buyback() {
+            let intake_state = world.vault_effective_intake_state(&instance.sku);
+            let category_state = category_statuses
+                .entry(meta.category.clone())
+                .or_insert_with(|| world.vault_category_cap_status(&meta.category))
+                .state;
+            if !category_state.accepts_buyback() {
                 return Err(WorldError::VaultIntakeFull {
                     sku: instance.sku.clone(),
                 });
             }
-            if !availability.intake_state.accepts_buyback() {
+            if !intake_state.accepts_buyback() {
                 return Err(WorldError::VaultIntakeFull {
                     sku: instance.sku.clone(),
                 });
@@ -200,6 +207,13 @@ pub(super) fn plan_buyback(
                     sku: instance.sku.clone(),
                 });
             };
+            if index == 0 {
+                first_bid_depth_units = crate::vault::offers::vault_buyback_depth_units(
+                    world,
+                    &instance.sku,
+                    quoted_price,
+                );
+            }
             let unit_price = if instance.promo_purchase {
                 let cap = crate::vault::buyback_guard_cap(instance.cost_basis_cents, min_margin);
                 let capped = quoted_price.min(cap);
@@ -242,8 +256,8 @@ pub(super) fn plan_buyback(
                     unit_price_cents: unit_price,
                     line_total_cents: unit_price,
                     retail_sale_cents: quote.sale_cents,
-                    intake_state: availability.intake_state,
-                    category_state: availability.category_state,
+                    intake_state,
+                    category_state,
                     selected_offer_id,
                 },
             ));
@@ -329,10 +343,12 @@ pub(super) fn plan_buyback(
                 }
             }
             let quote = sku_quote(world, &sku, Some(profile_id))?;
-            let availability = world.vault_buyback_availability(profile_id, &sku);
-            if !availability.category_state.accepts_buyback()
-                || !availability.intake_state.accepts_buyback()
-            {
+            let intake_state = world.vault_effective_intake_state(&sku);
+            let category_state = category_statuses
+                .entry(meta.category.clone())
+                .or_insert_with(|| world.vault_category_cap_status(&meta.category))
+                .state;
+            if !category_state.accepts_buyback() || !intake_state.accepts_buyback() {
                 return Err(WorldError::VaultIntakeFull { sku: sku.clone() });
             }
             let Some(quoted_price) = quote.buyback_cents else {
@@ -346,6 +362,10 @@ pub(super) fn plan_buyback(
                 }
                 return Err(WorldError::VaultBuybackSuspended { sku });
             };
+            if index == 0 {
+                first_bid_depth_units =
+                    crate::vault::offers::vault_buyback_depth_units(world, &sku, quoted_price);
+            }
             let unit_price = if let Some(cap) = promo_cap_unit {
                 let capped = quoted_price.min(cap);
                 if capped < min_buyback {
@@ -378,8 +398,8 @@ pub(super) fn plan_buyback(
                     line_total_cents: unit_price
                         .saturating_mul(i64::try_from(qty).unwrap_or(i64::MAX)),
                     retail_sale_cents: quote.sale_cents,
-                    intake_state: availability.intake_state,
-                    category_state: availability.category_state,
+                    intake_state,
+                    category_state,
                     selected_offer_id,
                 },
             ));
@@ -404,7 +424,10 @@ pub(super) fn plan_buyback(
         );
     }
     for (category, (add_units, add_fvm)) in category_add {
-        let status = world.vault_category_cap_status(&category);
+        let status = category_statuses
+            .get(&category)
+            .cloned()
+            .unwrap_or_else(|| world.vault_category_cap_status(&category));
         if status.units.saturating_add(add_units) > status.max_units.max(1)
             || status.fvm_cents.saturating_add(add_fvm) > status.max_fvm_cents.max(1)
         {
@@ -472,5 +495,6 @@ pub(super) fn plan_buyback(
         total_cents,
         item_count,
         quota_before,
+        first_bid_depth_units,
     })
 }

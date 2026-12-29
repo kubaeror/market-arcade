@@ -145,11 +145,11 @@ impl World {
     }
 
     fn compute_regime_metrics(&self, now_ms: i64) -> RegimeMetrics {
-        let summary = self.market_index_summary(now_ms);
+        let sku_ids = self.market_skus_by_liquidity_tier();
+        let summary = self.market_index_summary_with_skus(now_ms, &sku_ids);
         let mut spread_sum = 0i64;
         let mut spread_count = 0i64;
         let mut depth_score = 0i64;
-        let sku_ids = self.market_skus_by_liquidity_tier();
         let best_books = crate::valuation::top_of_book_for_skus(
             &self.market,
             sku_ids.iter().take(40).map(String::as_str),

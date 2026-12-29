@@ -403,7 +403,7 @@ impl crate::world::World {
                     .queued_tick
                     .saturating_add(u64::from(profile.queue_ttl_ticks))
             {
-                let _ = self.cancel_order_internal(&order.owner_id, &id, now_ms, false);
+                let _ = self.cancel_order_internal(&order.owner_id, &id, now_ms, false, true);
             }
         }
     }
@@ -457,7 +457,8 @@ impl crate::world::World {
                             )
                             .is_err()
                     {
-                        let _ = self.cancel_order_internal(&order.owner_id, &id, now_ms, false);
+                        let _ =
+                            self.cancel_order_internal(&order.owner_id, &id, now_ms, false, true);
                         continue;
                     }
                 } else if delta < 0 {
@@ -587,7 +588,7 @@ impl crate::world::World {
                         )
                         .is_err())
             {
-                let _ = self.cancel_order_internal(&order.owner_id, order_id, now_ms, false);
+                let _ = self.cancel_order_internal(&order.owner_id, order_id, now_ms, false, true);
                 return;
             }
             if delta < 0 {

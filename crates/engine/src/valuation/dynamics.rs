@@ -380,10 +380,6 @@ pub fn derived_market_state(inputs: &DerivedMarketInputs<'_>) -> DerivedMarketSt
     };
     let (slow_bps, momentum_bps, fast_tick_bps, cluster_multiplier_bps, noise_raw) =
         raw_noise_at_phase(&params, phase_ms);
-    let (_, _, _, _, noise_origin) = raw_noise_at_phase(&params, 0);
-    let noise_delta = noise_raw.saturating_sub(noise_origin);
-    let noise_reverted = noise_delta.saturating_sub(scale_bps(noise_delta, mean_reversion));
-    let noise_capped = noise_reverted.clamp(-drift_max, drift_max);
 
     let ramp = if phase_ms <= 0 {
         0
@@ -395,9 +391,6 @@ pub fn derived_market_state(inputs: &DerivedMarketInputs<'_>) -> DerivedMarketSt
         .unwrap_or(5_000)
         .clamp(1, 50_000);
     let shock = inputs.event_shock_bps.clamp(-shock_max, shock_max);
-    let total_offset_bps = noise_capped
-        .saturating_add(pressure_ramped)
-        .saturating_add(shock);
 
     let collar_min_bps = i64::try_from(config.collar_min_bps)
         .unwrap_or(3_500)
@@ -407,19 +400,28 @@ pub fn derived_market_state(inputs: &DerivedMarketInputs<'_>) -> DerivedMarketSt
         .max(10_001);
     let collar_min_cents = scale_bps(anchor, collar_min_bps).max(inputs.min_price_cents.max(1));
     let collar_max_cents = scale_bps(anchor, collar_max_bps).max(collar_min_cents);
-    let mut baseline_reference = scale_bps(anchor, 10_000i64.saturating_add(total_offset_bps))
-        .clamp(collar_min_cents, collar_max_cents);
-    baseline_reference = baseline_reference.max(inputs.min_price_cents.max(1));
-    if total_offset_bps != 0
-        && baseline_reference == anchor
-        && anchor > inputs.min_price_cents.max(1)
-    {
-        let step = if total_offset_bps > 0 { 1 } else { -1 };
-        baseline_reference = baseline_reference
-            .saturating_add(step)
+    let baseline_reference = if inputs.touched.is_some() {
+        anchor
+    } else {
+        let (_, _, _, _, noise_origin) = raw_noise_at_phase(&params, 0);
+        let noise_delta = noise_raw.saturating_sub(noise_origin);
+        let noise_reverted = noise_delta.saturating_sub(scale_bps(noise_delta, mean_reversion));
+        let noise_capped = noise_reverted.clamp(-drift_max, drift_max);
+        let total_offset_bps = noise_capped
+            .saturating_add(pressure_ramped)
+            .saturating_add(shock);
+        let mut baseline = scale_bps(anchor, 10_000i64.saturating_add(total_offset_bps))
             .clamp(collar_min_cents, collar_max_cents)
             .max(inputs.min_price_cents.max(1));
-    }
+        if total_offset_bps != 0 && baseline == anchor && anchor > inputs.min_price_cents.max(1) {
+            let step = if total_offset_bps > 0 { 1 } else { -1 };
+            baseline = baseline
+                .saturating_add(step)
+                .clamp(collar_min_cents, collar_max_cents)
+                .max(inputs.min_price_cents.max(1));
+        }
+        baseline
+    };
 
     let volatility_base = scale_bps(total_amp, cluster_multiplier_bps);
     let volatility_bps = mul_div_sat(
@@ -566,7 +568,7 @@ impl World {
         elapsed.max(0)
     }
 
-    fn supply_ledger_pressure_bps(&self, sku: &str) -> i64 {
+    pub(crate) fn supply_ledger_pressure_bps(&self, sku: &str) -> i64 {
         let Some(supply) = self.supply_ledger.skus.get(sku) else {
             return 0;
         };
@@ -629,7 +631,7 @@ impl World {
         let seed_override = touched
             .map(|state| state.seed_price_cents)
             .filter(|value| *value > 0);
-        self.derived_state_at_phase(sku, self.world_time_ms, phase, touched, seed_override)
+        self.cached_derived_market_state(sku, phase, touched, seed_override)
     }
 
     /// Baseline derived state with an optional touched seed-anchor override
@@ -641,7 +643,7 @@ impl World {
         seed_override: Option<i64>,
     ) -> Result<DerivedMarketState, WorldError> {
         let phase = self.effective_dynamics_phase_ms();
-        self.derived_state_at_phase(sku, self.world_time_ms, phase, None, seed_override)
+        self.cached_derived_market_state(sku, phase, None, seed_override)
     }
 
     /// Pure baseline derived state (touched-state precedence ignored), useful

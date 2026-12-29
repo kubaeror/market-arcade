@@ -158,21 +158,19 @@ pub(crate) fn required_trade_up_inputs(
     }
 }
 
-/// Catalog-only expected trade-up output value in cents for one input SKU
-/// rarity/collection/edition, at a deterministic normalized input midpoint.
-///
-/// Reuses the same eligibility, probability split, float mapping and variant
-/// resolution as [`plan_trade_up`]; the fundamental anchor supplies a
-/// non-recursive `price_of` basis to avoid valuation recursion. Returns
-/// `(expected_output_value_cents, output_rarity, required_inputs)`.
-pub(crate) fn expected_trade_up_output_with_price(
+/// Cached catalog-only output plan for one trade-up rarity/collection/edition.
+#[derive(Debug)]
+pub(crate) struct TradeUpOutputPlan {
+    outputs: Vec<(Option<String>, i64)>,
+}
+
+fn build_trade_up_output_plan(
     world: &crate::world::World,
     rarity: &str,
     collection: Option<&str>,
     stat_trak: bool,
-    price_of: &dyn Fn(&str) -> i64,
-) -> Option<(i64, String, u64)> {
-    let (required_inputs, is_covert) = required_trade_up_inputs(world, rarity)?;
+) -> Option<TradeUpOutputPlan> {
+    let (_required_inputs, is_covert) = required_trade_up_inputs(world, rarity)?;
     let tier = world.catalog.rarity_tier(rarity)?;
     let output_tier = if is_covert { 6 } else { tier + 1 };
     let output_rarity = if is_covert {
@@ -187,7 +185,7 @@ pub(crate) fn expected_trade_up_output_with_price(
     let probabilities = split_bps_even(10_000, bases.len());
     let edition = if stat_trak { "stattrak" } else { "normal" };
     let normalized_micro = 500_000i64;
-    let mut expected = 0i64;
+    let mut outputs = Vec::new();
     for (base, probability_bps) in bases.iter().zip(probabilities) {
         if probability_bps <= 0 {
             continue;
@@ -199,10 +197,72 @@ pub(crate) fn expected_trade_up_output_with_price(
             1_000_000,
         ));
         let wear = crate::vault::pricing::wear_from_float(float_micro).to_string();
-        let (_, value) = resolve_variant_with_price(world, base, &wear, edition, price_of);
-        expected = expected.saturating_add(mul_div_sat(value, probability_bps, 10_000));
+        let sku = if let Some(sku) = world.catalog.variant_sku(&base.id, &wear, edition) {
+            Some(sku.to_string())
+        } else {
+            let base_skus = world.catalog.skus_for_base(&base.id);
+            if let Some(sku) = base_skus.iter().find(|sku_id| {
+                world
+                    .catalog
+                    .sku(sku_id)
+                    .is_some_and(|meta| meta.edition.as_deref() == Some(edition))
+            }) {
+                Some(sku.clone())
+            } else {
+                base_skus.first().cloned()
+            }
+        };
+        outputs.push((sku, probability_bps));
     }
-    Some((expected, output_rarity, required_inputs))
+    Some(TradeUpOutputPlan { outputs })
+}
+
+fn cached_trade_up_output_plan(
+    world: &crate::world::World,
+    rarity: &str,
+    collection: Option<&str>,
+    stat_trak: bool,
+) -> Option<std::sync::Arc<TradeUpOutputPlan>> {
+    let mut cache = world
+        .catalog
+        .trade_up_output_plans
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    if let Some(entries) = cache.get(rarity)
+        && let Some((_, _, plan)) = entries.iter().find(|(stored_collection, stored_stat, _)| {
+            stored_collection.as_deref() == collection && *stored_stat == stat_trak
+        })
+    {
+        return plan.clone();
+    }
+    let plan =
+        build_trade_up_output_plan(world, rarity, collection, stat_trak).map(std::sync::Arc::new);
+    cache.entry(rarity.to_string()).or_default().push((
+        collection.map(str::to_string),
+        stat_trak,
+        plan.clone(),
+    ));
+    plan
+}
+
+/// Fast trade-up output value for the fundamental anchor: resolves output
+/// variants once per `(rarity, collection, edition)` and only re-prices the
+/// cached SKU list on each call. Returns `(value_cents, required_inputs)`.
+pub(crate) fn expected_trade_up_output_value_with_price(
+    world: &crate::world::World,
+    rarity: &str,
+    collection: Option<&str>,
+    stat_trak: bool,
+    price_of: &dyn Fn(&str) -> i64,
+) -> Option<(i64, u64)> {
+    let (required_inputs, _is_covert) = required_trade_up_inputs(world, rarity)?;
+    let plan = cached_trade_up_output_plan(world, rarity, collection, stat_trak)?;
+    let mut expected = 0i64;
+    for (sku, probability_bps) in &plan.outputs {
+        let value = sku.as_deref().map_or(1, |sku| price_of(sku).max(1));
+        expected = expected.saturating_add(mul_div_sat(value, *probability_bps, 10_000));
+    }
+    Some((expected, required_inputs))
 }
 
 pub(crate) fn eligible_output_bases(

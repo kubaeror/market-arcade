@@ -467,17 +467,25 @@ impl World {
         drawdown_bps: i64,
         now_ms: i64,
     ) {
-        self.leagues.league.bot_snapshots.insert(
-            firm_id.to_string(),
-            LeagueBotSnapshot {
-                firm_id: firm_id.to_string(),
-                net_worth_cents,
-                external_inflows_cents,
-                liquidation_value_cents,
-                drawdown_bps,
-                updated_at_ms: now_ms,
-            },
-        );
+        if let Some(snapshot) = self.leagues.league.bot_snapshots.get_mut(firm_id) {
+            snapshot.net_worth_cents = net_worth_cents;
+            snapshot.external_inflows_cents = external_inflows_cents;
+            snapshot.liquidation_value_cents = liquidation_value_cents;
+            snapshot.drawdown_bps = drawdown_bps;
+            snapshot.updated_at_ms = now_ms;
+        } else {
+            self.leagues.league.bot_snapshots.insert(
+                firm_id.to_string(),
+                LeagueBotSnapshot {
+                    firm_id: firm_id.to_string(),
+                    net_worth_cents,
+                    external_inflows_cents,
+                    liquidation_value_cents,
+                    drawdown_bps,
+                    updated_at_ms: now_ms,
+                },
+            );
+        }
     }
 
     fn bot_synthetic_net_worth(&self, firm: &FirmProfile) -> i64 {

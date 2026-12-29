@@ -13,4 +13,5 @@ mod queries;
 mod regime;
 mod types;
 
+pub(crate) use cap::PromoBuyCap;
 pub use types::{MAX_PROMO_RECORDS, PromoView};

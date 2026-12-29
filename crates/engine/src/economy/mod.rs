@@ -15,6 +15,10 @@ pub use transfers::{
     credit_existing_account, post_fee_to_house, post_transfer, post_transfer_cross,
     public_actor_label, transfer_notes,
 };
+pub(crate) use transfers::{
+    credit_existing_account_deferred, post_fee_to_house_deferred, post_transfer_cross_deferred,
+    post_transfer_deferred,
+};
 pub use treasury::{
     EXTERNAL_SECTOR_ACTOR, EconomyState, ExternalFundingKind, ensure_funded_venue_seed_account,
     fund_external_contribution, fund_external_contribution_with_ledger,

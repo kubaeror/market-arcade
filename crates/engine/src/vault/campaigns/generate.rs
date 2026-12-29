@@ -61,10 +61,9 @@ impl World {
     }
 
     fn resolve_campaign_collection(
-        &self,
         template: &PromoCampaignTemplate,
         rng: &mut StreamRng,
-        candidates: &[String],
+        collections: &BTreeSet<&str>,
     ) -> Option<String> {
         if !template.kind.contains("collection")
             && !template.collections.is_empty()
@@ -79,44 +78,111 @@ impl World {
             return allowed.first().cloned();
         }
         if template.kind.contains("collection") || template.collections.is_empty() {
-            let mut collections: BTreeSet<String> = BTreeSet::new();
-            for sku in candidates {
-                if let Some(meta) = self.catalog.sku(sku)
-                    && let Some(collection) = &meta.collection
-                {
-                    collections.insert(collection.clone());
-                }
-            }
-            let mut collections: Vec<String> = collections.into_iter().collect();
             if collections.is_empty() {
                 return None;
             }
+            let mut collections: Vec<&str> = collections.iter().copied().collect();
             rng.shuffle(&mut collections);
-            return collections.first().cloned();
+            return collections
+                .first()
+                .map(|collection| (*collection).to_string());
         }
         None
     }
 
-    pub(super) fn template_candidates(
-        &self,
+    #[cfg(test)]
+    pub(super) fn template_candidates<'a>(
+        &'a self,
         template: &PromoCampaignTemplate,
         collection: Option<&str>,
         excluded_skus: &BTreeSet<String>,
         now_ms: i64,
-    ) -> Vec<String> {
-        let mut out = Vec::new();
-        for (sku, meta) in &self.catalog.skus {
-            if !self.is_sku_promo_eligible(sku) {
-                continue;
+    ) -> Vec<&'a str> {
+        self.template_candidates_with_collections(template, collection, excluded_skus, now_ms)
+            .0
+    }
+
+    #[allow(clippy::too_many_lines)]
+    fn template_candidates_with_collections<'a>(
+        &'a self,
+        template: &PromoCampaignTemplate,
+        collection: Option<&str>,
+        excluded_skus: &BTreeSet<String>,
+        now_ms: i64,
+    ) -> (Vec<&'a str>, BTreeSet<&'a str>) {
+        let collect_collections = collection.is_none()
+            && (template.kind.contains("collection") || template.collections.is_empty())
+            && template.collections.len() <= 1;
+        let baseline = self.vault_virtual_stock_enabled().then(|| {
+            crate::vault::intake::caps::cached_vault_virtual_baseline(
+                &self.catalog,
+                &self.market,
+                &self.rules,
+                self.seed,
+            )
+        });
+        let baseline = baseline.as_deref();
+        let active_promo_skus: std::collections::HashSet<&str> = self
+            .vault
+            .promos
+            .iter()
+            .filter(|promo| promo.is_active(now_ms))
+            .map(|promo| promo.sku.as_str())
+            .collect();
+        let catalog = &self.catalog;
+        let has_price_filter =
+            template.max_price_cents.is_some() || template.min_price_cents.is_some();
+        let eligible = |sku: &str| -> bool {
+            !excluded_skus.contains(sku)
+                && !active_promo_skus.contains(sku)
+                && self.vault_effective_intake_state_with_baseline(sku, baseline)
+                    != crate::vault::state::IntakeState::Full
+        };
+        let price_ok = |sku: &str| -> bool {
+            let Ok(derived) = self.derived_market_state(sku) else {
+                return false;
+            };
+            let sale = if let Some(base) = baseline.and_then(|baseline| baseline.sku_baseline(sku))
+                && !self.vault.skus.contains_key(sku)
+                && !self.vault.stock_units.contains_key(sku)
+            {
+                match crate::vault::pricing::sku_normal_sale_from_inputs(
+                    self,
+                    sku,
+                    None,
+                    derived.reference_cents,
+                    base.target_units_micro,
+                    base.base_stock,
+                ) {
+                    Ok(sale) => sale,
+                    Err(_) => return false,
+                }
+            } else {
+                match crate::vault::pricing::sku_normal_sale_from_reference(
+                    self,
+                    sku,
+                    None,
+                    derived.reference_cents,
+                ) {
+                    Ok(sale) => sale,
+                    Err(_) => return false,
+                }
+            };
+            template.max_price_cents.is_none_or(|max| sale <= max)
+                && template.min_price_cents.is_none_or(|min| sale >= min)
+        };
+        let matches = |sku: &str, meta: &crate::catalog_index::SkuMeta| -> bool {
+            if !catalog.sku_meta_is_tradable(meta) {
+                return false;
             }
             if !template.categories.is_empty()
                 && !template.categories.iter().any(|c| c == &meta.category)
             {
-                continue;
+                return false;
             }
             if let Some(collection) = collection {
                 if meta.collection.as_deref() != Some(collection) {
-                    continue;
+                    return false;
                 }
             } else if !template.collections.is_empty()
                 && !meta
@@ -124,40 +190,66 @@ impl World {
                     .as_ref()
                     .is_some_and(|c| template.collections.contains(c))
             {
-                continue;
+                return false;
             }
-            if excluded_skus.contains(sku)
-                || self
-                    .vault
-                    .promos
-                    .iter()
-                    .any(|promo| promo.sku == *sku && promo.is_active(now_ms))
-                || self.vault_effective_intake_state(sku) == crate::vault::state::IntakeState::Full
-            {
-                continue;
-            }
-            if template.max_price_cents.is_some() || template.min_price_cents.is_some() {
-                let Ok(market_quote) = self.quote(sku, None) else {
-                    continue;
-                };
-                let Ok(sale) = crate::vault::pricing::sku_normal_sale_from_reference(
-                    self,
-                    sku,
-                    None,
-                    market_quote.reference_price_cents,
-                ) else {
-                    continue;
-                };
-                if template.max_price_cents.is_some_and(|max| sale > max) {
-                    continue;
-                }
-                if template.min_price_cents.is_some_and(|min| sale < min) {
-                    continue;
+            eligible(sku) && (!has_price_filter || price_ok(sku))
+        };
+        let mut out = Vec::new();
+        let mut collections = BTreeSet::new();
+        if let Some(collection) = collection {
+            if let Some(skus) = catalog.collection_skus.get(collection) {
+                for sku in skus {
+                    if let Some(meta) = catalog.sku(sku)
+                        && matches(sku, meta)
+                    {
+                        out.push(sku.as_str());
+                    }
                 }
             }
-            out.push(sku.clone());
+        } else if !template.categories.is_empty() || !template.collections.is_empty() {
+            let mut skus: Vec<&str> = Vec::new();
+            if template.categories.is_empty() {
+                for collection in &template.collections {
+                    if let Some(list) = catalog.collection_skus.get(collection) {
+                        skus.extend(list.iter().map(String::as_str));
+                    }
+                }
+            } else {
+                for category in &template.categories {
+                    if let Some(list) = catalog.category_skus.get(category) {
+                        skus.extend(list.iter().map(String::as_str));
+                    }
+                }
+            }
+            skus.sort_unstable();
+            skus.dedup();
+            for sku in skus {
+                if let Some(meta) = catalog.sku(sku)
+                    && matches(sku, meta)
+                {
+                    if collect_collections && let Some(collection) = meta.collection.as_deref() {
+                        collections.insert(collection);
+                    }
+                    out.push(sku);
+                }
+            }
+        } else {
+            for (index, sku) in catalog.tradable_skus.iter().enumerate() {
+                let sku = sku.as_str();
+                if eligible(sku) && (!has_price_filter || price_ok(sku)) {
+                    if collect_collections
+                        && let Some(collection) = catalog
+                            .tradable_sku_collections
+                            .get(index)
+                            .and_then(|collection| collection.as_deref())
+                    {
+                        collections.insert(collection);
+                    }
+                    out.push(sku);
+                }
+            }
         }
-        out
+        (out, collections)
     }
 
     #[allow(clippy::too_many_arguments, clippy::too_many_lines)]
@@ -188,11 +280,18 @@ impl World {
         let serial = self.vault.next_campaign_serial;
         let campaign_id = format!("camp_{serial:08}");
         let mut rng = StreamRng::derive(self.seed, "vault_campaign_template", serial);
-        let mut probe = self.template_candidates(template, None, excluded_skus, now_ms);
-        let collection = self.resolve_campaign_collection(template, &mut rng, &probe);
+        let (mut probe, collections) =
+            self.template_candidates_with_collections(template, None, excluded_skus, now_ms);
+        let collection = Self::resolve_campaign_collection(template, &mut rng, &collections);
         if collection.is_some() {
-            probe =
-                self.template_candidates(template, collection.as_deref(), excluded_skus, now_ms);
+            probe = self
+                .template_candidates_with_collections(
+                    template,
+                    collection.as_deref(),
+                    excluded_skus,
+                    now_ms,
+                )
+                .0;
         }
         if probe.is_empty() {
             return None;
@@ -214,7 +313,7 @@ impl World {
             serial.wrapping_mul(0x9E37_79B9_7F4A_7C15),
         );
         sku_rng.shuffle(&mut probe);
-        let featured: Vec<String> = probe.into_iter().take(wanted).collect();
+        let featured: Vec<String> = probe.into_iter().take(wanted).map(str::to_string).collect();
         if featured.is_empty() {
             return None;
         }
@@ -322,10 +421,14 @@ impl World {
                 now_ms,
             );
         }
+        let mut promo_caps: std::collections::BTreeMap<String, i64> =
+            std::collections::BTreeMap::new();
+        let mut active_promo_skus: Vec<String> = Vec::new();
         for promo in promos {
             let active = promo.is_active(now_ms);
             let sku = promo.sku.clone();
             if active {
+                active_promo_skus.push(sku.clone());
                 self.emit_mib(MibSignal::DemandSignal {
                     sku: Some(signal_sku.clone().unwrap_or_else(|| promo.sku.clone())),
                     qty: 0,
@@ -354,12 +457,18 @@ impl World {
                 && let Ok(quote) = crate::vault::pricing::sku_quote(self, &sku, None)
             {
                 let limit = quote.sale_cents.max(1);
-                self.cancel_bot_wanted_ads_above_price(&sku, limit, now_ms);
-                self.cancel_bot_buy_orders_above_price(&sku, limit, now_ms);
+                promo_caps
+                    .entry(sku.clone())
+                    .and_modify(|cap| *cap = (*cap).min(limit))
+                    .or_insert(limit);
             }
-            if active {
-                self.market_maker_on_promo_change(&sku, now_ms);
-            }
+        }
+        if !promo_caps.is_empty() {
+            self.cancel_bot_wanted_ads_above_caps(&promo_caps, now_ms);
+            self.cancel_bot_buy_orders_above_caps(&promo_caps, now_ms);
+        }
+        for sku in active_promo_skus {
+            self.market_maker_on_promo_change(&sku, now_ms);
         }
         if self.vault.promos.len() > MAX_PROMO_RECORDS {
             let overflow = self.vault.promos.len() - MAX_PROMO_RECORDS;
@@ -537,11 +646,11 @@ mod tests {
         let candidates =
             world.template_candidates(&template, None, &BTreeSet::new(), world.world_time_ms);
         assert!(
-            !candidates.contains(&full_sku),
+            !candidates.contains(&full_sku.as_str()),
             "effective Full virtual SKU must be excluded from campaign candidates"
         );
         assert!(
-            candidates.contains(&keep_open),
+            candidates.contains(&keep_open.as_str()),
             "open virtual SKU should remain a candidate"
         );
     }

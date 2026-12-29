@@ -180,6 +180,10 @@ pub(crate) struct BotBookCache {
     /// SKUs invalidated after a fill/cancel and read by direct sku scan.
     pub(crate) dirty_asks: BTreeSet<String>,
     pub(crate) recent_sell_skus: Vec<String>,
+    /// Whether the per-owner/per-SKU maps were populated. Production ticks use
+    /// a minimal cache (`recent_sell_skus` only) and read the order book index
+    /// directly; full snapshots remain available for focused tests.
+    pub(crate) maps_ready: bool,
 }
 
 /// One named bot firm with finite capital and strategy parameters.
@@ -846,20 +850,46 @@ pub const fn archetype_cadence(archetype: &str) -> u64 {
 }
 
 impl World {
+    /// Borrowed current regime label from bot state or fallback classifier.
+    #[must_use]
+    pub(crate) fn sim_regime_label_ref(&self) -> &str {
+        if self.bots.regime.current.is_empty() {
+            self.market_regime_label()
+        } else {
+            self.bots.regime.current.as_str()
+        }
+    }
+
     /// Current regime label from bot state or fallback classifier.
     #[must_use]
     pub fn sim_regime_label(&self) -> String {
-        if self.bots.regime.current.is_empty() {
-            self.market_regime_label().to_string()
-        } else {
-            self.bots.regime.current.clone()
-        }
+        self.sim_regime_label_ref().to_string()
     }
 
     /// Bot actor id helper.
     #[must_use]
     pub fn bot_actor_id(firm_id: &str) -> String {
         accounts::canonical_actor_id(firm_id, false)
+    }
+
+    /// Canonical actor id of an active firm, without cloning the full firm.
+    pub(crate) fn bot_active_actor_id(&self, firm_id: &str) -> Option<String> {
+        self.bots
+            .bots
+            .get(firm_id)
+            .filter(|bot| bot.is_active())
+            .map(|bot| bot.actor_id.clone())
+    }
+
+    /// Lightweight snapshot of one bot for an action pass. Model state is
+    /// borrowed from the live registry by model-aware helpers, so cloning its
+    /// bounded signal queue here would only waste allocations per action.
+    pub(crate) fn bot_firm_snapshot(&mut self, firm_id: &str) -> Option<BotFirm> {
+        let bot = self.bots.bots.get_mut(firm_id)?;
+        let model_state = std::mem::take(&mut bot.model_state);
+        let snapshot = BotFirm::clone(&*bot);
+        bot.model_state = model_state;
+        Some(snapshot)
     }
 }
 

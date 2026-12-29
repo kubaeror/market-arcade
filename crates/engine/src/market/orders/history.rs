@@ -14,11 +14,13 @@ pub(crate) const MAX_TERMINAL_ORDERS: usize = 1_000;
 const PRUNE_THRESHOLD: usize = 1_600;
 
 impl World {
-    /// Prunes the oldest unreferenced terminal orders when stored order count
-    /// crosses the hysteresis threshold. Open orders, active ladder children
-    /// and current iceberg tips are never removed.
+    /// Prunes the oldest unreferenced terminal orders when retained terminal
+    /// history crosses the hysteresis threshold. Open orders, active ladder
+    /// children and current iceberg tips are never removed.
     pub(crate) fn prune_terminal_orders(&mut self) {
-        if self.market.orders.len() <= PRUNE_THRESHOLD {
+        let open = self.market.book_index.open_order_count();
+        let terminal_count = self.market.orders.len().saturating_sub(open);
+        if terminal_count <= PRUNE_THRESHOLD {
             return;
         }
         let mut protected: BTreeSet<String> = BTreeSet::new();

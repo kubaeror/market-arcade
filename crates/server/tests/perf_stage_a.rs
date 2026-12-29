@@ -249,7 +249,7 @@ fn measure_clone_mean_ms(world: &World) -> f64 {
 
 #[test]
 #[ignore = "release performance benchmark; run with --ignored --nocapture"]
-#[allow(clippy::too_many_lines)]
+#[allow(clippy::too_many_lines, clippy::type_complexity)]
 fn perf_stage_a_stage_timing_200_ticks() {
     const STAGE_TICKS: usize = 200;
     const TREND_WINDOW: usize = 50;
@@ -378,7 +378,7 @@ fn perf_stage_a_stage_timing_200_ticks() {
             last50
         );
     }
-    let clone_ms = (clone_start_ms + clone_end_ms) / 2.0;
+    let clone_ms = f64::midpoint(clone_start_ms, clone_end_ms);
     println!(
         "perf_stage_a_stage: clone_calls=10 clone_ms={clone_ms:.3} clone_start_mean_ms={clone_start_ms:.3} clone_end_mean_ms={clone_end_ms:.3}"
     );
@@ -387,7 +387,7 @@ fn perf_stage_a_stage_timing_200_ticks() {
 
 #[test]
 #[ignore = "release performance benchmark; run with --ignored --nocapture"]
-#[allow(clippy::too_many_lines)]
+#[allow(clippy::too_many_lines, clippy::type_complexity)]
 fn perf_stage_a_bots_substage_200_ticks() {
     const BOT_TICKS: usize = 200;
     const TREND_WINDOW: usize = 50;
@@ -572,7 +572,7 @@ fn perf_stage_a_bots_substage_200_ticks() {
 
 #[test]
 #[ignore = "release performance benchmark; run with --ignored --nocapture"]
-#[allow(clippy::too_many_lines)]
+#[allow(clippy::too_many_lines, clippy::type_complexity)]
 fn perf_stage_a_scheduler_breakdown_200_ticks() {
     const SCHED_TICKS: usize = 200;
 
@@ -1778,7 +1778,7 @@ struct AuditTickStats {
 
 #[test]
 #[ignore = "release performance audit; run with --ignored --nocapture"]
-#[allow(clippy::too_many_lines)]
+#[allow(clippy::too_many_lines, clippy::cast_precision_loss)]
 fn perf_stage_a_market_stage_audit_200_ticks() {
     use std::collections::BTreeSet;
 
@@ -1907,8 +1907,7 @@ fn perf_stage_a_market_stage_audit_200_ticks() {
                 .cmp(&durations[*left])
                 .then_with(|| left.cmp(right))
         });
-        for rank in 0..3 {
-            let tick = ranked[rank];
+        for (rank, tick) in ranked.iter().copied().enumerate().take(3) {
             let stats = per_tick_stats[tick];
             println!(
                 "perf_stage_a_audit: slow_stage={} rank={} tick={tick} ms={:.3} mib_delta={} market_skus={} market_orders={} wanted_ads={} live_lots={} quiet_deals={} quiet_exposures={} exchange_offers={} trade_lock_notified={} inv_stacks={} world_events={} tape_entries={}",

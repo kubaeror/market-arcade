@@ -93,7 +93,7 @@ impl crate::world::World {
                 now_ms,
             );
         } else {
-            crate::economy::credit_existing_account(
+            crate::economy::credit_existing_account_deferred(
                 self,
                 &buyer_id,
                 Wallet::Vault,
@@ -105,7 +105,7 @@ impl crate::world::World {
             )?;
         }
         if net_payout > 0 {
-            crate::economy::post_transfer(
+            crate::economy::post_transfer_deferred(
                 self,
                 &buyer_id,
                 seller_id,
@@ -118,7 +118,7 @@ impl crate::world::World {
             )?;
         }
         if commission_cents > 0 {
-            crate::economy::post_fee_to_house(
+            crate::economy::post_fee_to_house_deferred(
                 self,
                 &buyer_id,
                 Wallet::Vault,
@@ -300,6 +300,7 @@ impl crate::world::World {
         }
         let remaining_units = stored.remaining;
         let status = stored.status;
+        self.bump_wanted_cache_epoch();
         let _ = self.refresh_profile_inventory_fvm(seller_id);
         if self.profile(&buyer_id).is_some() {
             let _ = self.refresh_profile_inventory_fvm(&buyer_id);
@@ -313,6 +314,8 @@ impl crate::world::World {
             now_ms,
         );
         self.revision = self.revision.saturating_add(1);
+        self.refresh_agent_accounting_if_bot(&buyer_id);
+        self.refresh_agent_accounting_if_bot(seller_id);
         let counterparty_label = crate::economy::public_actor_label(self, &buyer_id);
         Ok(WantedFulfillResult {
             ad_id: ad.id.clone(),

@@ -91,7 +91,9 @@ pub fn profile_max_float_share_bps(world: &World, profile_id: &str) -> i64 {
         if world.catalog.sku(&sku).is_none() {
             continue;
         }
-        let float_units = world.supply_float_view(&sku).float_units;
+        let float_units = world.supply_ledger.sku_supply(&sku).map_or(0, |supply| {
+            supply.live_units().saturating_sub(supply.house_units)
+        });
         let denom = float_units.max(units).max(1);
         let share = crate::valuation::mul_div_sat(
             i64::try_from(units).unwrap_or(i64::MAX),

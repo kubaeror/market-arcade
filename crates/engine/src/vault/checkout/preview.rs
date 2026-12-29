@@ -6,8 +6,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use super::{CheckoutLineView, CheckoutPreview, CheckoutRequest};
 use crate::error::WorldError;
 use crate::vault::offers::{
-    VAULT_OFFER_SOURCE, VaultCheckoutSelection, VaultOfferBook, validate_offer_generation,
-    vault_offer_id_for_instance, vault_offer_schedule,
+    MAX_VAULT_ASK_LEVELS, VAULT_OFFER_SOURCE, VaultCheckoutSelection, VaultOfferBook, split_depth,
+    validate_offer_generation, vault_ask_level_offer_id, vault_offer_id_for_instance,
+    vault_offer_schedule,
 };
 use crate::vault::pricing::{instance_quote, sku_quote};
 use crate::vault::state::{CheckoutChange, HOUSE_RETAIL_ACTOR};
@@ -238,7 +239,6 @@ fn price_lines(
             };
             *stack_demands.entry(sku.clone()).or_insert(0) += qty;
             let quote = sku_quote(world, &sku, Some(profile_id))?;
-            let book = cached_book(world, &mut books, &sku, Some(profile_id))?.clone();
             let selected_line_offer = selected_offer_id
                 .or_else(|| {
                     selected_offer_ids
@@ -246,13 +246,155 @@ fn price_lines(
                         .and_then(|ids| ids.first().copied())
                 })
                 .unwrap_or(0);
+            if kind == "stack" {
+                // Stackable offer books are a pure schedule + split-depth
+                // projection; compute the few fields the line needs directly
+                // instead of building and cloning a full offer book.
+                let (
+                    generation,
+                    _issued_tick,
+                    expires_tick,
+                    ttl_ticks,
+                    _current_tick,
+                    expires_at_ms,
+                ) = vault_offer_schedule(world);
+                validate_offer_generation(
+                    generation,
+                    selected_generation.or(selection.expected_generation),
+                    selected_line_offer,
+                )?;
+                let stock = world.vault_purchasable_stock_units_at(&sku, world.world_time_ms);
+                let total = if quote.promo.is_some() {
+                    quote.promo_available_units.unwrap_or(0)
+                } else {
+                    stock
+                };
+                let price = quote.sale_cents.max(1);
+                let ask_levels: Vec<(u32, u64)> = if total > 0 {
+                    split_depth(total, MAX_VAULT_ASK_LEVELS)
+                        .into_iter()
+                        .enumerate()
+                        .map(|(index, level_qty)| {
+                            let level = u32::try_from(index + 1).unwrap_or(u32::from(u8::MAX));
+                            (vault_ask_level_offer_id(level), level_qty)
+                        })
+                        .collect()
+                } else {
+                    Vec::new()
+                };
+                let best_ask = (total > 0).then_some(price);
+                let mut chosen_offer_ids: Vec<u32> = Vec::new();
+                if let Some(ids) = selected_offer_ids.as_ref() {
+                    let mut seen = BTreeSet::new();
+                    let mut capacity = 0u64;
+                    for id in ids {
+                        if !seen.insert(*id) {
+                            return Err(WorldError::InvalidQty(format!(
+                                "duplicate offer id `{id}`"
+                            )));
+                        }
+                        let Some(level_qty) = ask_levels
+                            .iter()
+                            .find(|(offer_id, _)| offer_id == id)
+                            .map(|(_, level_qty)| *level_qty)
+                        else {
+                            return Err(WorldError::VaultOfferStale {
+                                offer_id: *id,
+                                reason: "unknown_offer".to_string(),
+                            });
+                        };
+                        if max_price_cents.is_some_and(|max| price > max) {
+                            return Err(WorldError::VaultOfferStale {
+                                offer_id: *id,
+                                reason: "price_above_limit".to_string(),
+                            });
+                        }
+                        capacity = capacity.saturating_add(level_qty);
+                        chosen_offer_ids.push(*id);
+                    }
+                    if qty > capacity {
+                        return Err(WorldError::VaultOfferStale {
+                            offer_id: chosen_offer_ids.first().copied().unwrap_or(0),
+                            reason: "insufficient_level_qty".to_string(),
+                        });
+                    }
+                } else if max_price_cents.is_some_and(|max| quote.sale_cents > max) {
+                    return Err(WorldError::VaultOfferStale {
+                        offer_id: ask_levels.first().map_or(0, |(offer_id, _)| *offer_id),
+                        reason: "price_above_limit".to_string(),
+                    });
+                } else {
+                    let mut remaining = qty;
+                    for (offer_id, level_qty) in &ask_levels {
+                        if remaining == 0 {
+                            break;
+                        }
+                        chosen_offer_ids.push(*offer_id);
+                        remaining = remaining.saturating_sub((*level_qty).min(remaining));
+                    }
+                }
+                let line_slippage = slippage_bps(best_ask, quote.sale_cents);
+                if selection
+                    .max_slippage_bps
+                    .is_some_and(|max| line_slippage > max)
+                {
+                    return Err(WorldError::VaultOfferStale {
+                        offer_id: chosen_offer_ids.first().copied().unwrap_or(0),
+                        reason: "slippage_exceeded".to_string(),
+                    });
+                }
+                let promo = quote.promo.as_ref();
+                let promo_remaining = promo.map_or(stock, |promo| promo.remaining_qty);
+                let effective_available = stock.min(promo_remaining);
+                let promo_available_units = promo.map(|_| effective_available);
+                let promo_qty_limit = promo.map(|promo| promo.qty_limit);
+                let valid = qty <= effective_available;
+                let reason = if valid {
+                    None
+                } else {
+                    Some(if stock >= qty && promo_remaining < qty {
+                        "promo_changed".to_string()
+                    } else {
+                        "out_of_stock".to_string()
+                    })
+                };
+                let line_total = quote
+                    .sale_cents
+                    .saturating_mul(i64::try_from(qty).unwrap_or(i64::MAX));
+                lines.push(CheckoutLineView {
+                    index,
+                    kind: kind.to_string(),
+                    instance_id: None,
+                    sku: sku.clone(),
+                    qty,
+                    unit_price_cents: quote.sale_cents,
+                    promo_id: promo.map(|p| p.id.clone()),
+                    promo_discount_bps: promo.map(|p| p.discount_bps),
+                    promo_available_units,
+                    promo_qty_limit,
+                    available: effective_available,
+                    valid,
+                    line_total_cents: line_total,
+                    reason,
+                    selected_offer_ids: chosen_offer_ids,
+                    offer_generation: generation,
+                    offer_expires_tick: expires_tick,
+                    offer_expires_at_ms: expires_at_ms,
+                    offer_ttl_ticks: ttl_ticks,
+                    weighted_average_price_cents: quote.sale_cents,
+                    slippage_bps: line_slippage,
+                    offer_source: VAULT_OFFER_SOURCE.to_string(),
+                });
+                continue;
+            }
+            let book = cached_book(world, &mut books, &sku, Some(profile_id))?.clone();
             validate_generation(
                 &book,
                 selected_generation.or(selection.expected_generation),
                 selected_line_offer,
             )?;
             let mut chosen_offer_ids: Vec<u32> = Vec::new();
-            if kind == "bulk" {
+            {
                 let candidates: Vec<_> = book
                     .offers
                     .iter()
@@ -317,55 +459,6 @@ fn price_lines(
                             offer_id: chosen_offer_ids.first().copied().unwrap_or(0),
                             reason: "price_above_limit".to_string(),
                         });
-                    }
-                }
-            } else {
-                // Stackable ask tranches: validate selected level ids.
-                if let Some(ids) = selected_offer_ids.as_ref() {
-                    let mut seen = BTreeSet::new();
-                    let mut capacity = 0u64;
-                    for id in ids {
-                        if !seen.insert(*id) {
-                            return Err(WorldError::InvalidQty(format!(
-                                "duplicate offer id `{id}`"
-                            )));
-                        }
-                        let Some(level) =
-                            book.ask_levels.iter().find(|level| level.offer_id == *id)
-                        else {
-                            return Err(WorldError::VaultOfferStale {
-                                offer_id: *id,
-                                reason: "unknown_offer".to_string(),
-                            });
-                        };
-                        if max_price_cents.is_some_and(|max| level.price_cents > max) {
-                            return Err(WorldError::VaultOfferStale {
-                                offer_id: *id,
-                                reason: "price_above_limit".to_string(),
-                            });
-                        }
-                        capacity = capacity.saturating_add(level.qty);
-                        chosen_offer_ids.push(*id);
-                    }
-                    if qty > capacity {
-                        return Err(WorldError::VaultOfferStale {
-                            offer_id: chosen_offer_ids.first().copied().unwrap_or(0),
-                            reason: "insufficient_level_qty".to_string(),
-                        });
-                    }
-                } else if max_price_cents.is_some_and(|max| quote.sale_cents > max) {
-                    return Err(WorldError::VaultOfferStale {
-                        offer_id: book.ask_levels.first().map_or(0, |level| level.offer_id),
-                        reason: "price_above_limit".to_string(),
-                    });
-                } else {
-                    let mut remaining = qty;
-                    for level in &book.ask_levels {
-                        if remaining == 0 {
-                            break;
-                        }
-                        chosen_offer_ids.push(level.offer_id);
-                        remaining = remaining.saturating_sub(level.qty.min(remaining));
                     }
                 }
             }

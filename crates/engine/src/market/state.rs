@@ -2,10 +2,10 @@
 //! not persisted), per-SKU valuation/candle state, orders, ladders, iceberg
 //! groups and actor cash placeholders.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::ops::{Deref, DerefMut};
-use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, OnceLock};
 
 use serde::{Deserialize, Serialize};
 
@@ -178,6 +178,7 @@ fn next_derived_map_epoch() -> u64 {
 #[derive(Clone)]
 pub struct SeedMap {
     map: Arc<BTreeMap<String, SeedInfo>>,
+    fast: Arc<OnceLock<HashMap<String, SeedInfo>>>,
     epoch: Arc<AtomicU64>,
 }
 
@@ -187,6 +188,7 @@ impl SeedMap {
     pub fn new(map: BTreeMap<String, SeedInfo>) -> Self {
         Self {
             map: Arc::new(map),
+            fast: Arc::new(OnceLock::new()),
             epoch: Arc::new(AtomicU64::new(next_derived_map_epoch())),
         }
     }
@@ -195,6 +197,27 @@ impl SeedMap {
     #[must_use]
     pub fn epoch(&self) -> u64 {
         self.epoch.load(Ordering::Relaxed)
+    }
+
+    fn fast_map(&self) -> &HashMap<String, SeedInfo> {
+        self.fast.get_or_init(|| {
+            self.map
+                .iter()
+                .map(|(key, seed)| (key.clone(), seed.clone()))
+                .collect()
+        })
+    }
+
+    /// O(1) seed metadata lookup by SKU id.
+    #[must_use]
+    pub fn get(&self, sku: &str) -> Option<&SeedInfo> {
+        self.fast_map().get(sku)
+    }
+
+    /// Whether the seed map contains `sku`.
+    #[must_use]
+    pub fn contains_key(&self, sku: &str) -> bool {
+        self.fast_map().contains_key(sku)
     }
 }
 
@@ -221,6 +244,7 @@ impl Deref for SeedMap {
 impl DerefMut for SeedMap {
     fn deref_mut(&mut self) -> &mut Self::Target {
         self.epoch.fetch_add(1, Ordering::Relaxed);
+        self.fast = Arc::new(OnceLock::new());
         Arc::make_mut(&mut self.map)
     }
 }
@@ -281,6 +305,7 @@ impl<'de> Deserialize<'de> for SeedMap {
 #[derive(Clone)]
 pub struct SupplyTierMap {
     map: Arc<BTreeMap<String, SupplyTier>>,
+    fast: Arc<OnceLock<HashMap<String, SupplyTier>>>,
     epoch: Arc<AtomicU64>,
 }
 
@@ -290,6 +315,7 @@ impl SupplyTierMap {
     pub fn new(map: BTreeMap<String, SupplyTier>) -> Self {
         Self {
             map: Arc::new(map),
+            fast: Arc::new(OnceLock::new()),
             epoch: Arc::new(AtomicU64::new(next_derived_map_epoch())),
         }
     }
@@ -304,6 +330,27 @@ impl SupplyTierMap {
     #[must_use]
     pub fn is_empty(&self) -> bool {
         self.map.is_empty()
+    }
+
+    fn fast_map(&self) -> &HashMap<String, SupplyTier> {
+        self.fast.get_or_init(|| {
+            self.map
+                .iter()
+                .map(|(key, tier)| (key.clone(), *tier))
+                .collect()
+        })
+    }
+
+    /// O(1) supply-tier lookup by SKU id.
+    #[must_use]
+    pub fn get(&self, sku: &str) -> Option<&SupplyTier> {
+        self.fast_map().get(sku)
+    }
+
+    /// Whether the supply-tier map contains `sku`.
+    #[must_use]
+    pub fn contains_key(&self, sku: &str) -> bool {
+        self.fast_map().contains_key(sku)
     }
 }
 
@@ -330,6 +377,7 @@ impl Deref for SupplyTierMap {
 impl DerefMut for SupplyTierMap {
     fn deref_mut(&mut self) -> &mut Self::Target {
         self.epoch.fetch_add(1, Ordering::Relaxed);
+        self.fast = Arc::new(OnceLock::new());
         Arc::make_mut(&mut self.map)
     }
 }

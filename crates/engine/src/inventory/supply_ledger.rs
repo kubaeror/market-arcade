@@ -1511,7 +1511,16 @@ impl World {
                     .add_stack(bucket, lot.qty)?;
             }
         }
-        for lot in self.lots.lots.values() {
+        let lots_lower = self
+            .venue_expiry_cursors
+            .lots_live
+            .as_deref()
+            .map_or(std::ops::Bound::Unbounded, std::ops::Bound::Included);
+        for (_, lot) in self
+            .lots
+            .lots
+            .range::<str, _>((lots_lower, std::ops::Bound::Unbounded))
+        {
             if !lot.is_live() {
                 continue;
             }
@@ -1527,7 +1536,16 @@ impl World {
                     .add_stack(bucket, item.qty)?;
             }
         }
-        for deal in self.quiet.deals.values() {
+        let quiet_lower = self
+            .venue_expiry_cursors
+            .quiet_deals
+            .as_deref()
+            .map_or(std::ops::Bound::Unbounded, std::ops::Bound::Included);
+        for (_, deal) in self
+            .quiet
+            .deals
+            .range::<str, _>((quiet_lower, std::ops::Bound::Unbounded))
+        {
             let Some(escrow) = &deal.escrow else {
                 continue;
             };
@@ -1908,7 +1926,16 @@ impl World {
                 }
             }
         }
-        for lot in self.lots.lots.values() {
+        let lots_lower = self
+            .venue_expiry_cursors
+            .lots_live
+            .as_deref()
+            .map_or(std::ops::Bound::Unbounded, std::ops::Bound::Included);
+        for (_, lot) in self
+            .lots
+            .lots
+            .range::<str, _>((lots_lower, std::ops::Bound::Unbounded))
+        {
             if !lot.is_live() {
                 continue;
             }
@@ -1925,7 +1952,16 @@ impl World {
                 }
             }
         }
-        for deal in self.quiet.deals.values() {
+        let quiet_lower = self
+            .venue_expiry_cursors
+            .quiet_deals
+            .as_deref()
+            .map_or(std::ops::Bound::Unbounded, std::ops::Bound::Included);
+        for (_, deal) in self
+            .quiet
+            .deals
+            .range::<str, _>((quiet_lower, std::ops::Bound::Unbounded))
+        {
             let Some(escrow) = &deal.escrow else {
                 continue;
             };
@@ -1970,9 +2006,10 @@ impl World {
         self.supply_storage_flag_map_filtered(None)
     }
 
+    #[allow(clippy::too_many_lines)]
     fn supply_storage_flag_map_filtered(
         &self,
-        wanted: Option<&std::collections::BTreeSet<&str>>,
+        wanted: Option<&std::collections::HashSet<&str>>,
     ) -> BTreeMap<String, (u64, u64, u64)> {
         let now = self.world_time_ms;
         let mut out: BTreeMap<String, (u64, u64, u64)> = BTreeMap::new();
@@ -1986,6 +2023,9 @@ impl World {
             entry.2 = entry.2.saturating_add(coll);
         };
         for instance in self.inventory.instances.values() {
+            if wanted.is_some_and(|set| !set.contains(instance.sku.as_str())) {
+                continue;
+            }
             let escrow = u64::from(instance.escrow_order_id.is_some());
             let coll = u64::from(instance.collateral_id.is_some());
             let lock = u64::from(instance.is_locked_for_optional(now, None));
@@ -1994,7 +2034,7 @@ impl World {
             }
         }
         for stack in self.inventory.stacks.values() {
-            if stack.qty == 0 {
+            if stack.qty == 0 || wanted.is_some_and(|set| !set.contains(stack.sku.as_str())) {
                 continue;
             }
             let coll = u64::from(stack.collateral_id.is_some()).saturating_mul(stack.qty);
@@ -2004,8 +2044,11 @@ impl World {
             }
         }
         for order in self.market.orders.values() {
+            if order.escrow.stack_lots.is_empty() {
+                continue;
+            }
             for lot in &order.escrow.stack_lots {
-                if lot.qty == 0 {
+                if lot.qty == 0 || wanted.is_some_and(|set| !set.contains(lot.sku.as_str())) {
                     continue;
                 }
                 let lock = u64::from(lot.unlock_at_ms.is_some_and(|until| until > now))
@@ -2015,7 +2058,7 @@ impl World {
         }
         for iceberg in self.market.icebergs.values() {
             for lot in &iceberg.hidden_escrow.stack_lots {
-                if lot.qty == 0 {
+                if lot.qty == 0 || wanted.is_some_and(|set| !set.contains(lot.sku.as_str())) {
                     continue;
                 }
                 let lock = u64::from(lot.unlock_at_ms.is_some_and(|until| until > now))
@@ -2023,12 +2066,24 @@ impl World {
                 add(&lot.sku, lot.qty, lock, 0);
             }
         }
-        for lot in self.lots.lots.values() {
+        let lots_lower = self
+            .venue_expiry_cursors
+            .lots_live
+            .as_deref()
+            .map_or(std::ops::Bound::Unbounded, std::ops::Bound::Included);
+        for (_, lot) in self
+            .lots
+            .lots
+            .range::<str, _>((lots_lower, std::ops::Bound::Unbounded))
+        {
             if !lot.is_live() {
                 continue;
             }
             for item in &lot.items {
-                if item.kind != "stack" || item.qty == 0 {
+                if item.kind != "stack"
+                    || item.qty == 0
+                    || wanted.is_some_and(|set| !set.contains(item.sku.as_str()))
+                {
                     continue;
                 }
                 let coll = u64::from(item.collateral_id.is_some()).saturating_mul(item.qty);
@@ -2037,12 +2092,21 @@ impl World {
                 add(&item.sku, item.qty, lock, coll);
             }
         }
-        for deal in self.quiet.deals.values() {
+        let quiet_lower = self
+            .venue_expiry_cursors
+            .quiet_deals
+            .as_deref()
+            .map_or(std::ops::Bound::Unbounded, std::ops::Bound::Included);
+        for (_, deal) in self
+            .quiet
+            .deals
+            .range::<str, _>((quiet_lower, std::ops::Bound::Unbounded))
+        {
             let Some(escrow) = &deal.escrow else {
                 continue;
             };
             for lot in &escrow.stack_lots {
-                if lot.qty == 0 {
+                if lot.qty == 0 || wanted.is_some_and(|set| !set.contains(lot.sku.as_str())) {
                     continue;
                 }
                 let coll = u64::from(lot.collateral_id.is_some()).saturating_mul(lot.qty);
@@ -2105,7 +2169,7 @@ impl World {
         &self,
         skus: &[String],
     ) -> BTreeMap<String, SkuSupplyFloatView> {
-        let wanted: std::collections::BTreeSet<&str> = skus.iter().map(String::as_str).collect();
+        let wanted: std::collections::HashSet<&str> = skus.iter().map(String::as_str).collect();
         let flags = self.supply_storage_flag_map_filtered(Some(&wanted));
         let mut out = BTreeMap::new();
         for sku in skus {
@@ -2204,6 +2268,7 @@ mod overlay_tests {
     }
 
     #[test]
+    #[allow(clippy::type_complexity)]
     fn overlay_matches_full_ledger_for_transfer_sequences() {
         use SupplyOwnerBucket::{Agent, House, Player};
 

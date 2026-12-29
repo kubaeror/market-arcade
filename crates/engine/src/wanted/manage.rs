@@ -7,6 +7,46 @@ use crate::error::WorldError;
 use crate::ledger::LedgerKind;
 
 impl crate::world::World {
+    pub(crate) fn wanted_cache_identity(&self) -> crate::cow::CowSlotIdentity {
+        crate::cow::CowSlotIdentity {
+            lineage: self.wanted.lineage(),
+            generation: self.wanted.content_epoch.get(),
+            ptr_id: 0,
+        }
+    }
+
+    pub(crate) fn bump_wanted_cache_epoch(&mut self) {
+        self.wanted.content_epoch.bump();
+    }
+
+    fn ensure_wanted_sku_index_cache(&mut self) {
+        let identity = self.wanted_cache_identity();
+        if self.wanted_sku_index_cache.is_for(&identity) {
+            return;
+        }
+        let mut by_sku: std::collections::BTreeMap<String, Vec<String>> =
+            std::collections::BTreeMap::new();
+        let wanted_lower = self
+            .venue_expiry_cursors
+            .wanted_ads
+            .as_deref()
+            .map_or(std::ops::Bound::Unbounded, std::ops::Bound::Included);
+        for (id, ad) in self
+            .wanted
+            .ads
+            .range::<str, _>((wanted_lower, std::ops::Bound::Unbounded))
+        {
+            if ad.status == WantedStatus::Open
+                && ad.poster_profile_id.is_none()
+                && ad.poster_kind != "profile"
+                && let Some(sku) = ad.criteria.sku.as_deref()
+            {
+                by_sku.entry(sku.to_string()).or_default().push(id.clone());
+            }
+        }
+        self.wanted_sku_index_cache.replace(identity, by_sku);
+    }
+
     /// Cancels an open profile-owned ad and returns its remaining escrow.
     ///
     /// # Errors
@@ -100,6 +140,7 @@ impl crate::world::World {
         stored.escrow_remaining_cents = 0;
         stored.status = WantedStatus::Cancelled;
         let result = stored.clone();
+        self.bump_wanted_cache_epoch();
         self.revision = self.revision.saturating_add(1);
         Ok(result)
     }
@@ -113,26 +154,34 @@ impl crate::world::World {
         max_price_cents: i64,
         now_ms: i64,
     ) {
+        self.ensure_wanted_sku_index_cache();
+        let identity = self.wanted_cache_identity();
         let ids: Vec<String> = self
-            .wanted
-            .ads
-            .values()
-            .filter(|ad| {
-                ad.status == WantedStatus::Open
-                    && ad.poster_kind == "bot"
-                    && ad.criteria.sku.as_deref() == Some(sku)
-                    && ad.price_per_unit_cents > max_price_cents
+            .wanted_sku_index_cache
+            .ids_for(&identity, sku)
+            .unwrap_or(&[])
+            .iter()
+            .filter(|id| {
+                self.wanted.ads.get(*id).is_some_and(|ad| {
+                    ad.status == WantedStatus::Open
+                        && ad.poster_kind == "bot"
+                        && ad.criteria.sku.as_deref() == Some(sku)
+                        && ad.price_per_unit_cents > max_price_cents
+                })
             })
-            .map(|ad| ad.id.clone())
+            .cloned()
             .collect();
+        if !ids.is_empty() {
+            self.bump_wanted_cache_epoch();
+        }
+        let mut deferred_accounting = std::collections::BTreeSet::new();
         for id in ids {
             let Some(ad) = self.wanted.ads.get(&id).cloned() else {
                 continue;
             };
             let refund = ad.escrow_remaining_cents;
-            if refund > 0 {
-                let _ = crate::economy::credit_existing_account(
-                    self,
+            if refund > 0
+                && self.credit_existing_account_deferred(
                     &ad.poster_id,
                     Wallet::Vault,
                     refund,
@@ -140,12 +189,17 @@ impl crate::world::World {
                     Some(ad.id.clone()),
                     "Wanted ad cancelled for Vault promo",
                     now_ms,
-                );
+                )
+            {
+                deferred_accounting.insert(ad.poster_id.clone());
             }
             if let Some(stored) = self.wanted.ads.get_mut(&id) {
                 stored.escrow_remaining_cents = 0;
                 stored.status = WantedStatus::Cancelled;
             }
+        }
+        for actor_id in deferred_accounting {
+            self.refresh_agent_accounting_if_bot(&actor_id);
         }
     }
 
@@ -153,31 +207,98 @@ impl crate::world::World {
     /// posters) priced above the shared promo/retail automated cap, refunding
     /// their remaining escrow. `only_sku` bounds the sweep to one SKU after a
     /// trade print that can move the Vault retail ask.
+    #[allow(clippy::too_many_lines)]
     fn cancel_overpriced_automated_wanted_ads(&mut self, only_sku: Option<&str>, now_ms: i64) {
-        let ids: Vec<String> = self
-            .wanted
-            .ads
-            .values()
-            .filter(|ad| {
-                ad.status == WantedStatus::Open
+        let ids: Vec<String> = if let Some(sku) = only_sku {
+            self.ensure_wanted_sku_index_cache();
+            let identity = self.wanted_cache_identity();
+            let candidate_ids: Vec<String> = self
+                .wanted_sku_index_cache
+                .ids_for(&identity, sku)
+                .unwrap_or(&[])
+                .to_vec();
+            if candidate_ids.is_empty() {
+                return;
+            }
+            let retail = crate::vault::pricing::effective_retail_ask_cents(self, sku);
+            let promo_cap = crate::vault::promos::PromoBuyCap::for_sku(self, sku, now_ms);
+            candidate_ids
+                .into_iter()
+                .filter(|id| {
+                    self.wanted.ads.get(id).is_some_and(|ad| {
+                        ad.status == WantedStatus::Open
+                            && ad.poster_profile_id.is_none()
+                            && ad.poster_kind != "profile"
+                            && ad.price_per_unit_cents
+                                > Self::apply_retail_ask_cap(
+                                    promo_cap.apply(ad.price_per_unit_cents),
+                                    retail,
+                                )
+                    })
+                })
+                .collect()
+        } else {
+            let start = self.venue_expiry_cursors.wanted_ads.clone();
+            let lower = start
+                .as_deref()
+                .map_or(std::ops::Bound::Unbounded, std::ops::Bound::Included);
+            let mut retail_asks: std::collections::BTreeMap<String, Option<i64>> =
+                std::collections::BTreeMap::new();
+            let mut promo_caps: std::collections::BTreeMap<
+                String,
+                crate::vault::promos::PromoBuyCap,
+            > = std::collections::BTreeMap::new();
+            for (_, ad) in self
+                .wanted
+                .ads
+                .range::<str, _>((lower, std::ops::Bound::Unbounded))
+            {
+                if ad.status == WantedStatus::Open
                     && ad.poster_profile_id.is_none()
                     && ad.poster_kind != "profile"
-                    && only_sku.is_none_or(|sku| ad.criteria.sku.as_deref() == Some(sku))
-                    && ad.criteria.sku.as_deref().is_some_and(|sku| {
-                        ad.price_per_unit_cents
-                            > self.automated_max_buy_price(sku, ad.price_per_unit_cents)
-                    })
-            })
-            .map(|ad| ad.id.clone())
-            .collect();
+                    && let Some(sku) = ad.criteria.sku.as_deref()
+                    && !retail_asks.contains_key(sku)
+                {
+                    let retail = crate::vault::pricing::effective_retail_ask_cents(self, sku);
+                    retail_asks.insert(sku.to_string(), retail);
+                    promo_caps.insert(
+                        sku.to_string(),
+                        crate::vault::promos::PromoBuyCap::for_sku(self, sku, now_ms),
+                    );
+                }
+            }
+            self.wanted
+                .ads
+                .range::<str, _>((lower, std::ops::Bound::Unbounded))
+                .map(|(_, ad)| ad)
+                .filter(|ad| {
+                    ad.status == WantedStatus::Open
+                        && ad.poster_profile_id.is_none()
+                        && ad.poster_kind != "profile"
+                        && ad.criteria.sku.as_deref().is_some_and(|sku| {
+                            let retail = retail_asks.get(sku).copied().flatten();
+                            let promo_capped =
+                                promo_caps.get(sku).map_or(ad.price_per_unit_cents, |cap| {
+                                    cap.apply(ad.price_per_unit_cents)
+                                });
+                            ad.price_per_unit_cents
+                                > Self::apply_retail_ask_cap(promo_capped, retail)
+                        })
+                })
+                .map(|ad| ad.id.clone())
+                .collect()
+        };
+        if !ids.is_empty() {
+            self.bump_wanted_cache_epoch();
+        }
+        let mut deferred_accounting = std::collections::BTreeSet::new();
         for id in ids {
             let Some(ad) = self.wanted.ads.get(&id).cloned() else {
                 continue;
             };
             let refund = ad.escrow_remaining_cents;
-            if refund > 0 {
-                let _ = crate::economy::credit_existing_account(
-                    self,
+            if refund > 0
+                && self.credit_existing_account_deferred(
                     &ad.poster_id,
                     Wallet::Vault,
                     refund,
@@ -185,12 +306,17 @@ impl crate::world::World {
                     Some(ad.id.clone()),
                     "Wanted ad cancelled above automated buy cap",
                     now_ms,
-                );
+                )
+            {
+                deferred_accounting.insert(ad.poster_id.clone());
             }
             if let Some(stored) = self.wanted.ads.get_mut(&id) {
                 stored.escrow_remaining_cents = 0;
                 stored.status = WantedStatus::Cancelled;
             }
+        }
+        for actor_id in deferred_accounting {
+            self.refresh_agent_accounting_if_bot(&actor_id);
         }
     }
 
@@ -218,10 +344,15 @@ impl crate::world::World {
         if caps.is_empty() {
             return;
         }
+        let start = self.venue_expiry_cursors.wanted_ads.clone();
+        let lower = start
+            .as_deref()
+            .map_or(std::ops::Bound::Unbounded, std::ops::Bound::Included);
         let ids: Vec<String> = self
             .wanted
             .ads
-            .values()
+            .range::<str, _>((lower, std::ops::Bound::Unbounded))
+            .map(|(_, ad)| ad)
             .filter(|ad| {
                 ad.status == WantedStatus::Open
                     && ad.poster_kind == "bot"
@@ -234,14 +365,17 @@ impl crate::world::World {
             })
             .map(|ad| ad.id.clone())
             .collect();
+        if !ids.is_empty() {
+            self.bump_wanted_cache_epoch();
+        }
+        let mut deferred_accounting = std::collections::BTreeSet::new();
         for id in ids {
             let Some(ad) = self.wanted.ads.get(&id).cloned() else {
                 continue;
             };
             let refund = ad.escrow_remaining_cents;
-            if refund > 0 {
-                let _ = crate::economy::credit_existing_account(
-                    self,
+            if refund > 0
+                && self.credit_existing_account_deferred(
                     &ad.poster_id,
                     Wallet::Vault,
                     refund,
@@ -249,12 +383,17 @@ impl crate::world::World {
                     Some(ad.id.clone()),
                     "Wanted ad cancelled for Vault promo",
                     now_ms,
-                );
+                )
+            {
+                deferred_accounting.insert(ad.poster_id.clone());
             }
             if let Some(stored) = self.wanted.ads.get_mut(&id) {
                 stored.escrow_remaining_cents = 0;
                 stored.status = WantedStatus::Cancelled;
             }
+        }
+        for actor_id in deferred_accounting {
+            self.refresh_agent_accounting_if_bot(&actor_id);
         }
     }
 
@@ -267,16 +406,32 @@ impl crate::world::World {
         }
         self.wanted.last_tick_index = Some(tick_index);
         let now = self.world_time_ms.max(tick_end_ms);
-        let ids: Vec<String> = self
+        let start = self.venue_expiry_cursors.wanted_ads.clone();
+        let lower = start
+            .as_deref()
+            .map_or(std::ops::Bound::Unbounded, std::ops::Bound::Included);
+        let mut ids: Vec<String> = Vec::new();
+        let mut first_open: Option<String> = None;
+        let mut last_seen: Option<String> = None;
+        for (id, ad) in self
             .wanted
             .ads
-            .values()
-            .filter(|ad| ad.status == WantedStatus::Open && ad.expires_at_ms <= now)
-            .map(|ad| ad.id.clone())
-            .collect();
+            .range::<str, _>((lower, std::ops::Bound::Unbounded))
+        {
+            last_seen = Some(id.clone());
+            if ad.status == WantedStatus::Open {
+                if ad.expires_at_ms <= now {
+                    ids.push(id.clone());
+                } else if first_open.is_none() {
+                    first_open = Some(id.clone());
+                }
+            }
+        }
+        self.venue_expiry_cursors.wanted_ads = first_open.or(last_seen);
         if ids.is_empty() {
             return;
         }
+        self.bump_wanted_cache_epoch();
         let mut deferred_accounting = std::collections::BTreeSet::new();
         for id in ids {
             let Some(ad) = self.wanted.ads.get(&id).cloned() else {

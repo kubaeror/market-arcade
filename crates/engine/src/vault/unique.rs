@@ -265,6 +265,35 @@ pub fn core_attribute_premium_bps(world: &crate::world::World, instance: &ItemIn
     float_bps.saturating_add(pattern_bps).clamp(0, attr_cap)
 }
 
+pub(crate) fn provenance_premium_for_instance(
+    world: &crate::world::World,
+    instance: &ItemInstance,
+) -> i64 {
+    let rules = &world.rules.provenance;
+    let total_cap = i64::try_from(
+        rules
+            .premium_caps_bps
+            .get("total_cap")
+            .copied()
+            .unwrap_or(1_500),
+    )
+    .unwrap_or(1_500);
+    let val_cap = world.rules.valuation.fvm.attribute_premium_cap_bps.max(0);
+    let mut total = 0i64;
+    if let Some(cert) = &instance.provenance.certificate {
+        total = total.saturating_add(cert.premium_bps);
+    }
+    if instance.provenance.featured {
+        let featured = rules
+            .premium_caps_bps
+            .get("featured")
+            .copied()
+            .unwrap_or(500);
+        total = total.saturating_add(i64::try_from(featured).unwrap_or(500));
+    }
+    total.clamp(0, total_cap.min(val_cap))
+}
+
 fn premiums_from_sticker_cents(
     world: &crate::world::World,
     instance: &ItemInstance,
@@ -283,7 +312,7 @@ fn premiums_from_sticker_cents(
     // value is capped separately against sticker value/cost basis so elite
     // crafts are not artificially flattened to a cheap skin's base price.
     let core_bps = float_bps.saturating_add(pattern_bps).clamp(0, attr_cap);
-    let provenance_bps = world.provenance_premium_bps(&instance.id);
+    let provenance_bps = provenance_premium_for_instance(world, instance);
     UniquePremiums {
         float_bps,
         pattern_bps,
@@ -302,7 +331,11 @@ pub fn unique_premiums(
     instance: &ItemInstance,
     base_reference_cents: i64,
 ) -> UniquePremiums {
-    let sticker_cents = sticker_uplift_cents(world, instance, base_reference_cents);
+    let sticker_cents = if instance.stickers.is_empty() {
+        0
+    } else {
+        sticker_uplift_cents(world, instance, base_reference_cents)
+    };
     premiums_from_sticker_cents(world, instance, base_reference_cents, sticker_cents)
 }
 
@@ -314,7 +347,11 @@ pub fn unique_premiums_cashout(
     instance: &ItemInstance,
     base_reference_cents: i64,
 ) -> UniquePremiums {
-    let sticker_cents = sticker_cashout_uplift_cents(world, instance, base_reference_cents);
+    let sticker_cents = if instance.stickers.is_empty() {
+        0
+    } else {
+        sticker_cashout_uplift_cents(world, instance, base_reference_cents)
+    };
     premiums_from_sticker_cents(world, instance, base_reference_cents, sticker_cents)
 }
 

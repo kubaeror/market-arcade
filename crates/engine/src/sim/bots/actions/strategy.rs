@@ -77,19 +77,21 @@ impl World {
         asks.insert(index, ask);
     }
 
-    /// Builds the transient per-tick bot order-book cache once. Every open
-    /// ask per SKU is retained in sorted order; later invalidations mark the
-    /// affected SKU dirty and force a direct sku-filtered order scan.
-    pub(crate) fn bot_book_cache_init(&mut self) {
+    /// Minimal per-tick bot order-book cache: only the bounded recent-sell
+    /// sample is materialized; owner/SKU/ask queries read the order-book index
+    /// directly (equivalent to the full cache fallback paths).
+    pub(crate) fn bot_book_cache_init_tick(&mut self) {
         let mut cache = BotBookCache::default();
+        Self::fill_recent_sell_skus(&self.market.orders, &mut cache.recent_sell_skus);
+        self.bots.book_cache = Some(cache);
+    }
+
+    fn fill_recent_sell_skus(
+        orders: &BTreeMap<String, crate::market::state::Order>,
+        out: &mut Vec<String>,
+    ) {
         let mut recent_seen: BTreeSet<String> = BTreeSet::new();
-        for order in self
-            .market
-            .orders
-            .values()
-            .rev()
-            .take(BOT_BOOK_SAMPLE_DEPTH)
-        {
+        for order in orders.values().rev().take(BOT_BOOK_SAMPLE_DEPTH) {
             if order.side != OrderSide::Sell
                 || order.kind != OrderKind::Limit
                 || !order.status.is_open()
@@ -100,81 +102,74 @@ impl World {
                 continue;
             }
             recent_seen.insert(order.sku.clone());
-            cache.recent_sell_skus.push(order.sku.clone());
+            out.push(order.sku.clone());
         }
-        for sku in self.market.book_index.indexed_skus() {
-            if sku.is_empty() {
+    }
+
+    /// Builds the complete transient bot order-book snapshot once (used by
+    /// focused cache tests and parity checks). Every open ask per SKU is
+    /// retained in sorted order; later invalidations mark the affected SKU
+    /// dirty and force a direct sku-filtered order scan.
+    #[cfg(test)]
+    pub(crate) fn bot_book_cache_init(&mut self) {
+        let mut cache = BotBookCache::default();
+        Self::fill_recent_sell_skus(&self.market.orders, &mut cache.recent_sell_skus);
+        for order in self.market.orders.values() {
+            if order.kind != OrderKind::Limit
+                || !order.status.is_open()
+                || order.remaining_qty == 0
+                || order.sku.is_empty()
+            {
                 continue;
             }
-            for side in [OrderSide::Buy, OrderSide::Sell] {
-                let Some(levels) = self.market.book_index.side_levels(sku, side) else {
-                    continue;
-                };
-                for level in levels.values() {
-                    for queued in &level.orders {
-                        let Some(order) = self.market.orders.get(&queued.order_id) else {
-                            continue;
-                        };
-                        if order.kind != OrderKind::Limit
-                            || !order.status.is_open()
-                            || order.remaining_qty == 0
-                            || order.sku.is_empty()
-                        {
-                            continue;
+            let Some(price) = order.price_cents else {
+                continue;
+            };
+            if price <= 0 {
+                continue;
+            }
+            match order.side {
+                OrderSide::Buy => {
+                    if let Some(skus) = cache.open_buy_skus.get_mut(&order.owner_id) {
+                        if !skus.contains(&order.sku) {
+                            skus.insert(order.sku.clone());
                         }
-                        let Some(price) = order.price_cents else {
-                            continue;
-                        };
-                        if price <= 0 {
-                            continue;
+                    } else {
+                        let mut skus = BTreeSet::new();
+                        skus.insert(order.sku.clone());
+                        cache.open_buy_skus.insert(order.owner_id.clone(), skus);
+                    }
+                    if let Some(count) = cache.open_buy_counts.get_mut(&order.owner_id) {
+                        *count = count.saturating_add(1);
+                    } else {
+                        cache.open_buy_counts.insert(order.owner_id.clone(), 1);
+                    }
+                }
+                OrderSide::Sell => {
+                    if let Some(skus) = cache.open_sell_skus.get_mut(&order.owner_id) {
+                        if !skus.contains(&order.sku) {
+                            skus.insert(order.sku.clone());
                         }
-                        match side {
-                            OrderSide::Buy => {
-                                if let Some(skus) = cache.open_buy_skus.get_mut(&order.owner_id) {
-                                    if !skus.contains(&order.sku) {
-                                        skus.insert(order.sku.clone());
-                                    }
-                                } else {
-                                    let mut skus = BTreeSet::new();
-                                    skus.insert(order.sku.clone());
-                                    cache.open_buy_skus.insert(order.owner_id.clone(), skus);
-                                }
-                                if let Some(count) = cache.open_buy_counts.get_mut(&order.owner_id)
-                                {
-                                    *count = count.saturating_add(1);
-                                } else {
-                                    cache.open_buy_counts.insert(order.owner_id.clone(), 1);
-                                }
-                            }
-                            OrderSide::Sell => {
-                                if let Some(skus) = cache.open_sell_skus.get_mut(&order.owner_id) {
-                                    if !skus.contains(&order.sku) {
-                                        skus.insert(order.sku.clone());
-                                    }
-                                } else {
-                                    let mut skus = BTreeSet::new();
-                                    skus.insert(order.sku.clone());
-                                    cache.open_sell_skus.insert(order.owner_id.clone(), skus);
-                                }
-                                if let Some(count) = cache.open_sell_counts.get_mut(&order.owner_id)
-                                {
-                                    *count = count.saturating_add(1);
-                                } else {
-                                    cache.open_sell_counts.insert(order.owner_id.clone(), 1);
-                                }
-                                let ask = BotBestAsk {
-                                    price_cents: price,
-                                    seq: order.seq,
-                                    order_id: order.id.clone(),
-                                    owner_id: order.owner_id.clone(),
-                                };
-                                if let Some(asks) = cache.asks.get_mut(&order.sku) {
-                                    asks.push(ask);
-                                } else {
-                                    cache.asks.insert(order.sku.clone(), vec![ask]);
-                                }
-                            }
-                        }
+                    } else {
+                        let mut skus = BTreeSet::new();
+                        skus.insert(order.sku.clone());
+                        cache.open_sell_skus.insert(order.owner_id.clone(), skus);
+                    }
+                    if let Some(count) = cache.open_sell_counts.get_mut(&order.owner_id) {
+                        *count = count.saturating_add(1);
+                    } else {
+                        cache.open_sell_counts.insert(order.owner_id.clone(), 1);
+                    }
+                    let ask = BotBestAsk {
+                        price_cents: price,
+                        seq: order.seq,
+                        order_id: order.id.clone(),
+                        owner_id: order.owner_id.clone(),
+                    };
+                    if let Some(asks) = cache.asks.get_mut(&order.sku) {
+                        asks.push(ask);
+                    } else {
+                        cache.asks.insert(order.sku.clone(), vec![ask]);
                     }
                 }
             }
@@ -188,6 +183,7 @@ impl World {
                 ))
             });
         }
+        cache.maps_ready = true;
         self.bots.book_cache = Some(cache);
     }
 
@@ -215,6 +211,9 @@ impl World {
         let Some(cache) = self.bots.book_cache.as_mut() else {
             return;
         };
+        if !cache.maps_ready {
+            return;
+        }
         match side {
             OrderSide::Buy => {
                 cache
@@ -248,7 +247,9 @@ impl World {
 
     /// Marks one SKU unknown after a fill/cancel changed its book.
     pub(crate) fn bot_book_cache_invalidate_sku(&mut self, sku: &str) {
-        if let Some(cache) = self.bots.book_cache.as_mut() {
+        if let Some(cache) = self.bots.book_cache.as_mut()
+            && cache.maps_ready
+        {
             cache.dirty_asks.insert(sku.to_string());
             cache.asks.remove(sku);
         }
@@ -274,6 +275,9 @@ impl World {
         let Some(cache) = self.bots.book_cache.as_mut() else {
             return;
         };
+        if !cache.maps_ready {
+            return;
+        }
         for sku in dirty {
             cache.dirty_asks.insert(sku.clone());
             cache.asks.remove(&sku);
@@ -304,6 +308,9 @@ impl World {
         let Some(cache) = self.bots.book_cache.as_mut() else {
             return;
         };
+        if !cache.maps_ready {
+            return;
+        }
         if let Some(skus) = cache.open_sell_skus.remove(owner_id) {
             for sku in skus {
                 cache.dirty_asks.insert(sku.clone());
@@ -377,7 +384,10 @@ impl World {
         if !self.rules.simulation.fundamentals.enabled {
             return fvm;
         }
-        let anchor = self.fundamental_anchor(sku).anchor_cents.max(1);
+        let anchor =
+            crate::valuation::fundamental::compute_fundamental_anchor_with_fvm(self, sku, fvm)
+                .anchor_cents
+                .max(1);
         let blended = mul_div_sat(fvm, 7_500, 10_000)
             .saturating_add(mul_div_sat(anchor, 2_500, 10_000))
             .max(1);
@@ -552,7 +562,9 @@ impl World {
     }
 
     fn bot_open_order_skus(&self, actor_id: &str, side: OrderSide) -> BTreeSet<String> {
-        if let Some(cache) = &self.bots.book_cache {
+        if let Some(cache) = &self.bots.book_cache
+            && cache.maps_ready
+        {
             let map = match side {
                 OrderSide::Buy => &cache.open_buy_skus,
                 OrderSide::Sell => &cache.open_sell_skus,
@@ -576,7 +588,9 @@ impl World {
     }
 
     fn bot_open_order_count(&self, actor_id: &str, side: Option<OrderSide>) -> usize {
-        if let Some(cache) = &self.bots.book_cache {
+        if let Some(cache) = &self.bots.book_cache
+            && cache.maps_ready
+        {
             return match side {
                 Some(OrderSide::Buy) => cache.open_buy_counts.get(actor_id).copied().unwrap_or(0),
                 Some(OrderSide::Sell) => cache.open_sell_counts.get(actor_id).copied().unwrap_or(0),
@@ -790,6 +804,7 @@ impl World {
 
     fn bot_best_ask_instance(&self, sku: &str, taker_actor: &str) -> Option<(i64, ItemInstance)> {
         if let Some(cache) = &self.bots.book_cache
+            && cache.maps_ready
             && !cache.dirty_asks.contains(sku)
         {
             let asks = cache.asks.get(sku)?;
@@ -861,7 +876,7 @@ impl World {
         let fair = crate::vault::pricing::instance_value_cents(self, instance).max(1);
         let cashout = crate::vault::pricing::instance_cashout_value_cents(self, instance).max(1);
         let valuation_cap = fair.min(cashout).max(1);
-        let risk = regime_risk_multiplier_bps(&self.sim_regime_label()).max(1);
+        let risk = regime_risk_multiplier_bps(self.sim_regime_label_ref()).max(1);
         let profile = self.bot_behavior_profile(firm);
         let profile_edge = if self.rules.simulation.agent_models.enabled {
             ((profile.risk_aversion_bps - 5_000) / 50).clamp(0, 150)

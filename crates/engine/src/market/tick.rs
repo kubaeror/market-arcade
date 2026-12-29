@@ -206,7 +206,8 @@ impl crate::world::World {
         let volatility_config = self.rules.simulation.volatility.clone();
         let min_price = self.rules.valuation.reference.min_price_cents.max(1);
         let sku_keys: Vec<String> = self.market.skus.keys().cloned().collect();
-        let best_books = valuation::top_of_book_by_sku(&self.market);
+        let best_books =
+            valuation::top_of_book_for_skus(&self.market, sku_keys.iter().map(String::as_str));
         for sku in sku_keys {
             let Some(seed) = self.market.seed(&sku).cloned() else {
                 continue;

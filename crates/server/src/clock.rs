@@ -831,7 +831,9 @@ mod tests {
             .expect("final save");
         let final_saved_revision = match final_saved {
             PersistOutcome::Saved(revision) | PersistOutcome::Unchanged(revision) => revision,
-            other => panic!("unexpected final persistence outcome: {other:?}"),
+            other @ PersistOutcome::Stale { .. } => {
+                panic!("unexpected final persistence outcome: {other:?}")
+            }
         };
         let world = state.world.lock().await.clone();
         assert_eq!(world.ticks_processed, initial_ticks + 8);
@@ -878,7 +880,7 @@ mod tests {
         let observer_state = state.clone();
         let observer_stop = Arc::clone(&stop);
         let observer_observed = Arc::clone(&observed);
-        let observer = tokio::spawn(async move {
+        let observer_task = tokio::spawn(async move {
             while !observer_stop.load(Ordering::SeqCst) {
                 let ticks = {
                     let world = observer_state.world.lock().await;
@@ -890,7 +892,7 @@ mod tests {
         });
         tick_once(&state).await;
         stop.store(true, Ordering::SeqCst);
-        observer.await.expect("observer task");
+        observer_task.await.expect("observer task");
         let final_ticks = state.world.lock().await.ticks_processed;
         assert_eq!(final_ticks, initial_ticks + 8);
         let observed = observed.lock().expect("observed");

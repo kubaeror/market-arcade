@@ -585,24 +585,34 @@ impl crate::world::World {
         let effective_scope =
             normalized_lock_scope(spec.unlock_at_ms, spec.lock_kind, spec.lock_scope);
         let acquired = spec.acquired_at_ms.unwrap_or(self.world_time_ms);
-        let existing = self
+        let matches_spec = |stack: &ItemStack| {
+            stack.owner_id == spec.owner_id
+                && stack.sku == spec.sku
+                && stack.source == spec.source
+                && stack.effective_origin_source() == origin.as_str()
+                && stack.unlock_at_ms == spec.unlock_at_ms
+                && stack.lock_kind == spec.lock_kind
+                && normalized_lock_scope(stack.unlock_at_ms, stack.lock_kind, stack.lock_scope)
+                    == effective_scope
+                && stack.locker_id == spec.locker_id
+                && stack.promo_purchase == spec.promo_purchase
+                && stack.collateral_id == spec.collateral_id
+        };
+        let existing = if let Some(ids) = self
             .inventory
-            .stacks
-            .values()
-            .find(|stack| {
-                stack.owner_id == spec.owner_id
-                    && stack.sku == spec.sku
-                    && stack.source == spec.source
-                    && stack.effective_origin_source() == origin.as_str()
-                    && stack.unlock_at_ms == spec.unlock_at_ms
-                    && stack.lock_kind == spec.lock_kind
-                    && normalized_lock_scope(stack.unlock_at_ms, stack.lock_kind, stack.lock_scope)
-                        == effective_scope
-                    && stack.locker_id == spec.locker_id
-                    && stack.promo_purchase == spec.promo_purchase
-                    && stack.collateral_id == spec.collateral_id
-            })
-            .cloned();
+            .indexed_stack_ids_for(&spec.owner_id, &spec.sku)
+        {
+            ids.iter()
+                .filter_map(|id| self.inventory.stacks.get(id))
+                .find(|stack| matches_spec(stack))
+                .cloned()
+        } else {
+            self.inventory
+                .stacks
+                .values()
+                .find(|stack| matches_spec(stack))
+                .cloned()
+        };
         if let Some(previous) = existing {
             let id = previous.id.clone();
             if let Some(stack) = self.inventory.stacks.get_mut(&id) {

@@ -13,7 +13,7 @@ use crate::items::provenance::InstanceProvenance;
 use crate::market::state::SkuMarketState;
 use crate::valuation::mul_div_sat;
 use crate::vault::promos::PromoView;
-use crate::vault::state::{IntakeState, Promo, SkuVaultState};
+use crate::vault::state::{IntakeState, Promo};
 
 /// Rounded bps scaling (`value × bps / 10 000`, half-up).
 #[must_use]
@@ -150,20 +150,21 @@ pub fn buyback_guard_cap(sale_cents: i64, min_margin_bps: i64) -> i64 {
 }
 
 /// Effective sale bps for a SKU before attribute premiums.
-fn sku_sale_bps(
+fn sku_sale_bps_values(
     world: &crate::world::World,
-    _sku: &str,
-    state: &SkuVaultState,
+    target_units_micro: i64,
+    demand_bps: i64,
+    buyback_pressure_bps: i64,
     stock: u64,
     difficulty: VaultDifficulty,
-    promo: Option<&Promo>,
+    promo_discount_bps: Option<u64>,
 ) -> (i64, i64) {
     let vault: &VaultConfig = &world.rules.vault;
-    if let Some(promo) = promo {
-        let discount = i64::try_from(promo.discount_bps).unwrap_or(0).min(9_000);
+    if let Some(discount_bps) = promo_discount_bps {
+        let discount = i64::try_from(discount_bps).unwrap_or(0).min(9_000);
         return (10_000 - discount, 0);
     }
-    let target = (state.target_units_micro.max(1_000_000) / 1_000_000).max(1);
+    let target = (target_units_micro.max(1_000_000) / 1_000_000).max(1);
     let stock_i = i64::try_from(stock).unwrap_or(i64::MAX);
     let supply_max = i64::try_from(vault.pricing.supply_pressure_max_bps).unwrap_or(3_000);
     // Positive when stock is below target (scarcity raises the price), negative
@@ -171,23 +172,16 @@ fn sku_sale_bps(
     let shortage_ratio = (target.saturating_sub(stock_i)).clamp(-target, target);
     let supply_term = mul_div_sat(supply_max, shortage_ratio, target.max(1));
     let demand_max = i64::try_from(vault.pricing.demand_pressure_max_bps).unwrap_or(4_000);
-    let demand_delta = state
-        .demand_bps
-        .saturating_sub(10_000)
-        .clamp(-10_000, 10_000);
+    let demand_delta = demand_bps.saturating_sub(10_000).clamp(-10_000, 10_000);
     let demand_term = mul_div_sat(demand_max, demand_delta, 10_000);
     let vol_max = i64::try_from(vault.pricing.volatility_premium_max_bps).unwrap_or(2_500);
-    let volatility = mul_div_sat(
-        vol_max,
-        state.demand_bps.saturating_sub(10_000).abs(),
-        10_000,
-    );
+    let volatility = mul_div_sat(vol_max, demand_bps.saturating_sub(10_000).abs(), 10_000);
     let bps = 10_000i64
         .saturating_add(difficulty.markup_bps)
         .saturating_add(supply_term)
         .saturating_add(demand_term)
         .saturating_add(volatility)
-        .saturating_sub(state.buyback_pressure_bps.max(0));
+        .saturating_sub(buyback_pressure_bps.max(0));
     (bps.max(500), supply_term.saturating_add(demand_term))
 }
 
@@ -209,10 +203,18 @@ pub fn sku_normal_sale_from_reference(
         .sku(sku)
         .ok_or_else(|| WorldError::InvalidSku(sku.to_string()))?;
     let difficulty = difficulty_for(world, owner_id);
-    let state = world.vault_effective_sku_state(sku);
-    let state = &state;
+    let (target_units_micro, demand_bps, buyback_pressure_bps) =
+        world.vault_effective_sale_inputs(sku);
     let stock = world.vault_stock_units(sku);
-    let (sale_bps, _pressure) = sku_sale_bps(world, sku, state, stock, difficulty, None);
+    let (sale_bps, _pressure) = sku_sale_bps_values(
+        world,
+        target_units_micro,
+        demand_bps,
+        buyback_pressure_bps,
+        stock,
+        difficulty,
+        None,
+    );
     let min_sale = world.rules.vault.pricing.min_sale_cents.max(1);
     Ok(round_bps(reference_cents.max(1), sale_bps.max(1)).max(min_sale))
 }
@@ -229,6 +231,34 @@ pub fn sku_normal_sale_cents(
 ) -> Result<i64, WorldError> {
     let reference = world.market_reference_price(sku)?;
     sku_normal_sale_from_reference(world, sku, owner_id, reference)
+}
+
+/// Normal sale price from already-resolved effective sale inputs (used for
+/// untouched virtual-stock candidates in bulk campaign scans).
+pub(crate) fn sku_normal_sale_from_inputs(
+    world: &crate::world::World,
+    sku: &str,
+    owner_id: Option<&str>,
+    reference_cents: i64,
+    target_units_micro: i64,
+    stock: u64,
+) -> Result<i64, WorldError> {
+    let _meta = world
+        .catalog
+        .sku(sku)
+        .ok_or_else(|| WorldError::InvalidSku(sku.to_string()))?;
+    let difficulty = difficulty_for(world, owner_id);
+    let (sale_bps, _pressure) = sku_sale_bps_values(
+        world,
+        target_units_micro,
+        10_000,
+        0,
+        stock,
+        difficulty,
+        None,
+    );
+    let min_sale = world.rules.vault.pricing.min_sale_cents.max(1);
+    Ok(round_bps(reference_cents.max(1), sale_bps.max(1)).max(min_sale))
 }
 
 /// Compact VAULT730 list/filter key for one SKU under a viewer difficulty.
@@ -285,10 +315,15 @@ fn quote_sku_core(
         .ok_or_else(|| WorldError::InvalidSku(sku.to_string()))?;
     let reference = world.market_reference_price(sku)?.max(1);
     let difficulty = difficulty_for(world, owner_id);
-    let state = world.vault_effective_sku_state(sku);
-    let state = &state;
-    let soft_cap = world.vault_soft_cap_units(sku);
-    let hard_cap = world.vault_hard_cap_units(sku);
+    let (target_units_micro, demand_score_bps, buyback_pressure_bps) =
+        world.vault_effective_sale_inputs(sku);
+    let target_micro_for_caps = target_units_micro.max(1_000_000);
+    let k_soft = i64::try_from(world.rules.vault.intake.k_soft_bps).unwrap_or(13_000);
+    let k_hard = i64::try_from(world.rules.vault.intake.k_hard_bps).unwrap_or(20_000);
+    let soft_scaled = mul_div_sat(target_micro_for_caps, k_soft, 10_000);
+    let hard_scaled = mul_div_sat(target_micro_for_caps, k_hard, 10_000);
+    let soft_cap = u64::try_from((soft_scaled / 1_000_000).max(1)).unwrap_or(1);
+    let hard_cap = u64::try_from((hard_scaled / 1_000_000).max(1)).unwrap_or(1);
     let category_state = world
         .vault
         .category_states
@@ -303,18 +338,36 @@ fn quote_sku_core(
             .vault_purchasable_stock_units(sku)
             .min(promo.remaining())
     });
-    let (sale_bps, _pressure) = sku_sale_bps(world, sku, state, stock, difficulty, promo.as_ref());
+    let (sale_bps, _pressure) = sku_sale_bps_values(
+        world,
+        target_units_micro,
+        demand_score_bps,
+        buyback_pressure_bps,
+        stock,
+        difficulty,
+        promo.as_ref().map(|promo| promo.discount_bps),
+    );
     let min_sale = world.rules.vault.pricing.min_sale_cents.max(1);
     let sale_cents = round_bps(reference, sale_bps.max(1)).max(min_sale);
-    let intake_state = state.intake_state;
+    let intake_state = if let Some(state) = world.vault.skus.get(sku) {
+        state.intake_state
+    } else if world.vault_virtual_stock_enabled() {
+        crate::vault::virtual_stock::intake_state_for_target(
+            &world.rules.vault,
+            target_micro_for_caps,
+            stock,
+        )
+    } else {
+        IntakeState::Open
+    };
     let tier_multiplier_bps = world.vault_limited_tier_multiplier_bps(sku);
     let margin_bps = difficulty.margin_bps;
     let vault = &world.rules.vault;
-    let target = (state.target_units_micro.max(1_000_000) / 1_000_000).max(1);
+    let target = (target_units_micro.max(1_000_000) / 1_000_000).max(1);
     let stock_i = i64::try_from(stock).unwrap_or(i64::MAX);
     let overstock = (stock_i.saturating_sub(target)).max(0);
     let overstock_adjustment = mul_div_sat(margin_bps, overstock, target.saturating_mul(2));
-    let buyback_pressure = state.buyback_pressure_bps.max(0);
+    let buyback_pressure = buyback_pressure_bps.max(0);
     let raw_ratio = 10_000i64
         .saturating_sub(margin_bps)
         .saturating_sub(overstock_adjustment)
@@ -353,18 +406,18 @@ fn quote_sku_core(
         buyback = None;
     }
     let stock_health_bps = mul_div_sat(i64::try_from(stock).unwrap_or(i64::MAX), 10_000, target);
-    let days_of_supply = world.vault_days_of_supply_ref(sku, state);
+    let days_of_supply = world.vault_days_of_supply_for_sku(sku);
     Ok(SkuQuoteCore {
         category: meta.category.clone(),
         stackable: meta.stackable,
         reference_price_cents: reference,
         stock_units: stock,
-        target_units_micro: state.target_units_micro,
+        target_units_micro,
         soft_cap_units: soft_cap,
         hard_cap_units: hard_cap,
         stock_health_bps,
         days_of_supply,
-        demand_score_bps: state.demand_bps,
+        demand_score_bps,
         intake_state,
         category_state,
         promo,
@@ -459,7 +512,10 @@ pub fn vault_house_backing(
     sku: &str,
 ) -> Result<VaultHouseBacking, WorldError> {
     let quote = sku_quote(world, sku, None)?;
-    let view = world.supply_float_view(sku);
+    let supply = world.supply_ledger.sku_supply(sku);
+    let live_units = supply.map_or(0, crate::inventory::SkuSupply::live_units);
+    let house_units = supply.map_or(0, |supply| supply.house_units);
+    let lazy_baseline_units = supply.map_or(0, |supply| supply.lazy_house_issued_units);
     let retail_sellable = world.is_sku_retail_sellable(sku);
     Ok(VaultHouseBacking {
         sku: sku.to_string(),
@@ -472,12 +528,10 @@ pub fn vault_house_backing(
         retail_sellable,
         buyback_accepting: quote.buyback_cents.is_some(),
         executable: retail_sellable
-            && (world.vault_virtual_stock_enabled()
-                || view.house_units > 0
-                || view.lazy_baseline_units > 0),
-        house_units: view.house_units,
-        live_units: view.live_units,
-        lazy_baseline_units: view.lazy_baseline_units,
+            && (world.vault_virtual_stock_enabled() || house_units > 0 || lazy_baseline_units > 0),
+        house_units,
+        live_units,
+        lazy_baseline_units,
     })
 }
 
@@ -518,16 +572,17 @@ pub fn instance_quote(
     let reference = world.market_reference_price(&instance.sku)?.max(1);
     let promo = world.vault_active_promo(&instance.sku);
     let difficulty = difficulty_for(world, owner_id);
-    let state = world.vault_effective_sku_state(&instance.sku);
-    let state = &state;
+    let (target_units_micro, demand_bps, buyback_pressure_bps) =
+        world.vault_effective_sale_inputs(&instance.sku);
     let stock = world.vault_stock_units(&instance.sku);
-    let (sale_bps, _) = sku_sale_bps(
+    let (sale_bps, _) = sku_sale_bps_values(
         world,
-        &instance.sku,
-        state,
+        target_units_micro,
+        demand_bps,
+        buyback_pressure_bps,
         stock,
         difficulty,
-        promo.as_ref(),
+        promo.as_ref().map(|promo| promo.discount_bps),
     );
     let min_sale = world.rules.vault.pricing.min_sale_cents.max(1);
     let base_sale = round_bps(reference, sale_bps.max(1)).max(min_sale);
@@ -584,10 +639,19 @@ pub fn effective_retail_ask_cents(world: &crate::world::World, sku: &str) -> Opt
     world.catalog.sku(sku)?;
     let reference = world.market_reference_price(sku).ok()?.max(1);
     let difficulty = difficulty_for(world, None);
-    let state = world.vault_effective_sku_state(sku);
+    let (target_units_micro, demand_bps, buyback_pressure_bps) =
+        world.vault_effective_sale_inputs(sku);
     let stock = world.vault_stock_units(sku);
-    let promo = world.vault_active_promo(sku);
-    let (sale_bps, _pressure) = sku_sale_bps(world, sku, &state, stock, difficulty, promo.as_ref());
+    let promo_discount_bps = world.vault_active_promo_discount_bps_at(sku, world.world_time_ms);
+    let (sale_bps, _pressure) = sku_sale_bps_values(
+        world,
+        target_units_micro,
+        demand_bps,
+        buyback_pressure_bps,
+        stock,
+        difficulty,
+        promo_discount_bps,
+    );
     let min_sale = world.rules.vault.pricing.min_sale_cents.max(1);
     Some(round_bps(reference, sale_bps.max(1)).max(min_sale))
 }
@@ -609,9 +673,18 @@ pub fn instance_normal_sale_cents(
     }
     let reference = world.market_reference_price(sku)?.max(1);
     let difficulty = difficulty_for(world, owner_id);
-    let state = world.vault_effective_sku_state(sku);
+    let (target_units_micro, demand_bps, buyback_pressure_bps) =
+        world.vault_effective_sale_inputs(sku);
     let stock = world.vault_stock_units(sku);
-    let (sale_bps, _) = sku_sale_bps(world, sku, &state, stock, difficulty, None);
+    let (sale_bps, _) = sku_sale_bps_values(
+        world,
+        target_units_micro,
+        demand_bps,
+        buyback_pressure_bps,
+        stock,
+        difficulty,
+        None,
+    );
     let min_sale = world.rules.vault.pricing.min_sale_cents.max(1);
     let base_sale = round_bps(reference, sale_bps.max(1)).max(min_sale);
     let premiums = unique_premiums(world, instance, base_sale);

@@ -9,17 +9,14 @@ impl World {
     /// when the budget is exhausted.
     #[allow(clippy::too_many_lines)]
     pub(crate) fn bot_compete_rivals(&mut self, firm_id: &str, now_ms: i64) {
-        let Some(firm) = self.bots.bots.get(firm_id).cloned() else {
-            return;
-        };
-        if !firm.is_active() {
+        if !self.bots.bots.get(firm_id).is_some_and(BotFirm::is_active) {
             return;
         }
         let mut rival_profiles: Vec<String> = Vec::new();
         for (profile_id, assignments) in &self.leagues.rival_assignments {
             if assignments
                 .iter()
-                .any(|assignment| assignment.firm_id == firm.id)
+                .any(|assignment| assignment.firm_id == firm_id)
             {
                 rival_profiles.push(profile_id.clone());
             }
@@ -27,8 +24,27 @@ impl World {
         if rival_profiles.is_empty() {
             return;
         }
+        let Some(firm) = self.bot_firm_snapshot(firm_id) else {
+            return;
+        };
         for profile_id in rival_profiles {
-            let ads: Vec<crate::wanted::WantedAd> = self
+            let mut my_best_by_sku: std::collections::BTreeMap<String, i64> =
+                std::collections::BTreeMap::new();
+            for mine in self.wanted.ads.values() {
+                if mine.poster_id != firm.actor_id
+                    || mine.status != crate::wanted::WantedStatus::Open
+                {
+                    continue;
+                }
+                let Some(sku) = mine.criteria.sku.as_ref() else {
+                    continue;
+                };
+                let entry = my_best_by_sku
+                    .entry(sku.clone())
+                    .or_insert(mine.price_per_unit_cents);
+                *entry = (*entry).max(mine.price_per_unit_cents);
+            }
+            let ads: Vec<(String, i64)> = self
                 .wanted
                 .ads
                 .values()
@@ -37,33 +53,24 @@ impl World {
                         && ad.poster_profile_id.as_deref() == Some(profile_id.as_str())
                         && ad.criteria.sku.is_some()
                 })
-                .cloned()
+                .map(|ad| {
+                    (
+                        ad.criteria.sku.clone().unwrap_or_default(),
+                        ad.price_per_unit_cents,
+                    )
+                })
                 .collect();
-            for ad in ads {
-                let Some(sku) = ad.criteria.sku.clone() else {
-                    continue;
-                };
-                let my_best = self
-                    .wanted
-                    .ads
-                    .values()
-                    .filter(|mine| {
-                        mine.poster_id == firm.actor_id
-                            && mine.status == crate::wanted::WantedStatus::Open
-                            && mine.criteria.sku.as_deref() == Some(sku.as_str())
-                    })
-                    .map(|mine| mine.price_per_unit_cents)
-                    .max()
-                    .unwrap_or(0);
-                if my_best > ad.price_per_unit_cents {
+            for (sku, rival_price_cents) in ads {
+                let my_best = my_best_by_sku.get(&sku).copied().unwrap_or(0);
+                if my_best > rival_price_cents {
                     continue;
                 }
                 let target = mul_div_sat(
-                    ad.price_per_unit_cents,
+                    rival_price_cents,
                     10_500 + i64::from(firm.capital_tier) * 100,
                     10_000,
                 )
-                .max(ad.price_per_unit_cents.saturating_add(1));
+                .max(rival_price_cents.saturating_add(1));
                 if firm.memory.war_intensity == target {
                     continue;
                 }
@@ -304,7 +311,7 @@ impl World {
                         top_positions,
                         largest_trades: Vec::new(),
                         strategy: firm.archetype.replace('_', " "),
-                        outlook: format!("Regime {}", self.sim_regime_label()),
+                        outlook: format!("Regime {}", self.sim_regime_label_ref()),
                     },
                     tick_end_ms,
                 );

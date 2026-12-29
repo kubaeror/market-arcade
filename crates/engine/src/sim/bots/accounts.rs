@@ -636,20 +636,20 @@ impl World {
         self.bot_firm_for_actor(actor_id).is_some()
     }
 
-    /// Reverse lookup from an actor id or safe firm alias to its owning firm
-    /// using the transient alias/actor index (with bounded fallback only for
-    /// manually mutated registries).
+    /// Borrowing reverse lookup from an actor id or safe firm alias to its
+    /// owning firm using the transient alias/actor index (with bounded fallback
+    /// only for manually mutated registries).
     #[must_use]
-    pub fn firm_id_for_actor_alias(&self, actor_id: &str) -> Option<String> {
+    pub(crate) fn firm_id_for_actor_alias_ref(&self, actor_id: &str) -> Option<&str> {
         let actor_id = actor_id.trim();
         if actor_id.is_empty() || crate::venues::is_legacy_venue_seed_actor(actor_id) {
             return None;
         }
         if let Some(firm_id) = self.agent_actor_index.get(actor_id) {
-            return Some(firm_id.clone());
+            return Some(firm_id.as_str());
         }
         if let Some(firm_id) = self.agent_alias_index.get(actor_id) {
-            return Some(firm_id.clone());
+            return Some(firm_id.as_str());
         }
         // Fast negative path for non-firm actors (profiles, contacts, house
         // desks, quiet counterparties, external sector) so public label/tape
@@ -664,7 +664,7 @@ impl World {
             .iter()
             .find(|(_, bot)| bot.actor_id.trim() == actor_id)
         {
-            return Some(firm_id.clone());
+            return Some(firm_id.as_str());
         }
         if let Some((firm_id, _)) = self
             .bots
@@ -672,7 +672,7 @@ impl World {
             .iter()
             .find(|(_, former)| former.actor_id.trim() == actor_id)
         {
-            return Some(firm_id.clone());
+            return Some(firm_id.as_str());
         }
         self.bots
             .bots
@@ -686,7 +686,16 @@ impl World {
                     || (self.firm_is_analyst(firm_id)
                         && actor_id == canonical_actor_id(firm_id, true))
             })
-            .cloned()
+            .map(String::as_str)
+    }
+
+    /// Reverse lookup from an actor id or safe firm alias to its owning firm
+    /// using the transient alias/actor index (with bounded fallback only for
+    /// manually mutated registries).
+    #[must_use]
+    pub fn firm_id_for_actor_alias(&self, actor_id: &str) -> Option<String> {
+        self.firm_id_for_actor_alias_ref(actor_id)
+            .map(str::to_string)
     }
 
     /// Durable frozen marker for a retired/bankrupt archive (independent of
@@ -704,16 +713,16 @@ impl World {
         if actor_id.is_empty() {
             return false;
         }
-        if let Some(firm_id) = self.firm_id_for_actor_alias(actor_id) {
-            if let Some(frozen) = self.bots.frozen_agents.get(&firm_id) {
+        if let Some(firm_id) = self.firm_id_for_actor_alias_ref(actor_id) {
+            if let Some(frozen) = self.bots.frozen_agents.get(firm_id) {
                 return !frozen.status.is_active();
             }
-            if let Some(former) = self.bots.former_agents.get(&firm_id) {
+            if let Some(former) = self.bots.former_agents.get(firm_id) {
                 return !former.status.is_active();
             }
-            if let Some(bot) = self.bots.bots.get(&firm_id) {
+            if let Some(bot) = self.bots.bots.get(firm_id) {
                 return !bot.agent_status().is_active()
-                    || self.leagues.bankrupt_firms.contains(&firm_id);
+                    || self.leagues.bankrupt_firms.contains(firm_id);
             }
             return false;
         }
@@ -783,7 +792,28 @@ impl World {
     /// Whether `firm_id` currently resolves to an active agent/content firm.
     #[must_use]
     pub fn firm_is_active(&self, firm_id: &str) -> bool {
-        self.firm_status(firm_id)
+        let trimmed = firm_id.trim();
+        if trimmed.is_empty() {
+            return false;
+        }
+        if let Some(frozen) = self.bots.frozen_agents.get(trimmed) {
+            return frozen.status.is_active();
+        }
+        if let Some(bot) = self.bots.bots.get(trimmed) {
+            return !self.leagues.bankrupt_firms.contains(trimmed)
+                && bot.agent_status().is_active();
+        }
+        if let Some(former) = self.bots.former_agents.get(trimmed) {
+            return former.status.is_active();
+        }
+        if self.leagues.content.firm(trimmed).is_some() {
+            return !self.leagues.bankrupt_firms.contains(trimmed);
+        }
+        let canonical = self.canonical_firm_id(trimmed);
+        if canonical == trimmed {
+            return false;
+        }
+        self.firm_status(&canonical)
             .is_some_and(AgentStatus::is_active)
     }
 
@@ -909,6 +939,25 @@ impl World {
     /// Public firm display name resolved from registry/archive/content.
     #[must_use]
     pub fn firm_display_name(&self, firm_id: &str) -> String {
+        let trimmed = firm_id.trim();
+        if let Some(bot) = self.bots.bots.get(trimmed) {
+            if !bot.name.trim().is_empty() {
+                return bot.name.clone();
+            }
+            return firm_id.to_string();
+        }
+        if let Some(former) = self.bots.former_agents.get(trimmed) {
+            if !former.name.trim().is_empty() {
+                return former.name.clone();
+            }
+            return firm_id.to_string();
+        }
+        if let Some(firm) = self.leagues.content.firm(trimmed) {
+            if !firm.name.trim().is_empty() {
+                return firm.name.clone();
+            }
+            return firm_id.to_string();
+        }
         if let Some(firm) = self.firm_profile(firm_id)
             && !firm.name.trim().is_empty()
         {
@@ -992,8 +1041,8 @@ impl World {
     /// accounts or world revision.
     #[allow(clippy::too_many_lines)]
     pub(crate) fn rebuild_agent_alias_indexes(&mut self) {
-        let mut actor_index = std::collections::BTreeMap::new();
-        let mut alias_index = std::collections::BTreeMap::new();
+        let mut actor_index = std::collections::HashMap::new();
+        let mut alias_index = std::collections::HashMap::new();
         let mut entries: Vec<(&String, &BotFirm)> = self.bots.bots.iter().collect();
         entries.sort_by(|a, b| a.0.cmp(b.0));
         for (firm_id, bot) in &entries {

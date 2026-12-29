@@ -159,18 +159,12 @@ fn confidence_for(
 }
 
 fn candle_volatility_bps(state: &SkuMarketState, fvm_anchor_cents: i64) -> Option<i64> {
-    let recent: Vec<_> = state
-        .candles
-        .iter()
-        .rev()
-        .take(VOLATILITY_CANDLE_WINDOW)
-        .collect();
-    if recent.is_empty() {
+    if state.candles.is_empty() {
         return None;
     }
     let mut high = i64::MIN;
     let mut low = i64::MAX;
-    for candle in recent {
+    for candle in state.candles.iter().rev().take(VOLATILITY_CANDLE_WINDOW) {
         high = high.max(candle.high_cents);
         low = low.min(candle.low_cents);
     }

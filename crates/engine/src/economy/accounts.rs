@@ -6,13 +6,89 @@
 //! via [`World::refresh_agent_accounting`] so leaderboard, rival and public
 //! profile views never wait for the periodic 72-tick maintenance pass.
 
+use std::collections::HashMap;
+use std::fmt;
+use std::sync::Arc;
+
 use serde::{Deserialize, Serialize};
 
 use domain::Wallet;
 
+use crate::cow::CowSlotIdentity;
 use crate::sim::bots::BotFirm;
 use crate::valuation::mul_div_sat;
 use crate::world::World;
+
+#[derive(Clone)]
+struct DetachedStackLot {
+    sku: String,
+    qty: u64,
+    basis_cents: i64,
+}
+
+struct AccountingPartition {
+    identity: CowSlotIdentity,
+    escrow_extra: HashMap<String, i64>,
+    detached_stacks: HashMap<String, Vec<DetachedStackLot>>,
+}
+
+/// Transient per-partition cache of venue escrow/detached inventory scans
+/// used by [`World::agent_financials`]. Ignored for snapshot/equality/clone
+/// semantics; refreshed lazily when a relevant partition changes.
+#[derive(Default)]
+pub(crate) struct AccountingIndexCache {
+    wanted: Option<Arc<AccountingPartition>>,
+    lots: Option<Arc<AccountingPartition>>,
+    quiet: Option<Arc<AccountingPartition>>,
+    rfq: Option<Arc<AccountingPartition>>,
+}
+
+struct AccountingIndexView<'a> {
+    parts: [&'a AccountingPartition; 4],
+}
+
+impl AccountingIndexView<'_> {
+    fn escrow_extra(&self, actor_id: &str) -> i64 {
+        self.parts.iter().fold(0i64, |total, part| {
+            total.saturating_add(part.escrow_extra.get(actor_id).copied().unwrap_or(0))
+        })
+    }
+
+    fn visit_detached_stacks(&self, actor_id: &str, mut visit: impl FnMut(&DetachedStackLot)) {
+        for part in self.parts {
+            if let Some(lots) = part.detached_stacks.get(actor_id) {
+                for lot in lots {
+                    visit(lot);
+                }
+            }
+        }
+    }
+}
+
+impl Clone for AccountingIndexCache {
+    fn clone(&self) -> Self {
+        Self {
+            wanted: self.wanted.clone(),
+            lots: self.lots.clone(),
+            quiet: self.quiet.clone(),
+            rfq: self.rfq.clone(),
+        }
+    }
+}
+
+impl PartialEq for AccountingIndexCache {
+    fn eq(&self, _other: &Self) -> bool {
+        true
+    }
+}
+
+impl Eq for AccountingIndexCache {}
+
+impl fmt::Debug for AccountingIndexCache {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str("AccountingIndexCache")
+    }
+}
 
 /// Live per-agent financial projection.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -67,19 +143,34 @@ fn instance_value_cents(world: &World, instance: &crate::inventory::ItemInstance
     crate::vault::pricing::instance_cashout_value_cents(world, instance).max(1)
 }
 
-fn prediction_cost_basis_cents(world: &World, actor_id: &str) -> i64 {
-    let mut total = 0i64;
+fn prediction_totals(world: &World, actor_id: &str) -> (i64, i64) {
+    let mut value = 0i64;
+    let mut basis = 0i64;
     for market in world.predictions.markets.values() {
-        if let Some(position) = market.positions.get(actor_id) {
-            total = total
-                .saturating_add(position.yes_cost_cents.max(0))
-                .saturating_add(position.no_cost_cents.max(0));
+        let Some(position) = market.positions.get(actor_id) else {
+            continue;
+        };
+        basis = basis
+            .saturating_add(position.yes_cost_cents.max(0))
+            .saturating_add(position.no_cost_cents.max(0));
+        if matches!(
+            market.status,
+            crate::predictions::PredictionMarketStatus::Open
+                | crate::predictions::PredictionMarketStatus::Closed
+        ) {
+            value =
+                value.saturating_add(crate::predictions::position_value_cents(market, position));
         }
     }
-    total
+    (value, basis)
 }
 
-fn inventory_totals(world: &World, actor_id: &str) -> (i64, i64) {
+#[allow(clippy::too_many_lines)]
+fn inventory_totals(
+    world: &World,
+    actor_id: &str,
+    accounting_index: Option<&AccountingIndexView<'_>>,
+) -> (i64, i64) {
     let mut value = 0i64;
     let mut basis = 0i64;
     {
@@ -125,71 +216,95 @@ fn inventory_totals(world: &World, actor_id: &str) -> (i64, i64) {
         }
     }
     // Detached stack lots held in open Market orders / iceberg hidden reserves.
-    for order_id in world.market.book_index.all_ids_for_owner(actor_id) {
-        let Some(order) = world.market.orders.get(order_id) else {
-            continue;
-        };
-        for lot in &order.escrow.stack_lots {
-            if lot.qty == 0 {
+    {
+        for order_id in world.market.book_index.all_ids_for_owner(actor_id) {
+            let Some(order) = world.market.orders.get(order_id) else {
                 continue;
+            };
+            for lot in &order.escrow.stack_lots {
+                if lot.qty == 0 {
+                    continue;
+                }
+                let qty = i64::try_from(lot.qty).unwrap_or(i64::MAX);
+                value =
+                    value.saturating_add(stack_value_cents(world, &lot.sku).saturating_mul(qty));
+                basis = basis.saturating_add(lot.cost_basis_cents.max(0));
             }
-            let qty = i64::try_from(lot.qty).unwrap_or(i64::MAX);
-            value = value.saturating_add(stack_value_cents(world, &lot.sku).saturating_mul(qty));
-            basis = basis.saturating_add(lot.cost_basis_cents.max(0));
         }
     }
-    for iceberg in world.market.icebergs.values() {
-        if iceberg.owner_id != actor_id || iceberg.status != crate::market::IcebergStatus::Open {
-            continue;
-        }
-        for lot in &iceberg.hidden_escrow.stack_lots {
-            if lot.qty == 0 {
+    {
+        for iceberg in world.market.icebergs.values() {
+            if iceberg.owner_id != actor_id || iceberg.status != crate::market::IcebergStatus::Open
+            {
                 continue;
             }
-            let qty = i64::try_from(lot.qty).unwrap_or(i64::MAX);
-            value = value.saturating_add(stack_value_cents(world, &lot.sku).saturating_mul(qty));
-            basis = basis.saturating_add(lot.cost_basis_cents.max(0));
+            for lot in &iceberg.hidden_escrow.stack_lots {
+                if lot.qty == 0 {
+                    continue;
+                }
+                let qty = i64::try_from(lot.qty).unwrap_or(i64::MAX);
+                value =
+                    value.saturating_add(stack_value_cents(world, &lot.sku).saturating_mul(qty));
+                basis = basis.saturating_add(lot.cost_basis_cents.max(0));
+            }
         }
     }
-    // Detached stack positions in live lots owned by the actor. Unique
-    // instances remain in `inventory.instances` with an escrow marker and are
-    // already counted above; only `kind == "stack"` lots are detached.
-    for lot in world.lots.lots.values() {
-        if lot.owner_id != actor_id || !lot.is_live() {
-            continue;
-        }
-        for item in &lot.items {
-            if item.kind != "stack" || item.qty == 0 {
-                continue;
-            }
-            let qty = i64::try_from(item.qty).unwrap_or(i64::MAX);
-            value = value.saturating_add(stack_value_cents(world, &item.sku).saturating_mul(qty));
-            basis = basis.saturating_add(item.cost_basis_cents.max(0));
-        }
-    }
-    // Detached stack lots in open Quiet Desk deals for this actor. Escrowed
-    // unique instances remain in `inventory.instances` (owned + escrow marker)
-    // and are already counted above.
-    for deal in world.quiet.deals.values() {
-        if deal.profile_id != actor_id {
-            continue;
-        }
-        let Some(escrow) = &deal.escrow else {
-            continue;
-        };
-        for lot in &escrow.stack_lots {
-            if lot.qty == 0 {
-                continue;
-            }
+    // Detached stack positions in live lots / Quiet Desk escrow. The cached
+    // index avoids rescanning both global maps on every accounting refresh.
+    if let Some(index) = accounting_index {
+        index.visit_detached_stacks(actor_id, |lot| {
             let qty = i64::try_from(lot.qty).unwrap_or(i64::MAX);
             value = value.saturating_add(stack_value_cents(world, &lot.sku).saturating_mul(qty));
-            basis = basis.saturating_add(lot.cost_basis_cents.max(0));
+            basis = basis.saturating_add(lot.basis_cents.max(0));
+        });
+    } else {
+        // Detached stack positions in live lots owned by the actor. Unique
+        // instances remain in `inventory.instances` with an escrow marker and
+        // are already counted above; only `kind == "stack"` lots are detached.
+        for lot in world.lots.lots.values() {
+            if lot.owner_id != actor_id || !lot.is_live() {
+                continue;
+            }
+            for item in &lot.items {
+                if item.kind != "stack" || item.qty == 0 {
+                    continue;
+                }
+                let qty = i64::try_from(item.qty).unwrap_or(i64::MAX);
+                value =
+                    value.saturating_add(stack_value_cents(world, &item.sku).saturating_mul(qty));
+                basis = basis.saturating_add(item.cost_basis_cents.max(0));
+            }
+        }
+        // Detached stack lots in open Quiet Desk deals for this actor. Escrowed
+        // unique instances remain in `inventory.instances` (owned + escrow marker)
+        // and are already counted above.
+        for deal in world.quiet.deals.values() {
+            if deal.profile_id != actor_id {
+                continue;
+            }
+            let Some(escrow) = &deal.escrow else {
+                continue;
+            };
+            for lot in &escrow.stack_lots {
+                if lot.qty == 0 {
+                    continue;
+                }
+                let qty = i64::try_from(lot.qty).unwrap_or(i64::MAX);
+                value =
+                    value.saturating_add(stack_value_cents(world, &lot.sku).saturating_mul(qty));
+                basis = basis.saturating_add(lot.cost_basis_cents.max(0));
+            }
         }
     }
     (value, basis)
 }
 
-fn escrow_cash_cents(world: &World, actor_id: &str, is_profile: bool) -> i64 {
+fn escrow_cash_cents(
+    world: &World,
+    actor_id: &str,
+    is_profile: bool,
+    accounting_index: Option<&AccountingIndexView<'_>>,
+) -> i64 {
     if is_profile {
         return world.profile(actor_id).map_or(0, |profile| {
             profile
@@ -206,6 +321,9 @@ fn escrow_cash_cents(world: &World, actor_id: &str, is_profile: bool) -> i64 {
         {
             escrow = escrow.saturating_add(iceberg.hidden_escrow.cash_cents);
         }
+    }
+    if let Some(index) = accounting_index {
+        return escrow.saturating_add(index.escrow_extra(actor_id));
     }
     for ad in world.wanted.ads.values() {
         if ad.poster_profile_id.is_none() && ad.poster_id == actor_id {
@@ -255,6 +373,194 @@ fn base_weekly_risk_bps(risk_profile: &str) -> i64 {
 }
 
 impl World {
+    fn accounting_index(&self) -> Option<AccountingIndexView<'_>> {
+        let wanted = self.accounting_index_cache.wanted.as_deref()?;
+        let lots = self.accounting_index_cache.lots.as_deref()?;
+        let quiet = self.accounting_index_cache.quiet.as_deref()?;
+        let rfq = self.accounting_index_cache.rfq.as_deref()?;
+        if wanted.identity == self.wanted_cache_identity()
+            && lots.identity == self.lots.identity()
+            && quiet.identity == self.quiet.identity()
+            && rfq.identity == self.rfq.identity()
+        {
+            Some(AccountingIndexView {
+                parts: [wanted, lots, quiet, rfq],
+            })
+        } else {
+            None
+        }
+    }
+
+    #[allow(clippy::too_many_lines)]
+    fn ensure_accounting_index_cache(&mut self) {
+        let wanted_id = self.wanted_cache_identity();
+        if self
+            .accounting_index_cache
+            .wanted
+            .as_deref()
+            .is_none_or(|part| part.identity != wanted_id)
+        {
+            let mut escrow_extra: HashMap<String, i64> = HashMap::new();
+            let wanted_lower = self
+                .venue_expiry_cursors
+                .wanted_ads
+                .as_deref()
+                .map_or(std::ops::Bound::Unbounded, std::ops::Bound::Included);
+            for (_, ad) in self
+                .wanted
+                .ads
+                .range::<str, _>((wanted_lower, std::ops::Bound::Unbounded))
+            {
+                if ad.poster_profile_id.is_none() && ad.status == crate::wanted::WantedStatus::Open
+                {
+                    let amount = ad.escrow_remaining_cents.max(0);
+                    if amount > 0 {
+                        if let Some(entry) = escrow_extra.get_mut(&ad.poster_id) {
+                            *entry = entry.saturating_add(amount);
+                        } else {
+                            escrow_extra.insert(ad.poster_id.clone(), amount);
+                        }
+                    }
+                }
+            }
+            self.accounting_index_cache.wanted = Some(Arc::new(AccountingPartition {
+                identity: wanted_id,
+                escrow_extra,
+                detached_stacks: HashMap::new(),
+            }));
+        }
+        let lots_id = self.lots.identity();
+        if self
+            .accounting_index_cache
+            .lots
+            .as_deref()
+            .is_none_or(|part| part.identity != lots_id)
+        {
+            let mut escrow_extra: HashMap<String, i64> = HashMap::new();
+            let mut detached_stacks: HashMap<String, Vec<DetachedStackLot>> = HashMap::new();
+            let lots_lower = self
+                .venue_expiry_cursors
+                .lots_live
+                .as_deref()
+                .map_or(std::ops::Bound::Unbounded, std::ops::Bound::Included);
+            for (_, lot) in self
+                .lots
+                .lots
+                .range::<str, _>((lots_lower, std::ops::Bound::Unbounded))
+            {
+                for bid in &lot.bids {
+                    if bid.status == crate::lots::LotBidStatus::Active {
+                        let amount = bid.amount_cents.max(0);
+                        if amount > 0 {
+                            if let Some(entry) = escrow_extra.get_mut(&bid.bidder_id) {
+                                *entry = entry.saturating_add(amount);
+                            } else {
+                                escrow_extra.insert(bid.bidder_id.clone(), amount);
+                            }
+                        }
+                    }
+                }
+                if lot.is_live() {
+                    for item in &lot.items {
+                        if item.kind == "stack" && item.qty > 0 {
+                            let detached =
+                                if let Some(detached) = detached_stacks.get_mut(&lot.owner_id) {
+                                    detached
+                                } else {
+                                    detached_stacks.entry(lot.owner_id.clone()).or_default()
+                                };
+                            detached.push(DetachedStackLot {
+                                sku: item.sku.clone(),
+                                qty: item.qty,
+                                basis_cents: item.cost_basis_cents.max(0),
+                            });
+                        }
+                    }
+                }
+            }
+            self.accounting_index_cache.lots = Some(Arc::new(AccountingPartition {
+                identity: lots_id,
+                escrow_extra,
+                detached_stacks,
+            }));
+        }
+        let quiet_id = self.quiet.identity();
+        if self
+            .accounting_index_cache
+            .quiet
+            .as_deref()
+            .is_none_or(|part| part.identity != quiet_id)
+        {
+            let mut escrow_extra: HashMap<String, i64> = HashMap::new();
+            let mut detached_stacks: HashMap<String, Vec<DetachedStackLot>> = HashMap::new();
+            let quiet_lower = self
+                .venue_expiry_cursors
+                .quiet_deals
+                .as_deref()
+                .map_or(std::ops::Bound::Unbounded, std::ops::Bound::Included);
+            for (_, deal) in self
+                .quiet
+                .deals
+                .range::<str, _>((quiet_lower, std::ops::Bound::Unbounded))
+            {
+                let Some(escrow) = &deal.escrow else {
+                    continue;
+                };
+                let locked = escrow.locked_cash_cents.max(0);
+                if locked > 0 {
+                    if let Some(entry) = escrow_extra.get_mut(&deal.profile_id) {
+                        *entry = entry.saturating_add(locked);
+                    } else {
+                        escrow_extra.insert(deal.profile_id.clone(), locked);
+                    }
+                }
+                for lot in &escrow.stack_lots {
+                    if lot.qty > 0 {
+                        let detached =
+                            if let Some(detached) = detached_stacks.get_mut(&deal.profile_id) {
+                                detached
+                            } else {
+                                detached_stacks.entry(deal.profile_id.clone()).or_default()
+                            };
+                        detached.push(DetachedStackLot {
+                            sku: lot.sku.clone(),
+                            qty: lot.qty,
+                            basis_cents: lot.cost_basis_cents.max(0),
+                        });
+                    }
+                }
+            }
+            self.accounting_index_cache.quiet = Some(Arc::new(AccountingPartition {
+                identity: quiet_id,
+                escrow_extra,
+                detached_stacks,
+            }));
+        }
+        let rfq_id = self.rfq.identity();
+        if self
+            .accounting_index_cache
+            .rfq
+            .as_deref()
+            .is_none_or(|part| part.identity != rfq_id)
+        {
+            let mut escrow_extra: HashMap<String, i64> = HashMap::new();
+            for quote in self.rfq.quotes.values() {
+                if quote.status == "open" {
+                    let amount = quote.escrow.cash_cents.max(0);
+                    if amount > 0 {
+                        let entry = escrow_extra.entry(quote.provider_id.clone()).or_insert(0);
+                        *entry = entry.saturating_add(amount);
+                    }
+                }
+            }
+            self.accounting_index_cache.rfq = Some(Arc::new(AccountingPartition {
+                identity: rfq_id,
+                escrow_extra,
+                detached_stacks: HashMap::new(),
+            }));
+        }
+    }
+
     /// Live [`AgentFinancials`] projection for a profile, bot or venue actor.
     /// Returns `None` for unknown actors.
     #[must_use]
@@ -272,10 +578,12 @@ impl World {
                 self.venue_balance(actor_id, Wallet::Vault),
             )
         };
-        let escrowed_cents = escrow_cash_cents(self, actor_id, is_profile);
-        let (inventory_value_cents, cost_basis_cents) = inventory_totals(self, actor_id);
-        let prediction_value_cents = self.prediction_position_value_cents(actor_id);
-        let prediction_cost_cents = prediction_cost_basis_cents(self, actor_id);
+        let accounting_index = self.accounting_index();
+        let escrowed_cents =
+            escrow_cash_cents(self, actor_id, is_profile, accounting_index.as_ref());
+        let (inventory_value_cents, cost_basis_cents) =
+            inventory_totals(self, actor_id, accounting_index.as_ref());
+        let (prediction_value_cents, prediction_cost_cents) = prediction_totals(self, actor_id);
         let house_debt_cents = if let Some(profile) = profile {
             profile.debt_cents.max(0)
         } else {
@@ -284,8 +592,8 @@ impl World {
         let debt_cents =
             house_debt_cents.saturating_add(self.interbank_active_debt_cents(actor_id).max(0));
         let bot = self
-            .firm_id_for_actor_alias(actor_id)
-            .and_then(|firm_id| self.bots.bots.get(&firm_id))
+            .firm_id_for_actor_alias_ref(actor_id)
+            .and_then(|firm_id| self.bots.bots.get(firm_id))
             .or_else(|| self.bot_firm_for_actor(actor_id));
         let (external_inflow_cents, fees_cents, weekly_budget_cents, weekly_spent_cents) =
             if let Some(bot) = bot {
@@ -318,6 +626,19 @@ impl World {
             .saturating_sub(external_inflow_cents)
             .saturating_sub(unrealized_pnl_cents);
         let business = &self.economy.business;
+        let (
+            operating_costs_cents,
+            payroll_cents,
+            dividends_cents,
+            investor_contributions_cents,
+            investor_buybacks_cents,
+        ) = (
+            business.operating_cost_cents(actor_id),
+            business.payroll_cents(actor_id),
+            business.dividend_cents(actor_id),
+            business.investor_contribution_cents(actor_id),
+            business.investor_buyback_cents(actor_id),
+        );
         Some(AgentFinancials {
             market_cents,
             vault_cents,
@@ -330,11 +651,11 @@ impl World {
             weekly_budget_cents,
             weekly_spent_cents,
             net_worth_cents,
-            operating_costs_cents: business.operating_cost_cents(actor_id),
-            payroll_cents: business.payroll_cents(actor_id),
-            dividends_cents: business.dividend_cents(actor_id),
-            investor_contributions_cents: business.investor_contribution_cents(actor_id),
-            investor_buybacks_cents: business.investor_buyback_cents(actor_id),
+            operating_costs_cents,
+            payroll_cents,
+            dividends_cents,
+            investor_contributions_cents,
+            investor_buybacks_cents,
         })
     }
 
@@ -392,9 +713,11 @@ impl World {
     /// immediately updates its public leaderboard/rival snapshots.
     #[must_use]
     pub fn refresh_agent_accounting(&mut self, actor_id: &str) -> Option<AgentFinancials> {
+        self.ensure_accounting_index_cache();
         let Some(firm_id) = self
-            .firm_id_for_actor_alias(actor_id)
-            .filter(|firm_id| self.bots.bots.contains_key(firm_id))
+            .firm_id_for_actor_alias_ref(actor_id)
+            .filter(|firm_id| self.bots.bots.contains_key(*firm_id))
+            .map(str::to_string)
             .or_else(|| self.bot_firm_id_for_actor(actor_id))
         else {
             return self.agent_financials(actor_id);
@@ -484,13 +807,35 @@ impl World {
     }
 
     /// Refreshes accounting only when the given actor is a registered bot.
+    /// Refreshes accounting only when the given actor is a registered bot.
     pub(crate) fn refresh_agent_accounting_if_bot(&mut self, actor_id: &str) {
         if self
-            .firm_id_for_actor_alias(actor_id)
-            .is_some_and(|firm_id| self.bots.bots.contains_key(&firm_id))
+            .firm_id_for_actor_alias_ref(actor_id)
+            .is_some_and(|firm_id| self.bots.bots.contains_key(firm_id))
             || self.is_registered_bot_actor(actor_id)
         {
             let _ = self.refresh_agent_accounting(actor_id);
+        }
+    }
+
+    /// Updates persisted fee counters for a profile or bot actor without
+    /// refreshing the derived accounting projection.
+    pub(crate) fn record_fee_paid_without_refresh(&mut self, actor_id: &str, amount_cents: i64) {
+        if amount_cents <= 0 {
+            return;
+        }
+        if let Some(profile) = self.profile_mut(actor_id) {
+            profile.fees_cents = profile.fees_cents.saturating_add(amount_cents);
+        }
+        let bot_id = self
+            .firm_id_for_actor_alias_ref(actor_id)
+            .filter(|firm_id| self.bots.bots.contains_key(*firm_id))
+            .map(str::to_string)
+            .or_else(|| self.bot_firm_id_for_actor(actor_id));
+        if let Some(bot_id) = bot_id
+            && let Some(bot) = self.bots.bots.get_mut(&bot_id)
+        {
+            bot.fees_cents = bot.fees_cents.saturating_add(amount_cents);
         }
     }
 
@@ -500,17 +845,12 @@ impl World {
         if amount_cents <= 0 {
             return;
         }
-        if let Some(profile) = self.profile_mut(actor_id) {
-            profile.fees_cents = profile.fees_cents.saturating_add(amount_cents);
-        }
-        let bot_id = self
-            .firm_id_for_actor_alias(actor_id)
-            .filter(|firm_id| self.bots.bots.contains_key(firm_id))
-            .or_else(|| self.bot_firm_id_for_actor(actor_id));
-        if let Some(bot_id) = bot_id {
-            if let Some(bot) = self.bots.bots.get_mut(&bot_id) {
-                bot.fees_cents = bot.fees_cents.saturating_add(amount_cents);
-            }
+        self.record_fee_paid_without_refresh(actor_id, amount_cents);
+        if self
+            .firm_id_for_actor_alias_ref(actor_id)
+            .is_some_and(|firm_id| self.bots.bots.contains_key(firm_id))
+            || self.is_registered_bot_actor(actor_id)
+        {
             let _ = self.refresh_agent_accounting(actor_id);
         }
     }
@@ -603,12 +943,12 @@ mod tests {
             .expect("mint stack");
 
         assert!(world.inventory.owner_index.is_some());
-        let indexed = inventory_totals(&world, &alice);
+        let indexed = inventory_totals(&world, &alice, None);
         assert!(indexed.0 > 0);
         assert!(indexed.1 > 0);
 
         world.inventory.owner_index = None;
-        let scanned = inventory_totals(&world, &alice);
+        let scanned = inventory_totals(&world, &alice, None);
         assert_eq!(
             indexed, scanned,
             "indexed and full-scan inventory totals must match"

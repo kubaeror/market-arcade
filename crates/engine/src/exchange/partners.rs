@@ -10,6 +10,7 @@ mod resolve;
 mod types;
 mod valuation;
 
+pub(crate) use queries::partner_stack_candidates;
 pub use queries::{list_partners, list_partners_page, partner_info, partner_inventory};
 pub use resolve::{partner_name, resolve_partner};
 pub use types::{

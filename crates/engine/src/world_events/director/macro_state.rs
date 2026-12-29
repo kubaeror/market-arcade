@@ -2,7 +2,7 @@
 
 use super::{MAX_FEE_CUT_BPS, occurrence_start};
 
-use super::super::state::{MacroState, WorldEvent};
+use super::super::state::MacroState;
 use crate::world::World;
 
 use super::DIRECTOR_SLOT_MS;
@@ -106,13 +106,6 @@ impl World {
 
     /// Recomputes aggregate macro modifiers from active event instances.
     pub fn recompute_macro_state(&mut self, now_ms: i64) {
-        let active: Vec<WorldEvent> = self
-            .world_events
-            .events
-            .iter()
-            .filter(|event| event.is_active(now_ms))
-            .cloned()
-            .collect();
         let mut state = MacroState::default();
         let mut lock_acc = 10_000i64;
         let mut market_cut = 0i64;
@@ -124,7 +117,16 @@ impl World {
         let mut sentiment = 0i64;
         let mut liquidity: Option<String> = None;
         let mut active_ids = Vec::new();
-        for event in &active {
+        let mut anniversary = false;
+        for event in self
+            .world_events
+            .events
+            .iter()
+            .filter(|event| event.is_active(now_ms))
+        {
+            if event.kind == "vault_anniversary" {
+                anniversary = true;
+            }
             if event.tier != "macro" {
                 continue;
             }
@@ -183,7 +185,7 @@ impl World {
         state.bot_quote_multiplier_bps = bot_quote;
         state.sentiment_shift_bps = sentiment.clamp(-2_000, 2_000);
         state.liquidity_condition = liquidity.unwrap_or_else(|| "normal".to_string());
-        state.season = if active.iter().any(|e| e.kind == "vault_anniversary") {
+        state.season = if anniversary {
             "anniversary".to_string()
         } else {
             "standard".to_string()

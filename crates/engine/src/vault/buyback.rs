@@ -251,11 +251,7 @@ impl crate::world::World {
         let (generation, issued, expires_tick, ttl_ticks, _cur, expires_at_ms) =
             vault_offer_schedule(self);
         let _ = issued;
-        let first_sku = plan.lines.first().map(|line| line.sku.clone());
-        let bid_depth_units = first_sku
-            .as_deref()
-            .and_then(|sku| self.vault_offer_book(sku, Some(profile_id)).ok())
-            .map_or(0, |book| book.buyback_depth_units);
+        let bid_depth_units = plan.first_bid_depth_units;
         let lines = plan
             .lines
             .iter()

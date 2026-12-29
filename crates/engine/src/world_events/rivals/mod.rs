@@ -6,7 +6,7 @@ mod challenge_actions;
 mod challenges;
 mod hooks;
 mod ledger;
-mod npc;
+pub(crate) mod npc;
 mod npc_challenges;
 mod types;
 
@@ -350,18 +350,28 @@ impl World {
         source: &str,
         now_ms: i64,
     ) {
-        self.leagues.rival_capital.insert(
-            firm_id.to_string(),
-            super::state::RivalCapitalObservation {
-                firm_id: firm_id.to_string(),
-                net_worth_cents,
-                cash_cents,
-                debt_cents,
-                weekly_budget_cents,
-                updated_at_ms: now_ms,
-                source: source.to_string(),
-            },
-        );
+        if let Some(observation) = self.leagues.rival_capital.get_mut(firm_id) {
+            observation.net_worth_cents = net_worth_cents;
+            observation.cash_cents = cash_cents;
+            observation.debt_cents = debt_cents;
+            observation.weekly_budget_cents = weekly_budget_cents;
+            observation.updated_at_ms = now_ms;
+            observation.source.clear();
+            observation.source.push_str(source);
+        } else {
+            self.leagues.rival_capital.insert(
+                firm_id.to_string(),
+                super::state::RivalCapitalObservation {
+                    firm_id: firm_id.to_string(),
+                    net_worth_cents,
+                    cash_cents,
+                    debt_cents,
+                    weekly_budget_cents,
+                    updated_at_ms: now_ms,
+                    source: source.to_string(),
+                },
+            );
+        }
     }
 
     /// Public capital condition indicator (`deep`, `stretching`, `thin`)

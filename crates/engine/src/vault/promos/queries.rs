@@ -100,6 +100,24 @@ impl crate::world::World {
             .cloned()
     }
 
+    /// Borrowed discount bps of the active promo for a SKU at `now_ms`.
+    #[must_use]
+    pub(crate) fn vault_active_promo_discount_bps_at(&self, sku: &str, now_ms: i64) -> Option<u64> {
+        if !self.is_sku_promo_eligible(sku) {
+            return None;
+        }
+        self.vault
+            .promos
+            .iter()
+            .filter(|promo| promo.sku == sku && promo.is_active(now_ms))
+            .min_by(|a, b| {
+                a.start_at_ms
+                    .cmp(&b.start_at_ms)
+                    .then_with(|| a.id.cmp(&b.id))
+            })
+            .map(|promo| promo.discount_bps)
+    }
+
     /// Returns all active promos at the stored world time (sorted by sku/id).
     #[must_use]
     pub fn vault_active_promos(&self) -> Vec<Promo> {

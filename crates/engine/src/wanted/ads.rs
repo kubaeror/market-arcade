@@ -340,6 +340,7 @@ impl crate::world::World {
             fills: Vec::new(),
         };
         self.wanted.ads.insert(id, ad.clone());
+        self.bump_wanted_cache_epoch();
         self.emit_mib(MibSignal::DemandSignal {
             sku: ad.criteria.sku.clone(),
             qty: ad.quantity,

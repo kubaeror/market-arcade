@@ -56,11 +56,16 @@ impl World {
             let Some(collection) = active_campaign_ids.get(campaign_id).cloned() else {
                 continue;
             };
-            let last = self.vault_effective_sku_state(&promo.sku).last_promo_at_ms;
+            let last = self
+                .vault
+                .skus
+                .get(&promo.sku)
+                .and_then(|state| state.last_promo_at_ms);
             if last.is_none_or(|last| last < promo.start_at_ms) {
                 activated.push((promo.clone(), collection));
             }
         }
+        let mut promo_caps: BTreeMap<String, i64> = BTreeMap::new();
         for (promo, collection) in activated {
             self.vault_ensure_sku_state(&promo.sku).last_promo_at_ms = Some(now_ms);
             if !self.seed_only
@@ -85,8 +90,10 @@ impl World {
                 && let Ok(quote) = crate::vault::pricing::sku_quote(self, &promo.sku, None)
             {
                 let limit = quote.sale_cents.max(1);
-                self.cancel_bot_wanted_ads_above_price(&promo.sku, limit, now_ms);
-                self.cancel_bot_buy_orders_above_price(&promo.sku, limit, now_ms);
+                promo_caps
+                    .entry(promo.sku.clone())
+                    .and_modify(|cap| *cap = (*cap).min(limit))
+                    .or_insert(limit);
             }
             let signal_sku = collection.as_deref().map(Self::meta_collection_key);
             self.emit_mib(MibSignal::DemandSignal {
@@ -109,6 +116,10 @@ impl World {
                 reason: "vault_campaign".to_string(),
                 related_id: Some(promo.id.clone()),
             });
+        }
+        if !promo_caps.is_empty() {
+            self.cancel_bot_wanted_ads_above_caps(&promo_caps, now_ms);
+            self.cancel_bot_buy_orders_above_caps(&promo_caps, now_ms);
         }
     }
 

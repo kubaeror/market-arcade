@@ -183,6 +183,98 @@ pub fn list_partners_page(
     }
 }
 
+/// Lightweight first stack candidates matching the stack subset and ordering
+/// of [`partner_inventory`] (including the global item cap), for bot offers
+/// that only need stack SKU/qty pairs.
+#[must_use]
+pub(crate) fn partner_stack_candidates(
+    world: &crate::world::World,
+    partner: &PartnerRef,
+    limit: usize,
+) -> Vec<(String, u64)> {
+    if limit == 0 {
+        return Vec::new();
+    }
+    let now = world.world_time_ms;
+    let mut instance_count = 0usize;
+    if let Some(ids) = world.indexed_owned_instance_ids(&partner.actor_id) {
+        for id in ids {
+            if instance_count >= PARTNER_INVENTORY_MAX_ITEMS {
+                break;
+            }
+            let Some(instance) = world.inventory.instances.get(id) else {
+                continue;
+            };
+            if instance.is_escrowed()
+                || instance.is_locked_for(now, TradePlatform::NonMarket)
+                || !world.is_sku_tradable(&instance.sku)
+            {
+                continue;
+            }
+            instance_count += 1;
+        }
+    } else {
+        for instance in world.inventory.instances.values() {
+            if instance_count >= PARTNER_INVENTORY_MAX_ITEMS {
+                break;
+            }
+            if instance.owner_id != partner.actor_id
+                || instance.is_escrowed()
+                || instance.is_locked_for(now, TradePlatform::NonMarket)
+                || !world.is_sku_tradable(&instance.sku)
+            {
+                continue;
+            }
+            instance_count += 1;
+        }
+    }
+    let slots = PARTNER_INVENTORY_MAX_ITEMS
+        .saturating_sub(instance_count)
+        .min(limit);
+    if slots == 0 {
+        return Vec::new();
+    }
+    let mut stacks: std::collections::BTreeMap<String, u64> = std::collections::BTreeMap::new();
+    if let Some(ids) = world.indexed_owned_stack_ids(&partner.actor_id) {
+        for id in ids {
+            let Some(stack) = world.inventory.stacks.get(id) else {
+                continue;
+            };
+            if stack.qty == 0
+                || stack.is_locked_for(now, TradePlatform::NonMarket)
+                || stack.is_collateral()
+            {
+                continue;
+            }
+            if let Some(entry) = stacks.get_mut(&stack.sku) {
+                *entry = entry.saturating_add(stack.qty);
+            } else {
+                stacks.insert(stack.sku.clone(), stack.qty);
+            }
+        }
+    } else {
+        for stack in world.inventory.stacks.values() {
+            if stack.owner_id != partner.actor_id
+                || stack.qty == 0
+                || stack.is_locked_for(now, TradePlatform::NonMarket)
+                || stack.is_collateral()
+            {
+                continue;
+            }
+            if let Some(entry) = stacks.get_mut(&stack.sku) {
+                *entry = entry.saturating_add(stack.qty);
+            } else {
+                stacks.insert(stack.sku.clone(), stack.qty);
+            }
+        }
+    }
+    stacks
+        .into_iter()
+        .filter(|(sku, _)| world.is_sku_tradable(sku))
+        .take(slots)
+        .collect()
+}
+
 /// Current available partner inventory (unlocked, unescrowed).
 #[allow(clippy::too_many_lines)]
 #[must_use]

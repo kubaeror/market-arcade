@@ -2195,6 +2195,7 @@ impl World {
             stored.price_per_unit_cents = new_price;
             stored.escrow_remaining_cents = new_escrow;
         }
+        trial.bump_wanted_cache_epoch();
         let fill = trial.bot_fulfill_wanted_ad(&ad.id, &seller_id, now_ms)?;
         let paid_cents = fill.payout_cents;
         let filled_units = fill.qty;
@@ -2340,72 +2341,104 @@ impl World {
         if max_events == 0 {
             return 0;
         }
-        let mut live_lots: Vec<(String, i64)> = self
+        // `lots.lots` is a BTreeMap keyed by lot id, so iteration is already
+        // ordered by id; only the first 8 live non-buy-now lots are needed.
+        let live_lots: Vec<(String, i64)> = self
             .lots
             .lots
             .values()
             .filter(|lot| lot.is_live() && !matches!(lot.kind, crate::lots::LotKind::BundleBuyNow))
+            .take(8)
             .map(|lot| (lot.id.clone(), lot.end_at_ms))
             .collect();
-        live_lots.sort_by(|a, b| a.0.cmp(&b.0));
-        live_lots.truncate(8);
-        let mut bidders: Vec<(String, String, String)> = self
-            .bots
-            .bots
-            .values()
-            .filter(|bot| {
-                bot.is_active()
-                    && matches!(
-                        bot.archetype.as_str(),
-                        "sniper" | "flipper" | "whale" | "collector_fund"
-                    )
-            })
-            .map(|bot| (bot.id.clone(), bot.actor_id.clone(), bot.archetype.clone()))
-            .collect();
-        bidders.sort_by(|a, b| a.0.cmp(&b.0));
-        if bidders.is_empty() {
+        if live_lots.is_empty() {
             return 0;
+        }
+        let is_bidder = |bot: &crate::sim::bots::BotFirm| {
+            bot.is_active()
+                && matches!(
+                    bot.archetype.as_str(),
+                    "sniper" | "flipper" | "whale" | "collector_fund"
+                )
+        };
+        let mut bidder_count = 0usize;
+        let mut sniper_position = None;
+        for bot in self.bots.bots.values().filter(|bot| is_bidder(bot)) {
+            if sniper_position.is_none() && bot.archetype == "sniper" {
+                sniper_position = Some(bidder_count);
+            }
+            bidder_count += 1;
+        }
+        if bidder_count == 0 {
+            return 0;
+        }
+        let mut lot_bidders: Vec<Option<usize>> = Vec::with_capacity(live_lots.len());
+        let mut needed_bidders: std::collections::BTreeMap<usize, (String, String)> =
+            std::collections::BTreeMap::new();
+        for (index, (_, end_at_ms)) in live_lots.iter().enumerate() {
+            if now_ms >= *end_at_ms {
+                lot_bidders.push(None);
+                continue;
+            }
+            // Prefer snipers close to the end, otherwise rotate archetypes.
+            let bidder_index = if *end_at_ms - now_ms <= 600_000 {
+                sniper_position.unwrap_or(index % bidder_count)
+            } else {
+                (index
+                    + usize::try_from(tick % u64::try_from(bidder_count).unwrap_or(1)).unwrap_or(0))
+                    % bidder_count
+            };
+            needed_bidders.insert(bidder_index, (String::new(), String::new()));
+            lot_bidders.push(Some(bidder_index));
+        }
+        if let Some(max_needed) = needed_bidders.keys().next_back().copied() {
+            for (position, bot) in self
+                .bots
+                .bots
+                .values()
+                .filter(|bot| is_bidder(bot))
+                .enumerate()
+            {
+                if position > max_needed {
+                    break;
+                }
+                if let Some(slot) = needed_bidders.get_mut(&position) {
+                    slot.0.clone_from(&bot.actor_id);
+                    slot.1.clone_from(&bot.archetype);
+                }
+            }
         }
         let mut placed = 0usize;
         for (index, (lot_id, end_at_ms)) in live_lots.iter().enumerate() {
             if self.realism.auction.events.len() >= max_events && placed >= max_events {
                 break;
             }
-            if now_ms >= *end_at_ms {
+            let Some(bidder_index) = lot_bidders[index] else {
                 continue;
-            }
+            };
             // Use the current tick time (never a synthetic time near lot end),
             // so sniping decisions, event timestamps and ledger entries are
             // based on actual world time and never future-dated.
             let remaining_now = now_ms;
-            // Prefer snipers close to the end, otherwise rotate archetypes.
-            let bidder_index = if *end_at_ms - now_ms <= 600_000 {
-                bidders
-                    .iter()
-                    .position(|(_, _, archetype)| archetype == "sniper")
-                    .unwrap_or(index % bidders.len())
-            } else {
-                (index
-                    + usize::try_from(tick % u64::try_from(bidders.len()).unwrap_or(1))
-                        .unwrap_or(0))
-                    % bidders.len()
+            let _ = end_at_ms;
+            let Some((actor_id, archetype)) = needed_bidders.get(&bidder_index) else {
+                continue;
             };
-            let (_, actor_id, archetype) = bidders[bidder_index].clone();
-            let Some(plan) = self.plan_auction_bid(&actor_id, lot_id, remaining_now) else {
+            let Some(plan) = self.plan_auction_bid(actor_id, lot_id, remaining_now) else {
                 continue;
             };
             if self
-                .place_lot_bid(&actor_id, lot_id, plan.bid_cents, remaining_now)
+                .place_lot_bid(actor_id, lot_id, plan.bid_cents, remaining_now)
                 .is_ok()
             {
                 let event_id = self.realism.auction.next_event_id.max(1);
                 self.realism.auction.next_event_id = event_id.saturating_add(1);
-                let actor_label = public_actor_label(self, &actor_id);
+                let actor_label = public_actor_label(self, actor_id);
                 self.realism.auction.events.push(AuctionStrategyEvent {
                     id: event_id,
                     lot_id: lot_id.clone(),
                     actor_label,
-                    archetype,
+                    archetype: archetype.clone(),
                     strategy: plan.strategy.clone(),
                     bid_cents: plan.bid_cents,
                     min_bid_cents: plan.min_bid_cents,

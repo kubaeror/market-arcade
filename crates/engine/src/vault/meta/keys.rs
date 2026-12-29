@@ -30,20 +30,39 @@ impl crate::world::World {
     /// Popularity keys contributing to `demand_score(sku)`.
     #[must_use]
     pub fn vault_meta_keys_for_sku(&self, sku: &str) -> Vec<String> {
+        let mut keys = Vec::with_capacity(4);
+        self.vault_meta_keys_for_sku_visit(sku, |key| keys.push(key.to_string()));
+        keys
+    }
+
+    /// Visits popularity keys contributing to `demand_score(sku)` without
+    /// allocating an intermediate vector for the common callers.
+    pub(crate) fn vault_meta_keys_for_sku_visit(&self, sku: &str, mut visit: impl FnMut(&str)) {
         let Some(meta) = self.catalog.sku(sku) else {
-            return Vec::new();
+            return;
         };
-        let mut keys = vec![Self::meta_category_key(&meta.category)];
+        let mut buffer = String::with_capacity(32);
+        buffer.push_str("category:");
+        buffer.push_str(&meta.category);
+        visit(&buffer);
         if let Some(collection) = &meta.collection {
-            keys.push(Self::meta_collection_key(collection));
+            buffer.clear();
+            buffer.push_str("collection:");
+            buffer.push_str(collection);
+            visit(&buffer);
         }
-        keys.push(Self::meta_family_key(&meta.base_id));
+        buffer.clear();
+        buffer.push_str("family:");
+        buffer.push_str(&meta.base_id);
+        visit(&buffer);
         if let Some(base) = self.catalog.base(&meta.base_id)
             && let Some(weapon) = &base.weapon
         {
-            keys.push(Self::meta_weapon_key(weapon));
+            buffer.clear();
+            buffer.push_str("weapon:");
+            buffer.push_str(weapon);
+            visit(&buffer);
         }
-        keys
     }
 
     /// Initializes the meta popularity maps with neutral values for every
@@ -107,38 +126,41 @@ impl crate::world::World {
     /// Event hook: bumps a category/collection/family/weapon popularity key.
     /// Accepts either a bare id (`rifles`, `crate-…`) or a prefixed key.
     pub fn bump_vault_popularity(&mut self, key: &str, delta_bps: i64) -> i64 {
-        let resolved = if key.contains(':') {
-            key.to_string()
-        } else if self.catalog.skus.values().any(|m| m.category == key) {
-            Self::meta_category_key(key)
+        enum Bucket {
+            Category,
+            Collection,
+            Family,
+            Weapon,
+        }
+        let (bucket, id) = if let Some(id) = key.strip_prefix("category:") {
+            (Bucket::Category, id)
+        } else if let Some(id) = key.strip_prefix("collection:") {
+            (Bucket::Collection, id)
+        } else if let Some(id) = key.strip_prefix("family:") {
+            (Bucket::Family, id)
+        } else if let Some(id) = key.strip_prefix("weapon:") {
+            (Bucket::Weapon, id)
+        } else if key.contains(':') || self.catalog.category_skus.contains_key(key) {
+            (Bucket::Category, key)
         } else if self.catalog.bases.contains_key(key) {
-            Self::meta_family_key(key)
-        } else if self
-            .catalog
-            .skus
-            .values()
-            .any(|m| m.collection.as_deref() == Some(key))
-        {
-            Self::meta_collection_key(key)
+            (Bucket::Family, key)
+        } else if self.catalog.collection_skus.contains_key(key) {
+            (Bucket::Collection, key)
         } else {
-            key.to_string()
+            (Bucket::Category, key)
         };
-        let current = self.vault_popularity_bps(&resolved);
+        let meta = &mut self.vault.meta;
+        let map = match bucket {
+            Bucket::Category => &mut meta.category_bps,
+            Bucket::Collection => &mut meta.collection_bps,
+            Bucket::Family => &mut meta.family_bps,
+            Bucket::Weapon => &mut meta.weapon_bps,
+        };
+        let current = map.get(id).copied().unwrap_or(NEUTRAL_BPS);
         let next = current
             .saturating_add(delta_bps)
             .clamp(MIN_POPULARITY_BPS, MAX_POPULARITY_BPS);
-        let meta = &mut self.vault.meta;
-        if let Some(id) = resolved.strip_prefix("category:") {
-            meta.category_bps.insert(id.to_string(), next);
-        } else if let Some(id) = resolved.strip_prefix("collection:") {
-            meta.collection_bps.insert(id.to_string(), next);
-        } else if let Some(id) = resolved.strip_prefix("family:") {
-            meta.family_bps.insert(id.to_string(), next);
-        } else if let Some(id) = resolved.strip_prefix("weapon:") {
-            meta.weapon_bps.insert(id.to_string(), next);
-        } else {
-            meta.category_bps.insert(resolved, next);
-        }
+        map.insert(id.to_string(), next);
         next
     }
 }

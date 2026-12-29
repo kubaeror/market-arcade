@@ -796,6 +796,54 @@ impl World {
         }
     }
 
+    /// Borrowed/derived sale-pricing inputs without cloning per-SKU history
+    /// vectors: `(target_units_micro, demand_bps, buyback_pressure_bps)`.
+    #[must_use]
+    pub(crate) fn vault_effective_sale_inputs(&self, sku: &str) -> (i64, i64, i64) {
+        if let Some(state) = self.vault.skus.get(sku) {
+            return (
+                state.target_units_micro,
+                state.demand_bps,
+                state.buyback_pressure_bps,
+            );
+        }
+        if self.vault_virtual_stock_enabled() {
+            let baseline = crate::vault::intake::caps::cached_vault_virtual_baseline(
+                &self.catalog,
+                &self.market,
+                &self.rules,
+                self.seed,
+            );
+            if let Some(base) = baseline.sku_baseline(sku) {
+                return (base.target_units_micro, 10_000, 0);
+            }
+            let (catalog_tier, stackable, category) =
+                self.catalog.sku(sku).map_or(("low", false, ""), |meta| {
+                    (
+                        meta.liquidity_tier.as_str(),
+                        meta.stackable,
+                        meta.category.as_str(),
+                    )
+                });
+            let target = target_units_micro_for_sku(
+                &self.rules.vault,
+                self.seed,
+                sku,
+                stackable,
+                category,
+                catalog_tier,
+                self.vault_supply_tier(sku),
+            );
+            return (target, 10_000, 0);
+        }
+        let default = SkuVaultState::default();
+        (
+            default.target_units_micro,
+            default.demand_bps,
+            default.buyback_pressure_bps,
+        )
+    }
+
     /// Effective per-SKU intake state without cloning full state.
     #[must_use]
     pub fn vault_effective_intake_state(&self, sku: &str) -> IntakeState {
@@ -803,6 +851,49 @@ impl World {
             return state.intake_state;
         }
         if self.vault_virtual_stock_enabled() {
+            if !self.vault.stock_units.contains_key(sku) {
+                let baseline = crate::vault::intake::caps::cached_vault_virtual_baseline(
+                    &self.catalog,
+                    &self.market,
+                    &self.rules,
+                    self.seed,
+                );
+                if let Some(state) = baseline.state_for(sku) {
+                    return state;
+                }
+            }
+            let Some(meta) = self.catalog.sku(sku) else {
+                return IntakeState::Open;
+            };
+            return derived_intake_state_with_supply_tier(
+                &self.rules.vault,
+                self.seed,
+                sku,
+                &meta.liquidity_tier,
+                meta.stackable,
+                &meta.category,
+                self.vault_supply_tier(sku),
+                self.vault_stock_units(sku),
+            );
+        }
+        IntakeState::Open
+    }
+
+    /// Effective per-SKU intake state using a pre-fetched virtual baseline.
+    pub(crate) fn vault_effective_intake_state_with_baseline(
+        &self,
+        sku: &str,
+        baseline: Option<&crate::vault::intake::caps::VaultVirtualBaseline>,
+    ) -> IntakeState {
+        if let Some(state) = self.vault.skus.get(sku) {
+            return state.intake_state;
+        }
+        if self.vault_virtual_stock_enabled() {
+            if !self.vault.stock_units.contains_key(sku)
+                && let Some(state) = baseline.and_then(|baseline| baseline.state_for(sku))
+            {
+                return state;
+            }
             let Some(meta) = self.catalog.sku(sku) else {
                 return IntakeState::Open;
             };
@@ -1470,6 +1561,7 @@ mod tests {
     }
 
     #[test]
+    #[allow(clippy::too_many_lines)]
     fn vault_house_queries_match_indexed_and_full_scan_paths() {
         let mut world = parity_world();
         assert!(world.vault_virtual_stock_enabled());

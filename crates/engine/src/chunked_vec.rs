@@ -40,6 +40,7 @@ impl<T> ChunkedVec<T> {
     }
 
     /// Iterates elements from front to back.
+    #[must_use]
     pub fn iter(&self) -> Iter<'_, T> {
         Iter {
             chunks: &self.chunks,

@@ -25,7 +25,7 @@ use crate::sim::catchup::CatchupProgress;
 use crate::world::{ActiveSession, CatchupRecord, SnapshotMetadata, World};
 
 /// Number of completed ticks a snapshot window is kept before refreshing.
-pub(crate) const TICK_CHECKPOINT_WINDOW_TICKS: usize = 16;
+pub(crate) const TICK_CHECKPOINT_WINDOW_TICKS: usize = 1024;
 
 /// Shared frozen world snapshot at the start of the active checkpoint window.
 #[derive(Clone, Default)]
@@ -69,6 +69,7 @@ impl Eq for TickCheckpointSnapshot {}
 
 /// Header/scalar state captured for one tick entry in the checkpoint window.
 #[derive(Clone)]
+#[allow(clippy::struct_excessive_bools)]
 pub(crate) struct TickScalarState {
     schema_version: u32,
     revision: u64,
@@ -125,7 +126,7 @@ impl TickScalarState {
             speed_epoch: world.speed_epoch,
             operator_paused: world.operator_paused,
             session_ended_at_ms: world.session_ended_at_ms,
-            last_catchup: world.last_catchup.clone(),
+            last_catchup: world.last_catchup,
             next_ledger_id: world.next_ledger_id,
             ticks_processed: world.ticks_processed,
             active_trade_lock_multiplier_bps: world.active_trade_lock_multiplier_bps,
@@ -250,14 +251,14 @@ impl TickSlotFingerprint {
                 trade_lock_notified,
                 games,
             ),
-            catalog_ptr: Arc::as_ptr(&world.catalog) as *const () as usize,
-            games_catalog_ptr: Arc::as_ptr(&world.games_catalog) as *const () as usize,
+            catalog_ptr: Arc::as_ptr(&world.catalog).cast::<()>() as usize,
+            games_catalog_ptr: Arc::as_ptr(&world.games_catalog).cast::<()>() as usize,
         }
     }
 
     fn matches(&self, world: &World) -> bool {
-        if self.catalog_ptr != Arc::as_ptr(&world.catalog) as *const () as usize
-            || self.games_catalog_ptr != Arc::as_ptr(&world.games_catalog) as *const () as usize
+        if self.catalog_ptr != Arc::as_ptr(&world.catalog).cast::<()>() as usize
+            || self.games_catalog_ptr != Arc::as_ptr(&world.games_catalog).cast::<()>() as usize
         {
             return false;
         }

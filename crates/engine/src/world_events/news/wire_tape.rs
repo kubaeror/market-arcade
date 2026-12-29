@@ -8,16 +8,18 @@ impl World {
     #[allow(clippy::too_many_lines)]
     pub(super) fn process_new_tape(&mut self, now_ms: i64) {
         let cursor = self.world_events.cursors.last_tape_id;
-        let entries: Vec<crate::tape::TapeEntry> = self
+        let mut entries: Vec<crate::tape::TapeEntry> = self
             .tape
             .entries
             .iter()
-            .filter(|entry| entry.id > cursor)
+            .rev()
+            .take_while(|entry| entry.id > cursor)
             .cloned()
             .collect();
         if entries.is_empty() {
             return;
         }
+        entries.reverse();
         let mut max_id = cursor;
         let mut big_articles = 0usize;
         for entry in entries {
@@ -132,6 +134,7 @@ impl World {
         self.world_events.cursors.last_tape_id = max_id;
     }
 
+    #[allow(clippy::too_many_lines)]
     pub(super) fn process_armory_wire(&mut self, now_ms: i64) {
         let armory_initialized = self.progression.armory.initialized;
         let passes = self.progression.armory.total_passes_bought;
@@ -193,18 +196,34 @@ impl World {
         }
         if redeems != prev_redeems || spent != prev_spent {
             let mut ctx = BTreeMap::new();
-            let offers = crate::progression::armory::armory_offers(self, rotation);
-            let top = offers.iter().max_by_key(|offer| offer.cost_credits);
+            let top_offer = {
+                let cached = self.armory_offer_cache.offers_for(self, rotation);
+                if let Some(offers) = cached {
+                    offers
+                        .iter()
+                        .max_by_key(|offer| offer.cost_credits)
+                        .map(|offer| (offer.sku.clone(), offer.cost_credits))
+                } else {
+                    let offers = crate::progression::armory::armory_offers(self, rotation);
+                    offers
+                        .iter()
+                        .max_by_key(|offer| offer.cost_credits)
+                        .map(|offer| (offer.sku.clone(), offer.cost_credits))
+                }
+            };
             ctx.insert(
                 "item".to_string(),
-                top.map_or_else(
+                top_offer.as_ref().map_or_else(
                     || "an Armory reward".to_string(),
-                    |offer| self.item_display_name(&offer.sku),
+                    |(sku, _)| self.item_display_name(sku),
                 ),
             );
             ctx.insert(
                 "credits".to_string(),
-                top.map_or_else(|| spent.to_string(), |offer| offer.cost_credits.to_string()),
+                top_offer.as_ref().map_or_else(
+                    || spent.to_string(),
+                    |(_, cost_credits)| cost_credits.to_string(),
+                ),
             );
             ctx.insert("count".to_string(), redeems.to_string());
             ctx.insert("theme".to_string(), rotation_view.theme.clone());

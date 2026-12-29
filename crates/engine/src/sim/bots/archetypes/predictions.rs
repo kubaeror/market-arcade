@@ -135,7 +135,7 @@ impl World {
             };
             let adjust = crate::sim::bots::models::analyst::probability_adjustment_bps(
                 &profile,
-                &state,
+                state,
                 consensus_change,
                 price_momentum_bps,
                 private_noise,

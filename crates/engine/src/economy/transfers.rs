@@ -46,11 +46,29 @@ pub fn public_actor_label(world: &crate::world::World, actor_id: &str) -> String
     {
         return format!("{} — {}", definition.name, definition.nickname);
     }
-    if let Some(firm_id) = world.firm_id_for_actor_alias(actor_id)
-        && let Some(firm) = world.firm_profile(&firm_id)
-        && !firm.name.trim().is_empty()
-    {
-        return firm.name;
+    if let Some(firm_id) = world.firm_id_for_actor_alias_ref(actor_id) {
+        let firm_name = if let Some(bot) = world.bots.bots.get(firm_id) {
+            Some(bot.name.as_str())
+        } else if let Some(former) = world.bots.former_agents.get(firm_id) {
+            Some(former.name.as_str())
+        } else if let Some(frozen) = world.bots.frozen_agents.get(firm_id) {
+            Some(if frozen.name.trim().is_empty() {
+                frozen.id.as_str()
+            } else {
+                frozen.name.as_str()
+            })
+        } else {
+            world
+                .leagues
+                .content
+                .firm(firm_id)
+                .map(|firm| firm.name.as_str())
+        };
+        if let Some(name) = firm_name
+            && !name.trim().is_empty()
+        {
+            return name.to_string();
+        }
     }
     if let Some(counterparty) = world
         .quiet
@@ -139,6 +157,38 @@ pub fn post_transfer(
     )
 }
 
+/// Same as [`post_transfer`] but defers bot accounting refreshes to the
+/// caller, which must refresh each affected bot actor once after the batch.
+///
+/// # Errors
+///
+/// Returns the same errors as [`post_transfer`].
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn post_transfer_deferred(
+    world: &mut crate::world::World,
+    from: &str,
+    to: &str,
+    wallet: Wallet,
+    amount_cents: i64,
+    kind: LedgerKind,
+    reference: Option<String>,
+    note: &str,
+    now_ms: i64,
+) -> Result<(), WorldError> {
+    post_transfer_cross_deferred(
+        world,
+        from,
+        wallet,
+        to,
+        wallet,
+        amount_cents,
+        kind,
+        reference,
+        note,
+        now_ms,
+    )
+}
+
 /// Same as [`post_transfer`] but allows the two legs to use different wallets
 /// (used by Market fees settled in Market Balance and credited to the Vault
 /// Treasury house cash account).
@@ -158,6 +208,68 @@ pub fn post_transfer_cross(
     reference: Option<String>,
     note: &str,
     now_ms: i64,
+) -> Result<(), WorldError> {
+    post_transfer_cross_impl(
+        world,
+        from,
+        from_wallet,
+        to,
+        to_wallet,
+        amount_cents,
+        kind,
+        reference,
+        note,
+        now_ms,
+        true,
+    )
+}
+
+/// Deferred-refresh variant of [`post_transfer_cross`].
+///
+/// # Errors
+///
+/// Returns the same errors as [`post_transfer_cross`].
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn post_transfer_cross_deferred(
+    world: &mut crate::world::World,
+    from: &str,
+    from_wallet: Wallet,
+    to: &str,
+    to_wallet: Wallet,
+    amount_cents: i64,
+    kind: LedgerKind,
+    reference: Option<String>,
+    note: &str,
+    now_ms: i64,
+) -> Result<(), WorldError> {
+    post_transfer_cross_impl(
+        world,
+        from,
+        from_wallet,
+        to,
+        to_wallet,
+        amount_cents,
+        kind,
+        reference,
+        note,
+        now_ms,
+        false,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn post_transfer_cross_impl(
+    world: &mut crate::world::World,
+    from: &str,
+    from_wallet: Wallet,
+    to: &str,
+    to_wallet: Wallet,
+    amount_cents: i64,
+    kind: LedgerKind,
+    reference: Option<String>,
+    note: &str,
+    now_ms: i64,
+    refresh_accounting: bool,
 ) -> Result<(), WorldError> {
     if amount_cents < 0 {
         return Err(WorldError::InvalidAmount(
@@ -181,32 +293,58 @@ pub fn post_transfer_cross(
             available_cents: available,
         });
     }
-    let (payer_note, recipient_note) = transfer_notes(world, from, to, amount_cents, note);
+    let from_label = public_actor_label(world, from);
+    let to_label = public_actor_label(world, to);
+    let amount = format_usd_cents(amount_cents.max(0));
+    let payer_note = format!("{note} (-{amount} to {to_label})");
+    let recipient_note = format!("{note} (+{amount} from {from_label})");
     let from_profile = world.profile(from).is_some();
     let to_profile = world.profile(to).is_some();
-    let to_label = public_actor_label(world, to);
-    let from_label = public_actor_label(world, from);
-    world.debit_venue_wallet(
-        from,
-        from_wallet,
-        amount_cents,
-        kind,
-        reference.clone(),
-        &payer_note,
-        now_ms,
-    )?;
+    if refresh_accounting {
+        world.debit_venue_wallet(
+            from,
+            from_wallet,
+            amount_cents,
+            kind,
+            reference.clone(),
+            &payer_note,
+            now_ms,
+        )?;
+    } else {
+        world.debit_venue_wallet_deferred(
+            from,
+            from_wallet,
+            amount_cents,
+            kind,
+            reference.clone(),
+            &payer_note,
+            now_ms,
+        )?;
+    }
     if from_profile {
         world.set_latest_ledger_counterparty(from, &to_label);
     }
-    world.credit_venue_wallet(
-        to,
-        to_wallet,
-        amount_cents,
-        kind,
-        reference,
-        &recipient_note,
-        now_ms,
-    );
+    if refresh_accounting {
+        world.credit_venue_wallet(
+            to,
+            to_wallet,
+            amount_cents,
+            kind,
+            reference,
+            &recipient_note,
+            now_ms,
+        );
+    } else {
+        world.credit_venue_wallet_deferred(
+            to,
+            to_wallet,
+            amount_cents,
+            kind,
+            reference,
+            &recipient_note,
+            now_ms,
+        );
+    }
     if to_profile {
         world.set_latest_ledger_counterparty(to, &from_label);
     }
@@ -287,6 +425,84 @@ pub fn post_fee_to_house(
         now_ms,
     )?;
     world.house_record_fee(amount_cents);
-    world.record_fee_paid(from, amount_cents);
+    // `post_transfer_cross` already refreshed bot accounting after the cash
+    // debit; fee counters do not change net worth or public snapshots, so the
+    // persisted counter update does not need a second identical refresh.
+    world.record_fee_paid_without_refresh(from, amount_cents);
+    Ok(())
+}
+
+/// Deferred-refresh variant of [`post_fee_to_house`]; callers must refresh
+/// each affected bot actor once after settling the batch.
+///
+/// # Errors
+///
+/// Returns the same errors as [`post_fee_to_house`].
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn post_fee_to_house_deferred(
+    world: &mut crate::world::World,
+    from: &str,
+    from_wallet: Wallet,
+    amount_cents: i64,
+    reference: Option<String>,
+    note: &str,
+    now_ms: i64,
+) -> Result<(), WorldError> {
+    if amount_cents <= 0 {
+        return Ok(());
+    }
+    post_transfer_cross_deferred(
+        world,
+        from,
+        from_wallet,
+        HOUSE_TREASURY_ACTOR,
+        Wallet::Vault,
+        amount_cents,
+        LedgerKind::Fee,
+        reference,
+        note,
+        now_ms,
+    )?;
+    world.house_record_fee(amount_cents);
+    world.record_fee_paid_without_refresh(from, amount_cents);
+    Ok(())
+}
+
+/// Deferred-refresh variant of [`credit_existing_account`].
+///
+/// # Errors
+///
+/// Returns the same errors as [`credit_existing_account`].
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn credit_existing_account_deferred(
+    world: &mut crate::world::World,
+    actor_id: &str,
+    wallet: Wallet,
+    amount_cents: i64,
+    kind: LedgerKind,
+    reference: Option<String>,
+    note: &str,
+    now_ms: i64,
+) -> Result<(), WorldError> {
+    if amount_cents < 0 {
+        return Err(WorldError::InvalidAmount(
+            "credit amount must not be negative".to_string(),
+        ));
+    }
+    if amount_cents == 0 {
+        return Ok(());
+    }
+    if !world.venue_account_exists(actor_id, wallet) {
+        return Err(WorldError::ProfileNotFound);
+    }
+    world.credit_venue_wallet_deferred(
+        actor_id,
+        wallet,
+        amount_cents,
+        kind,
+        reference,
+        note,
+        now_ms,
+    );
     Ok(())
 }

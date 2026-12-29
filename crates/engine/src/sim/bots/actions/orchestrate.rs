@@ -58,7 +58,7 @@ impl World {
             self.ensure_bots_initialized(tick_end_ms);
         }
         observer(BotStage::BookCacheInit, TickStagePhase::Start);
-        self.bot_book_cache_init();
+        self.bot_book_cache_init_tick();
         observer(BotStage::BookCacheInit, TickStagePhase::End);
         observer(BotStage::SignalBoardRefresh, TickStagePhase::Start);
         self.refresh_agent_signal_board();
