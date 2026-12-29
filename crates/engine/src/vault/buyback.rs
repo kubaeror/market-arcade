@@ -251,11 +251,7 @@ impl crate::world::World {
         let (generation, issued, expires_tick, ttl_ticks, _cur, expires_at_ms) =
             vault_offer_schedule(self);
         let _ = issued;
-        let first_sku = plan.lines.first().map(|line| line.sku.clone());
-        let bid_depth_units = first_sku
-            .as_deref()
-            .and_then(|sku| self.vault_offer_book(sku, Some(profile_id)).ok())
-            .map_or(0, |book| book.buyback_depth_units);
+        let bid_depth_units = plan.first_bid_depth_units;
         let lines = plan
             .lines
             .iter()
@@ -344,10 +340,10 @@ impl crate::world::World {
         if total > reserve_before {
             return Err(WorldError::VaultReserveLow);
         }
-        // Prevalidate every ledger transfer for all buyback lines on a ledger
-        // clone before materialization/cash payout/inventory mutation.
+        // Prevalidate every ledger transfer for all buyback lines on a sparse
+        // overlay before materialization/cash payout/inventory mutation.
         {
-            let mut next_ledger = self.supply_ledger.clone();
+            let mut next_ledger = self.supply_ledger.overlay();
             let house_bucket = self.supply_owner_bucket(HOUSE_RETAIL_ACTOR);
             for line in &plan.lines {
                 if line.kind == "instance" {
@@ -681,15 +677,8 @@ impl crate::world::World {
                 now_ms,
             );
         }
-        let mut mutated_categories = std::collections::BTreeSet::new();
         for sku in mutated_skus {
-            self.refresh_vault_intake_sku(&sku, self.world_time_ms);
-            if let Some(meta) = self.catalog.sku(&sku) {
-                mutated_categories.insert(meta.category.clone());
-            }
-        }
-        for category in mutated_categories {
-            let _ = self.refresh_vault_category_state(&category);
+            let _ = self.refresh_vault_intake_sku_and_category(&sku, self.world_time_ms);
         }
         let _ = self.refresh_profile_inventory_fvm(profile_id);
         {

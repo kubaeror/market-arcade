@@ -1,9 +1,12 @@
 //! Wanted Board data model.
 
 use std::collections::BTreeMap;
+use std::fmt;
+use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 
+use crate::cow::CowSlotIdentity;
 use crate::venues::StackLine;
 
 /// Matching criteria for a Wanted Board ad.
@@ -261,6 +264,85 @@ pub struct WantedAdView {
     pub for_you: bool,
 }
 
+struct WantedSkuIndex {
+    identity: CowSlotIdentity,
+    by_sku: BTreeMap<String, Vec<String>>,
+}
+
+/// Transient SKU -> open automated ad ids cache. Ignored for snapshot and
+/// equality semantics; refreshed lazily when the Wanted partition changes.
+#[derive(Default)]
+pub(crate) struct WantedSkuIndexCache {
+    inner: Option<Arc<WantedSkuIndex>>,
+}
+
+impl Clone for WantedSkuIndexCache {
+    fn clone(&self) -> Self {
+        Self {
+            inner: self.inner.clone(),
+        }
+    }
+}
+
+impl PartialEq for WantedSkuIndexCache {
+    fn eq(&self, _other: &Self) -> bool {
+        true
+    }
+}
+
+impl Eq for WantedSkuIndexCache {}
+
+impl fmt::Debug for WantedSkuIndexCache {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str("WantedSkuIndexCache")
+    }
+}
+
+impl WantedSkuIndexCache {
+    pub(crate) fn is_for(&self, identity: &CowSlotIdentity) -> bool {
+        self.inner
+            .as_deref()
+            .is_some_and(|index| index.identity == *identity)
+    }
+
+    pub(crate) fn ids_for(&self, identity: &CowSlotIdentity, sku: &str) -> Option<&[String]> {
+        let index = self.inner.as_deref()?;
+        if index.identity != *identity {
+            return None;
+        }
+        Some(index.by_sku.get(sku).map_or(&[][..], |ids| ids.as_slice()))
+    }
+
+    pub(crate) fn replace(
+        &mut self,
+        identity: CowSlotIdentity,
+        by_sku: BTreeMap<String, Vec<String>>,
+    ) {
+        self.inner = Some(Arc::new(WantedSkuIndex { identity, by_sku }));
+    }
+}
+
+#[derive(Debug, Clone, Copy, Default)]
+pub(crate) struct WantedContentEpoch(u64);
+
+impl PartialEq for WantedContentEpoch {
+    fn eq(&self, _other: &Self) -> bool {
+        true
+    }
+}
+
+impl Eq for WantedContentEpoch {}
+
+impl WantedContentEpoch {
+    pub(crate) fn bump(&mut self) {
+        self.0 = self.0.wrapping_add(1);
+    }
+
+    pub(crate) fn get(self) -> u64 {
+        self.0
+    }
+}
+
 /// Wanted Board subsystem state.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub struct WantedState {
@@ -276,6 +358,9 @@ pub struct WantedState {
     /// Last processed venues tick index.
     #[serde(default)]
     pub last_tick_index: Option<u64>,
+    /// Transient content revision for accounting/index caches.
+    #[serde(skip, default)]
+    pub(crate) content_epoch: WantedContentEpoch,
 }
 
 const fn one() -> u64 {

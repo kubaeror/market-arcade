@@ -83,6 +83,88 @@ fn patching_idempotency_snapshot_matches_full_value_fingerprint() {
     );
 }
 
+#[tokio::test]
+async fn newer_revision_prepare_matches_direct_encode_bytes_and_fingerprint() {
+    let data_dir =
+        std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../testdata/curated");
+    let catalog = crate::bootstrap::load_catalog_data(&data_dir).expect("catalog");
+    let content = crate::bootstrap::load_content_data(&data_dir.join("content")).expect("content");
+    let world =
+        engine::world::initialize_new_world(&catalog, &content, &content.config, 730, 1_000)
+            .expect("world");
+    let revision = world.revision;
+    assert!(revision >= 1);
+    let outcome = crate::snapshot::prepare_snapshot_off_executor(world.clone(), revision - 1, None)
+        .await
+        .expect("prepare snapshot");
+    assert_eq!(outcome.world.revision, revision);
+    let prepared = outcome.prepared.expect("newer revision must prepare");
+    let direct_value = world.to_snapshot_value().expect("direct value");
+    let direct =
+        persistence::StoredWorld::from_world_value(direct_value, prepared.snapshot.saved_at_ms)
+            .expect("direct encode");
+    assert_eq!(prepared.revision, revision);
+    assert_eq!(prepared.snapshot.revision, revision);
+    assert!(!prepared.bumped_revision);
+    assert_eq!(prepared.fingerprint, direct.fingerprint);
+    assert_eq!(prepared.fingerprint, prepared.snapshot.fingerprint);
+    assert_eq!(prepared.serialized_bytes, direct.uncompressed_bytes);
+    assert_eq!(prepared.stored_bytes, direct.stored_bytes());
+    assert_eq!(prepared.snapshot.state, direct.state);
+}
+
+#[test]
+fn newer_revision_prepare_skips_streaming_fingerprint_pass() {
+    let data_dir =
+        std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../testdata/curated");
+    let catalog = crate::bootstrap::load_catalog_data(&data_dir).expect("catalog");
+    let content = crate::bootstrap::load_content_data(&data_dir.join("content")).expect("content");
+    let world =
+        engine::world::initialize_new_world(&catalog, &content, &content.config, 730, 1_000)
+            .expect("world");
+    let revision = world.revision;
+    let mut fingerprint_calls = 0_u32;
+    let outcome = super::prepare::prepare_snapshot_blocking_with(
+        world.clone(),
+        revision - 1,
+        None,
+        1_000,
+        |value| {
+            fingerprint_calls += 1;
+            snapshot_fingerprint_with_len(value).map_err(|err| err.to_string())
+        },
+    )
+    .expect("newer revision prepare");
+    assert!(
+        outcome.prepared.is_some(),
+        "newer revision must prepare a snapshot"
+    );
+    assert_eq!(
+        fingerprint_calls, 0,
+        "newer revision must not run the streaming fingerprint pass"
+    );
+
+    let value = world.to_snapshot_value().expect("snapshot value");
+    let (fingerprint, _) = snapshot_fingerprint_with_len(&value).expect("fingerprint");
+    let mut unchanged_fingerprint_calls = 0_u32;
+    let unchanged = super::prepare::prepare_snapshot_blocking_with(
+        world,
+        revision,
+        Some(fingerprint),
+        1_000,
+        |value| {
+            unchanged_fingerprint_calls += 1;
+            snapshot_fingerprint_with_len(value).map_err(|err| err.to_string())
+        },
+    )
+    .expect("unchanged prepare");
+    assert!(unchanged.prepared.is_none(), "unchanged world must skip");
+    assert_eq!(
+        unchanged_fingerprint_calls, 1,
+        "same-revision path still needs the streaming fingerprint check"
+    );
+}
+
 #[test]
 fn persistence_stats_records_counters_and_durations() {
     let stats = PersistenceStats::default();
@@ -121,4 +203,40 @@ fn persistence_stats_records_counters_and_durations() {
     assert_eq!(snapshot.max_world_lock_hold_ms, 5);
     assert_eq!(snapshot.last_save_success_ms, 1_000);
     assert_eq!(snapshot.last_save_failure_ms, 2_000);
+
+    let save_lock_wait = stats.save_lock_wait_histogram();
+    assert_eq!(save_lock_wait.count, 1);
+    assert_eq!(save_lock_wait.sum, 2);
+    assert_eq!(save_lock_wait.min, 2);
+    assert_eq!(save_lock_wait.max, 2);
+    assert_eq!(save_lock_wait.p50, 2);
+
+    let serialize = stats.serialize_histogram();
+    assert_eq!(serialize.count, 1);
+    assert_eq!(serialize.sum, 12);
+    assert_eq!(serialize.max, 12);
+    assert_eq!(serialize.p50, 25);
+
+    let store_save = stats.store_save_histogram();
+    assert_eq!(store_save.count, 1);
+    assert_eq!(store_save.sum, 7);
+    assert_eq!(store_save.max, 7);
+    assert_eq!(store_save.p50, 10);
+
+    let save_total = stats.save_total_histogram();
+    assert_eq!(save_total.count, 2);
+    assert_eq!(save_total.sum, 30);
+    assert_eq!(save_total.min, 9);
+    assert_eq!(save_total.max, 21);
+    assert_eq!(save_total.p50, 10);
+    assert_eq!(save_total.p95, 25);
+}
+
+#[test]
+fn persistence_histograms_start_zeroed() {
+    let stats = PersistenceStats::default();
+    assert_eq!(stats.save_lock_wait_histogram().count, 0);
+    assert_eq!(stats.serialize_histogram().count, 0);
+    assert_eq!(stats.store_save_histogram().count, 0);
+    assert_eq!(stats.save_total_histogram().count, 0);
 }

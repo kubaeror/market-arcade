@@ -300,13 +300,35 @@ pub struct CatalogIndex {
     /// Lazily filtered tradable SKUs per edition (derived cache; never persisted).
     #[serde(skip, default)]
     pub tradable_edition_skus: Arc<OnceLock<BTreeMap<String, Vec<String>>>>,
+    /// Sorted tradable SKU ids across the full catalog (derived cache; never persisted).
+    #[serde(skip, default)]
+    pub tradable_skus: Arc<[String]>,
+    /// Collection ids aligned with `tradable_skus` (derived cache; never persisted).
+    #[serde(skip, default)]
+    pub tradable_sku_collections: Arc<[Option<String>]>,
     /// Transient cached virtual-stock category baseline for cap/intake passes.
     #[serde(skip, default)]
     pub(crate) vault_virtual_baseline:
-        Arc<Mutex<Option<crate::vault::intake::caps::VaultVirtualBaseline>>>,
+        Arc<Mutex<Option<Arc<crate::vault::intake::caps::VaultVirtualBaseline>>>>,
     /// Transient per-base tradability/retail classification cache.
     #[serde(skip, default)]
     pub(crate) base_flags: Arc<HashMap<String, BaseClassFlags>>,
+    /// Cached trade-up output variant/probability plans for the fundamental
+    /// anchor path (catalog-only; never persisted).
+    #[allow(clippy::type_complexity)]
+    #[serde(skip, default)]
+    pub(crate) trade_up_output_plans: Arc<
+        Mutex<
+            HashMap<
+                String,
+                Vec<(
+                    Option<String>,
+                    bool,
+                    Option<Arc<crate::items::tradeup::TradeUpOutputPlan>>,
+                )>,
+            >,
+        >,
+    >,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -537,15 +559,22 @@ impl CatalogIndex {
             variant_skus: BTreeMap::new(),
             tradable_category_skus: Arc::new(OnceLock::new()),
             tradable_edition_skus: Arc::new(OnceLock::new()),
+            tradable_skus: Arc::from([]),
+            tradable_sku_collections: Arc::from([]),
             vault_virtual_baseline: Arc::new(Mutex::new(None)),
             base_flags: Arc::new(base_flags),
+            trade_up_output_plans: Arc::new(Mutex::new(HashMap::new())),
         };
         let mut tradable_category_skus: BTreeMap<String, Vec<String>> = BTreeMap::new();
         let mut tradable_edition_skus: BTreeMap<String, Vec<String>> = BTreeMap::new();
+        let mut tradable_skus: Vec<String> = Vec::new();
+        let mut tradable_sku_collections: Vec<Option<String>> = Vec::new();
         for (sku_id, meta) in &index.skus {
             if !index.sku_meta_is_tradable(meta) {
                 continue;
             }
+            tradable_skus.push(sku_id.clone());
+            tradable_sku_collections.push(meta.collection.clone());
             tradable_category_skus
                 .entry(meta.category.clone())
                 .or_default()
@@ -559,6 +588,8 @@ impl CatalogIndex {
         }
         index.tradable_category_skus = Arc::new(OnceLock::from(tradable_category_skus));
         index.tradable_edition_skus = Arc::new(OnceLock::from(tradable_edition_skus));
+        index.tradable_skus = Arc::from(tradable_skus);
+        index.tradable_sku_collections = Arc::from(tradable_sku_collections);
         index.rebuild_derived_lookup_indexes();
         index
     }
@@ -953,7 +984,7 @@ impl CatalogIndex {
     /// Whether a SKU id is known and tradable. Unknown ids return `false`.
     #[must_use]
     pub fn sku_is_tradable(&self, sku: &str) -> bool {
-        let Some(meta) = self.skus.get(sku) else {
+        let Some(meta) = self.sku(sku) else {
             return false;
         };
         self.sku_meta_is_tradable(meta)
@@ -986,7 +1017,7 @@ impl CatalogIndex {
     /// hidden).
     #[must_use]
     pub fn sku_is_retail_sellable(&self, sku: &str) -> bool {
-        let Some(meta) = self.skus.get(sku) else {
+        let Some(meta) = self.sku(sku) else {
             return false;
         };
         self.sku_meta_is_retail_sellable(meta)

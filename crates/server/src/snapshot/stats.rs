@@ -3,8 +3,30 @@
 use std::sync::atomic::{AtomicI64, AtomicU64, Ordering};
 use std::time::Duration;
 
+use crate::perf::{PerfHistogram, PerfHistogramSnapshot};
+
 fn duration_ms(duration: Duration) -> u64 {
     u64::try_from(duration.as_millis()).unwrap_or(u64::MAX)
+}
+
+/// Persistence phase latency histograms (millisecond scale).
+#[derive(Debug)]
+struct PersistenceHistograms {
+    save_lock_wait: PerfHistogram,
+    serialize: PerfHistogram,
+    store_save: PerfHistogram,
+    save_total: PerfHistogram,
+}
+
+impl Default for PersistenceHistograms {
+    fn default() -> Self {
+        Self {
+            save_lock_wait: PerfHistogram::millis(),
+            serialize: PerfHistogram::millis(),
+            store_save: PerfHistogram::millis(),
+            save_total: PerfHistogram::millis(),
+        }
+    }
 }
 
 /// Lock-free persistence counters shared across request and background paths.
@@ -46,6 +68,7 @@ pub struct PersistenceStats {
     last_commit_changed_cow_partitions: AtomicU64,
     last_commit_raw_fields_written: AtomicU64,
     full_snapshot_serializes: AtomicU64,
+    histograms: PersistenceHistograms,
 }
 
 /// Point-in-time copy of [`PersistenceStats`] for readiness/health/logs and
@@ -140,6 +163,7 @@ impl PersistenceStats {
         let ms = duration_ms(elapsed);
         self.last_save_lock_wait_ms.store(ms, Ordering::Relaxed);
         self.max_save_lock_wait_ms.fetch_max(ms, Ordering::Relaxed);
+        self.histograms.save_lock_wait.record(ms);
     }
 
     pub(crate) fn record_world_lock_wait(&self, elapsed: Duration) {
@@ -166,6 +190,7 @@ impl PersistenceStats {
     ) {
         self.last_serialize_ms
             .store(serialize_ms, Ordering::Relaxed);
+        self.histograms.serialize.record(serialize_ms);
         self.last_serialized_bytes
             .store(serialized_bytes, Ordering::Relaxed);
         self.last_stored_bytes
@@ -173,22 +198,25 @@ impl PersistenceStats {
     }
 
     pub(crate) fn record_store_save(&self, elapsed: Duration) {
-        self.last_store_save_ms
-            .store(duration_ms(elapsed), Ordering::Relaxed);
+        let ms = duration_ms(elapsed);
+        self.last_store_save_ms.store(ms, Ordering::Relaxed);
+        self.histograms.store_save.record(ms);
     }
 
     pub(crate) fn record_success(&self, elapsed: Duration, now_ms: i64) {
         self.save_succeeded.fetch_add(1, Ordering::Relaxed);
-        self.last_save_duration_ms
-            .store(duration_ms(elapsed), Ordering::Relaxed);
+        let ms = duration_ms(elapsed);
+        self.last_save_duration_ms.store(ms, Ordering::Relaxed);
+        self.histograms.save_total.record(ms);
         self.last_save_success_ms
             .store(now_ms.max(1), Ordering::Relaxed);
     }
 
     pub(crate) fn record_failure(&self, elapsed: Duration, now_ms: i64) {
         self.save_failed.fetch_add(1, Ordering::Relaxed);
-        self.last_save_duration_ms
-            .store(duration_ms(elapsed), Ordering::Relaxed);
+        let ms = duration_ms(elapsed);
+        self.last_save_duration_ms.store(ms, Ordering::Relaxed);
+        self.histograms.save_total.record(ms);
         self.last_save_failure_ms
             .store(now_ms.max(1), Ordering::Relaxed);
     }
@@ -277,6 +305,30 @@ impl PersistenceStats {
         let ms = duration_ms(elapsed);
         self.last_commit_latency_ms.store(ms, Ordering::Relaxed);
         self.max_commit_latency_ms.fetch_max(ms, Ordering::Relaxed);
+    }
+
+    /// Histogram of save/commit lock wait times in ms.
+    #[must_use]
+    pub fn save_lock_wait_histogram(&self) -> PerfHistogramSnapshot {
+        self.histograms.save_lock_wait.snapshot()
+    }
+
+    /// Histogram of snapshot serialization durations in ms.
+    #[must_use]
+    pub fn serialize_histogram(&self) -> PerfHistogramSnapshot {
+        self.histograms.serialize.snapshot()
+    }
+
+    /// Histogram of store save call durations in ms.
+    #[must_use]
+    pub fn store_save_histogram(&self) -> PerfHistogramSnapshot {
+        self.histograms.store_save.snapshot()
+    }
+
+    /// Histogram of total save attempt durations (success/failure) in ms.
+    #[must_use]
+    pub fn save_total_histogram(&self) -> PerfHistogramSnapshot {
+        self.histograms.save_total.snapshot()
     }
 
     /// Returns a consistent-enough point-in-time snapshot of all counters for

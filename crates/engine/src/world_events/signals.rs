@@ -434,29 +434,6 @@ impl World {
             .dropped_count
             .saturating_add(expired);
 
-        // Build the bounded subscriber shard index once per tick (never once
-        // per signal): per-signal routing only visits a bounded number of
-        // shard entries until max_recipients is filled.
-        let mut subscriber_buckets: Vec<Vec<(String, String)>> =
-            vec![Vec::new(); SIGNAL_SUBSCRIBER_BUCKETS];
-        let mut active_recipient_count = 0usize;
-        for bot in self.bots.bots.values() {
-            if !bot.is_active() || self.leagues.bankrupt_firms.contains(&bot.id) {
-                continue;
-            }
-            let bucket = usize::try_from(
-                fnv1a(bot.id.as_bytes()) % u64::try_from(SIGNAL_SUBSCRIBER_BUCKETS).unwrap_or(1),
-            )
-            .unwrap_or(0)
-                % SIGNAL_SUBSCRIBER_BUCKETS;
-            subscriber_buckets[bucket].push((bot.id.clone(), bot.archetype.clone()));
-            active_recipient_count = active_recipient_count.saturating_add(1);
-        }
-        for bucket in &mut subscriber_buckets {
-            bucket.sort_by(|a, b| a.0.cmp(&b.0));
-        }
-        let bots_ready = active_recipient_count > 0 || self.bots.initialized;
-
         let pending: Vec<SignalRecord> = self
             .world_events
             .signals
@@ -465,24 +442,57 @@ impl World {
             .filter(|signal| !signal.fanout_done && signal.reveal_tick <= tick)
             .cloned()
             .collect();
+        // Build the bounded subscriber shard index only when a signal is
+        // actually ready for fan-out. Bots are iterated in ascending firm-id
+        // order, so each bucket is already sorted without a per-bucket sort.
+        let (subscriber_buckets, active_recipient_count) = if pending.is_empty() {
+            (Vec::new(), 0usize)
+        } else {
+            let mut subscriber_buckets: Vec<Vec<(String, String)>> =
+                vec![Vec::new(); SIGNAL_SUBSCRIBER_BUCKETS];
+            let mut active_recipient_count = 0usize;
+            for bot in self.bots.bots.values() {
+                if !bot.is_active() || self.leagues.bankrupt_firms.contains(&bot.id) {
+                    continue;
+                }
+                let bucket = usize::try_from(
+                    fnv1a(bot.id.as_bytes())
+                        % u64::try_from(SIGNAL_SUBSCRIBER_BUCKETS).unwrap_or(1),
+                )
+                .unwrap_or(0)
+                    % SIGNAL_SUBSCRIBER_BUCKETS;
+                subscriber_buckets[bucket].push((bot.id.clone(), bot.archetype.clone()));
+                active_recipient_count = active_recipient_count.saturating_add(1);
+            }
+            (subscriber_buckets, active_recipient_count)
+        };
+        let bots_ready = active_recipient_count > 0 || self.bots.initialized;
         let mut new_deliveries: Vec<SignalDelivery> = Vec::new();
         let mut fanout_ids: BTreeSet<u64> = BTreeSet::new();
         let mut route_visits = 0u64;
         let mut dropped = 0u64;
         let mut fanout_work = 0usize;
-        let mut pending_keys: BTreeSet<(u64, String)> = self
-            .world_events
-            .signals
-            .deliveries
-            .iter()
-            .map(|delivery| (delivery.signal_id, delivery.firm_id.clone()))
-            .collect();
-        let mut per_recipient_counts: BTreeMap<String, usize> = BTreeMap::new();
-        for delivery in &self.world_events.signals.deliveries {
-            *per_recipient_counts
-                .entry(delivery.firm_id.clone())
-                .or_insert(0) += 1;
-        }
+        let (mut pending_keys, mut per_recipient_counts): (
+            BTreeSet<(u64, String)>,
+            BTreeMap<String, usize>,
+        ) = if pending.is_empty() {
+            (BTreeSet::new(), BTreeMap::new())
+        } else {
+            let pending_keys: BTreeSet<(u64, String)> = self
+                .world_events
+                .signals
+                .deliveries
+                .iter()
+                .map(|delivery| (delivery.signal_id, delivery.firm_id.clone()))
+                .collect();
+            let mut per_recipient_counts: BTreeMap<String, usize> = BTreeMap::new();
+            for delivery in &self.world_events.signals.deliveries {
+                *per_recipient_counts
+                    .entry(delivery.firm_id.clone())
+                    .or_insert(0) += 1;
+            }
+            (pending_keys, per_recipient_counts)
+        };
         let visit_budget = max_recipients
             .saturating_mul(4)
             .saturating_add(SIGNAL_SUBSCRIBER_BUCKETS);
@@ -616,48 +626,55 @@ impl World {
                     dropped.saturating_add(u64::try_from(total_chosen - processed).unwrap_or(0));
             }
         }
-        for signal in &mut self.world_events.signals.signals {
-            if fanout_ids.contains(&signal.id) {
-                signal.fanout_done = true;
+        if !fanout_ids.is_empty() {
+            for signal in &mut self.world_events.signals.signals {
+                if fanout_ids.contains(&signal.id) {
+                    signal.fanout_done = true;
+                }
             }
         }
-        // Per-recipient attention queue bound before insertion: prefer higher
-        // attention, then stronger signal, then earlier delivery.
-        new_deliveries.sort_by(|a, b| {
-            b.attention_bps
-                .cmp(&a.attention_bps)
-                .then_with(|| b.delta_bps.abs().cmp(&a.delta_bps.abs()))
-                .then_with(|| a.deliver_tick.cmp(&b.deliver_tick))
-                .then_with(|| a.signal_id.cmp(&b.signal_id))
-                .then_with(|| a.firm_id.cmp(&b.firm_id))
-        });
-        let mut accepted = Vec::with_capacity(new_deliveries.len());
-        for delivery in new_deliveries {
-            let count = per_recipient_counts
-                .get(&delivery.firm_id)
-                .copied()
-                .unwrap_or(0);
-            if count >= max_attention_queue {
-                dropped = dropped.saturating_add(1);
-                continue;
+        let mut accepted = Vec::new();
+        if !new_deliveries.is_empty() {
+            // Per-recipient attention queue bound before insertion: prefer higher
+            // attention, then stronger signal, then earlier delivery.
+            new_deliveries.sort_by(|a, b| {
+                b.attention_bps
+                    .cmp(&a.attention_bps)
+                    .then_with(|| b.delta_bps.abs().cmp(&a.delta_bps.abs()))
+                    .then_with(|| a.deliver_tick.cmp(&b.deliver_tick))
+                    .then_with(|| a.signal_id.cmp(&b.signal_id))
+                    .then_with(|| a.firm_id.cmp(&b.firm_id))
+            });
+            accepted = Vec::with_capacity(new_deliveries.len());
+            for delivery in new_deliveries {
+                let count = per_recipient_counts
+                    .get(&delivery.firm_id)
+                    .copied()
+                    .unwrap_or(0);
+                if count >= max_attention_queue {
+                    dropped = dropped.saturating_add(1);
+                    continue;
+                }
+                *per_recipient_counts
+                    .entry(delivery.firm_id.clone())
+                    .or_insert(0) += 1;
+                accepted.push(delivery);
             }
-            *per_recipient_counts
-                .entry(delivery.firm_id.clone())
-                .or_insert(0) += 1;
-            accepted.push(delivery);
         }
         let created_now = u64::try_from(accepted.len()).unwrap_or(0);
-        self.world_events.signals.deliveries.extend(accepted);
-        // Pending-delivery cap retains the earliest-due, highest-attention
-        // prefix and prunes the newest/lowest-priority tail.
-        self.world_events
-            .signals
-            .deliveries
-            .sort_by(delivery_priority_less);
-        if self.world_events.signals.deliveries.len() > pending_cap {
-            let overflow = self.world_events.signals.deliveries.len() - pending_cap;
-            self.world_events.signals.deliveries.truncate(pending_cap);
-            dropped = dropped.saturating_add(u64::try_from(overflow).unwrap_or(0));
+        if !accepted.is_empty() || self.world_events.signals.deliveries.len() > pending_cap {
+            self.world_events.signals.deliveries.extend(accepted);
+            // Pending-delivery cap retains the earliest-due, highest-attention
+            // prefix and prunes the newest/lowest-priority tail.
+            self.world_events
+                .signals
+                .deliveries
+                .sort_by(delivery_priority_less);
+            if self.world_events.signals.deliveries.len() > pending_cap {
+                let overflow = self.world_events.signals.deliveries.len() - pending_cap;
+                self.world_events.signals.deliveries.truncate(pending_cap);
+                dropped = dropped.saturating_add(u64::try_from(overflow).unwrap_or(0));
+            }
         }
         self.world_events.signals.dropped_count = self
             .world_events
@@ -706,10 +723,13 @@ impl World {
             }
         }
         let board = &mut self.world_events.signals;
-        for index in remove_indices.into_iter().rev() {
-            if index < board.deliveries.len() {
-                board.deliveries.remove(index);
-            }
+        if !remove_indices.is_empty() {
+            let mut index = 0usize;
+            board.deliveries.retain(|_| {
+                let keep = !remove_indices.contains(&index);
+                index += 1;
+                keep
+            });
         }
         board.delivered_count = board.delivered_count.saturating_add(delivered_now);
         board.dropped_count = board.dropped_count.saturating_add(dropped_now);

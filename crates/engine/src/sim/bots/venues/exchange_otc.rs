@@ -70,12 +70,8 @@ impl World {
             else {
                 return BotActionOutcome::Skipped;
             };
-            let candidates: Vec<(String, u64)> = crate::exchange::partner_inventory(self, &partner)
-                .into_iter()
-                .filter(|item| item.kind == "stack" && item.qty > 0)
-                .take(8)
-                .map(|item| (item.sku, item.qty))
-                .collect();
+            let candidates: Vec<(String, u64)> =
+                crate::exchange::partners::partner_stack_candidates(self, &partner, 8);
             if candidates.is_empty() {
                 return BotActionOutcome::Skipped;
             }

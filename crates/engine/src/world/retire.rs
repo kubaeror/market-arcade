@@ -308,6 +308,10 @@ impl World {
             })
             .map(|ad| ad.id.clone())
             .collect();
+        let had_wanted_ads = !ad_ids.is_empty();
+        if had_wanted_ads {
+            self.bump_wanted_cache_epoch();
+        }
         for ad_id in ad_ids {
             let Some(ad) = self.wanted.ads.get(&ad_id).cloned() else {
                 continue;
@@ -330,6 +334,9 @@ impl World {
                 }
             }
             changed = true;
+        }
+        if had_wanted_ads {
+            self.bump_wanted_cache_epoch();
         }
 
         // 4. Quiet Desk deals: release escrow, cancel open deals, clear

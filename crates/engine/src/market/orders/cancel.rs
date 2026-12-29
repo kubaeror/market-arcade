@@ -43,7 +43,7 @@ impl crate::world::World {
         now_ms: i64,
     ) -> Result<CancelOrderOutcome, WorldError> {
         self.ensure_actor_can_act(owner_id)?;
-        self.cancel_order_internal(owner_id, order_id, now_ms, true)
+        self.cancel_order_internal(owner_id, order_id, now_ms, true, true)
     }
 
     pub(crate) fn cancel_order_internal(
@@ -52,6 +52,7 @@ impl crate::world::World {
         order_id: &str,
         now_ms: i64,
         bump_revision: bool,
+        refresh_accounting: bool,
     ) -> Result<CancelOrderOutcome, WorldError> {
         let Some(order) = self.market.orders.get(order_id).cloned() else {
             return Err(WorldError::OrderNotFound);
@@ -94,11 +95,15 @@ impl crate::world::World {
         };
         self.market.sync_order_index(&order);
         self.clear_advanced_order_on_cancel(order_id);
-        self.prune_terminal_orders();
+        if refresh_accounting {
+            self.prune_terminal_orders();
+        }
         if bump_revision {
             self.revision = self.revision.saturating_add(1);
         }
-        self.refresh_agent_accounting_if_bot(&order.owner_id);
+        if refresh_accounting {
+            self.refresh_agent_accounting_if_bot(&order.owner_id);
+        }
         Ok(CancelOrderOutcome {
             order: self.enriched_order_view(&cancelled),
             cancelled: true,
@@ -117,12 +122,6 @@ impl crate::world::World {
         max_price_cents: i64,
         now_ms: i64,
     ) {
-        let bot_actors: std::collections::BTreeSet<String> = self
-            .bots
-            .bots
-            .values()
-            .map(|bot| bot.actor_id.clone())
-            .collect();
         let mut ids: Vec<(String, String)> = Vec::new();
         if let Some(levels) = self.market.book_index.side_levels(sku, OrderSide::Buy) {
             for level in levels
@@ -138,7 +137,7 @@ impl crate::world::World {
                     };
                     if order.status.is_open()
                         && order.iceberg_id.is_none()
-                        && bot_actors.contains(&order.owner_id)
+                        && self.is_registered_bot_actor(&order.owner_id)
                     {
                         ids.push((order.owner_id.clone(), order.id.clone()));
                     }
@@ -146,8 +145,30 @@ impl crate::world::World {
             }
         }
         ids.sort_by(|left, right| left.1.cmp(&right.1));
+        let mut owners = std::collections::BTreeSet::new();
         for (owner_id, order_id) in ids {
-            let _ = self.cancel_order_internal(&owner_id, &order_id, now_ms, false);
+            if self
+                .cancel_order_internal(&owner_id, &order_id, now_ms, false, false)
+                .is_ok()
+            {
+                owners.insert(owner_id);
+            }
+        }
+        self.finish_deferred_cancellations(owners);
+    }
+
+    /// Completes a batch of revision-free cancellations: prunes terminal
+    /// order history once and refreshes accounting once per affected bot.
+    pub(crate) fn finish_deferred_cancellations(
+        &mut self,
+        owners: std::collections::BTreeSet<String>,
+    ) {
+        if owners.is_empty() {
+            return;
+        }
+        self.prune_terminal_orders();
+        for owner in owners {
+            self.refresh_agent_accounting_if_bot(&owner);
         }
     }
 
@@ -159,28 +180,26 @@ impl crate::world::World {
     pub(crate) fn cancel_overpriced_automated_buy_orders_tick(&mut self, now_ms: i64) {
         let skus: Vec<String> = self.market.book_index.indexed_skus().cloned().collect();
         for sku in skus {
-            self.cancel_overpriced_automated_buy_orders_for_sku(&sku, now_ms);
+            self.cancel_overpriced_automated_buy_orders_core(&sku, now_ms);
         }
     }
 
-    /// Per-SKU variant called after trades that can move the reference price.
-    pub(crate) fn cancel_overpriced_automated_buy_orders_for_sku(
-        &mut self,
-        sku: &str,
-        now_ms: i64,
-    ) {
-        if self
+    fn cancel_overpriced_automated_buy_orders_core(&mut self, sku: &str, now_ms: i64) {
+        let has_buy_levels = self
             .market
             .book_index
             .side_levels(sku, OrderSide::Buy)
-            .is_none_or(std::collections::BTreeMap::is_empty)
-        {
+            .is_some_and(|levels| !levels.is_empty());
+        if !has_buy_levels {
             return;
         }
+        let retail_ask = crate::vault::pricing::effective_retail_ask_cents(self, sku);
+        let promo_cap = crate::vault::promos::PromoBuyCap::for_sku(self, sku, now_ms);
         let mut ids: Vec<(String, String)> = Vec::new();
         if let Some(levels) = self.market.book_index.side_levels(sku, OrderSide::Buy) {
             for (price, level) in levels {
-                if *price <= self.automated_max_buy_price(sku, *price) {
+                let capped = Self::apply_retail_ask_cap(promo_cap.apply(*price), retail_ask);
+                if *price <= capped {
                     continue;
                 }
                 for queued in &level.orders {
@@ -197,9 +216,25 @@ impl crate::world::World {
             }
         }
         ids.sort_by(|left, right| left.1.cmp(&right.1));
+        let mut owners = std::collections::BTreeSet::new();
         for (owner_id, order_id) in ids {
-            let _ = self.cancel_order_internal(&owner_id, &order_id, now_ms, false);
+            if self
+                .cancel_order_internal(&owner_id, &order_id, now_ms, false, false)
+                .is_ok()
+            {
+                owners.insert(owner_id);
+            }
         }
+        self.finish_deferred_cancellations(owners);
+    }
+
+    /// Per-SKU variant called after trades that can move the reference price.
+    pub(crate) fn cancel_overpriced_automated_buy_orders_for_sku(
+        &mut self,
+        sku: &str,
+        now_ms: i64,
+    ) {
+        self.cancel_overpriced_automated_buy_orders_core(sku, now_ms);
     }
 
     /// Tick sweep: cancels automated resting sell orders priced below the
@@ -208,41 +243,61 @@ impl crate::world::World {
     pub(crate) fn cancel_undervalued_automated_sell_orders_tick(&mut self, now_ms: i64) {
         let skus: Vec<String> = self.market.book_index.indexed_skus().cloned().collect();
         for sku in skus {
-            if self
-                .market
-                .book_index
-                .side_levels(&sku, OrderSide::Sell)
-                .is_none_or(std::collections::BTreeMap::is_empty)
-            {
-                continue;
-            }
-            let Ok(quote) = crate::vault::pricing::sku_quote(self, &sku, None) else {
-                continue;
-            };
-            let Some(buyback) = quote.buyback_cents.filter(|value| *value > 0) else {
-                continue;
-            };
-            let mut ids: Vec<(String, String)> = Vec::new();
-            if let Some(levels) = self.market.book_index.side_levels(&sku, OrderSide::Sell) {
-                for (_, level) in levels.range(..buyback) {
-                    for queued in &level.orders {
-                        let Some(order) = self.market.orders.get(&queued.order_id) else {
-                            continue;
-                        };
-                        if order.status.is_open()
-                            && order.iceberg_id.is_none()
-                            && self.is_automated_market_actor(&order.owner_id)
-                        {
-                            ids.push((order.owner_id.clone(), order.id.clone()));
-                        }
+            self.cancel_undervalued_automated_sell_orders_core(&sku, now_ms);
+        }
+    }
+
+    fn cancel_undervalued_automated_sell_orders_core(&mut self, sku: &str, now_ms: i64) {
+        if self
+            .market
+            .book_index
+            .side_levels(sku, OrderSide::Sell)
+            .is_none_or(std::collections::BTreeMap::is_empty)
+        {
+            return;
+        }
+        let Ok(quote) = crate::vault::pricing::sku_quote(self, sku, None) else {
+            return;
+        };
+        let Some(buyback) = quote.buyback_cents.filter(|value| *value > 0) else {
+            return;
+        };
+        let mut ids: Vec<(String, String)> = Vec::new();
+        if let Some(levels) = self.market.book_index.side_levels(sku, OrderSide::Sell) {
+            for (_, level) in levels.range(..buyback) {
+                for queued in &level.orders {
+                    let Some(order) = self.market.orders.get(&queued.order_id) else {
+                        continue;
+                    };
+                    if order.status.is_open()
+                        && order.iceberg_id.is_none()
+                        && self.is_automated_market_actor(&order.owner_id)
+                    {
+                        ids.push((order.owner_id.clone(), order.id.clone()));
                     }
                 }
             }
-            ids.sort_by(|left, right| left.1.cmp(&right.1));
-            for (owner_id, order_id) in ids {
-                let _ = self.cancel_order_internal(&owner_id, &order_id, now_ms, false);
+        }
+        ids.sort_by(|left, right| left.1.cmp(&right.1));
+        let mut owners = std::collections::BTreeSet::new();
+        for (owner_id, order_id) in ids {
+            if self
+                .cancel_order_internal(&owner_id, &order_id, now_ms, false, false)
+                .is_ok()
+            {
+                owners.insert(owner_id);
             }
         }
+        self.finish_deferred_cancellations(owners);
+    }
+
+    /// Targeted Vault-buyback-arbitrage sweep for one SKU.
+    pub(crate) fn cancel_undervalued_automated_sell_orders_for_sku(
+        &mut self,
+        sku: &str,
+        now_ms: i64,
+    ) {
+        self.cancel_undervalued_automated_sell_orders_core(sku, now_ms);
     }
 
     /// Bulk promo tick sweep: cancels every open bot buy order above its SKU
@@ -255,12 +310,6 @@ impl crate::world::World {
         if caps.is_empty() {
             return;
         }
-        let bot_actors: std::collections::BTreeSet<String> = self
-            .bots
-            .bots
-            .values()
-            .map(|bot| bot.actor_id.clone())
-            .collect();
         let mut ids: Vec<(String, String)> = Vec::new();
         for (sku, cap) in caps {
             let Some(levels) = self.market.book_index.side_levels(sku, OrderSide::Buy) else {
@@ -276,7 +325,7 @@ impl crate::world::World {
                     };
                     if order.status.is_open()
                         && order.iceberg_id.is_none()
-                        && bot_actors.contains(&order.owner_id)
+                        && self.is_registered_bot_actor(&order.owner_id)
                     {
                         ids.push((order.owner_id.clone(), order.id.clone()));
                     }
@@ -285,9 +334,16 @@ impl crate::world::World {
         }
         ids.sort_by(|left, right| left.1.cmp(&right.1));
         ids.dedup_by(|left, right| left.1 == right.1);
+        let mut owners = std::collections::BTreeSet::new();
         for (owner_id, order_id) in ids {
-            let _ = self.cancel_order_internal(&owner_id, &order_id, now_ms, false);
+            if self
+                .cancel_order_internal(&owner_id, &order_id, now_ms, false, false)
+                .is_ok()
+            {
+                owners.insert(owner_id);
+            }
         }
+        self.finish_deferred_cancellations(owners);
     }
 
     /// Cancels every open order/iceberg/ladder of `owner_id`.
@@ -312,7 +368,7 @@ impl crate::world::World {
                         self.cancel_iceberg_group(owner_id, &iceberg_id, Some(&order_id), now_ms);
                 }
             } else {
-                let _ = self.cancel_order_internal(owner_id, &order_id, now_ms, true);
+                let _ = self.cancel_order_internal(owner_id, &order_id, now_ms, true, true);
             }
         }
         let ladder_ids: Vec<String> = self

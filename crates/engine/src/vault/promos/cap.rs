@@ -1,5 +1,102 @@
 //! Promo-aware buy-price caps, including post-promo overhang ramping.
 
+#[derive(Clone, Copy)]
+enum PromoBuyCapKind {
+    None,
+    Active(i64),
+    Cooling {
+        sale_cents: i64,
+        cooling_start_ms: i64,
+    },
+}
+
+/// Precomputed promo-aware buy cap for one SKU at a fixed evaluation time.
+/// Building it scans promos once; applying it to multiple price levels only
+/// performs bounded integer arithmetic.
+#[derive(Clone, Copy)]
+pub(crate) struct PromoBuyCap {
+    kind: PromoBuyCapKind,
+    now_ms: i64,
+    overhang_window_ms: i64,
+}
+
+impl PromoBuyCap {
+    pub(crate) fn for_sku(world: &crate::world::World, sku: &str, now_ms: i64) -> Self {
+        let overhang_window_ms = i64::try_from(world.rules.promos.promo_overhang_ms).unwrap_or(0);
+        if !world.is_sku_promo_eligible(sku) {
+            return Self {
+                kind: PromoBuyCapKind::None,
+                now_ms,
+                overhang_window_ms,
+            };
+        }
+        if let Some(discount_bps) = world.vault_active_promo_discount_bps_at(sku, now_ms)
+            && let Some(sale) = world.sku_promo_sale_cents(sku, discount_bps)
+        {
+            return Self {
+                kind: PromoBuyCapKind::Active(sale.max(1)),
+                now_ms,
+                overhang_window_ms,
+            };
+        }
+        let Some((cooling_start_ms, discount)) = world.promo_overhang_for_sku(sku, now_ms) else {
+            return Self {
+                kind: PromoBuyCapKind::None,
+                now_ms,
+                overhang_window_ms,
+            };
+        };
+        let Some(sale_cents) = world.sku_promo_sale_cents(sku, discount) else {
+            return Self {
+                kind: PromoBuyCapKind::None,
+                now_ms,
+                overhang_window_ms,
+            };
+        };
+        Self {
+            kind: PromoBuyCapKind::Cooling {
+                sale_cents,
+                cooling_start_ms,
+            },
+            now_ms,
+            overhang_window_ms,
+        }
+    }
+
+    #[must_use]
+    pub(crate) fn apply(&self, desired_max_cents: i64) -> i64 {
+        let desired = desired_max_cents.max(0);
+        if desired == 0 {
+            return 0;
+        }
+        match self.kind {
+            PromoBuyCapKind::None => desired,
+            PromoBuyCapKind::Active(sale_cents) => desired.min(sale_cents),
+            PromoBuyCapKind::Cooling {
+                sale_cents,
+                cooling_start_ms,
+            } => {
+                if desired <= sale_cents {
+                    return desired;
+                }
+                if self.overhang_window_ms <= 0 {
+                    return desired;
+                }
+                let elapsed = self
+                    .now_ms
+                    .saturating_sub(cooling_start_ms)
+                    .clamp(0, self.overhang_window_ms);
+                let ramp = crate::valuation::mul_div_sat(
+                    desired.saturating_sub(sale_cents),
+                    elapsed,
+                    self.overhang_window_ms,
+                );
+                desired.min(sale_cents.saturating_add(ramp))
+            }
+        }
+    }
+}
+
 impl crate::world::World {
     pub(super) fn sku_promo_sale_cents(&self, sku: &str, discount_bps: u64) -> Option<i64> {
         let reference = self.market_reference_price(sku).ok()?.max(1);
@@ -23,32 +120,7 @@ impl crate::world::World {
         desired_max_cents: i64,
         now_ms: i64,
     ) -> i64 {
-        let desired = desired_max_cents.max(0);
-        if desired == 0 || !self.is_sku_promo_eligible(sku) {
-            return desired;
-        }
-        if let Some(promo) = self.vault_active_promo_at(sku, now_ms)
-            && let Some(sale) = self.sku_promo_sale_cents(sku, promo.discount_bps)
-        {
-            return desired.min(sale.max(1));
-        }
-        let Some((cooling_start, discount)) = self.promo_overhang_for_sku(sku, now_ms) else {
-            return desired;
-        };
-        let Some(promo_sale) = self.sku_promo_sale_cents(sku, discount) else {
-            return desired;
-        };
-        if desired <= promo_sale {
-            return desired;
-        }
-        let window = i64::try_from(self.rules.promos.promo_overhang_ms).unwrap_or(0);
-        if window <= 0 {
-            return desired;
-        }
-        let elapsed = now_ms.saturating_sub(cooling_start).clamp(0, window);
-        let ramp =
-            crate::valuation::mul_div_sat(desired.saturating_sub(promo_sale), elapsed, window);
-        desired.min(promo_sale.saturating_add(ramp))
+        PromoBuyCap::for_sku(self, sku, now_ms).apply(desired_max_cents)
     }
 
     /// Promo-aware max buy price evaluated at the stored world time.
@@ -71,7 +143,19 @@ impl crate::world::World {
         if promo_capped <= 0 {
             return 0;
         }
-        match crate::vault::pricing::effective_retail_ask_cents(self, sku) {
+        Self::apply_retail_ask_cap(
+            promo_capped,
+            crate::vault::pricing::effective_retail_ask_cents(self, sku),
+        )
+    }
+
+    /// Applies a precomputed Vault retail ask cap to a promo-aware bid cap.
+    #[must_use]
+    pub(crate) fn apply_retail_ask_cap(promo_capped: i64, retail_ask: Option<i64>) -> i64 {
+        if promo_capped <= 0 {
+            return 0;
+        }
+        match retail_ask {
             Some(sale) if sale > 0 => promo_capped.min(sale),
             _ => promo_capped,
         }

@@ -402,6 +402,9 @@ impl crate::world::World {
         &mut self,
         profile_id: &str,
     ) -> Result<i64, crate::WorldError> {
+        if self.profile(profile_id).is_none() {
+            return Err(crate::WorldError::ProfileNotFound);
+        }
         let snapshot = self.inventory_snapshot(profile_id);
         if let Some(profile) = self.profile_mut(profile_id) {
             profile.inventory_fvm_cents = snapshot.total_value_cents;

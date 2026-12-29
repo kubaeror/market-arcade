@@ -2,6 +2,7 @@
 //! escrow helpers, FVM value helpers and proportional allocation.
 
 use std::collections::BTreeMap;
+use std::fmt;
 
 use serde::{Deserialize, Serialize};
 
@@ -60,6 +61,31 @@ pub fn bot_actor(name: &str) -> String {
 pub const fn trade_desk_actor() -> &'static str {
     HOUSE_TRADE_DESK_ACTOR
 }
+
+/// Transient prefix cursors for venue expiry/alert scanners. Venue ids are
+/// serial-ordered, so after the terminal prefix these cursors keep per-tick
+/// expiry work proportional to the live window instead of total history.
+#[derive(Clone, Default)]
+pub(crate) struct VenueExpiryCursors {
+    pub(crate) exchange_offers: Option<String>,
+    pub(crate) wanted_ads: Option<String>,
+    pub(crate) quiet_deals: Option<String>,
+    pub(crate) lots_live: Option<String>,
+}
+
+impl fmt::Debug for VenueExpiryCursors {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str("VenueExpiryCursors")
+    }
+}
+
+impl PartialEq for VenueExpiryCursors {
+    fn eq(&self, _other: &Self) -> bool {
+        true
+    }
+}
+
+impl Eq for VenueExpiryCursors {}
 
 /// Non-profile finite Vault/Market account.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -418,6 +444,109 @@ impl crate::world::World {
             self.refresh_agent_accounting_if_bot(actor_id);
         }
         Ok(after)
+    }
+
+    /// Same as [`Self::debit_venue_wallet`] but skips the immediate bot
+    /// accounting refresh; callers must refresh each affected bot once after
+    /// the batch.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn debit_venue_wallet_deferred(
+        &mut self,
+        actor_id: &str,
+        wallet: Wallet,
+        amount_cents: i64,
+        kind: LedgerKind,
+        reference: Option<String>,
+        note: &str,
+        now_ms: i64,
+    ) -> Result<i64, WorldError> {
+        if amount_cents <= 0 {
+            return Ok(self.venue_balance(actor_id, wallet));
+        }
+        let is_profile = self.profile(actor_id).is_some();
+        let after = self.mutate_venue_balance(actor_id, wallet, -amount_cents)?;
+        if is_profile {
+            self.push_ledger(
+                actor_id,
+                wallet,
+                -amount_cents,
+                after,
+                kind,
+                reference,
+                note,
+                now_ms,
+            );
+        }
+        Ok(after)
+    }
+
+    /// Same as [`Self::credit_venue_wallet`] but skips the immediate bot
+    /// accounting refresh; callers that credit the same bot actor in a batch
+    /// must call `refresh_agent_accounting_if_bot` once per unique actor after
+    /// the batch.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn credit_venue_wallet_deferred(
+        &mut self,
+        actor_id: &str,
+        wallet: Wallet,
+        amount_cents: i64,
+        kind: LedgerKind,
+        reference: Option<String>,
+        note: &str,
+        now_ms: i64,
+    ) -> i64 {
+        if amount_cents <= 0 {
+            return self.venue_balance(actor_id, wallet);
+        }
+        let is_profile = self.profile(actor_id).is_some();
+        let Ok(after) = self.mutate_venue_balance(actor_id, wallet, amount_cents) else {
+            return self.venue_balance(actor_id, wallet);
+        };
+        if is_profile {
+            self.push_ledger(
+                actor_id,
+                wallet,
+                amount_cents,
+                after,
+                kind,
+                reference,
+                note,
+                now_ms,
+            );
+        }
+        after
+    }
+
+    /// Credits an existing account without an immediate bot accounting refresh.
+    /// Returns `true` when the credit succeeded and a deferred bot refresh
+    /// should be scheduled by the caller.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn credit_existing_account_deferred(
+        &mut self,
+        actor_id: &str,
+        wallet: Wallet,
+        amount_cents: i64,
+        kind: LedgerKind,
+        reference: Option<String>,
+        note: &str,
+        now_ms: i64,
+    ) -> bool {
+        if amount_cents < 0 || !self.venue_account_exists(actor_id, wallet) {
+            return false;
+        }
+        if amount_cents == 0 {
+            return true;
+        }
+        self.credit_venue_wallet_deferred(
+            actor_id,
+            wallet,
+            amount_cents,
+            kind,
+            reference,
+            note,
+            now_ms,
+        );
+        true
     }
 
     /// Credits a profile or finite actor account.

@@ -378,7 +378,8 @@ impl World {
                     .get(&id)
                     .is_some_and(|order| order.owner_id == actor && order.status.is_open());
                 if open {
-                    let _ = self.cancel_order_internal(&actor, &id, self.world_time_ms, false);
+                    let _ =
+                        self.cancel_order_internal(&actor, &id, self.world_time_ms, false, true);
                 }
             }
             self.market_maker.quote_order_ids.clear();
@@ -625,7 +626,7 @@ impl World {
             if let Some(order) = self.market.orders.get(&id).cloned()
                 && order.status.is_open()
                 && self
-                    .cancel_order_internal(&actor, &id, self.world_time_ms, false)
+                    .cancel_order_internal(&actor, &id, self.world_time_ms, false, true)
                     .is_ok()
             {
                 // Stray open order cancelled during reconciliation.
@@ -644,7 +645,8 @@ impl World {
                 if let Some(order) = self.market.orders.get(&id).cloned()
                     && order.status.is_open()
                 {
-                    let _ = self.cancel_order_internal(&actor, &id, self.world_time_ms, false);
+                    let _ =
+                        self.cancel_order_internal(&actor, &id, self.world_time_ms, false, true);
                 }
             }
         }
@@ -783,7 +785,7 @@ impl World {
                 .is_some_and(|order| order.owner_id == actor && order.status.is_open());
             if open
                 && self
-                    .cancel_order_internal(&actor, &id, now_ms, false)
+                    .cancel_order_internal(&actor, &id, now_ms, false, true)
                     .is_ok()
             {
                 cancelled += 1;

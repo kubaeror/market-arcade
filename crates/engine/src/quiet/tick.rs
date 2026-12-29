@@ -178,14 +178,29 @@ impl crate::world::World {
         }
         self.quiet.last_tick_index = Some(tick_index);
         let now = self.world_time_ms.max(tick_end_ms);
-        // Expire open private offers.
-        let expired_ids: Vec<String> = self
+        // Expire open private offers from the serial-ordered live window.
+        let start = self.venue_expiry_cursors.quiet_deals.clone();
+        let lower = start
+            .as_deref()
+            .map_or(std::ops::Bound::Unbounded, std::ops::Bound::Included);
+        let mut expired_ids: Vec<String> = Vec::new();
+        let mut first_open: Option<String> = None;
+        let mut last_seen: Option<String> = None;
+        for (id, deal) in self
             .quiet
             .deals
-            .values()
-            .filter(|deal| deal.status.is_open() && deal.expires_at_ms <= now)
-            .map(|deal| deal.id.clone())
-            .collect();
+            .range::<str, _>((lower, std::ops::Bound::Unbounded))
+        {
+            last_seen = Some(id.clone());
+            if deal.status.is_open() {
+                if deal.expires_at_ms <= now {
+                    expired_ids.push(id.clone());
+                } else if first_open.is_none() {
+                    first_open = Some(id.clone());
+                }
+            }
+        }
+        self.venue_expiry_cursors.quiet_deals = first_open.or(last_seen);
         let mut changed = false;
         for deal_id in expired_ids {
             if let Some(mut deal) = self.quiet.deals.get(&deal_id).cloned() {

@@ -11,6 +11,46 @@ use crate::mib::MibSignal;
 use crate::progression::time::{day_index, week_index};
 use crate::world::World;
 
+fn market_cap_snapshot(world: &World) -> Vec<(String, i64, i64)> {
+    world
+        .market
+        .skus
+        .iter()
+        .map(|(sku, state)| (sku.clone(), state.reference_price_cents, state.fvm_cents))
+        .collect()
+}
+
+fn changed_market_cap_skus(
+    before: &[(String, i64, i64)],
+    world: &World,
+) -> std::collections::BTreeSet<String> {
+    let mut changed = std::collections::BTreeSet::new();
+    let mut previous = before.iter().peekable();
+    for (sku, state) in &world.market.skus {
+        while previous
+            .peek()
+            .is_some_and(|(prev_sku, _, _)| prev_sku.as_str() < sku.as_str())
+        {
+            changed.insert(previous.next().expect("peeked").0.clone());
+        }
+        match previous.peek() {
+            Some((prev_sku, reference, fvm)) if prev_sku == sku => {
+                if *reference != state.reference_price_cents || *fvm != state.fvm_cents {
+                    changed.insert(sku.clone());
+                }
+                previous.next();
+            }
+            _ => {
+                changed.insert(sku.clone());
+            }
+        }
+    }
+    for (sku, _, _) in previous {
+        changed.insert(sku.clone());
+    }
+    changed
+}
+
 impl World {
     pub(super) fn apply_world_event(&mut self, event: &WorldEvent) {
         let mut effects = EventEffects::default();
@@ -120,7 +160,6 @@ impl World {
         }
         self.world_events.last_tick_index = Some(tick_index);
         let now = tick_end_ms;
-        let revision_before = self.revision;
         let applied_before = self.world_events.applied_event_ids.len();
         let unfinalized_before = self
             .world_events
@@ -128,6 +167,7 @@ impl World {
             .iter()
             .filter(|event| !event.finalized)
             .count();
+        let market_caps_before = market_cap_snapshot(self);
         let day = day_index(now);
         let week = week_index(now);
         // Settle the completed week BEFORE the day-boundary watermark refresh,
@@ -139,7 +179,32 @@ impl World {
             self.on_day_boundary(now);
         }
         self.record_daily_login_for_active(now);
+        let boom_supply_before: u64 = self
+            .world_events
+            .active_booms
+            .iter()
+            .map(|boom| boom.supply_injected_qty)
+            .fold(0u64, u64::saturating_add)
+            + self
+                .world_events
+                .boom_history
+                .iter()
+                .map(|boom| boom.supply_injected_qty)
+                .fold(0u64, u64::saturating_add);
         self.process_booms_tick(now);
+        let boom_supply_changed = self
+            .world_events
+            .active_booms
+            .iter()
+            .map(|boom| boom.supply_injected_qty)
+            .fold(0u64, u64::saturating_add)
+            + self
+                .world_events
+                .boom_history
+                .iter()
+                .map(|boom| boom.supply_injected_qty)
+                .fold(0u64, u64::saturating_add)
+            != boom_supply_before;
         self.finalize_ended_events(now);
         self.process_event_schedule(now);
         self.news_tick(now);
@@ -157,21 +222,34 @@ impl World {
         // and re-cancel stale overpriced automated bids/wanted ads only when
         // this tick actually changed the event/boom/promo/reference state,
         // avoiding a full duplicate sweep on every ordinary tick.
-        let caps_changed = !self.world_events.active_booms.is_empty()
-            || self.revision != revision_before
-            || self.world_events.applied_event_ids.len() != applied_before
-            || self
-                .world_events
-                .events
-                .iter()
-                .filter(|event| !event.finalized)
-                .count()
-                != unfinalized_before;
+        let changed_skus = changed_market_cap_skus(&market_caps_before, self);
+        let applied_changed = self.world_events.applied_event_ids.len() != applied_before;
+        let unfinalized_changed = self
+            .world_events
+            .events
+            .iter()
+            .filter(|event| !event.finalized)
+            .count()
+            != unfinalized_before;
+        let full_caps_sweep = boom_supply_changed
+            || applied_changed
+            || unfinalized_changed
+            || changed_skus.len() > 64;
+        let caps_changed = full_caps_sweep || !changed_skus.is_empty();
         if caps_changed {
-            self.requote_liquidity(now);
-            self.cancel_overpriced_automated_buy_orders_tick(now);
-            self.cancel_undervalued_automated_sell_orders_tick(now);
-            self.cancel_overpriced_automated_wanted_ads_tick(now);
+            if full_caps_sweep {
+                self.requote_liquidity(now);
+                self.cancel_overpriced_automated_buy_orders_tick(now);
+                self.cancel_undervalued_automated_sell_orders_tick(now);
+                self.cancel_overpriced_automated_wanted_ads_tick(now);
+            } else {
+                self.requote_liquidity_for_skus(now, &changed_skus);
+                for sku in &changed_skus {
+                    self.cancel_overpriced_automated_buy_orders_for_sku(sku, now);
+                    self.cancel_undervalued_automated_sell_orders_for_sku(sku, now);
+                    self.cancel_overpriced_automated_wanted_ads_for_sku(sku, now);
+                }
+            }
         }
     }
 

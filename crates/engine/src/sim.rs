@@ -30,6 +30,7 @@ pub mod regime;
 pub mod speed;
 pub mod watchlist;
 
+pub use bots::{BotStage, BotVenue, SchedulerStep};
 pub use deadlines::{DeadlineStage, DeadlineState, DeadlineTickStats};
 pub use speed::{
     SPEED_BPS, SpeedSemantics, diffusion_multiplier_bps, replay_key, volatility_multiplier_bps,
@@ -72,6 +73,15 @@ fn run_boundaries(world: &mut World, tick_end_ms: i64) {
     }
 }
 
+/// Boundary of a single [`DeadlineStage`] execution observed during one tick.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TickStagePhase {
+    /// Emitted immediately before the stage hook runs.
+    Start,
+    /// Emitted immediately after the stage hook returns.
+    End,
+}
+
 /// Runs the full deterministic tick pipeline for one crossed tick boundary:
 /// 1. boundaries (week before day), 2. venues expiries/quiet/lots,
 /// 3. bot/rival/analyst actions, 4. vault intake/meta/promos/house,
@@ -81,93 +91,261 @@ fn run_boundaries(world: &mut World, tick_end_ms: i64) {
 /// 10. watchlist alerts, bot maintenance (bankruptcy/entrants), office
 ///     cleanup, 11. progression/quests/achievements LAST.
 pub fn run_one_tick(world: &mut World, tick_index: u64) {
-    let backup = world.clone();
+    run_one_tick_observed(world, tick_index, |_, _| {});
+}
+
+/// Runs one tick like [`run_one_tick`] while emitting pure observer events
+/// `(DeadlineStage, TickStagePhase::Start)` / `(stage, End)` around every
+/// stage in canonical order. The engine performs no timing or I/O; callers
+/// may time inside their observer closure.
+///
+/// If an [`OrderAtomicityAbort`](crate::market::orders::OrderAtomicityAbort)
+/// triggers the safe-mode retry, the observer may see the aborted attempt's
+/// events followed by the repeated events of the retry (including a `Start`
+/// without a matching `End` for the panicking stage). Retry semantics are
+/// unchanged.
+pub fn run_one_tick_observed<F>(world: &mut World, tick_index: u64, observer: F)
+where
+    F: FnMut(DeadlineStage, TickStagePhase),
+{
+    run_one_tick_observed_with_bot_observer(world, tick_index, observer, |_, _| {});
+}
+
+/// Runs one tick like [`run_one_tick_observed`] while additionally forwarding
+/// pure bot substage events from [`World::on_sim_bots_actions_observed`] to
+/// `bot_observer`. The engine stays free of wall-clock APIs; timing is left to
+/// the caller.
+///
+/// Retry semantics on an atomicity abort are identical to
+/// [`run_one_tick_observed`] (both observers may see the aborted attempt's
+/// events followed by the retry's events).
+pub fn run_one_tick_observed_with_bot_observer<F, B>(
+    world: &mut World,
+    tick_index: u64,
+    observer: F,
+    bot_observer: B,
+) where
+    F: FnMut(DeadlineStage, TickStagePhase),
+    B: FnMut(BotStage, TickStagePhase),
+{
+    run_one_tick_observed_with_scheduler(
+        world,
+        tick_index,
+        observer,
+        bot_observer,
+        |_, _, _, _| {},
+    );
+}
+
+/// Runs one tick like [`run_one_tick_observed_with_bot_observer`] while
+/// additionally forwarding pure scheduler step events
+/// `(SchedulerStep, TickStagePhase::Start/End, venue, archetype)` to
+/// `scheduler_observer`. The engine stays free of wall-clock APIs; timing is
+/// left to the caller.
+///
+/// Retry semantics on an atomicity abort are identical to
+/// [`run_one_tick_observed`] (all observers may see the aborted attempt's
+/// events followed by the retry's events).
+pub fn run_one_tick_observed_with_scheduler<F, B, S>(
+    world: &mut World,
+    tick_index: u64,
+    mut observer: F,
+    mut bot_observer: B,
+    mut scheduler_observer: S,
+) where
+    F: FnMut(DeadlineStage, TickStagePhase),
+    B: FnMut(BotStage, TickStagePhase),
+    S: FnMut(SchedulerStep, TickStagePhase, Option<BotVenue>, &str),
+{
     world.tick_safe_mode = false;
     world.order_mutation_started = false;
+    let entry = world.begin_tick_checkpoint();
     let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        run_one_tick_inner(world, tick_index);
+        run_one_tick_inner(
+            world,
+            tick_index,
+            &mut observer,
+            &mut bot_observer,
+            &mut scheduler_observer,
+        );
     }));
     match outcome {
         Ok(()) => {
             world.tick_safe_mode = false;
             world.order_mutation_started = false;
+            world.finish_tick_checkpoint(tick_index, entry);
         }
         Err(payload) => {
             if payload
                 .downcast_ref::<crate::market::orders::OrderAtomicityAbort>()
                 .is_some()
             {
-                *world = backup;
+                let Some((snapshot, meta)) = world.take_tick_checkpoint_for_rollback() else {
+                    world.tick_safe_mode = false;
+                    world.order_mutation_started = false;
+                    std::panic::resume_unwind(payload);
+                };
+                let restored = (*snapshot).clone();
+                *world = restored;
+                for (index, record) in meta.records.iter().enumerate() {
+                    let mut noop_stage = |_: DeadlineStage, _: TickStagePhase| {};
+                    let mut noop_bot = |_: BotStage, _: TickStagePhase| {};
+                    let mut noop_scheduler =
+                        |_: SchedulerStep, _: TickStagePhase, _: Option<BotVenue>, _: &str| {};
+                    run_one_tick_inner(
+                        world,
+                        record.tick_index,
+                        &mut noop_stage,
+                        &mut noop_bot,
+                        &mut noop_scheduler,
+                    );
+                    let next_scalar = meta
+                        .records
+                        .get(index.saturating_add(1))
+                        .map_or(&entry.scalars, |next| &next.entry);
+                    next_scalar.restore(world);
+                }
+                entry.scalars.restore(world);
                 world.tick_safe_mode = true;
                 world.order_mutation_started = false;
                 let retry = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                    run_one_tick_inner(world, tick_index);
+                    run_one_tick_inner(
+                        world,
+                        tick_index,
+                        &mut observer,
+                        &mut bot_observer,
+                        &mut scheduler_observer,
+                    );
                 }));
                 world.tick_safe_mode = false;
                 world.order_mutation_started = false;
-                if let Err(payload) = retry {
-                    std::panic::resume_unwind(payload);
+                match retry {
+                    Ok(()) => {
+                        world.finish_tick_checkpoint_after_rollback(
+                            snapshot, meta, tick_index, entry,
+                        );
+                    }
+                    Err(payload) => {
+                        world.clear_tick_checkpoint();
+                        std::panic::resume_unwind(payload);
+                    }
                 }
             } else {
                 world.tick_safe_mode = false;
                 world.order_mutation_started = false;
+                world.clear_tick_checkpoint();
                 std::panic::resume_unwind(payload);
             }
         }
     }
 }
 
-fn run_one_tick_inner(world: &mut World, tick_index: u64) {
+#[inline]
+fn run_observed_stage<F, H>(
+    world: &mut World,
+    tick_index: u64,
+    observer: &mut F,
+    stage: DeadlineStage,
+    hook: H,
+) where
+    F: FnMut(DeadlineStage, TickStagePhase),
+    H: FnOnce(&mut World),
+{
+    observer(stage, TickStagePhase::Start);
+    world.run_deadline_stage(stage, tick_index, hook);
+    observer(stage, TickStagePhase::End);
+}
+
+fn run_one_tick_inner<F, B, S>(
+    world: &mut World,
+    tick_index: u64,
+    observer: &mut F,
+    bot_observer: &mut B,
+    scheduler_observer: &mut S,
+) where
+    F: FnMut(DeadlineStage, TickStagePhase),
+    B: FnMut(BotStage, TickStagePhase),
+    S: FnMut(SchedulerStep, TickStagePhase, Option<BotVenue>, &str),
+{
     world.inventory.ensure_owner_index();
     let tick_ms = world.rules.tick_ms.max(1);
     let tick_end_ms = i64::try_from(tick_index.saturating_add(1))
         .unwrap_or(i64::MAX)
         .saturating_mul(tick_ms);
-    let run = |world: &mut World, stage: DeadlineStage, hook: &mut dyn FnMut(&mut World)| {
-        world.run_deadline_stage(stage, tick_index, |w| hook(w));
-    };
-    run(world, DeadlineStage::Calendar, &mut |w| {
+    run_observed_stage(world, tick_index, observer, DeadlineStage::Calendar, |w| {
         run_boundaries(w, tick_end_ms);
     });
-    run(world, DeadlineStage::Venues, &mut |w| {
+    run_observed_stage(world, tick_index, observer, DeadlineStage::Venues, |w| {
         w.on_venues_tick(tick_end_ms);
     });
-    run(world, DeadlineStage::Bots, &mut |w| {
-        w.on_sim_bots_actions(tick_end_ms);
+    run_observed_stage(world, tick_index, observer, DeadlineStage::Bots, |w| {
+        w.on_sim_bots_actions_observed_with_scheduler(
+            tick_end_ms,
+            |stage, phase| {
+                bot_observer(stage, phase);
+            },
+            |step, phase, venue, archetype| {
+                scheduler_observer(step, phase, venue, archetype);
+            },
+        );
     });
-    run(world, DeadlineStage::Vault, &mut |w| {
+    run_observed_stage(world, tick_index, observer, DeadlineStage::Vault, |w| {
         w.on_vault_tick(tick_end_ms);
     });
-    run(world, DeadlineStage::Credit, &mut |w| {
+    run_observed_stage(world, tick_index, observer, DeadlineStage::Credit, |w| {
         w.on_credit_tick(tick_end_ms);
     });
-    run(world, DeadlineStage::Market, &mut |w| {
+    run_observed_stage(world, tick_index, observer, DeadlineStage::Market, |w| {
         w.on_market_tick(tick_end_ms);
     });
-    run(world, DeadlineStage::WorldEvents, &mut |w| {
-        w.on_world_events_tick(tick_end_ms);
-    });
-    run(world, DeadlineStage::Predictions, &mut |w| {
-        w.on_predictions_tick(tick_end_ms);
-        w.on_instruments_tick(tick_end_ms);
-    });
-    run(world, DeadlineStage::Regime, &mut |w| {
+    run_observed_stage(
+        world,
+        tick_index,
+        observer,
+        DeadlineStage::WorldEvents,
+        |w| {
+            w.on_world_events_tick(tick_end_ms);
+        },
+    );
+    run_observed_stage(
+        world,
+        tick_index,
+        observer,
+        DeadlineStage::Predictions,
+        |w| {
+            w.on_predictions_tick(tick_end_ms);
+            w.on_instruments_tick(tick_end_ms);
+        },
+    );
+    run_observed_stage(world, tick_index, observer, DeadlineStage::Regime, |w| {
         w.on_sim_regime_tick(tick_end_ms);
         w.on_forecasts_tick(tick_end_ms);
         w.on_instruments_tick(tick_end_ms);
     });
-    run(world, DeadlineStage::Watchlist, &mut |w| {
+    run_observed_stage(world, tick_index, observer, DeadlineStage::Watchlist, |w| {
         w.on_sim_watchlist_tick(tick_end_ms);
     });
-    run(world, DeadlineStage::Maintenance, &mut |w| {
-        w.on_sim_bots_maintenance(tick_end_ms);
-    });
-    run(world, DeadlineStage::Office, &mut |w| {
+    run_observed_stage(
+        world,
+        tick_index,
+        observer,
+        DeadlineStage::Maintenance,
+        |w| {
+            w.on_sim_bots_maintenance(tick_end_ms);
+        },
+    );
+    run_observed_stage(world, tick_index, observer, DeadlineStage::Office, |w| {
         w.on_office_tick(tick_end_ms);
     });
-    run(world, DeadlineStage::Progression, &mut |w| {
-        w.on_progression_tick(tick_end_ms);
-    });
+    run_observed_stage(
+        world,
+        tick_index,
+        observer,
+        DeadlineStage::Progression,
+        |w| {
+            w.on_progression_tick(tick_end_ms);
+        },
+    );
     world.ticks_processed = world.ticks_processed.saturating_add(1);
 }
 
@@ -177,11 +355,70 @@ fn run_one_tick_inner(world: &mut World, tick_index: u64) {
 /// contract); inside each tick `world.world_time_ms` is temporarily set to
 /// the tick boundary timestamp so every hook/print observes exact tick time,
 /// then restored to the batch end after the loop.
-pub fn advance_ticks_with_context(
+pub fn advance_ticks_with_context(world: &mut World, ticks: u64, context: &SimContext) -> SimDelta {
+    advance_ticks_with_context_observed(world, ticks, context, |_, _| {})
+}
+
+/// Observed variant of [`advance_ticks_with_context`]: runs the same batch
+/// (including `tick_in_progress` batch state) while forwarding every stage
+/// boundary to `observer`.
+pub fn advance_ticks_with_context_observed<F>(
+    world: &mut World,
+    ticks: u64,
+    context: &SimContext,
+    observer: F,
+) -> SimDelta
+where
+    F: FnMut(DeadlineStage, TickStagePhase),
+{
+    advance_ticks_with_context_observed_with_bot_observer(
+        world,
+        ticks,
+        context,
+        observer,
+        |_, _| {},
+    )
+}
+
+/// Observed variant of [`advance_ticks_with_context`] that forwards both
+/// [`DeadlineStage`] and [`BotStage`] boundaries from the same tick run.
+pub fn advance_ticks_with_context_observed_with_bot_observer<F, B>(
+    world: &mut World,
+    ticks: u64,
+    context: &SimContext,
+    observer: F,
+    bot_observer: B,
+) -> SimDelta
+where
+    F: FnMut(DeadlineStage, TickStagePhase),
+    B: FnMut(BotStage, TickStagePhase),
+{
+    advance_ticks_with_context_observed_with_scheduler(
+        world,
+        ticks,
+        context,
+        observer,
+        bot_observer,
+        |_, _, _, _| {},
+    )
+}
+
+/// Observed variant of [`advance_ticks_with_context`] that forwards
+/// [`DeadlineStage`], [`BotStage`] and [`SchedulerStep`] boundaries from the
+/// same tick run.
+pub fn advance_ticks_with_context_observed_with_scheduler<F, B, S>(
     world: &mut World,
     ticks: u64,
     _context: &SimContext,
-) -> SimDelta {
+    mut observer: F,
+    mut bot_observer: B,
+    mut scheduler_observer: S,
+) -> SimDelta
+where
+    F: FnMut(DeadlineStage, TickStagePhase),
+    B: FnMut(BotStage, TickStagePhase),
+    S: FnMut(SchedulerStep, TickStagePhase, Option<BotVenue>, &str),
+{
     if ticks == 0 {
         return SimDelta::default();
     }
@@ -200,7 +437,13 @@ pub fn advance_ticks_with_context(
                 .unwrap_or(i64::MAX)
                 .saturating_mul(tick_ms);
             world.world_time_ms = tick_end_ms;
-            run_one_tick(world, tick_index);
+            run_one_tick_observed_with_scheduler(
+                world,
+                tick_index,
+                &mut observer,
+                &mut bot_observer,
+                &mut scheduler_observer,
+            );
         }
         world.world_time_ms = batch_end_ms;
     }));

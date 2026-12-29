@@ -160,8 +160,10 @@ impl crate::world::World {
             .iter()
             .filter(|candidate| {
                 self.vault_promo_cooldown_elapsed(
-                    self.vault_effective_sku_state(&candidate.sku)
-                        .last_promo_at_ms,
+                    self.vault
+                        .skus
+                        .get(&candidate.sku)
+                        .and_then(|state| state.last_promo_at_ms),
                     now,
                 )
             })

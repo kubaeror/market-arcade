@@ -47,12 +47,23 @@ impl crate::world::World {
         } = validate_fulfill_request(self, seller_id, &ad, request, now)?;
         let buyer_id = ad.poster_id.clone();
         // Preflight recipient accounts before any escrow/item mutation.
-        if !self.venue_account_exists(seller_id, Wallet::Vault)
-            || !self.venue_account_exists(crate::vault::state::HOUSE_TREASURY_ACTOR, Wallet::Vault)
+        if !self.venue_account_exists(crate::vault::state::HOUSE_TREASURY_ACTOR, Wallet::Vault)
             || !self.venue_account_exists(&buyer_id, Wallet::Vault)
         {
             return Err(WorldError::ProfileNotFound);
         }
+        // Non-profile sellers receive a zero-balance venue account (never
+        // funded) only after validation succeeded, so failed requests mutate
+        // nothing. Mark in-place tick mutation start for safe-mode replay.
+        if self.profile(seller_id).is_none()
+            && !self.venue_accounts.accounts.contains_key(seller_id)
+        {
+            self.venue_accounts.accounts.insert(
+                seller_id.to_string(),
+                crate::venues::ActorVenueAccount::default(),
+            );
+        }
+        self.order_mutation_started = true;
         let mut tape_ids = Vec::new();
         let mut basis_given = 0i64;
         let fill_serial = self.wanted.next_fill_serial;
@@ -82,7 +93,7 @@ impl crate::world::World {
                 now_ms,
             );
         } else {
-            crate::economy::credit_existing_account(
+            crate::economy::credit_existing_account_deferred(
                 self,
                 &buyer_id,
                 Wallet::Vault,
@@ -94,7 +105,7 @@ impl crate::world::World {
             )?;
         }
         if net_payout > 0 {
-            crate::economy::post_transfer(
+            crate::economy::post_transfer_deferred(
                 self,
                 &buyer_id,
                 seller_id,
@@ -107,7 +118,7 @@ impl crate::world::World {
             )?;
         }
         if commission_cents > 0 {
-            crate::economy::post_fee_to_house(
+            crate::economy::post_fee_to_house_deferred(
                 self,
                 &buyer_id,
                 Wallet::Vault,
@@ -289,6 +300,7 @@ impl crate::world::World {
         }
         let remaining_units = stored.remaining;
         let status = stored.status;
+        self.bump_wanted_cache_epoch();
         let _ = self.refresh_profile_inventory_fvm(seller_id);
         if self.profile(&buyer_id).is_some() {
             let _ = self.refresh_profile_inventory_fvm(&buyer_id);
@@ -302,6 +314,8 @@ impl crate::world::World {
             now_ms,
         );
         self.revision = self.revision.saturating_add(1);
+        self.refresh_agent_accounting_if_bot(&buyer_id);
+        self.refresh_agent_accounting_if_bot(seller_id);
         let counterparty_label = crate::economy::public_actor_label(self, &buyer_id);
         Ok(WantedFulfillResult {
             ad_id: ad.id.clone(),

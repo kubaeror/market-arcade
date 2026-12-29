@@ -548,6 +548,7 @@ async fn bootstrap_inner(
         catchup_failed: Arc::new(std::sync::atomic::AtomicBool::new(false)),
         shutdown: CancelToken::new(),
         catchup_task: Arc::new(Mutex::new(None)),
+        runtime_heartbeat: Arc::new(std::sync::Mutex::new(None)),
         read_model_builds: Arc::new(AtomicU64::new(0)),
         projections: Arc::new(crate::projection::ProjectionCache::new()),
         event_log: Arc::new(std::sync::Mutex::new(event_log)),

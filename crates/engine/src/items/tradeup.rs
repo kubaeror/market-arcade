@@ -3,7 +3,7 @@
 mod plan;
 mod types;
 
-pub(crate) use plan::expected_trade_up_output_with_price;
+pub(crate) use plan::{TradeUpOutputPlan, expected_trade_up_output_value_with_price};
 pub use types::{CollectionShare, PossibleOutput, TradeUpPreview, TradeUpRequest, TradeUpResult};
 
 use std::collections::BTreeMap;

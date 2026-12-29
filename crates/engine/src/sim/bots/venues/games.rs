@@ -802,13 +802,19 @@ impl World {
                 let price = self.rules.armory.pass_price_cents.max(1);
                 let balance = self.venue_balance(&firm.actor_id, Wallet::Vault);
                 let credits = self.armory_credits_for(&firm.actor_id);
-                let offers = crate::progression::armory::armory_offers(
-                    self,
-                    crate::progression::armory::current_rotation_index(self),
-                );
-                let affordable_offer = offers
-                    .iter()
-                    .any(|offer| i64::try_from(offer.cost_credits).unwrap_or(i64::MAX) <= credits);
+                let rotation = crate::progression::armory::current_rotation_index(self);
+                let affordable_offer =
+                    if let Some(offers) = self.armory_offer_cache.offers_for(self, rotation) {
+                        offers.iter().any(|offer| {
+                            i64::try_from(offer.cost_credits).unwrap_or(i64::MAX) <= credits
+                        })
+                    } else {
+                        crate::progression::armory::armory_offers(self, rotation)
+                            .iter()
+                            .any(|offer| {
+                                i64::try_from(offer.cost_credits).unwrap_or(i64::MAX) <= credits
+                            })
+                    };
                 match action {
                     GameDemandAction::ArmoryPass => (
                         if balance >= price.saturating_add(5_000) {
@@ -851,7 +857,40 @@ impl World {
             return 0;
         }
         let (ev_ratio, attention_bonus) = self.demand_score_inputs(firm, action, tick, hot);
-        if ev_ratio <= 0 {
+        self.game_demand_score_formula(firm, action, now_ms, base, ev_ratio, attention_bonus)
+    }
+
+    fn game_demand_score_with_inputs(
+        &self,
+        firm: &BotFirm,
+        action: GameDemandAction,
+        now_ms: i64,
+        ev_ratio: i64,
+        attention_bonus: i64,
+    ) -> i64 {
+        let cfg = &self.rules.simulation.game_demand;
+        if !cfg.enabled || !action.config_enabled(cfg) {
+            return 0;
+        }
+        let base = base_propensity_bps(&firm.archetype, action);
+        if base <= 0 {
+            return 0;
+        }
+        self.game_demand_score_formula(firm, action, now_ms, base, ev_ratio, attention_bonus)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn game_demand_score_formula(
+        &self,
+        firm: &BotFirm,
+        action: GameDemandAction,
+        now_ms: i64,
+        base: i64,
+        ev_ratio: i64,
+        attention_bonus: i64,
+    ) -> i64 {
+        let cfg = &self.rules.simulation.game_demand;
+        if !cfg.enabled || !action.config_enabled(cfg) || ev_ratio <= 0 {
             return 0;
         }
         let min_edge = i64::try_from(cfg.min_ev_edge_bps).unwrap_or(i64::MAX);
@@ -866,7 +905,7 @@ impl World {
         score = mul_div_sat(score, calibration, 1_000_000);
         score = mul_div_sat(
             score,
-            regime_risk_multiplier_bps(&self.sim_regime_label()),
+            regime_risk_multiplier_bps(self.sim_regime_label_ref()),
             10_000,
         );
         if self.rules.simulation.agent_models.enabled {
@@ -1047,25 +1086,32 @@ impl World {
         tick: u64,
         now_ms: i64,
     ) {
-        let score =
-            self.demand_action_score(firm, GameDemandAction::ContainerOpen, tick, now_ms, hot);
+        let inputs = self.demand_container_score_inputs(firm, tick, hot);
+        let (ev_ratio, attention_bonus) = inputs
+            .as_ref()
+            .map_or((0, 0), |(_, ratio, bonus)| (*ratio, *bonus));
+        let score = self.game_demand_score_with_inputs(
+            firm,
+            GameDemandAction::ContainerOpen,
+            now_ms,
+            ev_ratio,
+            attention_bonus,
+        );
         if score <= 0 {
             self.record_gated_skip();
             return;
         }
-        let estimated =
-            self.demand_container_score_inputs(firm, tick, hot)
-                .map_or(0, |(sku, _, _)| {
-                    let container_cost = self.bot_container_cost_cents(&sku);
-                    let key_cost = self
-                        .catalog
-                        .container_by_sku(&sku)
-                        .and_then(|container| container.key_sku.clone())
-                        .map_or(0, |key| self.bot_container_cost_cents(&key));
-                    container_cost
-                        .saturating_mul(2)
-                        .saturating_add(key_cost.saturating_mul(2))
-                });
+        let estimated = inputs.map_or(0, |(sku, _, _)| {
+            let container_cost = self.bot_container_cost_cents(&sku);
+            let key_cost = self
+                .catalog
+                .container_by_sku(&sku)
+                .and_then(|container| container.key_sku.clone())
+                .map_or(0, |key| self.bot_container_cost_cents(&key));
+            container_cost
+                .saturating_mul(2)
+                .saturating_add(key_cost.saturating_mul(2))
+        });
         let Some(ticket) = self.demand_ticket(
             firm,
             GameDemandAction::ContainerOpen,
@@ -1091,12 +1137,29 @@ impl World {
     }
 
     fn demand_craft_tradeup_action(&mut self, firm: &BotFirm, tick: u64, now_ms: i64) {
-        let score = self.demand_action_score(firm, GameDemandAction::TradeUp, tick, now_ms, &[]);
+        let _ = tick;
+        let preview = self.demand_tradeup_preview(firm);
+        let (ratio, attention_bonus) = preview.as_ref().map_or((0, 0), |(request, ratio, _)| {
+            let skus: Vec<String> = request
+                .instance_ids
+                .iter()
+                .filter_map(|id| self.inventory.instances.get(id))
+                .map(|instance| instance.sku.clone())
+                .collect();
+            (*ratio, self.demand_attention_bonus(firm, &skus))
+        });
+        let score = self.game_demand_score_with_inputs(
+            firm,
+            GameDemandAction::TradeUp,
+            now_ms,
+            ratio,
+            attention_bonus,
+        );
         if score <= 0 {
             self.record_gated_skip();
             return;
         }
-        let Some((_request, _ratio, estimated_basis)) = self.demand_tradeup_preview(firm) else {
+        let Some((_request, _ratio, estimated_basis)) = preview else {
             self.record_gated_skip();
             return;
         };
@@ -1122,15 +1185,34 @@ impl World {
     }
 
     fn demand_craft_sticker_action(&mut self, firm: &BotFirm, tick: u64, now_ms: i64) {
-        let score =
-            self.demand_action_score(firm, GameDemandAction::StickerCraft, tick, now_ms, &[]);
+        let _ = tick;
+        let preview = self.demand_sticker_preview(firm);
+        let (ratio, attention_bonus) =
+            preview
+                .as_ref()
+                .map_or((0, 0), |(instance_id, request, ratio, _)| {
+                    let mut skus: Vec<String> = request
+                        .stickers
+                        .iter()
+                        .map(|line| line.sku.clone())
+                        .collect();
+                    if let Some(instance) = self.inventory.instances.get(instance_id) {
+                        skus.push(instance.sku.clone());
+                    }
+                    (*ratio, self.demand_attention_bonus(firm, &skus))
+                });
+        let score = self.game_demand_score_with_inputs(
+            firm,
+            GameDemandAction::StickerCraft,
+            now_ms,
+            ratio,
+            attention_bonus,
+        );
         if score <= 0 {
             self.record_gated_skip();
             return;
         }
-        let Some((_instance_id, _request, _ratio, estimated_basis)) =
-            self.demand_sticker_preview(firm)
-        else {
+        let Some((_instance_id, _request, _ratio, estimated_basis)) = preview else {
             self.record_gated_skip();
             return;
         };
@@ -1155,15 +1237,32 @@ impl World {
     }
 
     fn demand_craft_scrape_action(&mut self, firm: &BotFirm, tick: u64, now_ms: i64) {
-        let score =
-            self.demand_action_score(firm, GameDemandAction::StickerScrape, tick, now_ms, &[]);
+        let _ = tick;
+        let preview = self.demand_sticker_scrape_preview(firm);
+        let (ratio, attention_bonus) =
+            preview
+                .as_ref()
+                .map_or((0, 0), |(instance_id, _, ratio, _)| {
+                    let skus: Vec<String> = self
+                        .inventory
+                        .instances
+                        .get(instance_id)
+                        .map(|instance| vec![instance.sku.clone()])
+                        .unwrap_or_default();
+                    (*ratio, self.demand_attention_bonus(firm, &skus))
+                });
+        let score = self.game_demand_score_with_inputs(
+            firm,
+            GameDemandAction::StickerScrape,
+            now_ms,
+            ratio,
+            attention_bonus,
+        );
         if score <= 0 {
             self.record_gated_skip();
             return;
         }
-        let Some((instance_id, request, _ratio, consumed_basis)) =
-            self.demand_sticker_scrape_preview(firm)
-        else {
+        let Some((instance_id, request, _ratio, consumed_basis)) = preview else {
             self.record_gated_skip();
             return;
         };
@@ -1188,21 +1287,24 @@ impl World {
     }
 
     /// Shared Armory venue action. Returns `true` when a real mutation happened.
+    #[allow(clippy::too_many_lines)]
     pub(crate) fn bot_game_demand_armory_action(&mut self, firm_id: &str, now_ms: i64) -> bool {
-        let Some(firm) = self.bots.bots.get(firm_id).cloned() else {
+        let Some(firm) = self.bot_firm_snapshot(firm_id) else {
             return false;
         };
+
         if !firm.is_active() {
             return false;
         }
+        let actor_id = firm.actor_id.clone();
         if !self.rules.simulation.game_demand.enabled {
             return self.bot_armory_activity_legacy(&firm, now_ms);
         }
         let tick = u64::try_from(now_ms / self.rules.tick_ms.max(1)).unwrap_or(0);
         let mut acted = false;
         let price = self.rules.armory.pass_price_cents.max(1);
-        let balance = self.venue_balance(&firm.actor_id, Wallet::Vault);
-        let active_passes = self.armory_state_for(&firm.actor_id).map_or(
+        let balance = self.venue_balance(&actor_id, Wallet::Vault);
+        let active_passes = self.armory_state_for(&actor_id).map_or(
             0,
             crate::progression::state::PlayerArmoryState::active_pass_count,
         );
@@ -1222,7 +1324,7 @@ impl World {
                 pass_score,
             )
         {
-            let result = crate::progression::armory::buy_armory_pass(self, &firm.actor_id, now_ms);
+            let result = crate::progression::armory::buy_armory_pass(self, &actor_id, now_ms);
             let succeeded = result.is_ok() && self.revision != ticket.before_revision;
             let execution = self.finish_demand_ticket(&ticket, succeeded);
             if execution.succeeded {
@@ -1234,16 +1336,31 @@ impl World {
                 acted = true;
             }
         }
-        let credits = self.armory_credits_for(&firm.actor_id);
+        let credits = self.armory_credits_for(&actor_id);
         if credits > 0 {
             let rotation = crate::progression::armory::current_rotation_index(self);
-            let mut offers = crate::progression::armory::armory_offers(self, rotation);
-            offers.sort_by_key(|offer| (offer.cost_credits, offer.id.clone()));
-            if let Some(offer) = offers
-                .iter()
-                .find(|offer| i64::try_from(offer.cost_credits).unwrap_or(i64::MAX) <= credits)
-                .cloned()
-            {
+            let chosen_offer = {
+                let cached = self.armory_offer_cache.offers_for(self, rotation);
+                if let Some(offers) = cached {
+                    offers
+                        .iter()
+                        .filter(|offer| {
+                            i64::try_from(offer.cost_credits).unwrap_or(i64::MAX) <= credits
+                        })
+                        .min_by_key(|offer| (offer.cost_credits, offer.id.as_str()))
+                        .map(|offer| (offer.id.clone(), offer.cost_credits))
+                } else {
+                    let offers = crate::progression::armory::armory_offers(self, rotation);
+                    offers
+                        .iter()
+                        .filter(|offer| {
+                            i64::try_from(offer.cost_credits).unwrap_or(i64::MAX) <= credits
+                        })
+                        .min_by_key(|offer| (offer.cost_credits, offer.id.as_str()))
+                        .map(|offer| (offer.id.clone(), offer.cost_credits))
+                }
+            };
+            if let Some((offer_id, offer_cost_credits)) = chosen_offer {
                 let redeem_score = self.demand_action_score(
                     &firm,
                     GameDemandAction::ArmoryRedeem,
@@ -1252,7 +1369,7 @@ impl World {
                     &[],
                 );
                 let credit_value = crate::progression::armory::armory_credit_value_cents(self);
-                let redemption_value = i64::try_from(offer.cost_credits)
+                let redemption_value = i64::try_from(offer_cost_credits)
                     .unwrap_or(i64::MAX)
                     .saturating_mul(credit_value)
                     .max(0);
@@ -1268,10 +1385,7 @@ impl World {
                     )
                 {
                     let result = crate::progression::armory::redeem_armory_offer(
-                        self,
-                        &firm.actor_id,
-                        &offer.id,
-                        now_ms,
+                        self, &actor_id, &offer_id, now_ms,
                     );
                     let succeeded = result.is_ok() && self.revision != ticket.before_revision;
                     let execution = self.finish_demand_ticket(&ticket, succeeded);
@@ -1305,15 +1419,26 @@ impl World {
         let credits = self.armory_credits_for(&firm.actor_id);
         if credits > 0 {
             let rotation = crate::progression::armory::current_rotation_index(self);
-            let mut offers = crate::progression::armory::armory_offers(self, rotation);
-            offers.sort_by_key(|offer| (offer.cost_credits, offer.id.clone()));
-            if let Some(offer) = offers
+            let generated;
+            let offers = if let Some(offers) = self.armory_offer_cache.offers_for(self, rotation) {
+                offers
+            } else {
+                generated = crate::progression::armory::armory_offers(self, rotation);
+                &generated
+            };
+            let chosen = offers
                 .iter()
-                .find(|offer| i64::try_from(offer.cost_credits).unwrap_or(i64::MAX) <= credits)
+                .filter(|offer| i64::try_from(offer.cost_credits).unwrap_or(i64::MAX) <= credits)
+                .min_by(|left, right| {
+                    (left.cost_credits, left.id.as_str())
+                        .cmp(&(right.cost_credits, right.id.as_str()))
+                })
+                .map(|offer| (offer.id.clone(), offer.cost_credits));
+            if let Some((offer_id, _offer_cost_credits)) = chosen
                 && crate::progression::armory::redeem_armory_offer(
                     self,
                     &firm.actor_id,
-                    &offer.id,
+                    &offer_id,
                     now_ms,
                 )
                 .is_ok()

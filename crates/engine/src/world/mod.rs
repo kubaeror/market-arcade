@@ -147,10 +147,14 @@ pub struct World {
     pub agent_identities: CowSlot<AgentIdentityConfig>,
     /// Transient O(1) actor id → firm id index (never persisted).
     #[serde(skip, default)]
-    pub(crate) agent_actor_index: CowSlot<BTreeMap<String, String>>,
+    pub(crate) agent_actor_index: CowSlot<std::collections::HashMap<String, String>>,
     /// Transient O(1) alias/id → firm id index (never persisted).
     #[serde(skip, default)]
-    pub(crate) agent_alias_index: CowSlot<BTreeMap<String, String>>,
+    pub(crate) agent_alias_index: CowSlot<std::collections::HashMap<String, String>>,
+    /// Transient marker: intermediate bounded online slices were applied and
+    /// the batch's single revision bump is still pending (never persisted).
+    #[serde(skip, default)]
+    pub(crate) online_batch_pending: bool,
     /// Market subsystem placeholder.
     #[serde(default)]
     pub market: CowSlot<MarketState>,
@@ -350,6 +354,30 @@ pub struct World {
     /// world state (used to detect partial mutation before an error).
     #[serde(skip, default)]
     pub(crate) order_mutation_started: bool,
+    /// Transient periodic tick snapshot shared across a bounded checkpoint
+    /// window for atomicity rollback (never serialized).
+    #[serde(skip, default)]
+    pub(crate) tick_checkpoint_snapshot: crate::tick_checkpoint::TickCheckpointSnapshot,
+    /// Transient metadata for the active tick checkpoint window.
+    #[serde(skip, default)]
+    pub(crate) tick_checkpoint_meta: crate::tick_checkpoint::TickCheckpointMeta,
+    /// Transient cached venue escrow/detached stack scan results for live
+    /// agent accounting projections (never serialized).
+    #[serde(skip, default)]
+    pub(crate) accounting_index_cache: crate::economy::accounts::AccountingIndexCache,
+    /// Transient prefix cursors for venue expiry/alert scanners.
+    #[serde(skip, default)]
+    pub(crate) venue_expiry_cursors: crate::venues::VenueExpiryCursors,
+    /// Transient NPC rivalry spread-tightening lookup rebuilt on refresh.
+    #[serde(skip, default)]
+    pub(crate) npc_rivalry_tightening_index: crate::world_events::state::NpcRivalryTighteningIndex,
+    /// Transient Wanted SKU/ad index cache (never serialized).
+    #[serde(skip, default)]
+    pub(crate) wanted_sku_index_cache: crate::wanted::WantedSkuIndexCache,
+    /// Transient pure-read caches (event shocks, derived market states);
+    /// never serialized and reset on clone.
+    #[serde(skip, default)]
+    pub(crate) transient_caches: crate::transient_cache::TransientCaches,
 }
 
 const fn speed_one() -> u64 {
@@ -517,7 +545,7 @@ impl World {
             && self.market_maker.actor_id == owner_id
         {
             OrderSource::BackedMarketMaker
-        } else if self.bots.bots.values().any(|bot| bot.actor_id == owner_id) {
+        } else if self.is_registered_bot_actor(owner_id) {
             OrderSource::Bot
         } else if self.profile(owner_id).is_some() {
             OrderSource::Trader

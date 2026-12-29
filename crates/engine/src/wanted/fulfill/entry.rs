@@ -51,19 +51,22 @@ impl crate::world::World {
             self.expire_one_ad(ad_id, self.world_time_ms);
             return Err(WorldError::WantedAdClosed);
         }
-        let mut trial = self.clone();
-        if trial.profile(seller_id).is_none()
-            && !trial.venue_accounts.accounts.contains_key(seller_id)
-        {
-            // Non-profile sellers must have an explicit venue account to
-            // receive payouts; register a zero-balance wallet here (never
-            // funded) so settlement credits an existing account.
-            trial.venue_accounts.accounts.insert(
-                seller_id.to_string(),
-                crate::venues::ActorVenueAccount::default(),
-            );
+        if self.tick_in_progress && !self.tick_safe_mode {
+            // Bot-tick path: execute in place; a mutation failure unwinds to
+            // run_one_tick, which restores the tick backup and replays in safe
+            // mode (same contract as in-place Market order placement).
+            self.order_mutation_started = false;
+            let result = self.fulfill_wanted_ad_as_inner(seller_id, ad_id, request, now_ms);
+            let mutated = self.order_mutation_started;
+            self.order_mutation_started = false;
+            if result.is_err() && mutated {
+                std::panic::resume_unwind(Box::new(crate::market::orders::OrderAtomicityAbort));
+            }
+            return result;
         }
+        let mut trial = self.clone();
         let result = trial.fulfill_wanted_ad_as_inner(seller_id, ad_id, request, now_ms)?;
+        trial.order_mutation_started = false;
         *self = trial;
         Ok(result)
     }
@@ -103,5 +106,6 @@ impl crate::world::World {
             stored.escrow_remaining_cents = 0;
             stored.status = WantedStatus::Expired;
         }
+        self.bump_wanted_cache_epoch();
     }
 }

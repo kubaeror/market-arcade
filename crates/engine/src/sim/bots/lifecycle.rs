@@ -486,6 +486,10 @@ impl World {
             .filter(|ad| ad.poster_id == actor_id && ad.status == crate::wanted::WantedStatus::Open)
             .map(|ad| (ad.id.clone(), ad.escrow_remaining_cents))
             .collect();
+        let had_wanted_ads = !wanted_ids.is_empty();
+        if had_wanted_ads {
+            self.bump_wanted_cache_epoch();
+        }
         for (id, refund) in wanted_ids {
             if refund > 0 {
                 let _ = crate::economy::credit_existing_account(
@@ -503,6 +507,12 @@ impl World {
                 ad.escrow_remaining_cents = 0;
                 ad.status = crate::wanted::WantedStatus::Cancelled;
             }
+        }
+        // Credit refreshes may regenerate transient accounting/index views
+        // while an ad still carries its old escrow; invalidate again after the
+        // mutations so no intermediate view survives.
+        if had_wanted_ads {
+            self.bump_wanted_cache_epoch();
         }
 
         // Owned live lots: operator cancel returns items and refunds bids.

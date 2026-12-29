@@ -226,6 +226,19 @@ impl BotFirm {
     }
 }
 
+/// Known non-agent actor ids that can never be a bot firm's canonical actor.
+fn is_known_non_agent_actor(actor_id: &str) -> bool {
+    actor_id.starts_with("p_")
+        || actor_id.starts_with("contact_")
+        || actor_id.starts_with("vault_")
+        || actor_id.starts_with("house_")
+        || actor_id.starts_with("quiet_")
+        || matches!(
+            actor_id,
+            "trade_desk" | "external_sector" | "seed" | "market_maker" | "liquidation"
+        )
+}
+
 /// Canonical registered actor id for a firm (analyst desks use the analyst
 /// prefix; all other firms use `bot_<firm_id>`).
 pub(crate) fn canonical_actor_id(firm_id: &str, is_analyst: bool) -> String {
@@ -588,35 +601,95 @@ impl World {
         formers
     }
 
-    /// Reverse lookup from an actor id or safe firm alias to its owning firm
-    /// using the transient alias/actor index (with bounded fallback only for
-    /// manually mutated registries).
+    /// Exact-actor lookup returning the live bot in `bots.bots` whose canonical
+    /// `actor_id` equals `actor_id`. Uses the transient actor index with a full
+    /// linear fallback scan (bounded by the number of live bot firms) only for
+    /// unindexed manually mutated registries; former/frozen archives never
+    /// match.
+    ///
+    /// A stale index entry (possible only via direct registry corruption) is
+    /// trusted for the lookup and yields `None` instead of falling back to a
+    /// scan. Venue accounts sharing a `bot_` prefix deliberately stay on the
+    /// fallback path because manually inserted unindexed bot firms can also own
+    /// venue accounts.
     #[must_use]
-    pub fn firm_id_for_actor_alias(&self, actor_id: &str) -> Option<String> {
+    pub(crate) fn bot_firm_for_actor(&self, actor_id: &str) -> Option<&BotFirm> {
+        if let Some(firm_id) = self.agent_actor_index.get(actor_id) {
+            return self
+                .bots
+                .bots
+                .get(firm_id)
+                .filter(|bot| bot.actor_id == actor_id);
+        }
+        if is_known_non_agent_actor(actor_id) || crate::venues::is_legacy_venue_seed_actor(actor_id)
+        {
+            return None;
+        }
+        self.bots.bots.values().find(|bot| bot.actor_id == actor_id)
+    }
+
+    /// Adds `delta` to the live bot firm matching `actor_id` without allocating
+    /// an owned firm id. Mirrors [`Self::bot_firm_for_actor`] lookup semantics.
+    pub(crate) fn adjust_bot_external_inflow(&mut self, actor_id: &str, delta: i64) -> bool {
+        if let Some(firm_id) = self.agent_actor_index.get(actor_id).map(String::as_str) {
+            let Some(bot) = self.bots.bots.get_mut(firm_id) else {
+                return false;
+            };
+            if bot.actor_id != actor_id {
+                return false;
+            }
+            bot.external_inflow_cents = bot.external_inflow_cents.saturating_add(delta);
+            return true;
+        }
+        if is_known_non_agent_actor(actor_id) || crate::venues::is_legacy_venue_seed_actor(actor_id)
+        {
+            return false;
+        }
+        self.bots
+            .bots
+            .values_mut()
+            .find(|bot| bot.actor_id == actor_id)
+            .is_some_and(|bot| {
+                bot.external_inflow_cents = bot.external_inflow_cents.saturating_add(delta);
+                true
+            })
+    }
+
+    /// Firm id of the live bot whose canonical `actor_id` equals `actor_id`
+    /// (exact match; aliases are handled by [`Self::firm_id_for_actor_alias`]).
+    #[must_use]
+    pub(crate) fn bot_firm_id_for_actor(&self, actor_id: &str) -> Option<String> {
+        self.bot_firm_for_actor(actor_id).map(|bot| bot.id.clone())
+    }
+
+    /// Whether `actor_id` is the canonical actor id of one bot firm currently
+    /// present in `bots.bots`. Uses the transient actor index with a full linear
+    /// fallback scan (bounded by the number of live bot firms) only for
+    /// unindexed manually mutated registries.
+    #[must_use]
+    pub(crate) fn is_registered_bot_actor(&self, actor_id: &str) -> bool {
+        self.bot_firm_for_actor(actor_id).is_some()
+    }
+
+    /// Borrowing reverse lookup from an actor id or safe firm alias to its
+    /// owning firm using the transient alias/actor index (with a full linear
+    /// fallback only for manually mutated unindexed registries).
+    #[must_use]
+    pub(crate) fn firm_id_for_actor_alias_ref(&self, actor_id: &str) -> Option<&str> {
         let actor_id = actor_id.trim();
         if actor_id.is_empty() || crate::venues::is_legacy_venue_seed_actor(actor_id) {
             return None;
         }
         if let Some(firm_id) = self.agent_actor_index.get(actor_id) {
-            return Some(firm_id.clone());
+            return Some(firm_id.as_str());
         }
         if let Some(firm_id) = self.agent_alias_index.get(actor_id) {
-            return Some(firm_id.clone());
+            return Some(firm_id.as_str());
         }
         // Fast negative path for non-firm actors (profiles, contacts, house
         // desks, quiet counterparties, external sector) so public label/tape
         // aggregation never scans the full registry for them.
-        if actor_id.starts_with("p_")
-            || actor_id.starts_with("contact_")
-            || actor_id.starts_with("vault_")
-            || actor_id.starts_with("house_")
-            || actor_id.starts_with("quiet_")
-            || actor_id.starts_with("bot:")
-            || matches!(
-                actor_id,
-                "trade_desk" | "external_sector" | "seed" | "market_maker" | "liquidation"
-            )
-        {
+        if is_known_non_agent_actor(actor_id) || actor_id.starts_with("bot:") {
             return None;
         }
         // Fallback for direct registry mutation in tests/legacy tools.
@@ -626,7 +699,7 @@ impl World {
             .iter()
             .find(|(_, bot)| bot.actor_id.trim() == actor_id)
         {
-            return Some(firm_id.clone());
+            return Some(firm_id.as_str());
         }
         if let Some((firm_id, _)) = self
             .bots
@@ -634,7 +707,7 @@ impl World {
             .iter()
             .find(|(_, former)| former.actor_id.trim() == actor_id)
         {
-            return Some(firm_id.clone());
+            return Some(firm_id.as_str());
         }
         self.bots
             .bots
@@ -648,7 +721,16 @@ impl World {
                     || (self.firm_is_analyst(firm_id)
                         && actor_id == canonical_actor_id(firm_id, true))
             })
-            .cloned()
+            .map(String::as_str)
+    }
+
+    /// Reverse lookup from an actor id or safe firm alias to its owning firm
+    /// using the transient alias/actor index (with a full linear fallback only
+    /// for manually mutated unindexed registries).
+    #[must_use]
+    pub fn firm_id_for_actor_alias(&self, actor_id: &str) -> Option<String> {
+        self.firm_id_for_actor_alias_ref(actor_id)
+            .map(str::to_string)
     }
 
     /// Durable frozen marker for a retired/bankrupt archive (independent of
@@ -666,16 +748,16 @@ impl World {
         if actor_id.is_empty() {
             return false;
         }
-        if let Some(firm_id) = self.firm_id_for_actor_alias(actor_id) {
-            if let Some(frozen) = self.bots.frozen_agents.get(&firm_id) {
+        if let Some(firm_id) = self.firm_id_for_actor_alias_ref(actor_id) {
+            if let Some(frozen) = self.bots.frozen_agents.get(firm_id) {
                 return !frozen.status.is_active();
             }
-            if let Some(former) = self.bots.former_agents.get(&firm_id) {
+            if let Some(former) = self.bots.former_agents.get(firm_id) {
                 return !former.status.is_active();
             }
-            if let Some(bot) = self.bots.bots.get(&firm_id) {
+            if let Some(bot) = self.bots.bots.get(firm_id) {
                 return !bot.agent_status().is_active()
-                    || self.leagues.bankrupt_firms.contains(&firm_id);
+                    || self.leagues.bankrupt_firms.contains(firm_id);
             }
             return false;
         }
@@ -745,7 +827,28 @@ impl World {
     /// Whether `firm_id` currently resolves to an active agent/content firm.
     #[must_use]
     pub fn firm_is_active(&self, firm_id: &str) -> bool {
-        self.firm_status(firm_id)
+        let trimmed = firm_id.trim();
+        if trimmed.is_empty() {
+            return false;
+        }
+        if let Some(frozen) = self.bots.frozen_agents.get(trimmed) {
+            return frozen.status.is_active();
+        }
+        if let Some(bot) = self.bots.bots.get(trimmed) {
+            return !self.leagues.bankrupt_firms.contains(trimmed)
+                && bot.agent_status().is_active();
+        }
+        if let Some(former) = self.bots.former_agents.get(trimmed) {
+            return former.status.is_active();
+        }
+        if self.leagues.content.firm(trimmed).is_some() {
+            return !self.leagues.bankrupt_firms.contains(trimmed);
+        }
+        let canonical = self.canonical_firm_id(trimmed);
+        if canonical == trimmed {
+            return false;
+        }
+        self.firm_status(&canonical)
             .is_some_and(AgentStatus::is_active)
     }
 
@@ -871,6 +974,25 @@ impl World {
     /// Public firm display name resolved from registry/archive/content.
     #[must_use]
     pub fn firm_display_name(&self, firm_id: &str) -> String {
+        let trimmed = firm_id.trim();
+        if let Some(bot) = self.bots.bots.get(trimmed) {
+            if !bot.name.trim().is_empty() {
+                return bot.name.clone();
+            }
+            return firm_id.to_string();
+        }
+        if let Some(former) = self.bots.former_agents.get(trimmed) {
+            if !former.name.trim().is_empty() {
+                return former.name.clone();
+            }
+            return firm_id.to_string();
+        }
+        if let Some(firm) = self.leagues.content.firm(trimmed) {
+            if !firm.name.trim().is_empty() {
+                return firm.name.clone();
+            }
+            return firm_id.to_string();
+        }
         if let Some(firm) = self.firm_profile(firm_id)
             && !firm.name.trim().is_empty()
         {
@@ -954,8 +1076,8 @@ impl World {
     /// accounts or world revision.
     #[allow(clippy::too_many_lines)]
     pub(crate) fn rebuild_agent_alias_indexes(&mut self) {
-        let mut actor_index = std::collections::BTreeMap::new();
-        let mut alias_index = std::collections::BTreeMap::new();
+        let mut actor_index = std::collections::HashMap::new();
+        let mut alias_index = std::collections::HashMap::new();
         let mut entries: Vec<(&String, &BotFirm)> = self.bots.bots.iter().collect();
         entries.sort_by(|a, b| a.0.cmp(b.0));
         for (firm_id, bot) in &entries {
@@ -1053,5 +1175,130 @@ impl World {
         }
         self.agent_actor_index = actor_index.into();
         self.agent_alias_index = alias_index.into();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::BTreeMap;
+
+    use domain::catalog::parse_catalog;
+    use domain::content::{CONTENT_FILES, parse_content};
+    use domain::enums::Difficulty;
+
+    use super::*;
+    use crate::sim::bots::BotFirm;
+    use crate::world::initialize_new_world;
+
+    const T0: i64 = 1_700_006_400_000;
+
+    fn test_world() -> World {
+        let data_dir =
+            std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../testdata/curated");
+        let catalog_text =
+            std::fs::read_to_string(data_dir.join("catalog.json")).expect("read curated catalog");
+        let catalog = parse_catalog(&catalog_text).expect("catalog parses");
+        let documents = CONTENT_FILES
+            .into_iter()
+            .map(|stem| {
+                let path = data_dir.join("content").join(format!("{stem}.json"));
+                let text = std::fs::read_to_string(&path)
+                    .unwrap_or_else(|err| panic!("read {}: {err}", path.display()));
+                (stem.to_string(), text)
+            })
+            .collect::<BTreeMap<_, _>>();
+        let content = parse_content(&documents).expect("content parses");
+        let config = content.config.clone();
+        let mut world = initialize_new_world(&catalog, &content, &config, 730, T0).expect("world");
+        world.ensure_bots_initialized(T0);
+        world
+    }
+
+    #[test]
+    fn bot_firm_id_for_actor_indexes_exact_active_lookup_with_fallback() {
+        let mut world = test_world();
+        let bot = world
+            .bots
+            .bots
+            .values()
+            .find(|bot| bot.is_active() && bot.archetype != "market_maker")
+            .cloned()
+            .expect("active bot");
+        assert_eq!(
+            world.bot_firm_id_for_actor(&bot.actor_id),
+            Some(bot.id.clone())
+        );
+        assert_eq!(
+            world.bot_firm_id_for_actor(&bot.id),
+            None,
+            "firm id is not an exact actor id"
+        );
+        assert!(world.is_registered_bot_actor(&bot.actor_id));
+        assert_eq!(world.agent_actor_index.get(&bot.actor_id), Some(&bot.id));
+        assert_eq!(
+            world.firm_id_for_actor_alias(&bot.id).as_deref(),
+            Some(bot.id.as_str())
+        );
+
+        for (firm_id, actor_id) in [
+            ("firm_manual_helper_a32", "bot_manual_helper_a32"),
+            ("firm_custom_helper_a32", "custom_manual_helper_a32"),
+        ] {
+            let bot = BotFirm {
+                id: firm_id.to_string(),
+                actor_id: actor_id.to_string(),
+                name: firm_id.to_string(),
+                archetype: "flipper".to_string(),
+                status: "active".to_string(),
+                ..BotFirm::default()
+            };
+            world.bots.bots.insert(firm_id.to_string(), bot);
+            assert_eq!(
+                world.bot_firm_id_for_actor(actor_id),
+                Some(firm_id.to_string())
+            );
+            assert!(world.is_registered_bot_actor(actor_id));
+        }
+
+        let profile = world
+            .create_profile("Helper Trader", Difficulty::Standard, None, T0)
+            .expect("profile")
+            .id;
+        assert_eq!(world.bot_firm_id_for_actor(&profile), None);
+        for non_bot in [
+            "bot_collector",
+            "bot_whale",
+            "contact_someone",
+            "vault_house",
+            "unknown_helper_actor",
+        ] {
+            assert_eq!(world.bot_firm_id_for_actor(non_bot), None);
+            assert!(!world.is_registered_bot_actor(non_bot));
+        }
+
+        let actor = bot.actor_id.clone();
+        assert!(world.retire_agent(&bot.id, T0 + 1_000));
+        assert!(world.bots.former_agents.contains_key(&bot.id));
+        assert_eq!(world.bot_firm_id_for_actor(&actor), None);
+        assert!(!world.is_registered_bot_actor(&actor));
+        assert_eq!(
+            world.firm_id_for_actor_alias(&actor).as_deref(),
+            Some(bot.id.as_str())
+        );
+
+        // A stale/corrupted index entry is trusted and rejected without a
+        // linear fallback scan.
+        world.agent_actor_index.insert(
+            "stale_missing_firm_actor".to_string(),
+            "missing_firm".to_string(),
+        );
+        assert_eq!(
+            world.bot_firm_id_for_actor("stale_missing_firm_actor"),
+            None
+        );
+        world
+            .agent_actor_index
+            .insert("stale_mismatched_actor".to_string(), bot.id.clone());
+        assert_eq!(world.bot_firm_id_for_actor("stale_mismatched_actor"), None);
     }
 }

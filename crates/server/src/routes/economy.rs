@@ -21,7 +21,7 @@ use tracing::info;
 use crate::dto::{
     EconomyActivityMetrics, EconomyAgentPopulation, EconomyAlert, EconomyAlertThresholds,
     EconomyAlertsMetrics, EconomyControlsState, EconomyDeadlinesMetrics, EconomyFeesMetrics,
-    EconomyLatencyMetrics, EconomyLedgerEntryView, EconomyLedgerResponse,
+    EconomyLatencyHistograms, EconomyLatencyMetrics, EconomyLedgerEntryView, EconomyLedgerResponse,
     EconomyMarketQualityMetrics, EconomyMetricsCacheInfo, EconomyNewsActivity,
     EconomyNpcGamesActivity, EconomyPopulationMetrics, EconomyProfileCounts,
     EconomyRivalryActivity, EconomyRuntimeMetrics, EconomySchedulerMetrics,
@@ -518,12 +518,26 @@ fn build_metrics(state: &AppState, world: &World) -> OperatorEconomyMetricsSnaps
         last_save_failure_ms: (persist.last_save_failure_ms > 0)
             .then_some(persist.last_save_failure_ms),
     };
+    let tick_perf = state.observability.metrics().tick_perf_metrics();
+    let histograms = EconomyLatencyHistograms {
+        tick_batch_total_ms: tick_perf.batch_total_ms,
+        tick_wait_save_lock_ms: tick_perf.wait_save_lock_ms,
+        tick_wait_world_lock_ms: tick_perf.wait_world_lock_ms,
+        tick_work_ms: tick_perf.work_ms,
+        ticks_per_batch: tick_perf.ticks_per_batch,
+        tick_backlog_ticks: tick_perf.backlog_ticks,
+        persist_save_lock_wait_ms: state.persistence_stats.save_lock_wait_histogram(),
+        persist_serialize_ms: state.persistence_stats.serialize_histogram(),
+        persist_store_save_ms: state.persistence_stats.store_save_histogram(),
+        persist_total_ms: state.persistence_stats.save_total_histogram(),
+    };
     let latency = EconomyLatencyMetrics {
         tick: state.observability.metrics().tick_latency_metrics(),
         commit_last_ms: persist.last_commit_latency_ms,
         commit_max_ms: persist.max_commit_latency_ms,
         save_last_ms: persist.last_save_duration_ms,
         serialize_last_ms: persist.last_serialize_ms,
+        histograms,
     };
     let scheduler_counters: BotSchedulerCounters = world.bot_scheduler_counters();
     let scheduler_stats = world.bot_scheduler_last_tick_stats().clone();

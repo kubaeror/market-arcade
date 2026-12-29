@@ -22,19 +22,18 @@ const MAX_LEARNING_STEP_PER_OUTCOME_BPS: i64 = 150;
 type ProfileKey = (i64, i64, i64, i64, u32, u16, i64, i64, i64);
 
 impl World {
-    fn model_config(&self) -> domain::content::config::SimulationAgentModelsConfig {
-        self.rules.simulation.agent_models.clone()
+    fn model_config(&self) -> &domain::content::config::SimulationAgentModelsConfig {
+        &self.rules.simulation.agent_models
     }
 
     /// Derives the deterministic bounded profile for one firm.
     pub(crate) fn bot_behavior_profile(&self, firm: &BotFirm) -> AgentBehaviorProfile {
-        let config = self.model_config();
         AgentBehaviorProfile::derive(
             &firm.archetype,
             &firm.strategy_traits,
             &firm.risk_profile,
             &firm.id,
-            &config,
+            self.model_config(),
         )
     }
 
@@ -50,7 +49,7 @@ impl World {
     pub fn agent_effective_behavior_profile(&self, firm_id: &str) -> Option<AgentBehaviorProfile> {
         let bot = self.bots.bots.get(firm_id.trim())?;
         let base = self.bot_behavior_profile(bot);
-        Some(base.with_learning(&bot.model_state, &self.model_config()))
+        Some(base.with_learning(&bot.model_state, self.model_config()))
     }
 
     /// Bounded persisted model state for one firm.
@@ -62,12 +61,12 @@ impl World {
             .map(|bot| &bot.model_state)
     }
 
-    /// Effective state for a firm clone (prefers live registry state).
-    pub(crate) fn bot_model_state(&self, firm: &BotFirm) -> AgentModelState {
+    /// Effective borrowed state for a firm (prefers live registry state).
+    pub(crate) fn bot_model_state<'a>(&'a self, firm: &'a BotFirm) -> &'a AgentModelState {
         self.bots
             .bots
             .get(&firm.id)
-            .map_or_else(|| firm.model_state.clone(), |bot| bot.model_state.clone())
+            .map_or(&firm.model_state, |bot| &bot.model_state)
     }
 
     /// Current tick index from world time.
@@ -75,9 +74,9 @@ impl World {
         u64::try_from(now_ms / self.rules.tick_ms.max(1)).unwrap_or(0)
     }
 
-    fn public_signal_board(&self) -> AgentPublicSignalBoard {
+    fn public_signal_for_sku(&self, sku: &str) -> i64 {
         if let Some(board) = &self.bots.signal_board {
-            return board.clone();
+            return board.signal_for_sku(sku);
         }
         let config = &self.rules.simulation.agent_models;
         let cap = usize::from(config.max_attention_candidates)
@@ -93,7 +92,7 @@ impl World {
             .into_iter()
             .rev()
             .collect();
-        AgentPublicSignalBoard::from_collected_signals(&signals, cap.max(1))
+        AgentPublicSignalBoard::from_collected_signals(&signals, cap.max(1)).signal_for_sku(sku)
     }
 
     /// Combined bounded public/private signal in bps visible to `firm` for
@@ -113,7 +112,7 @@ impl World {
         let max_dev = i64::try_from(config.max_belief_deviation_bps)
             .unwrap_or(2_500)
             .clamp(0, 10_000);
-        let public_board = self.public_signal_board().signal_for_sku(sku);
+        let public_board = self.public_signal_for_sku(sku);
         let day = crate::progression::time::day_index(now_ms);
         let analyst = if self.leagues.analyst.consensus_day == day {
             self.leagues
@@ -153,7 +152,9 @@ impl World {
         let fvm = derived.fvm_cents.max(1);
         let fundamentals_enabled = self.rules.simulation.fundamentals.enabled;
         let fundamental_anchor = if fundamentals_enabled {
-            self.fundamental_anchor(sku).anchor_cents.max(1)
+            crate::valuation::fundamental::compute_fundamental_anchor_with_fvm(self, sku, fvm)
+                .anchor_cents
+                .max(1)
         } else {
             fvm
         };
@@ -178,7 +179,7 @@ impl World {
             inventory_units: owned_units,
             target_units: target_units.max(1),
             regime_risk_multiplier_bps: super::super::regime_risk_multiplier_bps(
-                &self.sim_regime_label(),
+                self.sim_regime_label_ref(),
             ),
             fundamentals_enabled,
         })
@@ -210,12 +211,12 @@ impl World {
         let state = self.bot_model_state(firm);
         let config = &self.rules.simulation.agent_models;
         Some(match firm.archetype.as_str() {
-            "market_maker" => market_maker::quote(&profile, &state, &inputs, config),
+            "market_maker" => market_maker::quote(&profile, state, &inputs, config),
             "collector_fund" | "whale" | "unboxer_alchemist" => {
-                collector::quote(&profile, &state, &inputs, config)
+                collector::quote(&profile, state, &inputs, config)
             }
-            "casual_cohort" => casual::quote(&profile, &state, &inputs, config),
-            _ => compute_agent_reservation_quote(&profile, &state, &inputs, config),
+            "casual_cohort" => casual::quote(&profile, state, &inputs, config),
+            _ => compute_agent_reservation_quote(&profile, state, &inputs, config),
         })
     }
 
@@ -405,7 +406,7 @@ impl World {
         if tick > current_tick || sku.trim().is_empty() || delta_bps == 0 {
             return false;
         }
-        let config = self.model_config();
+        let current_tick_config = &self.rules.simulation.agent_models;
         let Some(bot) = self.bots.bots.get_mut(firm_id.trim()) else {
             return false;
         };
@@ -413,8 +414,9 @@ impl World {
             return false;
         }
         bot.model_state
-            .push_signal(sku, delta_bps, kind, tick, &config);
-        bot.model_state.enforce_caps(&config, current_tick);
+            .push_signal(sku, delta_bps, kind, tick, current_tick_config);
+        bot.model_state
+            .enforce_caps(current_tick_config, current_tick);
         true
     }
 
@@ -439,14 +441,11 @@ impl World {
             return false;
         }
         let aggregate_only = sku.trim().is_empty();
-        let config = self.model_config();
-        let Some(bot_snapshot) = self.bots.bots.get(firm_id.trim()).cloned() else {
-            return false;
+        let profile = match self.bots.bots.get(firm_id.trim()) {
+            Some(bot) if bot.is_active() => self.bot_behavior_profile(bot),
+            _ => return false,
         };
-        if !bot_snapshot.is_active() {
-            return false;
-        }
-        let profile = self.bot_behavior_profile(&bot_snapshot);
+        let config = &self.rules.simulation.agent_models;
         let max_dev = i64::try_from(config.max_belief_deviation_bps)
             .unwrap_or(2_500)
             .clamp(0, 10_000);
@@ -487,13 +486,13 @@ impl World {
                 .signal_memory
                 .retain(|entry| !entry.sku.trim().is_empty());
         }
-        state.clamp_bounds(&config);
+        state.clamp_bounds(config);
         true
     }
 
     /// Hydrates and clamps model state on legacy/loaded snapshots.
     pub(crate) fn hydrate_agent_models(&mut self) {
-        let config = self.model_config();
+        let config = &self.rules.simulation.agent_models;
         if !config.enabled {
             for bot in self.bots.bots.values_mut() {
                 bot.model_state = AgentModelState::default();
@@ -502,7 +501,7 @@ impl World {
         }
         let current_tick = self.model_tick(self.world_time_ms);
         for bot in self.bots.bots.values_mut() {
-            bot.model_state.enforce_caps(&config, current_tick);
+            bot.model_state.enforce_caps(config, current_tick);
         }
     }
 

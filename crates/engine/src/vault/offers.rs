@@ -304,7 +304,7 @@ pub fn validate_offer_generation(
 
 /// Splits `total` units into up to `max_levels` deterministic non-empty
 /// tranches (front-loaded best-first depth).
-fn split_depth(total: u64, max_levels: usize) -> Vec<u64> {
+pub(crate) fn split_depth(total: u64, max_levels: usize) -> Vec<u64> {
     if total == 0 || max_levels == 0 {
         return Vec::new();
     }
@@ -372,6 +372,23 @@ pub fn vault_offer_schedule(world: &World) -> (u64, u64, u64, u64, u64, i64) {
         current_tick,
         expires_at_ms,
     )
+}
+
+/// Executable buyback bid depth units for one SKU at `bid_price`, matching
+/// the `buyback_depth_units` summary of [`World::vault_offer_book`] without
+/// building ask/bid level payloads.
+pub(crate) fn vault_buyback_depth_units(world: &World, sku: &str, bid_price: i64) -> u64 {
+    if bid_price <= 0 || !world.is_sku_tradable(sku) {
+        return 0;
+    }
+    let reserve = world.vault_reserve_cents();
+    let min_operating = world.rules.vault.house.reserve_min_operating_cents.max(0);
+    let spendable = reserve.saturating_sub(min_operating).max(0);
+    let reserve_cap = u64::try_from(spendable / bid_price).unwrap_or(0);
+    let hard_cap = world.vault_hard_cap_units(sku);
+    let stock = world.vault_stock_units(sku);
+    let room = hard_cap.saturating_sub(stock);
+    reserve_cap.min(room)
 }
 
 impl World {

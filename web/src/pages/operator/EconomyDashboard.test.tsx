@@ -238,6 +238,18 @@ function fixture(
         commit_max_ms: 11,
         save_last_ms: 16,
         serialize_last_ms: 12,
+        histograms: {
+          tick_batch_total_ms: { count: 0, sum: 0, min: 0, max: 0, p50: 0, p95: 0, p99: 0 },
+          tick_wait_save_lock_ms: { count: 0, sum: 0, min: 0, max: 0, p50: 0, p95: 0, p99: 0 },
+          tick_wait_world_lock_ms: { count: 0, sum: 0, min: 0, max: 0, p50: 0, p95: 0, p99: 0 },
+          tick_work_ms: { count: 0, sum: 0, min: 0, max: 0, p50: 0, p95: 0, p99: 0 },
+          ticks_per_batch: { count: 0, sum: 0, min: 0, max: 0, p50: 0, p95: 0, p99: 0 },
+          tick_backlog_ticks: { count: 0, sum: 0, min: 0, max: 0, p50: 0, p95: 0, p99: 0 },
+          persist_save_lock_wait_ms: { count: 0, sum: 0, min: 0, max: 0, p50: 0, p95: 0, p99: 0 },
+          persist_serialize_ms: { count: 0, sum: 0, min: 0, max: 0, p50: 0, p95: 0, p99: 0 },
+          persist_store_save_ms: { count: 0, sum: 0, min: 0, max: 0, p50: 0, p95: 0, p99: 0 },
+          persist_total_ms: { count: 0, sum: 0, min: 0, max: 0, p50: 0, p95: 0, p99: 0 },
+        },
       },
       scheduler: {
         total_actions: 120,

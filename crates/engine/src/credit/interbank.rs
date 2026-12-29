@@ -218,7 +218,7 @@ fn actor_is_eligible(world: &World, actor_id: &str) -> Result<(), WorldError> {
     world.ensure_actor_can_act(actor_id)?;
     if world.profile(actor_id).is_some()
         || world.venue_accounts.accounts.contains_key(actor_id)
-        || world.bots.bots.values().any(|bot| bot.actor_id == actor_id)
+        || world.is_registered_bot_actor(actor_id)
     {
         Ok(())
     } else {
@@ -293,10 +293,7 @@ impl World {
         };
         let equity_premium = mul_div_sat(max_premium, 10_000 - coverage_bps, 10_000) / 4;
         let reputation = self
-            .bots
-            .bots
-            .values()
-            .find(|bot| bot.actor_id == borrower_actor)
+            .bot_firm_for_actor(borrower_actor)
             .map_or(0, |bot| bot.reputation.clamp(-1_000, 1_000));
         let trust_component = self.agent_trust_credit_component_bps(borrower_actor);
         let _ = lender_actor;

@@ -142,13 +142,29 @@ impl crate::world::World {
         self.exchange.last_tick_index = Some(tick_index);
         let now = self.world_time_ms.max(tick_end_ms);
         let mut changed = false;
-        for offer in self.exchange.offers.values_mut() {
-            if offer.status.is_open() && offer.expires_at_ms <= now {
-                offer.status = OfferStatus::Expired;
-                offer.decline_reason = Some("offer expired".to_string());
-                changed = true;
+        let start = self.venue_expiry_cursors.exchange_offers.clone();
+        let lower = start
+            .as_deref()
+            .map_or(std::ops::Bound::Unbounded, std::ops::Bound::Included);
+        let mut first_open: Option<String> = None;
+        let mut last_seen: Option<String> = None;
+        for (id, offer) in self
+            .exchange
+            .offers
+            .range_mut::<str, _>((lower, std::ops::Bound::Unbounded))
+        {
+            last_seen = Some(id.clone());
+            if offer.status.is_open() {
+                if offer.expires_at_ms <= now {
+                    offer.status = OfferStatus::Expired;
+                    offer.decline_reason = Some("offer expired".to_string());
+                    changed = true;
+                } else if first_open.is_none() {
+                    first_open = Some(id.clone());
+                }
             }
         }
+        self.venue_expiry_cursors.exchange_offers = first_open.or(last_seen);
         let target = self.vault.house.treasury.target_cents.max(0);
         let floor = target / 25;
         let treasury = &self.vault.house.treasury;

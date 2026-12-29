@@ -279,6 +279,8 @@ pub struct MarketBookIndex {
     /// Sum of positive resting order cash escrow per owner across all stored
     /// orders (maintained incrementally for O(owners) diagnostics).
     owner_escrow_cash: BTreeMap<String, i64>,
+    /// Total stored orders with `status.is_open()` (maintained incrementally).
+    open_order_count: usize,
 }
 
 impl PartialEq for MarketBookIndex {
@@ -315,6 +317,7 @@ impl MarketBookIndex {
         self.open_by_owner.clear();
         self.owner_sources.clear();
         self.owner_escrow_cash.clear();
+        self.open_order_count = 0;
     }
 
     /// Rebuilds the entire index from raw `orders`, preserving known owner
@@ -429,6 +432,7 @@ impl MarketBookIndex {
                 .entry(order.owner_id.clone())
                 .or_default()
                 .insert(order.id.clone());
+            self.open_order_count = self.open_order_count.saturating_add(1);
         }
         let cash = order_cash(order);
         if cash > 0 {
@@ -447,13 +451,14 @@ impl MarketBookIndex {
                 self.orders_by_owner.remove(&order.owner_id);
             }
         }
-        if order.status.is_open()
-            && let Some(ids) = self.open_by_owner.get_mut(&order.owner_id)
-        {
-            ids.remove(&order.id);
-            if ids.is_empty() {
-                self.open_by_owner.remove(&order.owner_id);
+        if order.status.is_open() {
+            if let Some(ids) = self.open_by_owner.get_mut(&order.owner_id) {
+                ids.remove(&order.id);
+                if ids.is_empty() {
+                    self.open_by_owner.remove(&order.owner_id);
+                }
             }
+            self.open_order_count = self.open_order_count.saturating_sub(1);
         }
         let cash = order_cash(order);
         if cash > 0
@@ -519,11 +524,15 @@ impl MarketBookIndex {
                         .entry(after.owner_id.clone())
                         .or_default()
                         .insert(after.id.clone());
-                } else if let Some(ids) = self.open_by_owner.get_mut(&before.owner_id) {
-                    ids.remove(&before.id);
-                    if ids.is_empty() {
-                        self.open_by_owner.remove(&before.owner_id);
+                    self.open_order_count = self.open_order_count.saturating_add(1);
+                } else {
+                    if let Some(ids) = self.open_by_owner.get_mut(&before.owner_id) {
+                        ids.remove(&before.id);
+                        if ids.is_empty() {
+                            self.open_by_owner.remove(&before.owner_id);
+                        }
                     }
+                    self.open_order_count = self.open_order_count.saturating_sub(1);
                 }
             }
             self.adjust_owner_cash(
@@ -538,13 +547,14 @@ impl MarketBookIndex {
                     self.orders_by_owner.remove(&before.owner_id);
                 }
             }
-            if before.status.is_open()
-                && let Some(ids) = self.open_by_owner.get_mut(&before.owner_id)
-            {
-                ids.remove(&before.id);
-                if ids.is_empty() {
-                    self.open_by_owner.remove(&before.owner_id);
+            if before.status.is_open() {
+                if let Some(ids) = self.open_by_owner.get_mut(&before.owner_id) {
+                    ids.remove(&before.id);
+                    if ids.is_empty() {
+                        self.open_by_owner.remove(&before.owner_id);
+                    }
                 }
+                self.open_order_count = self.open_order_count.saturating_sub(1);
             }
             self.orders_by_owner
                 .entry(after.owner_id.clone())
@@ -555,6 +565,7 @@ impl MarketBookIndex {
                     .entry(after.owner_id.clone())
                     .or_default()
                     .insert(after.id.clone());
+                self.open_order_count = self.open_order_count.saturating_add(1);
             }
             let before_cash = order_cash(before);
             if before_cash > 0
@@ -642,6 +653,12 @@ impl MarketBookIndex {
             .flat_map(|sku| sku.bids.levels.values().chain(sku.asks.levels.values()))
             .map(|level| level.orders.len())
             .sum()
+    }
+
+    /// Total number of stored orders whose status is open.
+    #[must_use]
+    pub fn open_order_count(&self) -> usize {
+        self.open_order_count
     }
 
     /// Number of stored orders whose owner is `owner_id` (open + history).

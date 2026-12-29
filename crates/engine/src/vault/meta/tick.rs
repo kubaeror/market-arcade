@@ -10,8 +10,8 @@ use crate::vault::supply::{STICKER_CATEGORY, SupplyTier};
 use crate::vault::virtual_stock::target_units_for_sku;
 
 use super::composite::{
-    all_popularity_neutral, base_target_units, composite_by_base, composite_popularity_bps,
-    mean_revert_popularity, next_demand_bps, next_target_units_micro, sold_24h,
+    all_popularity_neutral, base_target_units, composite_popularity_bps, mean_revert_popularity,
+    next_demand_bps, next_target_units_micro, sold_24h,
 };
 use super::state::NEUTRAL_BPS;
 
@@ -121,11 +121,17 @@ impl crate::world::World {
 
     /// Deterministic meta tick: mean-reverts popularity, folds event hooks,
     /// updates every SKU's `demand_score` and smooths `S*`.
+    #[allow(clippy::too_many_lines)]
     pub fn update_vault_meta_tick(&mut self, tick_index: u64) {
         self.ensure_vault_meta_initialized();
         self.apply_vault_meta_events();
-        // Mean reversion across popularity maps (no allocation per SKU).
-        {
+        // Mean reversion across popularity maps (no allocation per SKU). Most
+        // ticks have all-neutral maps; skip the full mutate pass and second
+        // neutral scan in that common case.
+        let neutral_after_events = all_popularity_neutral(&self.vault.meta);
+        let all_neutral = if neutral_after_events {
+            true
+        } else {
             let vault = &mut *self.vault;
             let meta = &mut vault.meta;
             for map in [
@@ -135,13 +141,15 @@ impl crate::world::World {
                 &mut meta.weapon_bps,
             ] {
                 for value in map.values_mut() {
-                    *value = mean_revert_popularity(*value);
+                    if *value != NEUTRAL_BPS {
+                        *value = mean_revert_popularity(*value);
+                    }
                 }
             }
-        }
+            all_popularity_neutral(&self.vault.meta)
+        };
         let now = self.world_time_ms;
         let cutoff = now.saturating_sub(crate::vault::intake::DAY_MS);
-        let all_neutral = all_popularity_neutral(&self.vault.meta);
         let configured = &self.rules.vault.intake.base_target_units;
         let base_high = configured.get("high").copied().unwrap_or(6).max(1);
         let base_medium = configured.get("medium").copied().unwrap_or(6).max(1);
@@ -154,10 +162,38 @@ impl crate::world::World {
         let vault = &mut *self.vault;
         let skus = &mut vault.skus;
         let meta = &vault.meta;
-        let composites_by_base = if !all_neutral && skus.len() > 256 {
-            composite_by_base(catalog, meta)
-        } else {
+        let composites_by_base: HashMap<&str, i64> = if all_neutral {
             HashMap::new()
+        } else {
+            let mut composites = HashMap::new();
+            for sku in skus.keys() {
+                let Some(meta_sku) = catalog.sku(sku) else {
+                    continue;
+                };
+                let base_id = meta_sku.base_id.as_str();
+                if composites.contains_key(base_id) {
+                    continue;
+                }
+                let composite = if let Some(base) = catalog.base(base_id) {
+                    composite_popularity_bps(
+                        meta,
+                        &base.category,
+                        base.collection.as_deref(),
+                        base_id,
+                        base.weapon.as_deref(),
+                    )
+                } else {
+                    composite_popularity_bps(
+                        meta,
+                        &meta_sku.category,
+                        meta_sku.collection.as_deref(),
+                        base_id,
+                        None,
+                    )
+                };
+                composites.insert(base_id, composite);
+            }
+            composites
         };
         let ctx = MetaTickContext {
             meta,
@@ -172,47 +208,19 @@ impl crate::world::World {
             seed,
             vault_rules,
         };
-        let mut seed_iter = market.seeds.iter().peekable();
-        let mut market_iter = market.skus.iter().peekable();
-        let mut catalog_iter = catalog.skus.iter().peekable();
         for (sku, state) in skus.iter_mut() {
             if state.buyback_pressure_bps > 0 {
                 let decay = (state.buyback_pressure_bps / 64).max(1);
                 state.buyback_pressure_bps = (state.buyback_pressure_bps - decay).max(0);
             }
-            while catalog_iter
-                .peek()
-                .is_some_and(|(key, _)| key.as_str() < sku.as_str())
-            {
-                catalog_iter.next();
-            }
-            let Some(meta_sku) = catalog_iter
-                .peek()
-                .filter(|(key, _)| key.as_str() == sku.as_str())
-                .map(|(_, meta)| *meta)
-            else {
+            let Some(meta_sku) = catalog.sku(sku) else {
                 continue;
             };
-            while seed_iter
-                .peek()
-                .is_some_and(|(key, _)| key.as_str() < sku.as_str())
-            {
-                seed_iter.next();
-            }
-            let seed_price = seed_iter
-                .peek()
-                .filter(|(key, _)| key.as_str() == sku.as_str())
-                .map(|(_, seed)| seed.seed_price_cents.max(1));
-            while market_iter
-                .peek()
-                .is_some_and(|(key, _)| key.as_str() < sku.as_str())
-            {
-                market_iter.next();
-            }
-            let market_state = market_iter
-                .peek()
-                .filter(|(key, _)| key.as_str() == sku.as_str())
-                .map(|(_, state)| *state);
+            let seed_price = market
+                .seeds
+                .get(sku)
+                .map(|seed| seed.seed_price_cents.max(1));
+            let market_state = market.skus.get(sku);
             let (new_demand, new_target) =
                 next_sku_meta(sku, state, meta_sku, seed_price, market_state, &ctx);
             state.demand_bps = new_demand;

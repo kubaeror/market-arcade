@@ -7,39 +7,17 @@ impl World {
     pub(super) fn detect_whales(&mut self, now_ms: i64) {
         let day = now_ms.div_euclid(86_400_000);
         let cutoff = now_ms.saturating_sub(86_400_000);
-        let mut per_actor_sku: BTreeMap<(String, String), (i64, i64)> = BTreeMap::new();
-        for entry in &self.tape.entries {
-            if entry.world_time_ms < cutoff {
-                continue;
-            }
-            if entry.buyer_id.starts_with("vault_") || entry.buyer_id.is_empty() {
-                continue;
-            }
-            let is_buy = entry
-                .side
-                .is_some_and(|side| side == crate::market::OrderSide::Buy);
-            let delta = if is_buy {
-                i64::try_from(entry.qty).unwrap_or(i64::MAX)
-            } else {
-                -i64::try_from(entry.qty).unwrap_or(i64::MAX)
-            };
-            let slot = per_actor_sku
-                .entry((entry.buyer_id.clone(), entry.sku.clone()))
-                .or_insert((0, 0));
-            slot.0 = slot.0.saturating_add(delta);
-            slot.1 = slot.1.saturating_add(entry.gross_cents);
-        }
         let big_threshold = self.rules.market.big_print_threshold_cents.max(1);
-        for ((actor_id, sku), (net_units, notional)) in per_actor_sku {
-            if net_units <= 0 || notional < big_threshold {
-                continue;
-            }
-            let estimate = self.sim_float_estimate(&sku);
+        let candidates = self.regime_whale_candidates(now_ms, cutoff, big_threshold);
+        for (actor_id, sku, net_units, notional) in candidates {
+            let float_units = self.supply_ledger.sku_supply(&sku).map_or(0, |supply| {
+                supply.live_units().saturating_sub(supply.house_units)
+            });
             let units = u64::try_from(net_units).unwrap_or(u64::MAX);
             let share_bps = mul_div_sat(
                 i64::try_from(units).unwrap_or(i64::MAX),
                 10_000,
-                i64::try_from(estimate.estimated_float_units.max(1)).unwrap_or(1),
+                i64::try_from(float_units.max(1)).unwrap_or(1),
             )
             .clamp(0, 10_000);
             if share_bps < 2_000 && notional < big_threshold.saturating_mul(4) {
@@ -111,51 +89,32 @@ impl World {
     }
 
     pub(super) fn refresh_float_estimates(&mut self, now_ms: i64) {
-        let mut skus: Vec<String> = self.bots.float_estimates.keys().cloned().collect();
-        for brand in self
-            .bots
-            .bots
-            .values()
-            .flat_map(|bot| bot.focus_skus.clone())
-        {
-            if !skus.contains(&brand) {
-                skus.push(brand);
+        let selected: Vec<String> = {
+            let mut skus: Vec<&str> = self
+                .bots
+                .float_estimates
+                .keys()
+                .map(String::as_str)
+                .collect();
+            skus.extend(
+                self.bots
+                    .bots
+                    .values()
+                    .flat_map(|bot| bot.focus_skus.iter().map(String::as_str)),
+            );
+            for market in self.tape.entries.iter().rev().take(30) {
+                skus.push(market.sku.as_str());
             }
-        }
-        for market in self.tape.entries.iter().rev().take(30) {
-            if !skus.contains(&market.sku) {
-                skus.push(market.sku.clone());
-            }
-        }
-        skus.sort();
-        skus.dedup();
-        let selected: Vec<String> = skus.into_iter().take(MAX_FLOAT_ESTIMATES).collect();
+            skus.sort_unstable();
+            skus.dedup();
+            skus.into_iter()
+                .take(MAX_FLOAT_ESTIMATES)
+                .map(str::to_owned)
+                .collect()
+        };
         let views = self.supply_float_views_for_skus(&selected);
-        let index_map: std::collections::HashMap<&str, usize> = selected
-            .iter()
-            .enumerate()
-            .map(|(index, sku)| (sku.as_str(), index))
-            .collect();
-        let mut flows: Vec<(u64, u64, i64)> = vec![(0, 0, 0); selected.len()];
         let cutoff = self.world_time_ms.saturating_sub(86_400_000);
-        for entry in &self.tape.entries {
-            if entry.world_time_ms < cutoff {
-                continue;
-            }
-            let Some(&index) = index_map.get(entry.sku.as_str()) else {
-                continue;
-            };
-            let flow = &mut flows[index];
-            flow.2 = flow.2.saturating_add(entry.gross_cents);
-            let is_buy = entry
-                .side
-                .is_some_and(|side| side == crate::market::OrderSide::Buy);
-            if is_buy {
-                flow.0 = flow.0.saturating_add(entry.qty);
-            } else {
-                flow.1 = flow.1.saturating_add(entry.qty);
-            }
-        }
+        let flows = self.regime_tape_sku_flows(self.world_time_ms, cutoff, &selected);
         for (sku, flow) in selected.into_iter().zip(flows) {
             let Some(supply) = views.get(&sku) else {
                 continue;

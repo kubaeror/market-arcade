@@ -310,6 +310,30 @@ impl crate::world::World {
     ///
     /// Returns [`WorldError::InvalidSku`] for unknown SKUs.
     pub fn market_reference_price(&self, sku: &str) -> Result<i64, WorldError> {
+        if let Some(state) = self.market.skus.get(sku) {
+            let seed = self.market.require_seed(sku)?;
+            let min_price = self.rules.valuation.reference.min_price_cents.max(1);
+            let seed_price = if state.seed_price_cents > 0 {
+                state.seed_price_cents
+            } else {
+                seed.seed_price_cents
+            };
+            let anchor = seed_price.max(min_price);
+            let volatility = &self.rules.simulation.volatility;
+            let collar_min_bps = i64::try_from(volatility.collar_min_bps)
+                .unwrap_or(3_500)
+                .clamp(1, 9_999);
+            let collar_max_bps = i64::try_from(volatility.collar_max_bps)
+                .unwrap_or(25_000)
+                .max(10_001);
+            let collar_min_cents = valuation::scale_bps(anchor, collar_min_bps).max(min_price);
+            let collar_max_cents =
+                valuation::scale_bps(anchor, collar_max_bps).max(collar_min_cents);
+            return Ok(state
+                .reference_price_cents
+                .max(min_price)
+                .clamp(collar_min_cents, collar_max_cents));
+        }
         Ok(self.derived_market_state(sku)?.reference_cents)
     }
 

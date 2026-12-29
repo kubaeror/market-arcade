@@ -172,6 +172,28 @@ impl crate::world::World {
         self.refresh_vault_intake_sku_cached(sku, now_ms, &category_status)
     }
 
+    /// Refreshes one SKU's intake state and its category aggregate state using
+    /// one category-status pass when no SKU transition occurred.
+    pub fn refresh_vault_intake_sku_and_category(
+        &mut self,
+        sku: &str,
+        now_ms: i64,
+    ) -> Option<IntakeTransition> {
+        let category = self.catalog.sku(sku)?.category.clone();
+        if self.vault_virtual_stock_enabled() && !self.vault.skus.contains_key(sku) {
+            self.vault_ensure_sku_state(sku);
+        }
+        let category_status = self.vault_category_cap_status(&category);
+        let transition = self.refresh_vault_intake_sku_cached(sku, now_ms, &category_status);
+        let category_state = if transition.is_some() {
+            self.vault_category_state(&category)
+        } else {
+            category_status.state
+        };
+        self.vault.category_states.insert(category, category_state);
+        transition
+    }
+
     /// Recomputes and stores the aggregate state for one category.
     pub fn refresh_vault_category_state(&mut self, category: &str) -> IntakeState {
         let state = self.vault_category_state(category);

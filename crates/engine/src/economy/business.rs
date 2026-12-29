@@ -172,7 +172,7 @@ fn total_cash(world: &World, actor_id: &str) -> i64 {
 fn actor_exists(world: &World, actor_id: &str) -> bool {
     world.profile(actor_id).is_some()
         || world.venue_accounts.accounts.contains_key(actor_id)
-        || world.bots.bots.values().any(|bot| bot.actor_id == actor_id)
+        || world.is_registered_bot_actor(actor_id)
         || matches!(
             actor_id,
             HOUSE_TREASURY_ACTOR
@@ -199,14 +199,7 @@ fn adjust_actor_external_inflow(world: &mut World, actor_id: &str, delta: i64) {
     if let Some(profile) = world.profile_mut(actor_id) {
         profile.external_inflow_cents = profile.external_inflow_cents.saturating_add(delta);
     }
-    if let Some(bot) = world
-        .bots
-        .bots
-        .values_mut()
-        .find(|bot| bot.actor_id == actor_id)
-    {
-        bot.external_inflow_cents = bot.external_inflow_cents.saturating_add(delta);
-    }
+    world.adjust_bot_external_inflow(actor_id, delta);
 }
 
 /// Internal transfer from an actor's available cash (Vault first, then

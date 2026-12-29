@@ -106,16 +106,6 @@ pub(crate) fn mutation_claims(
     require_claims(state, headers)
 }
 
-/// Structured `409 catching_up` error used while any deferred catch-up
-/// (session-owned or startup/restart recovery) is still running.
-pub(crate) fn catching_up_error() -> ApiError {
-    ApiError::new(
-        StatusCode::CONFLICT,
-        "catching_up",
-        "Offline catch-up is still in progress; retry shortly",
-    )
-}
-
 /// Verifies claims against the world and returns the acting profile id.
 ///
 /// # Errors
@@ -127,7 +117,7 @@ pub(crate) fn verified_owner(
     claims: &crate::session::SessionClaims,
 ) -> Result<String, ApiError> {
     if world.restart_catchup_pending() {
-        return Err(catching_up_error());
+        return Err(crate::error::catching_up_error());
     }
     let profile = verify_session(world, claims)?;
     if world
@@ -135,7 +125,7 @@ pub(crate) fn verified_owner(
         .as_ref()
         .is_some_and(|session| session.catching_up)
     {
-        return Err(catching_up_error());
+        return Err(crate::error::catching_up_error());
     }
     Ok(profile.id.clone())
 }

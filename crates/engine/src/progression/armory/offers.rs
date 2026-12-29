@@ -110,6 +110,8 @@ pub struct ArmoryOfferMembership {
     pub seed: u64,
     /// Offered SKU → credit cost for the cached rotation.
     pub cost_credits_by_sku: BTreeMap<String, u64>,
+    /// Cached deterministic offer list for the rotation.
+    pub offers: Vec<ArmoryOffer>,
 }
 
 impl ArmoryOfferMembership {
@@ -129,18 +131,27 @@ impl ArmoryOfferMembership {
         }
         self.cost_credits_by_sku.get(sku).copied()
     }
+
+    /// Cached offers for the matching rotation.
+    #[must_use]
+    pub fn offers_for(&self, world: &World, rotation_index: u32) -> Option<&[ArmoryOffer]> {
+        (self.matches(world) && self.rotation_index == rotation_index)
+            .then_some(self.offers.as_slice())
+    }
 }
 
 pub(super) fn build_current_armory_membership(world: &World) -> ArmoryOfferMembership {
     let rotation_index = super::current_rotation_index(world);
-    let cost_credits_by_sku = armory_offers(world, rotation_index)
-        .into_iter()
-        .map(|offer| (offer.sku, offer.cost_credits))
+    let offers = armory_offers(world, rotation_index);
+    let cost_credits_by_sku = offers
+        .iter()
+        .map(|offer| (offer.sku.clone(), offer.cost_credits))
         .collect();
     ArmoryOfferMembership {
         rotation_index,
         seed: world.seed,
         cost_credits_by_sku,
+        offers,
     }
 }
 
@@ -331,6 +342,9 @@ pub fn armory_offer_by_id(
     rotation_index: u32,
     offer_id: &str,
 ) -> Option<ArmoryOffer> {
+    if let Some(offers) = world.armory_offer_cache.offers_for(world, rotation_index) {
+        return offers.iter().find(|offer| offer.id == offer_id).cloned();
+    }
     armory_offers(world, rotation_index)
         .into_iter()
         .find(|offer| offer.id == offer_id)

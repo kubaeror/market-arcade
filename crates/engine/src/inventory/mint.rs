@@ -470,10 +470,9 @@ impl crate::world::World {
     }
 
     /// Atomically moves already-counted stack units described by `takes` from
-    /// `from_owner_id` to the receiver `spec`: validates and commits the
-    /// complete ledger transfer on a clone before mutating source stacks, rolls
-    /// source stacks back if plan application fails, then inserts the receiver
-    /// stack.
+    /// `from_owner_id` to the receiver `spec`: prevalidates the ledger transfer
+    /// and stack plan before mutating either, then commits both and inserts the
+    /// receiver stack.
     ///
     /// # Errors
     ///
@@ -506,29 +505,25 @@ impl crate::world::World {
         }
         let from_bucket = self.supply_owner_bucket(from_owner_id);
         let to_bucket = self.supply_owner_bucket(&spec.owner_id);
-        let mut next_ledger = self.supply_ledger.clone();
-        next_ledger
+        {
+            let mut ledger = self.supply_ledger.overlay();
+            ledger
+                .record_transfer(&spec.sku, spec.qty, from_bucket, to_bucket, None)
+                .map_err(WorldError::from)?;
+        }
+        self.validate_stack_plan_takes(from_owner_id, sku, takes)?;
+        self.supply_ledger
             .record_transfer(&spec.sku, spec.qty, from_bucket, to_bucket, None)
             .map_err(WorldError::from)?;
-        let backup = self.inventory.stacks.clone();
-        let lots = match self.apply_stack_plan(from_owner_id, sku, takes) {
-            Ok(lots) => lots,
-            Err(err) => {
-                self.inventory.stacks = backup;
-                self.inventory.owner_index = None;
-                return Err(err);
-            }
-        };
-        self.supply_ledger = next_ledger;
+        let lots = self.apply_stack_plan_validated(from_owner_id, sku, takes);
         let id = self.insert_stack(spec);
         Ok((id, lots))
     }
 
-    /// Atomically applies a stack sale plan to the buyer: validates/commits the
-    /// complete ledger transfer on a clone before removing seller stacks, rolls
-    /// source stacks back on plan failure, commits ledger and inserts the
-    /// receiver stack. No virtual remainder may be minted; `takes` must cover
-    /// the full `spec.qty`.
+    /// Atomically applies a stack sale plan to the buyer: prevalidates the
+    /// ledger transfer and stack plan before mutating either, then commits both
+    /// and inserts the receiver stack. No virtual remainder may be minted;
+    /// `takes` must cover the full `spec.qty`.
     ///
     /// # Errors
     ///
@@ -562,20 +557,17 @@ impl crate::world::World {
         }
         let from_bucket = self.supply_owner_bucket(from_owner_id);
         let to_bucket = self.supply_owner_bucket(&spec.owner_id);
-        let mut next_ledger = self.supply_ledger.clone();
-        next_ledger
+        {
+            let mut ledger = self.supply_ledger.overlay();
+            ledger
+                .record_transfer(&spec.sku, spec.qty, from_bucket, to_bucket, None)
+                .map_err(WorldError::from)?;
+        }
+        self.validate_stack_plan_takes(from_owner_id, sku, takes)?;
+        self.supply_ledger
             .record_transfer(&spec.sku, spec.qty, from_bucket, to_bucket, None)
             .map_err(WorldError::from)?;
-        let backup = self.inventory.stacks.clone();
-        let lots = match self.apply_stack_plan(from_owner_id, sku, takes) {
-            Ok(lots) => lots,
-            Err(err) => {
-                self.inventory.stacks = backup;
-                self.inventory.owner_index = None;
-                return Err(err);
-            }
-        };
-        self.supply_ledger = next_ledger;
+        let lots = self.apply_stack_plan_validated(from_owner_id, sku, takes);
         let id = self.insert_stack(spec);
         Ok((id, lots))
     }
@@ -593,24 +585,34 @@ impl crate::world::World {
         let effective_scope =
             normalized_lock_scope(spec.unlock_at_ms, spec.lock_kind, spec.lock_scope);
         let acquired = spec.acquired_at_ms.unwrap_or(self.world_time_ms);
-        let existing = self
+        let matches_spec = |stack: &ItemStack| {
+            stack.owner_id == spec.owner_id
+                && stack.sku == spec.sku
+                && stack.source == spec.source
+                && stack.effective_origin_source() == origin.as_str()
+                && stack.unlock_at_ms == spec.unlock_at_ms
+                && stack.lock_kind == spec.lock_kind
+                && normalized_lock_scope(stack.unlock_at_ms, stack.lock_kind, stack.lock_scope)
+                    == effective_scope
+                && stack.locker_id == spec.locker_id
+                && stack.promo_purchase == spec.promo_purchase
+                && stack.collateral_id == spec.collateral_id
+        };
+        let existing = if let Some(ids) = self
             .inventory
-            .stacks
-            .values()
-            .find(|stack| {
-                stack.owner_id == spec.owner_id
-                    && stack.sku == spec.sku
-                    && stack.source == spec.source
-                    && stack.effective_origin_source() == origin.as_str()
-                    && stack.unlock_at_ms == spec.unlock_at_ms
-                    && stack.lock_kind == spec.lock_kind
-                    && normalized_lock_scope(stack.unlock_at_ms, stack.lock_kind, stack.lock_scope)
-                        == effective_scope
-                    && stack.locker_id == spec.locker_id
-                    && stack.promo_purchase == spec.promo_purchase
-                    && stack.collateral_id == spec.collateral_id
-            })
-            .cloned();
+            .indexed_stack_ids_for(&spec.owner_id, &spec.sku)
+        {
+            ids.iter()
+                .filter_map(|id| self.inventory.stacks.get(id))
+                .find(|stack| matches_spec(stack))
+                .cloned()
+        } else {
+            self.inventory
+                .stacks
+                .values()
+                .find(|stack| matches_spec(stack))
+                .cloned()
+        };
         if let Some(previous) = existing {
             let id = previous.id.clone();
             if let Some(stack) = self.inventory.stacks.get_mut(&id) {

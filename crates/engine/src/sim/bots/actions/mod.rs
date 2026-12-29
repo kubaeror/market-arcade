@@ -79,12 +79,9 @@ impl World {
         request: &OrderRequest,
         now_ms: i64,
     ) -> bool {
-        let Some(firm) = self.bots.bots.get(firm_id).cloned() else {
+        let Some(actor_id) = self.bot_active_actor_id(firm_id) else {
             return false;
         };
-        if !firm.is_active() {
-            return false;
-        }
         let is_buy = request.side == "buy";
         let mut request = request.clone();
         if is_buy && let Some(price) = request.price_cents {
@@ -112,9 +109,9 @@ impl World {
                 return false;
             }
         }
-        self.bot_sync_market_pre(&firm.actor_id);
-        let outcome = self.place_order(&firm.actor_id, &request, now_ms);
-        self.bot_sync_market_post(&firm.actor_id);
+        self.bot_sync_market_pre(&actor_id);
+        let outcome = self.place_order(&actor_id, &request, now_ms);
+        self.bot_sync_market_post(&actor_id);
         if let Ok(outcome) = outcome {
             if is_buy {
                 let week = crate::progression::time::week_index(now_ms);
@@ -158,10 +155,10 @@ impl World {
         limit_price_cents: i64,
         now_ms: i64,
     ) -> bool {
-        let Some(firm) = self.bots.bots.get(firm_id).cloned() else {
+        let Some(actor_id) = self.bot_active_actor_id(firm_id) else {
             return false;
         };
-        if !firm.is_active() || qty == 0 || limit_price_cents <= 0 {
+        if qty == 0 || limit_price_cents <= 0 {
             return false;
         }
         let limit_price_cents = if side == "buy" {
@@ -195,9 +192,9 @@ impl World {
             min_price_per_unit_cents: (side == "sell").then_some(limit_price_cents),
             ..OrderRequest::default()
         };
-        self.bot_sync_market_pre(&firm.actor_id);
-        let outcome = self.place_order(&firm.actor_id, &request, now_ms);
-        self.bot_sync_market_post(&firm.actor_id);
+        self.bot_sync_market_pre(&actor_id);
+        let outcome = self.place_order(&actor_id, &request, now_ms);
+        self.bot_sync_market_post(&actor_id);
         if let Ok(outcome) = outcome {
             self.bot_book_cache_invalidate_sku(sku);
             self.bot_book_cache_note_trades(&outcome.trades);
@@ -213,7 +210,7 @@ impl World {
             if filled_qty > 0 {
                 let _ = crate::progression::armory::earn_armory_xp(
                     self,
-                    &firm.actor_id,
+                    &actor_id,
                     "trade",
                     crate::progression::armory::XP_MARKET_FILL,
                     now_ms,
@@ -247,24 +244,24 @@ impl World {
     }
 
     pub(crate) fn bot_cancel_all_orders(&mut self, firm_id: &str, now_ms: i64) -> usize {
-        let Some(firm) = self.bots.bots.get(firm_id).cloned() else {
+        let Some(actor_id) = self.bot_active_actor_id(firm_id) else {
             return 0;
         };
-        self.bot_sync_market_pre(&firm.actor_id);
+        self.bot_sync_market_pre(&actor_id);
         let current_week = crate::progression::time::week_index(now_ms);
         let mut refund = 0i64;
         let mut count = 0usize;
         for order_id in self
             .market
             .book_index
-            .open_ids_for_owner(&firm.actor_id)
+            .open_ids_for_owner(&actor_id)
             .cloned()
             .collect::<Vec<_>>()
         {
             let Some(order) = self.market.orders.get(&order_id) else {
                 continue;
             };
-            if order.owner_id != firm.actor_id || !order.status.is_open() {
+            if order.owner_id != actor_id || !order.status.is_open() {
                 continue;
             }
             count += 1;
@@ -282,9 +279,9 @@ impl World {
                 refund = refund.saturating_add(unfinished.max(0));
             }
         }
-        self.cancel_all_orders_for_owner(&firm.actor_id, now_ms);
-        self.bot_sync_market_post(&firm.actor_id);
-        self.bot_book_cache_clear_owner(&firm.actor_id);
+        self.cancel_all_orders_for_owner(&actor_id, now_ms);
+        self.bot_sync_market_post(&actor_id);
+        self.bot_book_cache_clear_owner(&actor_id);
         self.bot_refund_budget(firm_id, refund);
         count
     }
@@ -345,25 +342,21 @@ impl World {
         qty: u64,
         now_ms: i64,
     ) -> bool {
-        let Some(firm) = self.bots.bots.get(firm_id).cloned() else {
+        let Some(actor_id) = self.bot_active_actor_id(firm_id) else {
             return false;
         };
-        if !firm.is_active() || qty == 0 {
+        if qty == 0 {
             return false;
         }
-        let Some(meta) = self.catalog.sku(sku).cloned() else {
+        if !self.catalog.sku(sku).is_some_and(|meta| meta.stackable) {
             return false;
-        };
+        }
         let preview = crate::vault::CheckoutRequest {
-            items: vec![if meta.stackable {
-                crate::vault::CheckoutLineRequest {
-                    instance_id: None,
-                    sku: Some(sku.to_string()),
-                    qty: Some(qty),
-                    expected_unit_price_cents: None,
-                }
-            } else {
-                return false;
+            items: vec![crate::vault::CheckoutLineRequest {
+                instance_id: None,
+                sku: Some(sku.to_string()),
+                qty: Some(qty),
+                expected_unit_price_cents: None,
             }],
             expected_total_cents: None,
             accept_changed: true,
@@ -378,9 +371,9 @@ impl World {
         if total <= 0 || remaining < total || !self.bot_charge_budget(firm_id, total) {
             return false;
         }
-        if let Ok(result) = self.execute_checkout(&firm.actor_id, &preview, now_ms) {
+        if let Ok(result) = self.execute_checkout(&actor_id, &preview, now_ms) {
             self.bot_refund_budget(firm_id, total.saturating_sub(result.total_cents).max(0));
-            let _ = self.bot_inventory_delta_after_trade(firm_id, &firm.actor_id, now_ms);
+            let _ = self.bot_inventory_delta_after_trade(firm_id, &actor_id, now_ms);
             true
         } else {
             self.bot_refund_budget(firm_id, total);
@@ -395,10 +388,10 @@ impl World {
         qty: u64,
         now_ms: i64,
     ) -> bool {
-        let Some(firm) = self.bots.bots.get(firm_id).cloned() else {
+        let Some(actor_id) = self.bot_active_actor_id(firm_id) else {
             return false;
         };
-        if !firm.is_active() || qty == 0 {
+        if qty == 0 {
             return false;
         }
         let request = crate::vault::BuybackRequest {
@@ -409,11 +402,7 @@ impl World {
                 stack_id: None,
             }],
         };
-        if self.preview_buyback(&firm.actor_id, &request).is_err() {
-            return false;
-        }
-        self.execute_buyback(&firm.actor_id, &request, now_ms)
-            .is_ok()
+        self.execute_buyback(&actor_id, &request, now_ms).is_ok()
     }
 
     pub(crate) fn bot_inventory_delta_after_trade(

@@ -227,8 +227,21 @@ impl crate::world::World {
     ///
     /// Returns [`WorldError::InsufficientFunds`] or
     /// [`WorldError::InsufficientItems`] when a buyer/seller cannot settle.
-    #[allow(clippy::too_many_lines)]
     pub fn settle_fill(
+        &mut self,
+        params: &FillParams<'_>,
+        sold_units: SoldUnits,
+    ) -> Result<TradeView, WorldError> {
+        let trade = self.settle_fill_deferred(params, sold_units)?;
+        self.refresh_agent_accounting_if_bot(params.buyer_id);
+        self.refresh_agent_accounting_if_bot(params.seller_id);
+        Ok(trade)
+    }
+
+    /// Same as [`Self::settle_fill`] but defers bot accounting refreshes so a
+    /// batch of fills can refresh each unique counterparty once.
+    #[allow(clippy::too_many_lines)]
+    pub(crate) fn settle_fill_deferred(
         &mut self,
         params: &FillParams<'_>,
         sold_units: SoldUnits,
@@ -255,7 +268,7 @@ impl crate::world::World {
         let order_ref = params.order_id.map(str::to_string);
         if params.maker_buy {
             self.consume_maker_buy_escrow(params.buyer_id, params.gross_cents);
-            crate::economy::credit_existing_account(
+            crate::economy::credit_existing_account_deferred(
                 self,
                 params.seller_id,
                 domain::enums::Wallet::Market,
@@ -266,7 +279,7 @@ impl crate::world::World {
                 params.now_ms,
             )?;
         } else {
-            crate::economy::post_transfer(
+            crate::economy::post_transfer_deferred(
                 self,
                 params.buyer_id,
                 params.seller_id,
@@ -279,7 +292,7 @@ impl crate::world::World {
             )?;
         }
         if seller_fee_cents > 0 {
-            crate::economy::post_fee_to_house(
+            crate::economy::post_fee_to_house_deferred(
                 self,
                 params.seller_id,
                 domain::enums::Wallet::Market,
@@ -290,7 +303,7 @@ impl crate::world::World {
             )?;
         }
         if buyer_fee_cents > 0 {
-            crate::economy::post_fee_to_house(
+            crate::economy::post_fee_to_house_deferred(
                 self,
                 params.buyer_id,
                 domain::enums::Wallet::Market,
@@ -306,7 +319,7 @@ impl crate::world::World {
             } else {
                 params.buyer_id
             };
-            crate::economy::post_transfer_cross(
+            crate::economy::post_transfer_cross_deferred(
                 self,
                 crate::vault::state::HOUSE_TREASURY_ACTOR,
                 domain::enums::Wallet::Vault,
@@ -395,8 +408,6 @@ impl crate::world::World {
         self.emit_fill_signals(&entry, params, fee_cents, trade_id);
         self.notify_fill_profiles(params, &entry, fee_cents, params.now_ms);
         self.record_fill_progress(params, &entry, fee_cents, sold_basis_cents, &sold_sources);
-        self.refresh_agent_accounting_if_bot(params.buyer_id);
-        self.refresh_agent_accounting_if_bot(params.seller_id);
         Ok(TradeView {
             tape_id: entry.id,
             trade_id,

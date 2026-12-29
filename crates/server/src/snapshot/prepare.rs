@@ -40,16 +40,37 @@ fn elapsed_ms(start: std::time::Instant) -> u64 {
 }
 
 fn prepare_snapshot_blocking(
-    mut world: World,
+    world: World,
     last_revision: u64,
     last_fingerprint: Option<u64>,
     saved_at_ms: i64,
 ) -> Result<SnapshotPrepOutcome, String> {
+    prepare_snapshot_blocking_with(
+        world,
+        last_revision,
+        last_fingerprint,
+        saved_at_ms,
+        |value| snapshot_fingerprint_with_len(value).map_err(|err| err.to_string()),
+    )
+}
+
+pub(super) fn prepare_snapshot_blocking_with<F>(
+    mut world: World,
+    last_revision: u64,
+    last_fingerprint: Option<u64>,
+    saved_at_ms: i64,
+    fingerprint: F,
+) -> Result<SnapshotPrepOutcome, String>
+where
+    F: FnOnce(&Value) -> Result<(u64, u64), String>,
+{
     let serialize_start = std::time::Instant::now();
     let mut value = world.to_snapshot_value().map_err(|err| err.to_string())?;
-    let (value_fingerprint, _) =
-        snapshot_fingerprint_with_len(&value).map_err(|err| err.to_string())?;
     if world.revision <= last_revision {
+        // A newer revision always encodes a fresh snapshot below, so the
+        // streaming fingerprint is only needed to detect unchanged/volatile
+        // payloads at the same or an older revision.
+        let (value_fingerprint, _) = fingerprint(&value)?;
         if last_fingerprint == Some(value_fingerprint) {
             return Ok(SnapshotPrepOutcome {
                 world,
@@ -82,10 +103,6 @@ fn prepare_snapshot_blocking(
     }
     let snapshot =
         StoredWorld::from_world_value(value, saved_at_ms).map_err(|err| err.to_string())?;
-    debug_assert_eq!(
-        snapshot.fingerprint, value_fingerprint,
-        "codec fingerprint must match streaming JSON fingerprint"
-    );
     Ok(SnapshotPrepOutcome {
         world,
         prepared: Some(PreparedSnapshot {

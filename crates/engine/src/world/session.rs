@@ -204,25 +204,142 @@ impl World {
         Ok(self.revision)
     }
 
-    /// Advances the world clock to real UTC `now_ms` at the current speed
-    /// (session speed while online, x1 offline). Returns ticks crossed.
-    pub fn advance_online_to(&mut self, now_ms: i64) -> TickSummary {
-        if self.operator_paused {
-            self.last_clock_real_ms = self.last_clock_real_ms.max(now_ms);
-            return self.summary(0, 0);
-        }
-        let elapsed = now_ms.saturating_sub(self.last_clock_real_ms);
-        if elapsed <= 0 {
-            return self.summary(0, 0);
-        }
+    /// Effective online speed: active session speed while online, otherwise
+    /// the world speed (x1 when no session is active).
+    fn online_speed(&self) -> i64 {
         let speed = self
             .active_session
             .as_ref()
             .map_or(self.speed, |session| session.speed)
             .max(1);
-        let speed_i64 = i64::try_from(speed).unwrap_or(1);
+        i64::try_from(speed).unwrap_or(1)
+    }
+
+    /// Number of tick boundaries currently due between the stored world time
+    /// and `now_ms` at the effective online speed. Returns 0 while paused.
+    #[must_use]
+    pub fn pending_online_ticks(&self, now_ms: i64) -> u64 {
+        if self.operator_paused {
+            return 0;
+        }
+        let elapsed = now_ms.saturating_sub(self.last_clock_real_ms);
+        if elapsed <= 0 {
+            return 0;
+        }
+        let game_ms = elapsed.saturating_mul(self.online_speed());
+        let target_time = self.world_time_ms.saturating_add(game_ms);
+        self.ticks_between(self.world_time_ms, target_time)
+    }
+
+    /// Advances the world clock to real UTC `now_ms` at the current speed
+    /// (session speed while online, x1 offline). Returns ticks crossed.
+    pub fn advance_online_to(&mut self, now_ms: i64) -> TickSummary {
+        self.advance_online_with_limit(now_ms, u64::MAX)
+    }
+
+    /// Advances the world clock toward real UTC `now_ms` by at most
+    /// `max_ticks` tick boundaries.
+    ///
+    /// When more ticks are due than `max_ticks`, processes exactly `max_ticks`
+    /// ticks and rewinds the real-clock anchor to the intermediate timestamp
+    /// matching the end of that slice (with the residual game time preserved).
+    /// Repeated calls with the same `now_ms` continue without losing or
+    /// duplicating time/ticks and finalize with the same world time,
+    /// `ticks_processed`, revision and snapshot as one unlimited
+    /// [`Self::advance_online_to`] call. Revision is bumped once when the
+    /// pending batch finishes with at least one tick.
+    ///
+    /// `max_ticks == 0` is a no-op. Mid-slice states keep the persisted clock
+    /// pair coherent, so a snapshot taken between slices resumes cleanly. The
+    /// transient [`Self::online_batch_pending`] marker tracks that the single
+    /// batch revision bump is still owed; call [`Self::finalize_online_batch`]
+    /// when a sliced batch is interrupted before it completes.
+    ///
+    /// Config validation rejects speed presets greater than `tick_ms` because a
+    /// single real millisecond would advance more than one tick and cannot be
+    /// sliced at millisecond granularity. Legacy snapshots with such a
+    /// degenerate rule set fall back to the unlimited advance semantics rather
+    /// than losing or duplicating time.
+    pub fn advance_online_with_limit(&mut self, now_ms: i64, max_ticks: u64) -> TickSummary {
+        if self.operator_paused {
+            self.finalize_online_batch();
+            self.last_clock_real_ms = self.last_clock_real_ms.max(now_ms);
+            return self.summary(0, 0);
+        }
+        let elapsed = now_ms.saturating_sub(self.last_clock_real_ms);
+        if elapsed <= 0 || max_ticks == 0 {
+            return self.summary(0, 0);
+        }
+        let speed_i64 = self.online_speed();
         let game_ms = elapsed.saturating_mul(speed_i64);
-        self.apply_advance(game_ms, now_ms)
+        let tick_ms = self.rules.tick_ms.max(1);
+        let old_time = self.world_time_ms;
+        let target_time = old_time.saturating_add(game_ms);
+        let old_tick = old_time.div_euclid(tick_ms);
+        let target_tick = target_time.div_euclid(tick_ms);
+        let total_ticks = u64::try_from(target_tick.saturating_sub(old_tick)).unwrap_or(0);
+        if total_ticks <= max_ticks {
+            let had_pending = self.online_batch_pending;
+            self.online_batch_pending = false;
+            let summary = self.apply_advance(game_ms, now_ms);
+            if had_pending && summary.ticks == 0 {
+                // Earlier slices already processed ticks but this final call
+                // crossed none; apply the sliced batch's single bump here.
+                self.revision = self.revision.saturating_add(1);
+                return TickSummary {
+                    revision: self.revision,
+                    ..summary
+                };
+            }
+            return summary;
+        }
+        let slice_ticks = max_ticks;
+        let slice_tick = old_tick.saturating_add(i64::try_from(slice_ticks).unwrap_or(i64::MAX));
+        let needed_game_ms = slice_tick
+            .saturating_mul(tick_ms)
+            .saturating_sub(old_time)
+            .max(0);
+        let slice_real_ms = needed_game_ms
+            .saturating_add(speed_i64 - 1)
+            .div_euclid(speed_i64)
+            .clamp(1, elapsed);
+        let slice_game_ms = slice_real_ms.saturating_mul(speed_i64);
+        let slice_time = old_time.saturating_add(slice_game_ms);
+        let achieved_ticks =
+            u64::try_from(slice_time.div_euclid(tick_ms).saturating_sub(old_tick)).unwrap_or(0);
+        if achieved_ticks != slice_ticks {
+            // Degenerate configs where one real millisecond advances more than
+            // one tick cannot be sliced at millisecond granularity; keep the
+            // unlimited semantics rather than losing or duplicating time.
+            return self.apply_advance(game_ms, now_ms);
+        }
+        self.world_time_ms = slice_time;
+        self.last_clock_real_ms = self.last_clock_real_ms.saturating_add(slice_real_ms);
+        crate::sim::advance_ticks(self, slice_ticks);
+        self.online_batch_pending = true;
+        TickSummary {
+            ticks: slice_ticks,
+            game_ms: slice_game_ms,
+            revision: self.revision,
+            world_time_ms: self.world_time_ms,
+        }
+    }
+
+    /// Whether intermediate bounded online slices were applied and the batch's
+    /// single deferred revision bump has not yet been finalized.
+    #[must_use]
+    pub fn online_batch_pending(&self) -> bool {
+        self.online_batch_pending
+    }
+
+    /// Finalizes an interrupted sliced online batch: applies its single
+    /// deferred revision bump once and clears the transient marker.
+    pub fn finalize_online_batch(&mut self) -> TickSummary {
+        if self.online_batch_pending {
+            self.online_batch_pending = false;
+            self.revision = self.revision.saturating_add(1);
+        }
+        self.summary(0, 0)
     }
 
     /// Advances the world clock to real UTC `now_ms` at the offline x1 speed

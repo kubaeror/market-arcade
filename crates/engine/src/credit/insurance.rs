@@ -248,7 +248,7 @@ fn validate_policyholder(world: &World, actor_id: &str) -> Result<(), WorldError
     world.ensure_actor_can_act(actor_id)?;
     if world.profile(actor_id).is_some()
         || world.venue_accounts.accounts.contains_key(actor_id)
-        || world.bots.bots.values().any(|bot| bot.actor_id == actor_id)
+        || world.is_registered_bot_actor(actor_id)
     {
         Ok(())
     } else {

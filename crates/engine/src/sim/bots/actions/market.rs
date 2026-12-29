@@ -12,9 +12,9 @@ impl World {
             return;
         }
         self.bot_cancel_all_orders(&firm.id, now_ms);
-        let regime = self.sim_regime_label();
-        let spread_mult = regime_spread_multiplier_bps(&regime);
-        let risk_mult = regime_risk_multiplier_bps(&regime);
+        let regime = self.sim_regime_label_ref();
+        let spread_mult = regime_spread_multiplier_bps(regime);
+        let risk_mult = regime_risk_multiplier_bps(regime);
         let attention = if self.rules.simulation.agent_models.enabled {
             usize::from(self.bot_behavior_profile(firm).attention_limit).clamp(1, 4)
         } else {
@@ -227,8 +227,8 @@ impl World {
 
     #[allow(clippy::too_many_lines)]
     pub(crate) fn bot_flipper(&mut self, firm: &BotFirm, hot: &[String], now_ms: i64) {
-        let regime = self.sim_regime_label();
-        let risk_mult = regime_risk_multiplier_bps(&regime);
+        let regime = self.sim_regime_label_ref();
+        let risk_mult = regime_risk_multiplier_bps(regime);
         let attention = if self.rules.simulation.agent_models.enabled {
             usize::from(self.bot_behavior_profile(firm).attention_limit).clamp(1, 3)
         } else {
@@ -388,8 +388,8 @@ impl World {
     }
 
     pub(crate) fn bot_sniper(&mut self, firm: &BotFirm, hot: &[String], now_ms: i64) {
-        let regime = self.sim_regime_label();
-        let risk_mult = regime_risk_multiplier_bps(&regime);
+        let regime = self.sim_regime_label_ref();
+        let risk_mult = regime_risk_multiplier_bps(regime);
         let attention = if self.rules.simulation.agent_models.enabled {
             usize::from(self.bot_behavior_profile(firm).attention_limit)
         } else {

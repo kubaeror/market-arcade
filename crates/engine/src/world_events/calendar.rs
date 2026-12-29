@@ -64,11 +64,25 @@ impl World {
     /// Active scheduled world event kinds at `now_ms` (pure).
     #[must_use]
     pub fn active_scheduled_world_kinds(&self, now_ms: i64) -> BTreeSet<String> {
-        self.known_world_events(now_ms)
-            .into_iter()
-            .filter(|event| event.active)
-            .map(|event| event.kind)
-            .collect()
+        let mut kinds = BTreeSet::new();
+        for template in &self.world_events.content.world_events {
+            if template.period_days <= 0 {
+                continue;
+            }
+            let period = template.period_days.saturating_mul(DAY_MS).max(1);
+            let offset = template.offset_days.saturating_mul(DAY_MS);
+            let index = now_ms.saturating_sub(offset).div_euclid(period);
+            let mut start = index.saturating_mul(period).saturating_add(offset);
+            let duration = template.duration_ms.max(1);
+            if now_ms >= start.saturating_add(duration) {
+                start = start.saturating_add(period);
+            }
+            let end = start.saturating_add(duration);
+            if now_ms >= start && now_ms < end {
+                kinds.insert(template.kind.clone());
+            }
+        }
+        kinds
     }
 
     /// Active event instance views including known schedule entries.
@@ -191,18 +205,26 @@ impl World {
     #[allow(clippy::too_many_lines)]
     pub fn market_index_summary(&self, now_ms: i64) -> IndexSummary {
         let sku_ids = self.market_skus_by_liquidity_tier();
+        self.market_index_summary_with_skus(now_ms, &sku_ids)
+    }
+
+    #[allow(clippy::too_many_lines)]
+    pub(crate) fn market_index_summary_with_skus(
+        &self,
+        now_ms: i64,
+        sku_ids: &[String],
+    ) -> IndexSummary {
         let mut sum_seed = 0i128;
         let mut sum_fvm = 0i128;
         let mut above = 0u64;
         let mut counted = 0u64;
         let mut change_24h_weighted = 0i128;
-        for sku in &sku_ids {
+        let mut change_7d_weighted = 0i128;
+        let mut change_7d_seed_weight = 0i128;
+        for sku in sku_ids {
             let Ok(derived) = self.derived_market_state(sku) else {
                 continue;
             };
-            if self.market.seed(sku).is_none() {
-                continue;
-            }
             let seed = derived.anchor_cents.max(1);
             let fvm = derived.fvm_cents.max(1);
             sum_seed += i128::from(seed);
@@ -211,10 +233,8 @@ impl World {
             if fvm >= seed {
                 above += 1;
             }
-            let previous = self
-                .market
-                .skus
-                .get(sku)
+            let state = self.market.skus.get(sku);
+            let previous = state
                 .and_then(|state| {
                     state
                         .daily_candles
@@ -230,6 +250,23 @@ impl World {
             let change_bps =
                 crate::valuation::mul_div_sat(fvm.saturating_sub(previous), 10_000, previous);
             change_24h_weighted += i128::from(change_bps) * i128::from(seed);
+            let previous_7d = state
+                .and_then(|state| {
+                    state
+                        .daily_candles
+                        .iter()
+                        .rev()
+                        .find(|candle| candle.start_ms < now_ms.saturating_sub(7 * DAY_MS))
+                        .map(|candle| candle.close_cents.max(1))
+                })
+                .unwrap_or_else(|| {
+                    self.derived_market_state_at_world_time(sku, now_ms.saturating_sub(7 * DAY_MS))
+                        .map_or(seed, |old| old.reference_cents.max(1))
+                });
+            let change_7d =
+                crate::valuation::mul_div_sat(fvm.saturating_sub(previous_7d), 10_000, previous_7d);
+            change_7d_weighted += i128::from(change_7d) * i128::from(seed);
+            change_7d_seed_weight += i128::from(seed);
         }
         let index_value_micros = if sum_seed > 0 {
             i64::try_from((1_000_000i128 * sum_fvm) / sum_seed).unwrap_or(1_000_000)
@@ -241,49 +278,10 @@ impl World {
         } else {
             0
         };
-        let change_7d_bps = {
-            let mut sum = 0i128;
-            let mut weight = 0i128;
-            for sku in &sku_ids {
-                let Ok(derived) = self.derived_market_state(sku) else {
-                    continue;
-                };
-                if self.market.seed(sku).is_none() {
-                    continue;
-                }
-                let seed = derived.anchor_cents.max(1);
-                let previous = self
-                    .market
-                    .skus
-                    .get(sku)
-                    .and_then(|state| {
-                        state
-                            .daily_candles
-                            .iter()
-                            .rev()
-                            .find(|candle| candle.start_ms < now_ms.saturating_sub(7 * DAY_MS))
-                            .map(|candle| candle.close_cents.max(1))
-                    })
-                    .unwrap_or_else(|| {
-                        self.derived_market_state_at_world_time(
-                            sku,
-                            now_ms.saturating_sub(7 * DAY_MS),
-                        )
-                        .map_or(seed, |old| old.reference_cents.max(1))
-                    });
-                let change = crate::valuation::mul_div_sat(
-                    derived.fvm_cents.max(1).saturating_sub(previous),
-                    10_000,
-                    previous,
-                );
-                sum += i128::from(change) * i128::from(seed);
-                weight += i128::from(seed);
-            }
-            if weight > 0 {
-                i64::try_from(sum / weight).unwrap_or(0)
-            } else {
-                0
-            }
+        let change_7d_bps = if change_7d_seed_weight > 0 {
+            i64::try_from(change_7d_weighted / change_7d_seed_weight).unwrap_or(0)
+        } else {
+            0
         };
         let breadth_bps = if counted > 0 {
             i64::try_from(i128::from(above) * 10_000 / i128::from(counted)).unwrap_or(5_000)
@@ -291,13 +289,7 @@ impl World {
             5_000
         };
         let cutoff = now_ms.saturating_sub(DAY_MS);
-        let volume_gross_cents = self
-            .tape
-            .entries
-            .iter()
-            .filter(|entry| entry.world_time_ms >= cutoff)
-            .map(|entry| entry.gross_cents.max(0))
-            .fold(0i64, i64::saturating_add);
+        let volume_gross_cents = self.regime_tape_total_volume(now_ms, cutoff);
         IndexSummary {
             index_value_micros,
             change_24h_bps,
@@ -964,6 +956,7 @@ impl World {
     /// Effective activity multiplier in bps for `now_ms`, optional archetype
     /// and optional venue. Disabled config always returns neutral 10 000 bps.
     #[must_use]
+    #[allow(clippy::too_many_lines)]
     pub fn calendar_activity_multiplier_bps(
         &self,
         now_ms: i64,
@@ -974,8 +967,108 @@ impl World {
         if !cfg.enabled {
             return 10_000;
         }
-        let view = self.calendar_activity_view(now_ms);
-        self.calendar_activity_multiplier_from_view(&view, archetype, venue)
+        let buckets_per_day = cfg.buckets_per_day.max(1);
+        let bucket_index = calendar_bucket_index(now_ms, buckets_per_day);
+        let is_peak = calendar_bucket_is_peak(bucket_index, buckets_per_day);
+        let weekend = is_weekend(now_ms);
+        let season_days = u64::from(cfg.season_days.max(1));
+        let (_, _, season_phase_bps) = season_phase_calendar_bps(now_ms, season_days);
+        let season_multiplier_bps = 10_000_i64.saturating_add(mul_div_sat(
+            i64::try_from(cfg.season_amplitude_bps).unwrap_or(10_000),
+            season_phase_bps,
+            10_000,
+        ));
+        let day_multiplier_bps = i64::try_from(if weekend {
+            cfg.weekend_activity_multiplier_bps
+        } else {
+            cfg.weekday_activity_multiplier_bps
+        })
+        .unwrap_or(10_000);
+        let bucket_multiplier_bps = i64::try_from(if is_peak {
+            cfg.peak_activity_multiplier_bps
+        } else {
+            cfg.offpeak_activity_multiplier_bps
+        })
+        .unwrap_or(10_000);
+        let mut active_campaigns: Vec<String> = self
+            .vault
+            .promo_campaigns
+            .iter()
+            .filter(|campaign| campaign.window_active(now_ms))
+            .map(|campaign| {
+                if campaign.title.trim().is_empty() {
+                    campaign.kind.clone()
+                } else {
+                    campaign.title.clone()
+                }
+            })
+            .collect();
+        active_campaigns.sort();
+        active_campaigns.dedup();
+        active_campaigns.truncate(MAX_ACTIVE_CAMPAIGNS_VIEW);
+        let active_event_kinds: Vec<String> = self
+            .current_active_event_kinds(now_ms)
+            .into_iter()
+            .take(MAX_ACTIVE_EVENTS_VIEW)
+            .collect();
+        let campaign_active = !active_campaigns.is_empty() || !active_event_kinds.is_empty();
+        let campaign_bonus_bps = if campaign_active {
+            i64::try_from(cfg.peak_activity_multiplier_bps.saturating_sub(10_000))
+                .unwrap_or(0)
+                .clamp(0, 10_000)
+        } else {
+            0
+        };
+        let tick_ms = self.rules.tick_ms.max(1);
+        let window_ms = i64::from(cfg.burst_window_ticks.max(1))
+            .saturating_mul(tick_ms)
+            .clamp(1, DAY_MS);
+        let max_slots = usize::from(cfg.max_bursts_per_day).min(usize::from(u8::MAX));
+        let burst_bonus_bps = if max_slots > 0 {
+            let event_count = active_event_kinds.len().min(max_slots);
+            let campaign_count = active_campaigns.len().min(max_slots);
+            let desired = 1usize
+                .saturating_add(event_count)
+                .saturating_add(campaign_count)
+                .min(max_slots);
+            let day_start = day_start_ms(now_ms);
+            let latest = DAY_MS.saturating_sub(window_ms);
+            let span = u64::try_from(latest.saturating_add(1)).unwrap_or(1).max(1);
+            let bonus = i64::try_from(cfg.peak_activity_multiplier_bps.saturating_sub(10_000))
+                .unwrap_or(0)
+                .clamp(0, 10_000);
+            let mut active_bonus = 0;
+            for idx in 0..desired {
+                let mixed = domain::rng::splitmix64(
+                    self.seed
+                        ^ 0x51A7_CA1E_55AA_0037
+                        ^ day_index(now_ms).wrapping_mul(0x9E37_79B9_7F4A_7C15)
+                        ^ u64::try_from(idx)
+                            .unwrap_or(0)
+                            .wrapping_mul(0xBF58_476D_1CE4_E5B9),
+                );
+                let offset = i64::try_from(mixed % span).unwrap_or(0);
+                let starts_at_ms = day_start.saturating_add(offset);
+                let ends_at_ms = starts_at_ms.saturating_add(window_ms);
+                if now_ms >= starts_at_ms && now_ms < ends_at_ms {
+                    active_bonus = bonus;
+                    break;
+                }
+            }
+            active_bonus
+        } else {
+            0
+        };
+        let factors = CalendarFactors {
+            is_weekend: weekend,
+            is_peak,
+            season_multiplier_bps,
+            day_multiplier_bps,
+            bucket_multiplier_bps,
+            campaign_bonus_bps,
+            burst_bonus_bps,
+        };
+        compute_activity_multiplier(cfg, factors, archetype, venue)
     }
 
     /// T43/T50 read hook: effective calendar activity multiplier for an active

@@ -26,6 +26,7 @@ pub mod idempotency;
 pub mod media;
 pub mod observability;
 pub mod operator_auth;
+pub mod perf;
 pub mod pricebook;
 pub mod projection;
 pub mod routes;

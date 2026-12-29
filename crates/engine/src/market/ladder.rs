@@ -295,7 +295,8 @@ impl crate::world::World {
             if !is_open {
                 continue;
             }
-            if let Ok(outcome) = self.cancel_order_internal(owner_id, child_id, now_ms, true) {
+            if let Ok(outcome) = self.cancel_order_internal(owner_id, child_id, now_ms, true, true)
+            {
                 cancelled_orders = cancelled_orders.saturating_add(1);
                 released_cents = released_cents.saturating_add(outcome.released_cents);
                 released_units = released_units.saturating_add(outcome.released_units);

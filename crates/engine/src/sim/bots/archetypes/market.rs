@@ -38,10 +38,10 @@ impl World {
         title: &str,
         now_ms: i64,
     ) -> bool {
-        let Some(firm) = self.bots.bots.get(firm_id).cloned() else {
+        let Some(actor_id) = self.bot_active_actor_id(firm_id) else {
             return false;
         };
-        if !firm.is_active() || price_cents <= 0 || quantity == 0 {
+        if price_cents <= 0 || quantity == 0 {
             return false;
         }
         let Some(sku) = criteria.sku.as_deref() else {
@@ -59,7 +59,7 @@ impl World {
             return false;
         }
         let remaining = self.bot_budget_remaining_fresh(firm_id, now_ms);
-        let vault_cash = self.venue_balance(&firm.actor_id, Wallet::Vault);
+        let vault_cash = self.venue_balance(&actor_id, Wallet::Vault);
         if remaining < total || vault_cash < total || !self.bot_charge_budget(firm_id, total) {
             return false;
         }
@@ -72,7 +72,7 @@ impl World {
             title: title.to_string(),
         };
         if self
-            .create_actor_wanted_ad(&firm.actor_id, &request, now_ms)
+            .create_actor_wanted_ad(&actor_id, &request, now_ms)
             .is_ok()
         {
             true
@@ -83,7 +83,7 @@ impl World {
     }
 
     pub(crate) fn bot_collector_initial_wanted(&mut self, firm_id: &str, now_ms: i64) {
-        let Some(firm) = self.bots.bots.get(firm_id).cloned() else {
+        let Some(firm) = self.bot_firm_snapshot(firm_id) else {
             return;
         };
         let sku = firm
@@ -200,8 +200,8 @@ impl World {
         let distribute = owned > 0
             && (unwind
                 || (matches!(regime, "euphoria" | "bull" | "fear" | "crash")
-                    && (self.sim_regime_label() == "euphoria"
-                        || self.sim_regime_label() == "fear")));
+                    && (self.sim_regime_label_ref() == "euphoria"
+                        || self.sim_regime_label_ref() == "fear")));
         if distribute {
             let Some(bid) = quote.best_bid_cents else {
                 return;
@@ -354,10 +354,15 @@ impl World {
 
     pub(super) fn bot_care_package(&mut self, firm_id: &str, now_ms: i64) {
         let week = crate::progression::time::week_index(now_ms);
-        let Some(firm) = self.bots.bots.get(firm_id).cloned() else {
+        let Some((actor_id, last_supply_week)) = self
+            .bots
+            .bots
+            .get(firm_id)
+            .map(|bot| (bot.actor_id.clone(), bot.last_supply_week))
+        else {
             return;
         };
-        if firm.last_supply_week == week {
+        if last_supply_week == week {
             return;
         }
         if let Some(bot) = self.bots.bots.get_mut(firm_id) {
@@ -421,7 +426,7 @@ impl World {
             let basis = unit.saturating_mul(i64::try_from(qty).unwrap_or(1));
             if self
                 .mint_stack_scoped(
-                    &firm.actor_id,
+                    &actor_id,
                     &sku,
                     qty,
                     basis,
@@ -443,7 +448,6 @@ impl World {
     #[allow(clippy::too_many_lines)]
     pub(crate) fn bot_casual(&mut self, firm: &BotFirm, hot: &[String], now_ms: i64) {
         self.bot_care_package(&firm.id, now_ms);
-        let fresh = self.bots.bots.get(&firm.id).cloned().unwrap_or_default();
         // List unlocked supplies slightly under FVM.
         let stamp = u64::try_from(now_ms / self.rules.tick_ms.max(1)).unwrap_or(0);
         let mut owned_stack_refs: Vec<&crate::inventory::ItemStack> =
@@ -487,7 +491,7 @@ impl World {
             }
             let fvm = self.sku_fvm_cents(&sku).max(1);
             let price = self
-                .bot_model_quote(&fresh, &sku, qty, 6, now_ms, 0)
+                .bot_model_quote(firm, &sku, qty, 6, now_ms, 0)
                 .map_or_else(
                     || mul_div_sat(fvm, 9_300, 10_000).max(1),
                     |model| {
@@ -502,7 +506,7 @@ impl World {
                 qty: i64::try_from(qty.min(2)).unwrap_or(1),
                 ..Default::default()
             };
-            if self.bot_place_resting(&fresh.id, &request, now_ms) {
+            if self.bot_place_resting(&firm.id, &request, now_ms) {
                 listed += 1;
             }
         }
@@ -515,7 +519,7 @@ impl World {
                 .find(|sku| self.boom_fomo_bps_for_sku(sku) > 0)
                 .cloned();
             if sku.is_none() {
-                sku = fresh.focus_skus.iter().take(attention).next().cloned();
+                sku = firm.focus_skus.iter().take(attention).next().cloned();
             }
             if sku.is_none() {
                 sku = hot.first().cloned();
@@ -526,7 +530,7 @@ impl World {
             {
                 let fomo = self.boom_fomo_bps_for_sku(&sku);
                 let owned = self.bot_available_units(&firm.actor_id, &sku);
-                let model_quote = self.bot_model_quote(&fresh, &sku, owned, 6, now_ms, fomo / 4);
+                let model_quote = self.bot_model_quote(firm, &sku, owned, 6, now_ms, fomo / 4);
                 let threshold = if let Some(model) = model_quote {
                     model.bid_cents
                 } else if fomo > 0 {
@@ -543,7 +547,7 @@ impl World {
                         };
                     let risk_cap = model_quote.map_or(10_000, |model| model.risk_cap_bps);
                     let qty = u64::try_from((base_qty * risk_cap / 10_000).max(1)).unwrap_or(1);
-                    let _ = self.bot_market_take(&fresh.id, "buy", &sku, qty, ask, now_ms);
+                    let _ = self.bot_market_take(&firm.id, "buy", &sku, qty, ask, now_ms);
                 }
             }
         }

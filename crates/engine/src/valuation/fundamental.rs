@@ -406,8 +406,7 @@ fn assert_weight_partition(inputs: &mut FundamentalInputs) {
     inputs.market_weight_bps = market_w;
 }
 
-fn anchor_from_final_inputs(inputs: &FundamentalInputs) -> FundamentalAnchor {
-    let mut normalized = inputs.clone();
+fn anchor_from_final_inputs(mut normalized: FundamentalInputs) -> FundamentalAnchor {
     assert_weight_partition(&mut normalized);
     let market_reference = normalized.market_reference_cents.max(1);
     let market_fvm = normalized.market_fvm_cents.max(1);
@@ -526,37 +525,33 @@ fn market_only_inputs(world: &World, sku: &str) -> FundamentalInputs {
 }
 
 #[allow(clippy::too_many_lines)]
-fn build_fundamental_state(world: &World, sku: &str) -> (FundamentalInputs, FundamentalAnchor) {
-    build_fundamental_state_at(world, sku, world.world_time_ms)
+fn build_fundamental_inputs_at(world: &World, sku: &str, demand_at_ms: i64) -> FundamentalInputs {
+    build_fundamental_inputs_at_with_fvm(world, sku, demand_at_ms, None)
 }
 
 #[allow(clippy::too_many_lines)]
-fn build_fundamental_state_at(
+fn build_fundamental_inputs_at_with_fvm(
     world: &World,
     sku: &str,
     demand_at_ms: i64,
-) -> (FundamentalInputs, FundamentalAnchor) {
+    precomputed_fvm: Option<i64>,
+) -> FundamentalInputs {
     let cfg = &world.rules.simulation.fundamentals;
     if !cfg.enabled {
-        let inputs = market_only_inputs(world, sku);
-        let mut anchor = anchor_from_final_inputs(&inputs);
-        anchor.inputs = inputs.clone();
-        return (inputs, anchor);
+        return market_only_inputs(world, sku);
     }
-    let meta = world.catalog.sku(sku).cloned();
-    let base = meta
-        .as_ref()
-        .and_then(|meta| world.catalog.base(&meta.base_id))
-        .cloned();
+    let meta = world.catalog.sku(sku);
+    let base = meta.and_then(|meta| world.catalog.base(&meta.base_id));
     let market_reference = market_basis_price_cents(world, sku);
-    let market_fvm = world.sku_fvm_cents(sku).max(1);
+    let market_fvm = precomputed_fvm
+        .unwrap_or_else(|| world.sku_fvm_cents(sku))
+        .max(1);
 
     // Container/key economics.
     let container = world
         .catalog
         .container_by_sku(sku)
-        .or_else(|| world.catalog.container_by_id(sku))
-        .cloned();
+        .or_else(|| world.catalog.container_by_id(sku));
     let mut container_cost = 0i64;
     let mut key_cost = 0i64;
     let mut container_drop_ev = None;
@@ -579,15 +574,15 @@ fn build_fundamental_state_at(
     let mut trade_up_required = None;
     let mut trade_up_output_ev = None;
     let mut trade_up_parity_bps = 0i64;
-    if let (Some(meta), Some(base)) = (meta.as_ref(), base.as_ref())
+    if let (Some(meta), Some(base)) = (meta, base)
         && !meta.stackable
         && base.item_type == "skin"
         && !matches!(meta.category.as_str(), "knives" | "gloves" | "agents")
         && !base.rarity.contains("contraband")
     {
         let stat_trak = meta.edition.as_deref() == Some("stattrak");
-        if let Some((output_ev, _output_rarity, required_inputs)) =
-            crate::items::tradeup::expected_trade_up_output_with_price(
+        if let Some((output_ev, required_inputs)) =
+            crate::items::tradeup::expected_trade_up_output_value_with_price(
                 world,
                 &meta.rarity,
                 meta.collection.as_deref(),
@@ -610,11 +605,8 @@ fn build_fundamental_state_at(
         }
     }
     // Sticker craft/apply valuation uplift.
-    let is_sticker = meta.as_ref().is_some_and(|meta| {
-        meta.category == "stickers"
-            || base
-                .as_ref()
-                .is_some_and(|base| base.item_type == "sticker")
+    let is_sticker = meta.is_some_and(|meta| {
+        meta.category == "stickers" || base.is_some_and(|base| base.item_type == "sticker")
     });
     let (sticker_uplift_cents, sticker_tier_rate_bps) = if is_sticker {
         (
@@ -626,18 +618,33 @@ fn build_fundamental_state_at(
     };
 
     // Intrinsic expected value (games/value single source of truth).
-    let intrinsic_expected_value = if meta.as_ref().is_some_and(|meta| meta.stackable) {
+    let intrinsic_expected_value = if meta.is_some_and(|meta| meta.stackable) {
         market_reference
     } else {
-        crate::games::expected_intrinsic_sku_value_cents(
-            &world.catalog,
-            &world.rules.crafting,
-            sku,
-            market_reference,
-        )
-        .ok()
-        .filter(|value| *value > 0)
-        .unwrap_or(market_reference)
+        let cached = world
+            .games_catalog
+            .cached_expected_premiums_bps_exact(&world.rules.crafting, sku)
+            .ok()
+            .and_then(|(float_num, float_den, pattern_num, pattern_den)| {
+                crate::games::value::expected_intrinsic_value_cents_from_premiums(
+                    &world.rules.crafting,
+                    market_reference,
+                    (float_num, float_den),
+                    (pattern_num, pattern_den),
+                )
+                .ok()
+            });
+        cached.filter(|value| *value > 0).unwrap_or_else(|| {
+            crate::games::expected_intrinsic_sku_value_cents(
+                &world.catalog,
+                &world.rules.crafting,
+                sku,
+                market_reference,
+            )
+            .ok()
+            .filter(|value| *value > 0)
+            .unwrap_or(market_reference)
+        })
     }
     .max(1);
 
@@ -653,19 +660,10 @@ fn build_fundamental_state_at(
     });
 
     // Real ledger supply/floats and sparse flows.
-    let supply = world
-        .supply_ledger
-        .sku_supply(sku)
-        .cloned()
-        .unwrap_or_default();
-    let live_units = supply.live_units();
-    let float_units = live_units.saturating_sub(supply.house_units);
-    let flow = world
-        .fundamentals
-        .skus
-        .get(sku)
-        .cloned()
-        .unwrap_or_default();
+    let supply = world.supply_ledger.sku_supply(sku);
+    let live_units = supply.map_or(0, crate::inventory::SkuSupply::live_units);
+    let float_units = live_units.saturating_sub(supply.map_or(0, |supply| supply.house_units));
+    let flow = world.fundamentals.skus.get(sku);
     let supply_pressure_bps = world.fundamental_pressure_bps(sku);
     let demand_cycle_bps = world.demand_cycle_bps_at(sku, demand_at_ms);
     let demand_shock_bps = world.demand_shock_bps_at(sku, demand_at_ms);
@@ -674,18 +672,20 @@ fn build_fundamental_state_at(
         .clamp(-10_000, 10_000);
     let scarcity_cap = clamp_cfg_weight(cfg.scarcity_weight_bps);
     let rarity_tier = meta
-        .as_ref()
         .and_then(|meta| world.catalog.rarity_tier(&meta.rarity))
         .unwrap_or(0)
         .max(0);
     let rarity_bps = rarity_tier.saturating_mul(100).min(1_000);
-    let wear = meta.as_ref().and_then(|meta| meta.wear.clone());
+    let wear = meta.and_then(|meta| meta.wear.clone());
     let wear_bps = wear_scarcity_bps(wear.as_deref());
+    let lazy_house_issued_units = supply.map_or(0, |supply| supply.lazy_house_issued_units);
+    let house_units = supply.map_or(0, |supply| supply.house_units);
+    let unique_units = supply.map_or(0, |supply| supply.unique_units);
     // Lazy baseline issuance is unmaterialized future house capacity (potential
     // supply), so a deficit of live units vs the plan lowers scarcity rather
     // than acting as artificial scarcity. Live supply above plan is positive.
-    let baseline_bps = if supply.lazy_house_issued_units > 0 {
-        let baseline = i64::try_from(supply.lazy_house_issued_units)
+    let baseline_bps = if lazy_house_issued_units > 0 {
+        let baseline = i64::try_from(lazy_house_issued_units)
             .unwrap_or(i64::MAX)
             .max(1);
         let live = i64::try_from(live_units).unwrap_or(i64::MAX);
@@ -695,7 +695,7 @@ fn build_fundamental_state_at(
         0
     };
     let house_share_bps = if live_units > 0 {
-        let house = i64::try_from(supply.house_units).unwrap_or(i64::MAX);
+        let house = i64::try_from(house_units).unwrap_or(i64::MAX);
         let live = i64::try_from(live_units).unwrap_or(i64::MAX).max(1);
         crate::valuation::mul_div_sat(house, 10_000, live)
     } else {
@@ -731,10 +731,10 @@ fn build_fundamental_state_at(
         armory_offer_cost_credits,
         supply_live_units: live_units,
         supply_float_units: float_units,
-        supply_unique_units: supply.unique_units,
-        supply_lazy_baseline_units: supply.lazy_house_issued_units,
-        flow_minted_units: flow.minted_units,
-        flow_burned_units: flow.burned_units,
+        supply_unique_units: unique_units,
+        supply_lazy_baseline_units: lazy_house_issued_units,
+        flow_minted_units: flow.map_or(0, |flow| flow.minted_units),
+        flow_burned_units: flow.map_or(0, |flow| flow.burned_units),
         rarity_tier,
         wear,
         case_weight_bps: 0,
@@ -765,18 +765,16 @@ fn build_fundamental_state_at(
         0
     };
     // Single weight-finalization path (proportional normalization + market
-    // remainder) and single anchor computation shared by inputs/anchor reads.
+    // remainder); anchor computation is shared by inputs/anchor reads.
     assert_weight_partition(&mut inputs);
-    let mut anchor = anchor_from_final_inputs(&inputs);
-    inputs.fundamental_value_cents = anchor.anchor_cents;
-    anchor.inputs = inputs.clone();
-    (inputs, anchor)
+    inputs
 }
 
 /// Builds the deterministic [`FundamentalInputs`] read model for `sku`.
 #[must_use]
 pub fn fundamental_inputs(world: &World, sku: &str) -> FundamentalInputs {
-    build_fundamental_state(world, sku).0
+    let inputs = build_fundamental_inputs_at(world, sku, world.world_time_ms);
+    anchor_from_final_inputs(inputs).inputs
 }
 
 /// Computes a fundamental anchor from explicit inputs without world access.
@@ -785,7 +783,7 @@ pub fn fundamental_inputs(world: &World, sku: &str) -> FundamentalInputs {
 /// back to the market reference/FVM and stay finite, positive and bounded.
 #[must_use]
 pub fn compute_fundamental_anchor_from_inputs(inputs: &FundamentalInputs) -> FundamentalAnchor {
-    anchor_from_final_inputs(inputs)
+    anchor_from_final_inputs(inputs.clone())
 }
 
 /// Computes the deterministic, finite, positive and bounded fundamental anchor
@@ -793,7 +791,25 @@ pub fn compute_fundamental_anchor_from_inputs(inputs: &FundamentalInputs) -> Fun
 /// and current market reference/FVM.
 #[must_use]
 pub fn compute_fundamental_anchor(world: &World, sku: &str) -> FundamentalAnchor {
-    build_fundamental_state(world, sku).1
+    let inputs = build_fundamental_inputs_at(world, sku, world.world_time_ms);
+    anchor_from_final_inputs(inputs)
+}
+
+/// Computes the fundamental anchor when the caller already resolved the
+/// current FVM (avoids a duplicate derived-market lookup).
+#[must_use]
+pub(crate) fn compute_fundamental_anchor_with_fvm(
+    world: &World,
+    sku: &str,
+    market_fvm_cents: i64,
+) -> FundamentalAnchor {
+    let inputs = build_fundamental_inputs_at_with_fvm(
+        world,
+        sku,
+        world.world_time_ms,
+        Some(market_fvm_cents),
+    );
+    anchor_from_final_inputs(inputs)
 }
 
 impl World {
@@ -1063,7 +1079,7 @@ impl World {
                     .unwrap_or(i64::MAX)
                     .saturating_mul(step_ms),
             );
-            let anchor = build_fundamental_state_at(self, sku, at_ms).1;
+            let anchor = anchor_from_final_inputs(build_fundamental_inputs_at(self, sku, at_ms));
             points.push(FundamentalSeriesPoint {
                 at_ms,
                 anchor_cents: anchor.anchor_cents,

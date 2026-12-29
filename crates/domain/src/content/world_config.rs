@@ -150,6 +150,11 @@ impl ClockConfig {
                 "clock.speed_presets must be strictly ascending",
             ));
         }
+        if self.speed_presets.iter().any(|speed| *speed > self.tick_ms) {
+            return Err(invalid_config(
+                "clock.speed_presets must not exceed clock.tick_ms",
+            ));
+        }
         if self.offline_catchup_speed != 1 {
             return Err(invalid_config("clock.offline_catchup_speed must be 1"));
         }
@@ -228,6 +233,13 @@ mod tests {
         assert_invalid_clock(
             |clock| clock.speed_presets = vec![1, 5, 5],
             "clock.speed_presets must be strictly ascending",
+        );
+        assert_invalid_clock(
+            |clock| {
+                clock.tick_ms = 10;
+                clock.speed_presets = vec![1, 5, 11];
+            },
+            "clock.speed_presets must not exceed clock.tick_ms",
         );
         assert_invalid_clock(
             |clock| clock.offline_catchup_speed = 2,

@@ -443,8 +443,17 @@ impl crate::world::World {
             escrow: taker_escrow,
             peg_offset_bps: parsed.peg_offset_bps,
         };
-        let trades =
-            self.run_taker_matching(&mut taker, price_limit, parsed.quote_id.as_deref(), now_ms)?;
+        // A simulation with zero fills proves this taker cannot cross either
+        // the real book or derived desk levels; skip rebuilding the derived
+        // ladder during execution in that case.
+        let need_derived_levels = !sim.fills.is_empty();
+        let trades = self.run_taker_matching(
+            &mut taker,
+            price_limit,
+            parsed.quote_id.as_deref(),
+            need_derived_levels,
+            now_ms,
+        )?;
         let (order, iceberg) = self.finalize_taker(taker, now_ms)?;
         if matches!(
             order.status,
@@ -471,6 +480,8 @@ impl crate::world::World {
         if touched_market_maker {
             self.market_maker_after_trade(now_ms);
         }
+        // Fills settle with deferred accounting so each unique counterparty
+        // across the whole taker walk is projected exactly once here.
         let mut affected = vec![owner_id.to_string()];
         for trade in &trades {
             if !affected.contains(&trade.buyer_id) {
@@ -495,13 +506,15 @@ impl crate::world::World {
         taker: &mut TakerState,
         price_limit: Option<i64>,
         selected_quote_id: Option<&str>,
+        need_derived_levels: bool,
         now_ms: i64,
     ) -> Result<Vec<TradeView>, WorldError> {
         let opposite_side = taker.side.opposite();
         // Freeze the derived ladder once for the whole taker walk so preview
         // and execution consume identical levels/prices/quote ids even when
-        // fills later change desk inventory skew/generation.
-        let mut derived_levels = if self.liquidity_executable_enabled() {
+        // fills later change desk inventory skew/generation. When simulation
+        // produced no fills at all, execution cannot fill this walk either.
+        let mut derived_levels = if need_derived_levels && self.liquidity_executable_enabled() {
             let book = self.liquidity_book(&taker.sku)?;
             let levels = match opposite_side {
                 OrderSide::Buy => book.bids,
@@ -732,6 +745,8 @@ impl crate::world::World {
         {
             self.market_maker_after_trade(request.now_ms);
         }
+        self.refresh_agent_accounting_if_bot(&trade.buyer_id);
+        self.refresh_agent_accounting_if_bot(&trade.seller_id);
         Ok(trade)
     }
 
@@ -827,7 +842,7 @@ impl crate::world::World {
         if let Some(iceberg) = &taker.iceberg_id {
             related_ids.push(iceberg.clone());
         }
-        let trade = self.settle_fill(
+        let trade = self.settle_fill_deferred(
             &FillParams {
                 buyer_id: &buyer_id,
                 seller_id: &seller_id,
@@ -938,6 +953,72 @@ mod tests {
             injected.to_snapshot_value().expect("injected snapshot"),
             expected,
             "failed in-place order must roll back and replay identically"
+        );
+    }
+
+    #[test]
+    fn in_place_tick_order_failure_replays_prior_ticks_in_checkpoint_window() {
+        let mut baseline = populated_world(779);
+        for _ in 0..5 {
+            baseline.advance_ticks(1);
+        }
+        let expected = baseline.to_snapshot_value().expect("baseline snapshot");
+
+        let mut injected = populated_world(779);
+        for _ in 0..4 {
+            injected.advance_ticks(1);
+        }
+        assert!(injected.tick_checkpoint_snapshot.is_some());
+        INJECTED_ORDER_FAILURE_FIRED.with(|flag| flag.set(false));
+        FAIL_NEXT_ORDER_AFTER_MUTATION.with(|flag| flag.set(true));
+        injected.advance_ticks(1);
+
+        assert!(
+            INJECTED_ORDER_FAILURE_FIRED.with(std::cell::Cell::get),
+            "fifth tick must execute at least one in-place order"
+        );
+        assert!(!injected.tick_in_progress);
+        assert!(!injected.tick_safe_mode);
+        assert!(!injected.order_mutation_started);
+        assert_eq!(
+            injected.to_snapshot_value().expect("injected snapshot"),
+            expected,
+            "checkpoint rollback must replay prior window ticks before safe retry"
+        );
+    }
+
+    #[test]
+    fn in_place_tick_order_failure_refreshes_checkpoint_after_external_partition_mutation() {
+        let mut baseline = populated_world(780);
+        baseline.advance_ticks(2);
+        let now = baseline.world_time_ms;
+        let _ = baseline.create_profile(
+            "External Mutation",
+            domain::enums::Difficulty::Standard,
+            None,
+            now,
+        );
+        baseline.advance_ticks(1);
+        let expected = baseline.to_snapshot_value().expect("baseline snapshot");
+
+        let mut injected = populated_world(780);
+        injected.advance_ticks(2);
+        let now = injected.world_time_ms;
+        let _ = injected.create_profile(
+            "External Mutation",
+            domain::enums::Difficulty::Standard,
+            None,
+            now,
+        );
+        INJECTED_ORDER_FAILURE_FIRED.with(|flag| flag.set(false));
+        FAIL_NEXT_ORDER_AFTER_MUTATION.with(|flag| flag.set(true));
+        injected.advance_ticks(1);
+
+        assert!(INJECTED_ORDER_FAILURE_FIRED.with(std::cell::Cell::get));
+        assert_eq!(
+            injected.to_snapshot_value().expect("injected snapshot"),
+            expected,
+            "external CowSlot mutation must invalidate the old checkpoint window"
         );
     }
 

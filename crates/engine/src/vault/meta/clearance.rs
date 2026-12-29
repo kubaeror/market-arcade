@@ -51,30 +51,62 @@ impl crate::world::World {
                 if candidates.len() >= MAX_VIRTUAL_CLEARANCE_CANDIDATES {
                     break;
                 }
-                if !self.is_sku_promo_eligible(sku) {
+                if !self.catalog.sku_meta_is_tradable(meta)
+                    || !self.catalog.sku_meta_is_retail_sellable(meta)
+                {
                     continue;
                 }
                 if active_skus.contains(sku.as_str()) {
                     continue;
                 }
-                let stock = self.vault_stock_units(sku);
+                let supply_tier = self.market.supply_tiers.get(sku).copied();
+                let stock = if let Some(stock) = self.vault.stock_units.get(sku) {
+                    *stock
+                } else {
+                    crate::vault::virtual_stock::virtual_base_stock_with_tier_for_category(
+                        self.seed,
+                        &self.rules.vault,
+                        sku,
+                        meta.stackable,
+                        &meta.category,
+                        supply_tier,
+                    )
+                };
                 if stock == 0 {
                     continue;
                 }
-                let state = self.vault_effective_sku_state(sku);
-                if !self.vault_promo_cooldown_elapsed(state.last_promo_at_ms, now) {
+                let (target_micro, last_promo_at_ms, sold) =
+                    if let Some(state) = self.vault.skus.get(sku) {
+                        let sold = state
+                            .recent_sales
+                            .iter()
+                            .filter(|sample| sample.at_ms > cutoff)
+                            .map(|sample| sample.qty)
+                            .fold(0u64, u64::saturating_add);
+                        (
+                            state.target_units_micro.max(1_000_000),
+                            state.last_promo_at_ms,
+                            sold,
+                        )
+                    } else {
+                        let target_micro = crate::vault::virtual_stock::target_units_micro_for_sku(
+                            &self.rules.vault,
+                            self.seed,
+                            sku,
+                            meta.stackable,
+                            &meta.category,
+                            &meta.liquidity_tier,
+                            supply_tier,
+                        )
+                        .max(1_000_000);
+                        (target_micro, None, 0)
+                    };
+                if !self.vault_promo_cooldown_elapsed(last_promo_at_ms, now) {
                     continue;
                 }
-                let target_micro = state.target_units_micro.max(1_000_000);
                 let soft =
                     u64::try_from((mul_div_sat(target_micro, k_soft, 10_000) / 1_000_000).max(1))
                         .unwrap_or(1);
-                let sold: u64 = state
-                    .recent_sales
-                    .iter()
-                    .filter(|sample| sample.at_ms > cutoff)
-                    .map(|sample| sample.qty)
-                    .fold(0u64, u64::saturating_add);
                 let days = if sold == 0 {
                     crate::vault::intake::NO_SALES_DAYS_OF_SUPPLY
                 } else {

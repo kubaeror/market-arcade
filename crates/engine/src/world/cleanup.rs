@@ -366,6 +366,10 @@ impl crate::world::World {
             .filter(|ad| ad.status == WantedStatus::Open && self.wanted_ad_targets_non_tradable(ad))
             .map(|ad| ad.id.clone())
             .collect();
+        let had_wanted_ads = !ad_ids.is_empty();
+        if had_wanted_ads {
+            self.bump_wanted_cache_epoch();
+        }
         for id in ad_ids {
             let Some(ad) = self.wanted.ads.get(&id).cloned() else {
                 continue;
@@ -398,6 +402,9 @@ impl crate::world::World {
                 stored.status = WantedStatus::Cancelled;
                 stats.cancelled_wanted_ads = stats.cancelled_wanted_ads.saturating_add(1);
             }
+        }
+        if had_wanted_ads {
+            self.bump_wanted_cache_epoch();
         }
 
         // 7. Live Lot House lots containing non-tradables (refund bids/return).

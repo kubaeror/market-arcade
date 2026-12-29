@@ -5,14 +5,14 @@
 //! persisted for T31/T32/T56/T60, archived when a firm retires/bankrupts, and
 //! drive bounded reputation, order-flow (spread) and partner-priority effects.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 
 use super::super::news::ArticleDraft;
 use super::super::state::{
     GazetteNpcRivalRow, MAX_NPC_RIVALRY_DAILY_GUARDS, MAX_NPC_RIVALRY_FIRMS_PER_SKU,
     MAX_NPC_RIVALRY_HISTORY, MAX_NPC_RIVALRY_PAIR_SKUS, MAX_NPC_RIVALRY_QUOTE_SKUS,
-    MAX_NPC_RIVALRY_RECORDS, MAX_NPC_RIVALRY_SKUS, NpcRivalryRecord, NpcRivalrySnapshot,
-    NpcRivalryStats, NpcRivalryView,
+    MAX_NPC_RIVALRY_RECORDS, MAX_NPC_RIVALRY_SKUS, NpcRivalryDailyGuard, NpcRivalryRecord,
+    NpcRivalrySnapshot, NpcRivalryStats, NpcRivalryView,
 };
 use crate::progression::time::day_index;
 use crate::world::World;
@@ -29,34 +29,161 @@ const NPC_RIVALRY_EFFECT_MIN_SCORE: i64 = 120;
 /// exchange peer selection (intense rivalry threshold; bounded 0..=500 bonus).
 const NPC_RIVALRY_PARTNER_MIN_SCORE: i64 = 2_000;
 
-#[derive(Default)]
+#[derive(Default, Clone)]
 struct FirmActivity {
     fills: u64,
     volume_cents: i64,
     quote_count: u64,
-    fill_skus: BTreeMap<String, (u64, i64, u64)>, // sku -> (fills, volume_cents, qty)
-    quote_skus: BTreeSet<String>,
+    fill_skus: HashMap<String, (u64, i64, u64)>, // sku -> (fills, volume_cents, qty)
+    quote_skus: HashSet<String>,
 }
 
 impl FirmActivity {
     fn add_fill(&mut self, sku: &str, qty: u64, gross_cents: i64) {
         self.fills = self.fills.saturating_add(1);
         self.volume_cents = self.volume_cents.saturating_add(gross_cents);
-        let entry = self.fill_skus.entry(sku.to_string()).or_insert((0, 0, 0));
-        entry.0 = entry.0.saturating_add(1);
-        entry.1 = entry.1.saturating_add(gross_cents);
-        entry.2 = entry.2.saturating_add(qty.max(1));
+        if let Some(entry) = self.fill_skus.get_mut(sku) {
+            entry.0 = entry.0.saturating_add(1);
+            entry.1 = entry.1.saturating_add(gross_cents);
+            entry.2 = entry.2.saturating_add(qty.max(1));
+        } else {
+            self.fill_skus
+                .insert(sku.to_string(), (1, gross_cents, qty.max(1)));
+        }
     }
 
     fn add_quote(&mut self, sku: &str) {
-        if self.quote_skus.insert(sku.to_string()) {
-            self.quote_count = self.quote_count.saturating_add(1);
+        if self.quote_skus.contains(sku) {
+            return;
         }
+        self.quote_skus.insert(sku.to_string());
+        self.quote_count = self.quote_count.saturating_add(1);
+    }
+}
+
+struct RivalryTapeContribution {
+    id: u64,
+    world_time_ms: i64,
+    buyer_firm: Option<String>,
+    seller_firm: Option<String>,
+    sku: String,
+    qty: u64,
+    gross_cents: i64,
+}
+
+/// Transient incremental cache of tape fill activity for the bounded rivalry
+/// rolling window. Rebuilt from the tape whenever the tape stops being an
+/// append/evict-front continuation of the cached sequence.
+#[derive(Default)]
+pub(crate) struct RivalryTapeCache {
+    valid: bool,
+    last_now_ms: i64,
+    last_processed_id: u64,
+    tape_next_id_seen: u64,
+    considered: VecDeque<RivalryTapeContribution>,
+    activity: HashMap<String, FirmActivity>,
+    sku_volume: HashMap<String, i64>,
+}
+
+impl RivalryTapeCache {
+    fn clear(&mut self) {
+        self.considered.clear();
+        self.activity.clear();
+        self.sku_volume.clear();
+        self.valid = false;
+    }
+}
+
+fn cache_add_contribution(
+    activity: &mut HashMap<String, FirmActivity>,
+    sku_volume: &mut HashMap<String, i64>,
+    considered: &mut VecDeque<RivalryTapeContribution>,
+    contribution: RivalryTapeContribution,
+) {
+    if let Some(firm) = &contribution.buyer_firm {
+        add_activity_fill(
+            activity,
+            sku_volume,
+            firm,
+            &contribution.sku,
+            contribution.qty,
+            contribution.gross_cents,
+        );
+    }
+    if let Some(firm) = &contribution.seller_firm {
+        add_activity_fill(
+            activity,
+            sku_volume,
+            firm,
+            &contribution.sku,
+            contribution.qty,
+            contribution.gross_cents,
+        );
+    }
+    considered.push_back(contribution);
+}
+
+fn cache_remove_contribution_firm(
+    activity: &mut HashMap<String, FirmActivity>,
+    sku_volume: &mut HashMap<String, i64>,
+    firm: &str,
+    sku: &str,
+    qty: u64,
+    gross_cents: i64,
+) {
+    if let Some(volume) = sku_volume.get_mut(sku) {
+        *volume = volume.saturating_sub(gross_cents);
+        if *volume == 0 {
+            sku_volume.remove(sku);
+        }
+    }
+    let mut remove_firm = false;
+    if let Some(data) = activity.get_mut(firm) {
+        data.fills = data.fills.saturating_sub(1);
+        data.volume_cents = data.volume_cents.saturating_sub(gross_cents);
+        if let Some(entry) = data.fill_skus.get_mut(sku) {
+            entry.0 = entry.0.saturating_sub(1);
+            entry.1 = entry.1.saturating_sub(gross_cents);
+            entry.2 = entry.2.saturating_sub(qty.max(1));
+            if entry.0 == 0 {
+                data.fill_skus.remove(sku);
+            }
+        }
+        remove_firm = data.fills == 0 && data.quote_count == 0 && data.fill_skus.is_empty();
+    }
+    if remove_firm {
+        activity.remove(firm);
+    }
+}
+
+fn cache_pop_front(cache: &mut RivalryTapeCache) {
+    let Some(contribution) = cache.considered.pop_front() else {
+        return;
+    };
+    if let Some(firm) = &contribution.buyer_firm {
+        cache_remove_contribution_firm(
+            &mut cache.activity,
+            &mut cache.sku_volume,
+            firm,
+            &contribution.sku,
+            contribution.qty,
+            contribution.gross_cents,
+        );
+    }
+    if let Some(firm) = &contribution.seller_firm {
+        cache_remove_contribution_firm(
+            &mut cache.activity,
+            &mut cache.sku_volume,
+            firm,
+            &contribution.sku,
+            contribution.qty,
+            contribution.gross_cents,
+        );
     }
 }
 
 struct SkuFirm {
-    firm_id: String,
+    firm_idx: usize,
     fills: u64,
     volume_cents: i64,
     qty: u64,
@@ -65,11 +192,15 @@ struct SkuFirm {
 
 #[derive(Default)]
 struct PairAccum {
-    firm_a: String,
-    firm_b: String,
-    shared_skus: BTreeSet<String>,
-    shared_fill_skus: BTreeSet<String>,
-    shared_quote_skus: BTreeSet<String>,
+    firm_a_idx: usize,
+    firm_b_idx: usize,
+    has_shared: bool,
+    shared_fill_skus: [u8; MAX_NPC_RIVALRY_SKUS],
+    shared_fill_len: usize,
+    shared_quote_skus: [u8; MAX_NPC_RIVALRY_SKUS],
+    shared_quote_len: usize,
+    top_sku_idx: Option<usize>,
+    top_sku_weight: i64,
     a_fills: u64,
     b_fills: u64,
     a_volume_cents: i64,
@@ -78,7 +209,51 @@ struct PairAccum {
     b_quotes: u64,
     price_dispersion_sum_bps: i64,
     price_dispersion_count: i64,
-    sku_weights: BTreeMap<String, i64>,
+}
+
+struct PairRanked {
+    firm_a_idx: usize,
+    firm_b_idx: usize,
+    top_sku_idx: Option<usize>,
+    shared_fill_skus: [u8; MAX_NPC_RIVALRY_SKUS],
+    shared_fill_len: usize,
+    shared_quote_skus: [u8; MAX_NPC_RIVALRY_SKUS],
+    shared_quote_len: usize,
+    a_fills: u64,
+    b_fills: u64,
+    a_volume_cents: i64,
+    b_volume_cents: i64,
+    a_liquidity_share_bps: i64,
+    b_liquidity_share_bps: i64,
+    price_war_bps: i64,
+    competition_score: i64,
+    intensity_bps: i64,
+}
+
+fn compare_pair_keys(
+    firm_ids: &[&str],
+    left: (usize, usize),
+    right: (usize, usize),
+) -> std::cmp::Ordering {
+    let left_a = firm_ids[left.0].bytes();
+    let left_b = firm_ids[left.1].bytes();
+    let right_a = firm_ids[right.0].bytes();
+    let right_b = firm_ids[right.1].bytes();
+    let mut left_iter = left_a.chain(std::iter::once(b'|')).chain(left_b);
+    let mut right_iter = right_a.chain(std::iter::once(b'|')).chain(right_b);
+    loop {
+        match (left_iter.next(), right_iter.next()) {
+            (Some(l), Some(r)) => {
+                let order = l.cmp(&r);
+                if order != std::cmp::Ordering::Equal {
+                    return order;
+                }
+            }
+            (Some(_), None) => return std::cmp::Ordering::Greater,
+            (None, Some(_)) => return std::cmp::Ordering::Less,
+            (None, None) => return std::cmp::Ordering::Equal,
+        }
+    }
 }
 
 struct PairCandidate {
@@ -99,27 +274,36 @@ struct PairCandidate {
     intensity_bps: i64,
 }
 
-fn canonical_pair(firm_a: &str, firm_b: &str) -> (String, String, String) {
-    if firm_a <= firm_b {
-        (
-            format!("{firm_a}|{firm_b}"),
-            firm_a.to_string(),
-            firm_b.to_string(),
-        )
+fn add_activity_fill(
+    activity: &mut HashMap<String, FirmActivity>,
+    sku_volume: &mut HashMap<String, i64>,
+    firm: &str,
+    sku: &str,
+    qty: u64,
+    gross_cents: i64,
+) {
+    if let Some(data) = activity.get_mut(firm) {
+        data.add_fill(sku, qty, gross_cents);
     } else {
-        (
-            format!("{firm_b}|{firm_a}"),
-            firm_b.to_string(),
-            firm_a.to_string(),
-        )
+        let mut data = FirmActivity::default();
+        data.add_fill(sku, qty, gross_cents);
+        activity.insert(firm.to_string(), data);
+    }
+    if let Some(volume) = sku_volume.get_mut(sku) {
+        *volume += gross_cents;
+    } else {
+        sku_volume.insert(sku.to_string(), gross_cents);
     }
 }
 
-fn truncate_skus(mut skus: Vec<String>) -> Vec<String> {
-    skus.sort();
-    skus.dedup();
-    skus.truncate(MAX_NPC_RIVALRY_SKUS);
-    skus
+fn add_activity_quote(activity: &mut HashMap<String, FirmActivity>, firm: &str, sku: &str) {
+    if let Some(data) = activity.get_mut(firm) {
+        data.add_quote(sku);
+    } else {
+        let mut data = FirmActivity::default();
+        data.add_quote(sku);
+        activity.insert(firm.to_string(), data);
+    }
 }
 
 impl World {
@@ -140,6 +324,94 @@ impl World {
         self.refresh_npc_rivalries(now_ms);
     }
 
+    fn rivalry_tape_aggregates(
+        &self,
+        now_ms: i64,
+        cutoff: i64,
+    ) -> (HashMap<String, FirmActivity>, HashMap<String, i64>) {
+        let mut cache = self
+            .transient_caches
+            .npc_tape
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let tape = &self.tape.entries;
+        let Some(front) = tape.iter().next() else {
+            cache.clear();
+            return (HashMap::new(), HashMap::new());
+        };
+        let first_id = front.id;
+        let last_id = tape.last().map_or(first_id, |entry| entry.id);
+        let next_id = self.tape.next_id;
+        let reset = !cache.valid
+            || now_ms < cache.last_now_ms
+            || next_id < cache.tape_next_id_seen
+            || last_id < cache.last_processed_id
+            || first_id > cache.last_processed_id.saturating_add(1);
+        if reset {
+            cache.clear();
+            cache.last_processed_id = first_id.saturating_sub(1);
+        }
+        loop {
+            let stale = cache.considered.front().is_some_and(|contribution| {
+                contribution.id < first_id || contribution.world_time_ms < cutoff
+            });
+            if !stale {
+                break;
+            }
+            cache_pop_front(&mut cache);
+        }
+        let start_index = if cache.last_processed_id >= first_id {
+            usize::try_from(cache.last_processed_id - first_id + 1).unwrap_or(tape.len())
+        } else {
+            0
+        };
+        for index in start_index..tape.len() {
+            let entry = &tape[index];
+            if entry.world_time_ms > now_ms {
+                break;
+            }
+            cache.last_processed_id = entry.id;
+            if entry.world_time_ms < cutoff {
+                continue;
+            }
+            let buyer_firm = self
+                .firm_id_for_actor_alias_ref(&entry.buyer_id)
+                .map(str::to_string);
+            let seller_firm = self
+                .firm_id_for_actor_alias_ref(&entry.seller_id)
+                .map(str::to_string);
+            if buyer_firm.is_some() && buyer_firm == seller_firm {
+                continue;
+            }
+            let contribution = RivalryTapeContribution {
+                id: entry.id,
+                world_time_ms: entry.world_time_ms,
+                buyer_firm,
+                seller_firm,
+                sku: entry.sku.clone(),
+                qty: entry.qty,
+                gross_cents: entry.gross_cents,
+            };
+            let RivalryTapeCache {
+                activity,
+                sku_volume,
+                considered,
+                ..
+            } = &mut *cache;
+            cache_add_contribution(activity, sku_volume, considered, contribution);
+            while cache.considered.len() > MAX_RIVALRY_SCAN_TAPE {
+                cache_pop_front(&mut cache);
+            }
+        }
+        while cache.considered.len() > MAX_RIVALRY_SCAN_TAPE {
+            cache_pop_front(&mut cache);
+        }
+        cache.valid = true;
+        cache.last_now_ms = now_ms;
+        cache.tape_next_id_seen = next_id;
+        (cache.activity.clone(), cache.sku_volume.clone())
+    }
+
     /// Forces a deterministic NPC rivalry refresh (public for tests/operator).
     #[allow(clippy::too_many_lines, clippy::similar_names)]
     pub fn refresh_npc_rivalries(&mut self, now_ms: i64) {
@@ -154,114 +426,79 @@ impl World {
         let max_tracked = usize::from(config.max_tracked_rivals_per_agent).max(1);
         let day = day_index(now_ms);
 
-        let mut activity: BTreeMap<String, FirmActivity> = BTreeMap::new();
-        let mut sku_volume: BTreeMap<String, i64> = BTreeMap::new();
-
-        // 1. Recent public tape fills within the bounded rolling window.
-        let mut tape_entries: Vec<&crate::tape::TapeEntry> = self
-            .tape
-            .entries
-            .iter()
-            .filter(|entry| entry.world_time_ms >= cutoff && entry.world_time_ms <= now_ms)
-            .collect();
-        if tape_entries.len() > MAX_RIVALRY_SCAN_TAPE {
-            let skip = tape_entries.len() - MAX_RIVALRY_SCAN_TAPE;
-            tape_entries.drain(0..skip);
-        }
-        for entry in &tape_entries {
-            let buyer_firm = self.firm_id_for_actor_alias(&entry.buyer_id);
-            let seller_firm = self.firm_id_for_actor_alias(&entry.seller_id);
-            if buyer_firm.is_some() && buyer_firm == seller_firm {
-                continue;
-            }
-            if let Some(firm) = buyer_firm {
-                activity.entry(firm).or_default().add_fill(
-                    &entry.sku,
-                    entry.qty,
-                    entry.gross_cents,
-                );
-                *sku_volume.entry(entry.sku.clone()).or_insert(0) += entry.gross_cents;
-            }
-            if let Some(firm) = seller_firm {
-                activity.entry(firm).or_default().add_fill(
-                    &entry.sku,
-                    entry.qty,
-                    entry.gross_cents,
-                );
-                *sku_volume.entry(entry.sku.clone()).or_insert(0) += entry.gross_cents;
-            }
-        }
+        // 1. Recent public tape fills within the bounded rolling window
+        // (incremental aggregate cache over the bounded tape history).
+        let (mut activity, sku_volume): (HashMap<String, FirmActivity>, HashMap<String, i64>) =
+            self.rivalry_tape_aggregates(now_ms, cutoff);
 
         // 2. Open real market orders (bounded deterministic scan by order id).
-        let mut sku_rank_score: BTreeMap<String, i64> = sku_volume.clone();
+        let mut sku_rank_score: HashMap<String, i64> = sku_volume.clone();
         let mut order_scanned = 0usize;
-        for order in self.market.orders.values() {
-            if order_scanned >= MAX_RIVALRY_SCAN_ORDERS {
-                break;
-            }
-            let Some(price_cents) = order.price_cents else {
-                continue;
-            };
-            if !order.status.is_open() {
-                continue;
-            }
-            order_scanned += 1;
-            let order_notional = price_cents
-                .max(1)
-                .saturating_mul(i64::try_from(order.remaining_qty.max(1)).unwrap_or(1))
-                .clamp(1, 10_000_000);
-            let current_rank = sku_rank_score.get(&order.sku).copied().unwrap_or(0);
-            sku_rank_score.insert(
-                order.sku.clone(),
-                current_rank.saturating_add(order_notional),
-            );
-            if let Some(firm) = self.firm_id_for_actor_alias(&order.owner_id) {
-                activity.entry(firm).or_default().add_quote(&order.sku);
+        {
+            for order in self.market.orders.values() {
+                if order_scanned >= MAX_RIVALRY_SCAN_ORDERS {
+                    break;
+                }
+                let Some(price_cents) = order.price_cents else {
+                    continue;
+                };
+                if !order.status.is_open() {
+                    continue;
+                }
+                order_scanned += 1;
+                let order_notional = price_cents
+                    .max(1)
+                    .saturating_mul(i64::try_from(order.remaining_qty.max(1)).unwrap_or(1))
+                    .clamp(1, 10_000_000);
+                if let Some(score) = sku_rank_score.get_mut(&order.sku) {
+                    *score = score.saturating_add(order_notional);
+                } else {
+                    sku_rank_score.insert(order.sku.clone(), order_notional);
+                }
+                if let Some(firm) = self.firm_id_for_actor_alias_ref(&order.owner_id) {
+                    add_activity_quote(&mut activity, firm, &order.sku);
+                }
             }
         }
 
         // 3. Derived executable desk quotes for the ranked top activity SKUs
         // (flow/order-ranked, never lexicographic BTreeSet order). Quote-only
         // opportunities are filled from a deterministic tradable sample.
-        let mut ranked_skus: Vec<(i64, String)> = sku_rank_score
-            .iter()
-            .map(|(sku, score)| (*score, sku.clone()))
-            .collect();
-        ranked_skus.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
-        let mut quote_skus: Vec<String> = ranked_skus
-            .into_iter()
-            .take(MAX_NPC_RIVALRY_QUOTE_SKUS)
-            .map(|(_, sku)| sku)
-            .collect();
-        if quote_skus.len() < MAX_NPC_RIVALRY_QUOTE_SKUS {
-            let needed = MAX_NPC_RIVALRY_QUOTE_SKUS - quote_skus.len();
-            let existing: BTreeSet<&str> = quote_skus.iter().map(String::as_str).collect();
-            let mut sample: Vec<String> = self
-                .catalog
-                .skus
-                .keys()
-                .filter(|sku| self.is_sku_tradable(sku) && !existing.contains(sku.as_str()))
-                .take(needed)
-                .cloned()
+        {
+            let mut ranked_skus: Vec<(i64, String)> = sku_rank_score
+                .iter()
+                .map(|(sku, score)| (*score, sku.clone()))
                 .collect();
-            sample.sort();
-            quote_skus.extend(sample);
-            quote_skus.truncate(MAX_NPC_RIVALRY_QUOTE_SKUS);
-        }
-        if self.liquidity_executable_enabled() {
-            for sku in &quote_skus {
-                if !self.is_sku_tradable(sku) {
-                    continue;
-                }
-                let Ok(book) = self.liquidity_book(sku) else {
-                    continue;
-                };
-                if !book.executable {
-                    continue;
-                }
-                for level in book.levels() {
-                    if let Some(firm) = self.firm_id_for_actor_alias(&level.owner_id) {
-                        activity.entry(firm).or_default().add_quote(sku);
+            ranked_skus.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
+            let mut quote_skus: Vec<String> = ranked_skus
+                .into_iter()
+                .take(MAX_NPC_RIVALRY_QUOTE_SKUS)
+                .map(|(_, sku)| sku)
+                .collect();
+            if quote_skus.len() < MAX_NPC_RIVALRY_QUOTE_SKUS {
+                let needed = MAX_NPC_RIVALRY_QUOTE_SKUS - quote_skus.len();
+                let existing: BTreeSet<&str> = quote_skus.iter().map(String::as_str).collect();
+                let mut sample: Vec<String> = self
+                    .catalog
+                    .skus
+                    .keys()
+                    .filter(|sku| self.is_sku_tradable(sku) && !existing.contains(sku.as_str()))
+                    .take(needed)
+                    .cloned()
+                    .collect();
+                sample.sort();
+                quote_skus.extend(sample);
+                quote_skus.truncate(MAX_NPC_RIVALRY_QUOTE_SKUS);
+            }
+            if self.liquidity_executable_enabled() {
+                for sku in &quote_skus {
+                    if !self.is_sku_tradable(sku) {
+                        continue;
+                    }
+                    for owner_id in self.liquidity_quote_owners(sku) {
+                        if let Some(firm) = self.firm_id_for_actor_alias_ref(owner_id) {
+                            add_activity_quote(&mut activity, firm, sku);
+                        }
                     }
                 }
             }
@@ -269,13 +506,13 @@ impl World {
 
         // 4. Build one explicitly ranked, deduplicated pair-SKU list capped at
         // MAX_NPC_RIVALRY_PAIR_SKUS (fill volume + real quote presence).
-        let mut quote_presence: BTreeMap<String, i64> = BTreeMap::new();
+        let mut quote_presence: HashMap<String, i64> = HashMap::new();
         for data in activity.values() {
             for sku in &data.quote_skus {
                 *quote_presence.entry(sku.clone()).or_insert(0) += 1;
             }
         }
-        let mut candidate_skus: BTreeSet<String> = sku_volume.keys().cloned().collect();
+        let mut candidate_skus: HashSet<String> = sku_volume.keys().cloned().collect();
         candidate_skus.extend(quote_presence.keys().cloned());
         let mut pair_rank: Vec<(i64, String)> = candidate_skus
             .into_iter()
@@ -291,50 +528,63 @@ impl World {
             })
             .collect();
         pair_rank.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
-        let pair_sku_set: BTreeSet<String> = pair_rank
+        let mut pair_skus: Vec<String> = pair_rank
             .into_iter()
             .take(MAX_NPC_RIVALRY_PAIR_SKUS)
             .map(|(_, sku)| sku)
             .collect();
-        let mut sku_firm_map: BTreeMap<(String, String), SkuFirm> = BTreeMap::new();
+        pair_skus.sort();
+        let sku_index: HashMap<&str, usize> = pair_skus
+            .iter()
+            .enumerate()
+            .map(|(index, sku)| (sku.as_str(), index))
+            .collect();
+        let mut firm_ids: Vec<&str> = activity
+            .keys()
+            .map(String::as_str)
+            .filter(|firm_id| self.firm_is_active(firm_id))
+            .collect();
+        firm_ids.sort_unstable();
+        let firm_index: HashMap<&str, usize> = firm_ids
+            .iter()
+            .enumerate()
+            .map(|(index, firm_id)| (*firm_id, index))
+            .collect();
+        let mut sku_firms: Vec<Vec<SkuFirm>> = (0..pair_skus.len()).map(|_| Vec::new()).collect();
         for (firm_id, data) in &activity {
+            let Some(&firm_idx) = firm_index.get(firm_id.as_str()) else {
+                continue;
+            };
             for (sku, fill) in &data.fill_skus {
-                if !pair_sku_set.contains(sku) {
+                let Some(&sku_idx) = sku_index.get(sku.as_str()) else {
                     continue;
-                }
-                sku_firm_map.insert(
-                    (sku.clone(), firm_id.clone()),
-                    SkuFirm {
-                        firm_id: firm_id.clone(),
-                        fills: fill.0,
-                        volume_cents: fill.1,
-                        qty: fill.2,
-                        quoted: data.quote_skus.contains(sku),
-                    },
-                );
+                };
+                sku_firms[sku_idx].push(SkuFirm {
+                    firm_idx,
+                    fills: fill.0,
+                    volume_cents: fill.1,
+                    qty: fill.2,
+                    quoted: data.quote_skus.contains(sku),
+                });
             }
             for sku in &data.quote_skus {
-                if !pair_sku_set.contains(sku) || data.fill_skus.contains_key(sku) {
+                let Some(&sku_idx) = sku_index.get(sku.as_str()) else {
+                    continue;
+                };
+                if data.fill_skus.contains_key(sku) {
                     continue;
                 }
-                sku_firm_map.insert(
-                    (sku.clone(), firm_id.clone()),
-                    SkuFirm {
-                        firm_id: firm_id.clone(),
-                        fills: 0,
-                        volume_cents: 0,
-                        qty: 0,
-                        quoted: true,
-                    },
-                );
+                sku_firms[sku_idx].push(SkuFirm {
+                    firm_idx,
+                    fills: 0,
+                    volume_cents: 0,
+                    qty: 0,
+                    quoted: true,
+                });
             }
         }
-        let mut sku_firms: BTreeMap<String, Vec<SkuFirm>> = BTreeMap::new();
-        for ((sku, _), entry) in sku_firm_map {
-            sku_firms.entry(sku).or_default().push(entry);
-        }
-        let mut pair_map: BTreeMap<String, PairAccum> = BTreeMap::new();
-        for (sku, mut firms) in sku_firms {
+        let mut pair_map: HashMap<(usize, usize), PairAccum> = HashMap::new();
+        for (sku_idx, mut firms) in sku_firms.into_iter().enumerate() {
             if firms.len() < 2 {
                 continue;
             }
@@ -342,36 +592,39 @@ impl World {
                 b.volume_cents
                     .cmp(&a.volume_cents)
                     .then_with(|| b.quoted.cmp(&a.quoted))
-                    .then_with(|| a.firm_id.cmp(&b.firm_id))
+                    .then_with(|| firm_ids[a.firm_idx].cmp(firm_ids[b.firm_idx]))
             });
             firms.truncate(MAX_NPC_RIVALRY_FIRMS_PER_SKU);
             for i in 0..firms.len() {
                 for j in (i + 1)..firms.len() {
                     let left = &firms[i];
                     let right = &firms[j];
-                    if left.firm_id == right.firm_id
-                        || !self.firm_is_active(&left.firm_id)
-                        || !self.firm_is_active(&right.firm_id)
-                    {
+                    if left.firm_idx == right.firm_idx {
                         continue;
                     }
-                    let (key, a_firm, b_firm) = canonical_pair(&left.firm_id, &right.firm_id);
-                    let (a, b) = if left.firm_id == a_firm {
+                    let (a, b) = if left.firm_idx < right.firm_idx {
                         (left, right)
                     } else {
                         (right, left)
                     };
-                    let acc = pair_map.entry(key).or_insert_with(|| PairAccum {
-                        firm_a: a_firm,
-                        firm_b: b_firm,
-                        ..PairAccum::default()
-                    });
-                    acc.shared_skus.insert(sku.clone());
-                    if a.fills > 0 && b.fills > 0 {
-                        acc.shared_fill_skus.insert(sku.clone());
+                    let acc =
+                        pair_map
+                            .entry((a.firm_idx, b.firm_idx))
+                            .or_insert_with(|| PairAccum {
+                                firm_a_idx: a.firm_idx,
+                                firm_b_idx: b.firm_idx,
+                                ..PairAccum::default()
+                            });
+                    acc.has_shared = true;
+                    if a.fills > 0 && b.fills > 0 && acc.shared_fill_len < MAX_NPC_RIVALRY_SKUS {
+                        acc.shared_fill_skus[acc.shared_fill_len] =
+                            u8::try_from(sku_idx).unwrap_or(u8::MAX);
+                        acc.shared_fill_len += 1;
                     }
-                    if a.quoted && b.quoted {
-                        acc.shared_quote_skus.insert(sku.clone());
+                    if a.quoted && b.quoted && acc.shared_quote_len < MAX_NPC_RIVALRY_SKUS {
+                        acc.shared_quote_skus[acc.shared_quote_len] =
+                            u8::try_from(sku_idx).unwrap_or(u8::MAX);
+                        acc.shared_quote_len += 1;
                     }
                     acc.a_fills = acc.a_fills.saturating_add(a.fills);
                     acc.b_fills = acc.b_fills.saturating_add(b.fills);
@@ -394,9 +647,14 @@ impl World {
                         })
                         .saturating_add(if a.quoted && b.quoted { 20_000 } else { 0 })
                         .max(1);
-                    let current_weight = acc.sku_weights.get(&sku).copied().unwrap_or(0);
-                    acc.sku_weights
-                        .insert(sku.clone(), current_weight.saturating_add(sku_weight));
+                    if acc.top_sku_idx.is_none()
+                        || sku_weight > acc.top_sku_weight
+                        || (sku_weight == acc.top_sku_weight
+                            && sku_idx < acc.top_sku_idx.unwrap_or(usize::MAX))
+                    {
+                        acc.top_sku_idx = Some(sku_idx);
+                        acc.top_sku_weight = sku_weight;
+                    }
                     if a.fills > 0 && b.fills > 0 && a.qty > 0 && b.qty > 0 {
                         let avg_a = a.volume_cents / i64::try_from(a.qty.max(1)).unwrap_or(1);
                         let avg_b = b.volume_cents / i64::try_from(b.qty.max(1)).unwrap_or(1);
@@ -417,26 +675,11 @@ impl World {
 
         // 5. Convert accumulators to bounded stats and select top pairs with
         // per-firm tracked rival caps.
-        let mut candidates: Vec<PairCandidate> = Vec::new();
-        for (key, acc) in &pair_map {
-            if acc.shared_skus.is_empty() {
+        let mut candidates: Vec<PairRanked> = Vec::new();
+        for acc in pair_map.into_values() {
+            if !acc.has_shared {
                 continue;
             }
-            let shared_fill_skus = truncate_skus(acc.shared_fill_skus.iter().cloned().collect());
-            let shared_quote_skus = truncate_skus(acc.shared_quote_skus.iter().cloned().collect());
-            let top_sku = acc
-                .sku_weights
-                .iter()
-                .fold(None::<(i64, &String)>, |best, (sku, weight)| match best {
-                    Some((best_weight, best_sku))
-                        if best_weight > *weight
-                            || (best_weight == *weight && best_sku.as_str() <= sku.as_str()) =>
-                    {
-                        Some((best_weight, best_sku))
-                    }
-                    _ => Some((*weight, sku)),
-                })
-                .map(|(_, sku)| sku.clone());
             let total_volume = acc.a_volume_cents.saturating_add(acc.b_volume_cents).max(0);
             let (a_share, b_share) = if total_volume > 0 {
                 let a = i64::try_from(
@@ -464,26 +707,26 @@ impl World {
             } else {
                 0
             };
-            let quote_pressure = i64::try_from(shared_quote_skus.len())
+            let quote_pressure = i64::try_from(acc.shared_quote_len)
                 .unwrap_or(0)
                 .saturating_mul(150)
                 .min(2_000);
             let price_war_bps = dispersion.saturating_add(quote_pressure).clamp(0, 5_000);
-            let intensity_bps = (i64::try_from(shared_fill_skus.len())
+            let intensity_bps = (i64::try_from(acc.shared_fill_len)
                 .unwrap_or(0)
                 .saturating_mul(800)
                 .saturating_add(
-                    i64::try_from(shared_quote_skus.len())
+                    i64::try_from(acc.shared_quote_len)
                         .unwrap_or(0)
                         .saturating_mul(400),
                 )
                 .saturating_add(price_war_bps / 4))
             .clamp(0, 10_000);
-            let competition_score = (i64::try_from(shared_fill_skus.len())
+            let competition_score = (i64::try_from(acc.shared_fill_len)
                 .unwrap_or(0)
                 .saturating_mul(120)
                 .saturating_add(
-                    i64::try_from(shared_quote_skus.len())
+                    i64::try_from(acc.shared_quote_len)
                         .unwrap_or(0)
                         .saturating_mul(60),
                 )
@@ -498,13 +741,14 @@ impl World {
             if competition_score <= 0 {
                 continue;
             }
-            candidates.push(PairCandidate {
-                key: key.clone(),
-                firm_a: acc.firm_a.clone(),
-                firm_b: acc.firm_b.clone(),
-                top_sku,
-                shared_fill_skus,
-                shared_quote_skus,
+            candidates.push(PairRanked {
+                firm_a_idx: acc.firm_a_idx,
+                firm_b_idx: acc.firm_b_idx,
+                top_sku_idx: acc.top_sku_idx,
+                shared_fill_skus: acc.shared_fill_skus,
+                shared_fill_len: acc.shared_fill_len,
+                shared_quote_skus: acc.shared_quote_skus,
+                shared_quote_len: acc.shared_quote_len,
                 a_fills: acc.a_fills,
                 b_fills: acc.b_fills,
                 a_volume_cents: acc.a_volume_cents,
@@ -517,76 +761,128 @@ impl World {
             });
         }
         candidates.sort_by(|a, b| {
-            b.competition_score
-                .cmp(&a.competition_score)
-                .then_with(|| a.key.cmp(&b.key))
+            b.competition_score.cmp(&a.competition_score).then_with(|| {
+                compare_pair_keys(
+                    &firm_ids,
+                    (a.firm_a_idx, a.firm_b_idx),
+                    (b.firm_a_idx, b.firm_b_idx),
+                )
+            })
         });
-        let mut per_firm_count: BTreeMap<String, usize> = BTreeMap::new();
+        let mut per_firm_count = vec![0usize; firm_ids.len()];
         let mut selected: Vec<PairCandidate> = Vec::new();
-        for candidate in candidates {
+        for ranked in candidates {
             if selected.len() >= MAX_NPC_RIVALRY_RECORDS {
                 break;
             }
-            let count_a = per_firm_count.get(&candidate.firm_a).copied().unwrap_or(0);
-            let count_b = per_firm_count.get(&candidate.firm_b).copied().unwrap_or(0);
+            let count_a = per_firm_count[ranked.firm_a_idx];
+            let count_b = per_firm_count[ranked.firm_b_idx];
             if count_a >= max_tracked || count_b >= max_tracked {
                 continue;
             }
-            *per_firm_count.entry(candidate.firm_a.clone()).or_insert(0) += 1;
-            *per_firm_count.entry(candidate.firm_b.clone()).or_insert(0) += 1;
-            selected.push(candidate);
+            per_firm_count[ranked.firm_a_idx] += 1;
+            per_firm_count[ranked.firm_b_idx] += 1;
+            let firm_a = firm_ids[ranked.firm_a_idx];
+            let firm_b = firm_ids[ranked.firm_b_idx];
+            selected.push(PairCandidate {
+                key: format!("{firm_a}|{firm_b}"),
+                firm_a: firm_a.to_string(),
+                firm_b: firm_b.to_string(),
+                top_sku: ranked.top_sku_idx.map(|index| pair_skus[index].clone()),
+                shared_fill_skus: ranked.shared_fill_skus[..ranked.shared_fill_len]
+                    .iter()
+                    .map(|&index| pair_skus[usize::from(index)].clone())
+                    .collect(),
+                shared_quote_skus: ranked.shared_quote_skus[..ranked.shared_quote_len]
+                    .iter()
+                    .map(|&index| pair_skus[usize::from(index)].clone())
+                    .collect(),
+                a_fills: ranked.a_fills,
+                b_fills: ranked.b_fills,
+                a_volume_cents: ranked.a_volume_cents,
+                b_volume_cents: ranked.b_volume_cents,
+                a_liquidity_share_bps: ranked.a_liquidity_share_bps,
+                b_liquidity_share_bps: ranked.b_liquidity_share_bps,
+                price_war_bps: ranked.price_war_bps,
+                competition_score: ranked.competition_score,
+                intensity_bps: ranked.intensity_bps,
+            });
         }
 
-        let old_records = self.leagues.npc_rivalries.clone();
-        let mut daily_guards = self.leagues.npc_rivalry_daily_guards.clone();
+        let mut old_records = std::mem::take(&mut self.leagues.npc_rivalries);
+        let mut daily_guards = std::mem::take(&mut self.leagues.npc_rivalry_daily_guards);
         for record in old_records.values() {
-            let guard = daily_guards.entry(record.key.clone()).or_default();
-            if record.last_effect_day > guard.last_effect_day {
-                guard.last_effect_day = record.last_effect_day;
+            if !daily_guards.contains_key(&record.key) {
+                daily_guards.insert(record.key.clone(), NpcRivalryDailyGuard::default());
             }
-            if record.last_story_day > guard.last_story_day {
-                guard.last_story_day = record.last_story_day;
+            if let Some(guard) = daily_guards.get_mut(&record.key) {
+                if record.last_effect_day > guard.last_effect_day {
+                    guard.last_effect_day = record.last_effect_day;
+                }
+                if record.last_story_day > guard.last_story_day {
+                    guard.last_story_day = record.last_story_day;
+                }
+                guard.last_seen_ms = guard.last_seen_ms.max(record.last_updated_ms);
             }
-            guard.last_seen_ms = guard.last_seen_ms.max(record.last_updated_ms);
         }
         let mut new_records: BTreeMap<String, NpcRivalryRecord> = BTreeMap::new();
-        let selected_keys: BTreeSet<String> = selected
-            .iter()
-            .map(|candidate| candidate.key.clone())
-            .collect();
-        for candidate in &selected {
-            let firm_a_name = self.firm_display_name(&candidate.firm_a);
-            let firm_b_name = self.firm_display_name(&candidate.firm_b);
-            let guard = daily_guards.entry(candidate.key.clone()).or_default();
-            guard.last_seen_ms = now_ms;
-            let mut record = old_records.get(&candidate.key).cloned().unwrap_or_default();
+        for candidate in selected {
+            let PairCandidate {
+                key,
+                firm_a,
+                firm_b,
+                top_sku,
+                shared_fill_skus,
+                shared_quote_skus,
+                a_fills,
+                b_fills,
+                a_volume_cents,
+                b_volume_cents,
+                a_liquidity_share_bps,
+                b_liquidity_share_bps,
+                price_war_bps,
+                competition_score,
+                intensity_bps,
+            } = candidate;
+            if !daily_guards.contains_key(&key) {
+                daily_guards.insert(key.clone(), NpcRivalryDailyGuard::default());
+            }
+            let (last_effect_day, last_story_day) = match daily_guards.get_mut(&key) {
+                Some(guard) => {
+                    guard.last_seen_ms = now_ms;
+                    (guard.last_effect_day, guard.last_story_day)
+                }
+                None => (None, None),
+            };
+            let firm_a_name = self.firm_display_name(&firm_a);
+            let firm_b_name = self.firm_display_name(&firm_b);
+            let mut record = old_records.remove(&key).unwrap_or_default();
             if record.first_seen_ms == 0 {
                 record.first_seen_ms = now_ms;
             }
-            record.key.clone_from(&candidate.key);
-            record.firm_a.clone_from(&candidate.firm_a);
-            record.firm_b.clone_from(&candidate.firm_b);
+            record.key.clone_from(&key);
+            record.firm_a = firm_a;
+            record.firm_b = firm_b;
             record.firm_a_name = firm_a_name;
             record.firm_b_name = firm_b_name;
-            record.top_sku.clone_from(&candidate.top_sku);
-            record.last_effect_day = guard.last_effect_day;
-            record.last_story_day = guard.last_story_day;
-            record
-                .shared_fill_skus
-                .clone_from(&candidate.shared_fill_skus);
-            record
-                .shared_quote_skus
-                .clone_from(&candidate.shared_quote_skus);
-            record.a_fills = candidate.a_fills;
-            record.b_fills = candidate.b_fills;
-            record.a_volume_cents = candidate.a_volume_cents;
-            record.b_volume_cents = candidate.b_volume_cents;
-            record.a_liquidity_share_bps = candidate.a_liquidity_share_bps;
-            record.b_liquidity_share_bps = candidate.b_liquidity_share_bps;
-            record.price_war_bps = candidate.price_war_bps;
-            record.competition_score = candidate.competition_score;
-            record.intensity_bps = candidate.intensity_bps;
-            record.status = "active".to_string();
+            record.top_sku = top_sku;
+            record.last_effect_day = last_effect_day;
+            record.last_story_day = last_story_day;
+            record.shared_fill_skus = shared_fill_skus;
+            record.shared_quote_skus = shared_quote_skus;
+            record.a_fills = a_fills;
+            record.b_fills = b_fills;
+            record.a_volume_cents = a_volume_cents;
+            record.b_volume_cents = b_volume_cents;
+            record.a_liquidity_share_bps = a_liquidity_share_bps;
+            record.b_liquidity_share_bps = b_liquidity_share_bps;
+            record.price_war_bps = price_war_bps;
+            record.competition_score = competition_score;
+            record.intensity_bps = intensity_bps;
+            if record.status != "active" {
+                record.status.clear();
+                record.status.push_str("active");
+            }
             record.last_updated_ms = now_ms;
             record.last_updated_tick = tick;
             let changed = record.history.last().is_none_or(|snapshot| {
@@ -610,19 +906,17 @@ impl World {
                     record.history.drain(0..overflow);
                 }
             }
-            new_records.insert(candidate.key.clone(), record);
+            new_records.insert(key, record);
         }
         // Archive/tombstone pairs with an inactive firm; drop cooled active
         // records outside the bounded selection. Daily guards remain in the
         // bounded per-pair map so churn cannot re-fire a day's effects/story.
         for (key, mut record) in old_records {
-            if selected_keys.contains(&key) {
-                continue;
-            }
             let inactive =
                 !self.firm_is_active(&record.firm_a) || !self.firm_is_active(&record.firm_b);
             if inactive {
-                record.status = "archived".to_string();
+                record.status.clear();
+                record.status.push_str("archived");
                 new_records.insert(key, record);
             }
         }
@@ -834,8 +1128,36 @@ impl World {
                 guard.last_seen_ms = guard.last_seen_ms.max(now_ms);
             }
         }
+        self.rebuild_npc_rivalry_tightening_index();
         // 8. Bounded NPC-vs-NPC challenge lifecycle from active rivalry stats.
-        self.update_npc_challenges(now_ms, day);
+        {
+            self.update_npc_challenges(now_ms, day);
+        }
+    }
+
+    fn rebuild_npc_rivalry_tightening_index(&mut self) {
+        let mut by_firm: HashMap<String, Vec<String>> =
+            HashMap::with_capacity(self.leagues.npc_rivalries.len());
+        for (key, record) in &self.leagues.npc_rivalries {
+            if record.status != "active" {
+                continue;
+            }
+            by_firm
+                .entry(record.firm_a.clone())
+                .or_default()
+                .push(key.clone());
+            if record.firm_b != record.firm_a {
+                by_firm
+                    .entry(record.firm_b.clone())
+                    .or_default()
+                    .push(key.clone());
+            }
+        }
+        self.npc_rivalry_tightening_index = crate::world_events::state::NpcRivalryTighteningIndex {
+            built: true,
+            record_count: self.leagues.npc_rivalries.len(),
+            by_firm,
+        };
     }
 
     /// Public bounded view of top NPC rivalries with catalog display names.
@@ -959,23 +1281,54 @@ impl World {
     #[must_use]
     pub fn npc_rivalry_spread_tightening_bps(&self, firm_id: &str, sku: &str) -> i64 {
         let mut tightening = 0i64;
-        for record in self.leagues.npc_rivalries.values() {
-            // Cheap participant filter before active-status and SKU matching:
-            // this runs per desk per quoted SKU, so avoid touching the firm
-            // registry for unrelated rival pairs.
-            if record.status != "active" || (record.firm_a != firm_id && record.firm_b != firm_id) {
-                continue;
-            }
-            let on_sku = record.shared_fill_skus.iter().any(|value| value == sku)
-                || record.shared_quote_skus.iter().any(|value| value == sku);
-            if !on_sku
-                || !self.firm_is_active(&record.firm_a)
-                || !self.firm_is_active(&record.firm_b)
+        let index = &self.npc_rivalry_tightening_index;
+        if index.built && index.record_count == self.leagues.npc_rivalries.len() {
+            if self.firm_is_active(firm_id)
+                && let Some(keys) = index.by_firm.get(firm_id)
             {
-                continue;
+                for key in keys {
+                    let Some(record) = self.leagues.npc_rivalries.get(key) else {
+                        continue;
+                    };
+                    if record.status != "active"
+                        || (record.firm_a != firm_id && record.firm_b != firm_id)
+                    {
+                        continue;
+                    }
+                    let on_sku = record.shared_fill_skus.iter().any(|value| value == sku)
+                        || record.shared_quote_skus.iter().any(|value| value == sku);
+                    if !on_sku
+                        || !self.firm_is_active(&record.firm_a)
+                        || !self.firm_is_active(&record.firm_b)
+                    {
+                        continue;
+                    }
+                    let value =
+                        (record.intensity_bps / 60 + record.price_war_bps / 50).clamp(1, 120);
+                    tightening = tightening.max(value);
+                }
             }
-            tightening = tightening
-                .max((record.intensity_bps / 60 + record.price_war_bps / 50).clamp(1, 120));
+        } else {
+            for record in self.leagues.npc_rivalries.values() {
+                // Cheap participant filter before active-status and SKU matching:
+                // this runs per desk per quoted SKU, so avoid touching the firm
+                // registry for unrelated rival pairs.
+                if record.status != "active"
+                    || (record.firm_a != firm_id && record.firm_b != firm_id)
+                {
+                    continue;
+                }
+                let on_sku = record.shared_fill_skus.iter().any(|value| value == sku)
+                    || record.shared_quote_skus.iter().any(|value| value == sku);
+                if !on_sku
+                    || !self.firm_is_active(&record.firm_a)
+                    || !self.firm_is_active(&record.firm_b)
+                {
+                    continue;
+                }
+                tightening = tightening
+                    .max((record.intensity_bps / 60 + record.price_war_bps / 50).clamp(1, 120));
+            }
         }
         tightening
             .saturating_add(self.agent_order_flow_bonus_bps(firm_id))
@@ -985,21 +1338,21 @@ impl World {
     /// Spread tightening for an actor id (resolves to its owning firm).
     #[must_use]
     pub fn npc_rivalry_spread_tightening_for_actor(&self, actor_id: &str, sku: &str) -> i64 {
-        self.firm_id_for_actor_alias(actor_id).map_or(0, |firm_id| {
-            self.npc_rivalry_spread_tightening_bps(&firm_id, sku)
-        })
+        self.firm_id_for_actor_alias_ref(actor_id)
+            .map_or(0, |firm_id| {
+                self.npc_rivalry_spread_tightening_bps(firm_id, sku)
+            })
     }
 
-    /// Bounded partner-priority bonus (bps) for two rival firms (or actor ids).
-    #[must_use]
-    pub fn npc_rivalry_partner_bonus_bps(&self, firm_id: &str, partner_actor: &str) -> i64 {
-        let Some(partner_firm) = self.firm_id_for_actor_alias(partner_actor) else {
-            return 0;
-        };
-        if firm_id == partner_firm {
+    fn npc_partner_bonus_between_firms(&self, firm_id: &str, partner_firm: &str) -> i64 {
+        if firm_id == partner_firm || self.leagues.npc_rivalries.is_empty() {
             return 0;
         }
-        let (key, _, _) = canonical_pair(firm_id, &partner_firm);
+        let key = if firm_id <= partner_firm {
+            format!("{firm_id}|{partner_firm}")
+        } else {
+            format!("{partner_firm}|{firm_id}")
+        };
         self.leagues
             .npc_rivalries
             .get(&key)
@@ -1010,6 +1363,15 @@ impl World {
                     && self.firm_is_active(&record.firm_b)
             })
             .map_or(0, |record| (record.competition_score / 50).clamp(1, 500))
+    }
+
+    /// Bounded partner-priority bonus (bps) for two rival firms (or actor ids).
+    #[must_use]
+    pub fn npc_rivalry_partner_bonus_bps(&self, firm_id: &str, partner_actor: &str) -> i64 {
+        let Some(partner_firm) = self.firm_id_for_actor_alias_ref(partner_actor) else {
+            return 0;
+        };
+        self.npc_partner_bonus_between_firms(firm_id, partner_firm)
     }
 
     /// Deterministic bounded exchange peer ordering: active rival bonuses
@@ -1024,42 +1386,51 @@ impl World {
         tick_index: u64,
         limit: usize,
     ) -> Vec<String> {
-        let mut peers: Vec<String> = peers
+        let mut peers: Vec<&str> = peers
             .iter()
-            .filter(|actor| actor.as_str() != firm_actor)
-            .cloned()
+            .map(String::as_str)
+            .filter(|actor| *actor != firm_actor)
             .collect();
-        peers.sort();
+        peers.sort_unstable();
         peers.dedup();
         let limit = limit.clamp(1, MAX_NPC_PARTNER_PEERS);
         if peers.is_empty() {
-            return peers;
+            return Vec::new();
         }
-        let priority_score = |actor: &str| -> i64 {
-            let rival = self.npc_rivalry_partner_bonus_bps(firm_id, actor);
-            let peer_firm = self.firm_id_for_actor_alias(actor);
-            let reliability = peer_firm
-                .as_deref()
-                .map_or(0, |peer| self.agent_partner_reliability_bonus_bps(peer));
-            rival.saturating_mul(1_000).saturating_add(reliability)
+        let scored: Vec<(i64, &str)> = peers
+            .iter()
+            .map(|actor| {
+                let peer_firm = self.firm_id_for_actor_alias_ref(actor);
+                let rival = peer_firm.map_or(0, |peer| {
+                    self.npc_partner_bonus_between_firms(firm_id, peer)
+                });
+                let reliability =
+                    peer_firm.map_or(0, |peer| self.agent_partner_reliability_bonus_bps(peer));
+                (
+                    rival.saturating_mul(1_000).saturating_add(reliability),
+                    *actor,
+                )
+            })
+            .collect();
+        let any_preference = scored.iter().any(|(score, _)| *score != 0);
+        let mut order: Vec<&str> = if any_preference {
+            let mut scored = scored;
+            scored.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(b.1)));
+            scored.into_iter().map(|(_, actor)| actor).collect()
+        } else {
+            let mut order = peers;
+            if order.len() > limit {
+                let start = usize::try_from(
+                    tick_index.wrapping_add(crate::sim::bots::fnv1a_local(firm_id.as_bytes())),
+                )
+                .unwrap_or(0)
+                    % order.len();
+                order.rotate_left(start);
+            }
+            order
         };
-        let any_preference = peers.iter().any(|actor| priority_score(actor) != 0);
-        if any_preference {
-            peers.sort_by(|a, b| {
-                priority_score(b)
-                    .cmp(&priority_score(a))
-                    .then_with(|| a.cmp(b))
-            });
-        } else if peers.len() > limit {
-            let start = usize::try_from(
-                tick_index.wrapping_add(crate::sim::bots::fnv1a_local(firm_id.as_bytes())),
-            )
-            .unwrap_or(0)
-                % peers.len();
-            peers.rotate_left(start);
-        }
-        peers.truncate(limit);
-        peers
+        order.truncate(limit);
+        order.into_iter().map(str::to_string).collect()
     }
 
     /// Gazette NPC Rival Watch rows (top active pairs, bounded).

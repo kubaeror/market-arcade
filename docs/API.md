@@ -390,7 +390,7 @@ parentheses; all validated at startup by the server):
   watch toggles and ack-without-offline-report return without saving or
   flushing pending volatile clock/heartbeat changes. Tick-boundary saves are
   coalesced: a single-flight latest-wins worker flushes at most once per
-  `TICK_PERSIST_INTERVAL_MS` (env, default 1500 ms), so the tick save rate is
+  `TICK_PERSIST_INTERVAL_MS` (env, default 15000 ms), so the tick save rate is
   bounded and pending memory is O(1); mutations, idle-session end, catch-up
   checkpoints (every 200 ticks), catch-up completion, operator reset and
   shutdown still persist immediately. A failed coalesced tick save marks
@@ -2362,7 +2362,17 @@ Top-level sections (all integers in cents/bps/counts; `server_time_ms` and
   32 MiB target, last serialized/stored/journal bytes, compression ratio bps,
   serialize/store/save ms, save/journal/tick-persist counters), `latency`
   (`tick` batch counters `batches_total/ticks_total/last_ms/max_ms/
-  latency_ms_sum`, journal `commit_last_ms/max_ms`, save/serialize last ms),
+  latency_ms_sum`, journal `commit_last_ms/max_ms`, save/serialize last ms,
+  and additive `histograms`: `{ tick_batch_total_ms, tick_wait_save_lock_ms,
+  tick_wait_world_lock_ms, tick_work_ms, ticks_per_batch, tick_backlog_ticks,
+  persist_save_lock_wait_ms, persist_serialize_ms, persist_store_save_ms,
+  persist_total_ms }`, each an object `{ count, sum, min, max, p50, p95, p99 }`
+  of u64 nearest-rank histogram snapshots over fixed bounded buckets; ms
+  histograms use millisecond bounds, `ticks_per_batch` and
+  `tick_backlog_ticks` use count bounds; tick histograms are recorded per
+  bounded lock slice (ticks processed per slice lock hold and due ticks pending
+  before it) while `tick.batches_total/ticks_total` count whole `tick_once`
+  passes; empty histograms are all zeros),
   `scheduler` (T30/T48 cumulative counters flattened plus `active_agents`,
   per-venue counters and last-tick stats), `deadlines` (T48 stage runs/late/
   missed counters, per-stage ticks, last tick stages/deadline and configured

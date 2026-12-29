@@ -396,6 +396,24 @@ pub const MAX_NPC_RIVALRY_PAIR_SKUS: usize = 64;
 /// Maximum firms per SKU considered for pair construction.
 pub const MAX_NPC_RIVALRY_FIRMS_PER_SKU: usize = 8;
 
+/// Transient firm → active rivalry record keys lookup used for ordinary
+/// rivalry spread tightening, rebuilt when rivalry records refresh. Never
+/// serialized.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct NpcRivalryTighteningIndex {
+    pub(crate) built: bool,
+    pub(crate) record_count: usize,
+    pub(crate) by_firm: std::collections::HashMap<String, Vec<String>>,
+}
+
+impl PartialEq for NpcRivalryTighteningIndex {
+    fn eq(&self, _other: &Self) -> bool {
+        true
+    }
+}
+
+impl Eq for NpcRivalryTighteningIndex {}
+
 /// Compact per-pair daily effect/story guard persisted outside volatile records.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
 pub struct NpcRivalryDailyGuard {

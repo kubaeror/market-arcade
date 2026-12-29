@@ -1,8 +1,6 @@
 //! Pure composite popularity and tick smoothing math extracted from
 //! [`super::tick::update_vault_meta_tick`].
 
-use std::collections::HashMap;
-
 use crate::valuation::mul_div_sat;
 use crate::vault::state::{MetaState, SkuVaultState};
 
@@ -71,28 +69,6 @@ pub(super) fn composite_popularity_bps(
         count += 1;
     }
     sum / count.max(1)
-}
-
-/// Computes one composite popularity value per catalog base item.
-#[must_use]
-pub(super) fn composite_by_base<'a>(
-    catalog: &'a crate::catalog_index::CatalogIndex,
-    meta: &MetaState,
-) -> HashMap<&'a str, i64> {
-    let mut map = HashMap::with_capacity(catalog.bases.len());
-    for (base_id, base) in &catalog.bases {
-        map.insert(
-            base_id.as_str(),
-            composite_popularity_bps(
-                meta,
-                &base.category,
-                base.collection.as_deref(),
-                base_id,
-                base.weapon.as_deref(),
-            ),
-        );
-    }
-    map
 }
 
 /// Windowed sold units over the 24h cutoff (`at_ms > cutoff`).

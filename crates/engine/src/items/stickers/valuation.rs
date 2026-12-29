@@ -153,6 +153,9 @@ pub fn sticker_uplift_cents(
     instance: &ItemInstance,
     _base_reference_cents: i64,
 ) -> i64 {
+    if instance.stickers.is_empty() {
+        return 0;
+    }
     let max_slots = usize::from(sticker_slots_for_instance(world, instance));
     if max_slots == 0 {
         return 0;
@@ -194,6 +197,9 @@ pub fn sticker_cashout_uplift_cents(
     instance: &ItemInstance,
     base_reference_cents: i64,
 ) -> i64 {
+    if instance.stickers.is_empty() {
+        return 0;
+    }
     let legal = legal_stickers(world, instance);
     if legal.is_empty() {
         return 0;
