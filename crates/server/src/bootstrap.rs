@@ -537,6 +537,7 @@ async fn bootstrap_inner(
             Some(fingerprint)
         })),
         last_saved_marker: Arc::new(std::sync::Mutex::new(Some(initial_marker))),
+        persist_epoch: Arc::new(AtomicU64::new(0)),
         journal_schema_ready: Arc::new(std::sync::atomic::AtomicBool::new(journal_schema_ready)),
         last_persistence_failed: Arc::new(std::sync::atomic::AtomicBool::new(false)),
         persistence_stats: Arc::new(PersistenceStats::default()),

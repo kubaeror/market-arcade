@@ -1,10 +1,16 @@
 //! Fast canonical JSON encoding for world snapshots.
 //!
-//! Produces bytes byte-identical to
-//! `serde_json::to_vec(&serde_json::to_value(value))` (sorted object keys,
-//! compact formatting) without building an intermediate [`serde_json::Value`]
+//! Produces canonical JSON bytes (sorted object keys, compact formatting)
+//! byte-identical to `serde_json::to_vec(&world.to_snapshot_value())` for
+//! [`World`] snapshots without building an intermediate [`serde_json::Value`]
 //! tree. Snapshot top-level/nested filter rules matching
 //! `engine::World::to_snapshot_value` are applied during encoding.
+//!
+//! The same serializer backs [`canonical_json`] for world-shaped values.
+//! Unlike `serde_json::to_value`, it formats `f32` values directly as `f32`
+//! (not widened through `f64`) and rejects float map keys and other map-key
+//! kinds unsupported by its key serializer; world snapshots contain none of
+//! those.
 
 use std::cell::RefCell;
 use std::fmt;
@@ -1107,8 +1113,14 @@ pub fn canonical_world_snapshot(world: &World) -> Result<CanonicalJson> {
     Ok(CanonicalJson { bytes, fingerprint })
 }
 
-/// Encodes an arbitrary serializable value in canonical JSON object-key order.
-/// Intended for tests/parity checks against `serde_json::to_vec(&to_value(...))`.
+/// Encodes a serializable value in sorted-key canonical JSON.
+///
+/// Matches `serde_json::to_vec(&serde_json::to_value(value))` for world-shaped
+/// values (no `f32` values or float map keys). `f32` values are formatted
+/// directly as `f32` rather than widened through `f64` like
+/// `serde_json::to_value`, and non-string map key kinds unsupported by the
+/// canonical key serializer (including floats) return an error. Intended for
+/// tests/parity checks.
 ///
 /// # Errors
 ///
@@ -1128,9 +1140,24 @@ mod tests {
     use domain::catalog::parse_catalog;
     use domain::content::{CONTENT_FILES, parse_content};
     use engine::world::initialize_new_world;
+    use serde::Serialize;
+    use serde::ser::{SerializeMap, Serializer};
 
     use super::{canonical_json, canonical_world_snapshot};
     use crate::StoredWorld;
+
+    struct FloatKeyMap;
+
+    impl Serialize for FloatKeyMap {
+        fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
+        where
+            S: Serializer,
+        {
+            let mut map = serializer.serialize_map(Some(1))?;
+            map.serialize_entry(&0.5_f32, &1_u32)?;
+            map.end()
+        }
+    }
 
     fn curated_world() -> engine::world::World {
         let data_dir =
@@ -1149,6 +1176,30 @@ mod tests {
             .collect::<BTreeMap<_, _>>();
         let content = parse_content(&documents).expect("content parses");
         initialize_new_world(&catalog, &content, &content.config, 730, 1_000).expect("world")
+    }
+
+    #[test]
+    fn canonical_json_matches_value_shape_but_formats_f32_directly() {
+        let value = serde_json::json!({"z": [1, true, null], "a": {"b": "x"}});
+        assert_eq!(
+            canonical_json(&value).expect("canonical value"),
+            serde_json::to_vec(&value).expect("value json")
+        );
+        let direct = canonical_json(&0.1_f32).expect("direct f32");
+        assert_eq!(
+            direct,
+            serde_json::to_vec(&0.1_f32).expect("serde f32 json")
+        );
+        let via_value = serde_json::to_vec(&serde_json::to_value(0.1_f32).expect("value f32"))
+            .expect("value f32 json");
+        assert_ne!(
+            direct, via_value,
+            "f32 is formatted directly rather than widened through Value"
+        );
+        assert!(
+            canonical_json(&FloatKeyMap).is_err(),
+            "float map keys are rejected by the canonical serializer"
+        );
     }
 
     #[test]

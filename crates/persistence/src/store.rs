@@ -91,6 +91,13 @@ impl StoredWorld {
     /// Builds a stored snapshot from precomputed canonical world JSON bytes
     /// and fingerprint, avoiding a second serialization pass.
     ///
+    /// Precondition: `canonical` must have been produced from `world`'s current
+    /// snapshot state (for example by [`crate::canonical_world_snapshot`]).
+    /// This constructor does not re-encode or verify that `canonical` matches
+    /// `world`; use [`Self::from_world`] or [`Self::from_world_canonical`] when
+    /// the bytes are not already trusted. The envelope header uses
+    /// `world.schema_version` and `world.revision`.
+    ///
     /// # Errors
     ///
     /// Returns [`StoreError::InvalidSnapshot`] when the revision is non-positive

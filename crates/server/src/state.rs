@@ -505,6 +505,16 @@ impl AppState {
             .unwrap_or_else(PoisonError::into_inner) = marker;
     }
 
+    fn current_persist_epoch(&self) -> u64 {
+        self.persist_epoch.load(Ordering::SeqCst)
+    }
+
+    /// Marks persisted-state bookkeeping as changed. Callers must hold
+    /// `save_lock`.
+    fn bump_persist_epoch(&self) {
+        self.persist_epoch.fetch_add(1, Ordering::SeqCst);
+    }
+
     /// Current retry cadence for coalesced tick persistence. Successful saves
     /// use `TICK_PERSIST_INTERVAL_MS`; consecutive failed coalesced saves
     /// back off exponentially (base, 2×, 4×, …) up to
@@ -687,6 +697,11 @@ pub struct AppState {
     /// state. Used to skip full serialization for unchanged worlds while still
     /// detecting direct mutations (generation/raw comparison).
     pub last_saved_marker: Arc<StdMutex<Option<WorldMarker>>>,
+    /// Monotonic epoch bumped under `save_lock` whenever persisted-state
+    /// bookkeeping (`last_saved_revision`/fingerprint/marker) changes. Off-lock
+    /// coalesced tick preparation captures it and drops stale snapshots if a
+    /// concurrent commit, checkpoint or reset updated the durable identity.
+    pub persist_epoch: Arc<AtomicU64>,
     /// Whether the persisted snapshot baseline uses the current snapshot
     /// schema version. Legacy snapshots hydrated in memory to the current
     /// schema cannot accept new-schema journal deltas until a full checkpoint
@@ -1063,8 +1078,9 @@ impl AppState {
     /// Runs a coalesced tick save if one is pending and the effective
     /// cadence/backoff has elapsed at fake-clock time `now_ms`. Tests use
     /// this deterministic clock hook; the production worker uses
-    /// [`Self::flush_tick_persist_due_now`] so the cadence timestamp is
-    /// captured after the due check.
+    /// [`Self::flush_tick_persist_due_now`], which reads the wall clock once
+    /// at flush entry for both the due check and the recorded attempt
+    /// timestamp.
     ///
     /// Only the brief world capture and final store write/bookkeeping hold
     /// `save_lock`; canonical serialization and compression run off the
@@ -1081,9 +1097,10 @@ impl AppState {
         })
     }
 
-    /// Production worker path: reads the wall clock after the pending check
-    /// so a long wait cannot record a stale attempt timestamp and trigger an
-    /// earlier-than-interval next save.
+    /// Production worker path: reads the wall clock once at flush entry before
+    /// the pending/due check so the due decision and recorded attempt timestamp
+    /// use the same reading rather than a timestamp stale from an earlier
+    /// wait.
     pub fn flush_tick_persist_due_now(
         &self,
     ) -> impl Future<Output = Option<Result<PersistOutcome, ApiError>>> + '_ {
@@ -1466,6 +1483,7 @@ impl AppState {
             };
             let Some(prepared) = prepared else {
                 self.set_saved_marker(saved_marker);
+                self.bump_persist_epoch();
                 self.persistence_stats.record_skipped_unchanged();
                 return Ok(last_revision);
             };
@@ -1497,6 +1515,7 @@ impl AppState {
             self.set_saved_fingerprint(Some(prepared.fingerprint));
             self.set_saved_marker(saved_marker);
             self.journal_schema_ready.store(true, Ordering::SeqCst);
+            self.bump_persist_epoch();
             self.mark_persistence_ok();
             self.persistence_stats
                 .record_success(attempt_start.elapsed(), now_ms());
@@ -1568,6 +1587,7 @@ impl AppState {
             let Some(prepared) = prepared else {
                 self.persistence_stats.record_skipped_unchanged();
                 self.set_saved_marker(saved_marker);
+                self.bump_persist_epoch();
                 let wait = Instant::now();
                 let mut world = self.world.lock().await;
                 self.persistence_stats
@@ -1607,6 +1627,7 @@ impl AppState {
             self.set_saved_fingerprint(Some(prepared.fingerprint));
             self.set_saved_marker(saved_marker.clone());
             self.journal_schema_ready.store(true, Ordering::SeqCst);
+            self.bump_persist_epoch();
             self.mark_persistence_ok();
             self.persistence_stats
                 .record_success(attempt_start.elapsed(), now_ms());
@@ -1626,9 +1647,13 @@ impl AppState {
 
     /// Persists one coalesced tick snapshot without holding `save_lock` during
     /// canonical serialization/compression. Capture and final store write +
-    /// bookkeeping run under `save_lock`; if a mutation/checkpoint persists a
-    /// newer revision while encoding runs, the stale snapshot is dropped and
-    /// retried instead of overwriting the newer durable state.
+    /// bookkeeping run under `save_lock`; the captured durable identity
+    /// (`persist_epoch` plus last-saved revision/fingerprint/marker) must still
+    /// match under the final lock and the prepared revision must be newer than
+    /// the current saved revision. Otherwise a concurrent commit, same-revision
+    /// checkpoint or operator reset won the race and the stale snapshot is
+    /// dropped (re-armed by [`Self::flush_tick_persist`]) without touching
+    /// bookkeeping or the store.
     #[allow(clippy::too_many_lines)]
     fn persist_coalesced_tick(
         &self,
@@ -1636,7 +1661,15 @@ impl AppState {
         Box::pin(async move {
             self.ensure_writer_lock_healthy()?;
             let attempt_start = Instant::now();
-            let (last_revision, last_fingerprint, captured_revision, marker_matches, captured) = {
+            let (
+                last_revision,
+                last_fingerprint,
+                captured_saved_marker,
+                captured_epoch,
+                captured_revision,
+                marker_matches,
+                captured,
+            ) = {
                 let save_wait = Instant::now();
                 let _guard = self.save_lock.lock().await;
                 self.ensure_writer_lock_healthy()?;
@@ -1644,14 +1677,15 @@ impl AppState {
                     .record_save_lock_wait(save_wait.elapsed());
                 let last_revision = self.last_saved_revision.load(Ordering::SeqCst);
                 let last_fingerprint = self.saved_fingerprint();
+                let captured_saved_marker = self.saved_marker();
+                let captured_epoch = self.current_persist_epoch();
                 let world_wait = Instant::now();
                 let mut world = self.world.lock().await;
                 self.persistence_stats
                     .record_world_lock_wait(world_wait.elapsed());
                 self.merge_runtime_heartbeat(&mut world);
                 let current_marker = world.persistence_marker();
-                let saved_marker = self.saved_marker();
-                let marker_matches = saved_marker.as_ref() == Some(&current_marker);
+                let marker_matches = captured_saved_marker.as_ref() == Some(&current_marker);
                 let captured_revision = world.revision;
                 let hold_start = Instant::now();
                 let captured = world.clone();
@@ -1661,6 +1695,8 @@ impl AppState {
                 (
                     last_revision,
                     last_fingerprint,
+                    captured_saved_marker,
+                    captured_epoch,
                     captured_revision,
                     marker_matches,
                     captured,
@@ -1686,7 +1722,6 @@ impl AppState {
                     let _guard = self.save_lock.lock().await;
                     self.persistence_stats
                         .record_save_lock_wait(save_wait.elapsed());
-                    self.ensure_writer_lock_healthy()?;
                     self.mark_persistence_failed();
                     self.persistence_stats
                         .record_failed_attempt(attempt_start.elapsed(), now_ms());
@@ -1700,16 +1735,32 @@ impl AppState {
                 .record_save_lock_wait(save_wait.elapsed());
             self.ensure_writer_lock_healthy()?;
             let current_saved = self.last_saved_revision.load(Ordering::SeqCst);
+            let identity_matches = self.current_persist_epoch() == captured_epoch
+                && current_saved == last_revision
+                && self.saved_fingerprint() == last_fingerprint
+                && self.saved_marker() == captured_saved_marker;
             let Some(prepared) = prepared else {
-                if current_saved == last_revision {
-                    self.set_saved_marker(Some(captured.persistence_marker()));
+                if !identity_matches {
+                    self.persistence_stats
+                        .record_skipped_stale(attempt_start.elapsed());
+                    debug!(
+                        attempted = captured_revision,
+                        stored = current_saved,
+                        "coalesced tick snapshot dropped as stale after concurrent commit"
+                    );
+                    return Ok(PersistOutcome::Stale {
+                        attempted: captured_revision,
+                        stored: Some(current_saved),
+                    });
                 }
+                self.set_saved_marker(Some(captured.persistence_marker()));
+                self.bump_persist_epoch();
                 self.persistence_stats.record_skipped_unchanged();
                 let revision = captured_revision.max(current_saved);
                 debug!(revision, "coalesced tick snapshot unchanged");
                 return Ok(PersistOutcome::Unchanged(revision));
             };
-            if prepared.revision <= current_saved {
+            if !identity_matches || prepared.revision <= current_saved {
                 self.persistence_stats
                     .record_skipped_stale(attempt_start.elapsed());
                 debug!(
@@ -1722,7 +1773,6 @@ impl AppState {
                     stored: Some(current_saved),
                 });
             }
-            self.ensure_writer_lock_healthy()?;
             self.probe_writer_lock_writable().await?;
             let prepared = PreparedWorld::from(prepared);
             let saved_marker = Some(captured.persistence_marker());
@@ -1743,6 +1793,7 @@ impl AppState {
                     self.set_saved_fingerprint(Some(prepared.fingerprint));
                     self.set_saved_marker(saved_marker);
                     self.journal_schema_ready.store(true, Ordering::SeqCst);
+                    self.bump_persist_epoch();
                     self.mark_persistence_ok();
                     self.persistence_stats
                         .record_success(attempt_start.elapsed(), now_ms());
@@ -1769,6 +1820,7 @@ impl AppState {
                         self.last_saved_revision.store(stored, Ordering::SeqCst);
                         self.set_saved_fingerprint(None);
                         self.set_saved_marker(None);
+                        self.bump_persist_epoch();
                     }
                     debug!(
                         attempted = prepared.revision,
@@ -1857,6 +1909,7 @@ impl AppState {
                     captured_revision
                 };
                 self.set_saved_marker(Some(captured.persistence_marker()));
+                self.bump_persist_epoch();
                 self.persistence_stats.record_skipped_unchanged();
                 if conflict_policy == ConflictPolicy::CoalescedTick {
                     debug!(revision, "coalesced tick snapshot unchanged");
@@ -1888,6 +1941,7 @@ impl AppState {
                     self.set_saved_fingerprint(Some(prepared.fingerprint));
                     self.set_saved_marker(saved_marker);
                     self.journal_schema_ready.store(true, Ordering::SeqCst);
+                    self.bump_persist_epoch();
                     self.mark_persistence_ok();
                     self.persistence_stats
                         .record_success(attempt_start.elapsed(), now_ms());
@@ -1916,6 +1970,7 @@ impl AppState {
                         self.last_saved_revision.store(stored, Ordering::SeqCst);
                         self.set_saved_fingerprint(None);
                         self.set_saved_marker(None);
+                        self.bump_persist_epoch();
                     }
                     debug!(
                         attempted = prepared.revision,
@@ -2127,6 +2182,7 @@ impl AppState {
                     .store(persisted_revision, Ordering::SeqCst);
                 self.set_saved_fingerprint(None);
                 self.set_saved_marker(saved_marker);
+                self.bump_persist_epoch();
                 self.mark_persistence_ok();
                 self.persistence_stats
                     .record_journal_success(attempt_start.elapsed(), uncompressed_bytes);
@@ -2207,6 +2263,7 @@ impl AppState {
             self.set_saved_fingerprint(Some(prepared.fingerprint));
             self.set_saved_marker(saved_marker);
             self.journal_schema_ready.store(true, Ordering::SeqCst);
+            self.bump_persist_epoch();
             self.mark_persistence_ok();
             self.persistence_stats
                 .record_success(attempt_start.elapsed(), now_ms());
@@ -2513,6 +2570,7 @@ impl AppState {
                     .store(persisted_revision, Ordering::SeqCst);
                 self.set_saved_fingerprint(None);
                 self.set_saved_marker(saved_marker);
+                self.bump_persist_epoch();
                 self.mark_persistence_ok();
                 self.persistence_stats
                     .record_journal_success(attempt_start.elapsed(), uncompressed_bytes);
@@ -2670,6 +2728,7 @@ impl AppState {
             self.set_saved_fingerprint(Some(prepared.fingerprint));
             self.set_saved_marker(Some(trial.persistence_marker()));
             self.journal_schema_ready.store(true, Ordering::SeqCst);
+            self.bump_persist_epoch();
             self.mark_persistence_ok();
             self.persistence_stats
                 .record_success(attempt_start.elapsed(), now_ms());
@@ -2776,6 +2835,7 @@ impl AppState {
             self.set_saved_fingerprint(Some(prepared.fingerprint));
             self.set_saved_marker(saved_marker);
             self.journal_schema_ready.store(true, Ordering::SeqCst);
+            self.bump_persist_epoch();
             self.mark_persistence_ok();
             self.clear_catchup_failed();
             self.persistence_stats
