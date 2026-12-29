@@ -237,22 +237,17 @@ fn resolve_desk(
 
 fn available_instances(world: &crate::world::World, owner_id: &str, sku: &str) -> Vec<String> {
     let now = world.world_time_ms;
-    let mut ids: Vec<String> = if let Some(by_sku) = world
-        .inventory
-        .owner_index
-        .as_ref()
-        .and_then(|index| index.instances.get(owner_id))
+    let mut ids: Vec<String> = if let Some(index_ids) =
+        world.inventory.indexed_instance_ids_for(owner_id, sku)
     {
-        by_sku.get(sku).map_or_else(Vec::new, |ids| {
-            ids.iter()
-                .filter_map(|id| world.inventory.instances.get(id))
-                .filter(|instance| {
-                    !instance.is_escrowed()
-                        && !instance.is_locked_for(now, TradePlatform::NonMarket)
-                })
-                .map(|instance| instance.id.clone())
-                .collect()
-        })
+        index_ids
+            .iter()
+            .filter_map(|id| world.inventory.instances.get(id))
+            .filter(|instance| {
+                !instance.is_escrowed() && !instance.is_locked_for(now, TradePlatform::NonMarket)
+            })
+            .map(|instance| instance.id.clone())
+            .collect()
     } else {
         world
             .inventory

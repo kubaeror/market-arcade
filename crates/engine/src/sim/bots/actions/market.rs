@@ -49,18 +49,11 @@ impl World {
                 .saturating_sub(rivalry_tightening)
                 .clamp(min_spread, 3_500);
             let owned = if stackable {
-                if let Some(by_sku) = self
-                    .inventory
-                    .owner_index
-                    .as_ref()
-                    .and_then(|index| index.stacks.get(&firm.actor_id))
-                {
-                    by_sku.get(&sku).map_or(0, |ids| {
-                        ids.iter()
-                            .filter_map(|id| self.inventory.stacks.get(id))
-                            .map(|stack| stack.qty)
-                            .sum::<u64>()
-                    })
+                if let Some(ids) = self.inventory.indexed_stack_ids_for(&firm.actor_id, &sku) {
+                    ids.iter()
+                        .filter_map(|id| self.inventory.stacks.get(id))
+                        .map(|stack| stack.qty)
+                        .sum::<u64>()
                 } else {
                     self.inventory
                         .stacks
@@ -69,17 +62,13 @@ impl World {
                         .map(|stack| stack.qty)
                         .sum::<u64>()
                 }
-            } else if let Some(by_sku) = self
+            } else if let Some(ids) = self
                 .inventory
-                .owner_index
-                .as_ref()
-                .and_then(|index| index.instances.get(&firm.actor_id))
+                .indexed_instance_ids_for(&firm.actor_id, &sku)
             {
-                by_sku.get(&sku).map_or(0, |ids| {
-                    ids.iter()
-                        .filter(|id| self.inventory.instances.contains_key(*id))
-                        .count() as u64
-                })
+                ids.iter()
+                    .filter(|id| self.inventory.instances.contains_key(*id))
+                    .count() as u64
             } else {
                 self.inventory
                     .instances

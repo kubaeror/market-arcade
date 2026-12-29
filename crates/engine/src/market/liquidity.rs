@@ -1244,10 +1244,9 @@ impl World {
             return (None, None, Vec::new());
         };
         let indices = eligible_desks(self, sku);
-        let retail_ask = RetailAskOverride::Precomputed(
-            crate::vault::pricing::effective_retail_ask_cents(self, sku),
-        );
-        let promo_cap = crate::vault::promos::PromoBuyCap::for_sku(self, sku, self.world_time_ms);
+        let (retail_ask, promo_cap) =
+            crate::vault::pricing::automated_buy_caps(self, sku, self.world_time_ms);
+        let retail_ask = RetailAskOverride::Precomputed(retail_ask);
         let mut max_bid: Option<i64> = None;
         let mut min_ask: Option<i64> = None;
         let mut owners = Vec::new();

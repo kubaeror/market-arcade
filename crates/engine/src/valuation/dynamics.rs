@@ -702,12 +702,7 @@ impl World {
     ///
     /// Returns [`WorldError::InvalidSku`] for unknown SKUs.
     pub fn derived_market_state(&self, sku: &str) -> Result<DerivedMarketState, WorldError> {
-        let phase = self.effective_dynamics_phase_ms();
-        let touched = self.market.skus.get(sku);
-        let seed_override = touched
-            .map(|state| state.seed_price_cents)
-            .filter(|value| *value > 0);
-        self.cached_derived_market_state(sku, phase, touched, seed_override)
+        self.fast_derived_market_state(sku)
     }
 
     /// Baseline derived state with an optional touched seed-anchor override
@@ -739,12 +734,7 @@ impl World {
         sku: &str,
         seed: &crate::market::SeedInfo,
     ) -> DerivedMarketState {
-        let phase = self.effective_dynamics_phase_ms();
-        let touched = self.market.skus.get(sku);
-        let seed_override = touched
-            .map(|state| state.seed_price_cents)
-            .filter(|value| *value > 0);
-        self.cached_derived_market_state_for_seed(sku, phase, touched, seed_override, seed)
+        self.fast_derived_market_state_with_seed(sku, seed)
     }
 
     /// Pure baseline derived state (touched-state precedence ignored), useful

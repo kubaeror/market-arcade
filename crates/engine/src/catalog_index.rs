@@ -313,6 +313,9 @@ pub struct CatalogIndex {
     /// Transient per-base tradability/retail classification cache.
     #[serde(skip, default)]
     pub(crate) base_flags: Arc<HashMap<String, BaseClassFlags>>,
+    /// Transient per-SKU tradability lookup cache (derived; never persisted).
+    #[serde(skip, default)]
+    pub(crate) tradable_flags: OnceLock<TradableFlagsCache>,
     /// Cached trade-up output variant/probability plans for the fundamental
     /// anchor path (catalog-only; never persisted).
     #[allow(clippy::type_complexity)]
@@ -329,6 +332,13 @@ pub struct CatalogIndex {
             >,
         >,
     >,
+}
+
+#[derive(Debug, Clone)]
+pub(crate) struct TradableFlagsCache {
+    sku_len: usize,
+    base_len: usize,
+    flags: HashMap<String, bool>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -563,6 +573,7 @@ impl CatalogIndex {
             tradable_sku_collections: Arc::from([]),
             vault_virtual_baseline: Arc::new(Mutex::new(None)),
             base_flags: Arc::new(base_flags),
+            tradable_flags: OnceLock::new(),
             trade_up_output_plans: Arc::new(Mutex::new(HashMap::new())),
         };
         let mut tradable_category_skus: BTreeMap<String, Vec<String>> = BTreeMap::new();
@@ -984,10 +995,22 @@ impl CatalogIndex {
     /// Whether a SKU id is known and tradable. Unknown ids return `false`.
     #[must_use]
     pub fn sku_is_tradable(&self, sku: &str) -> bool {
-        let Some(meta) = self.sku(sku) else {
-            return false;
-        };
-        self.sku_meta_is_tradable(meta)
+        let cache = self.tradable_flags.get_or_init(|| TradableFlagsCache {
+            sku_len: self.skus.len(),
+            base_len: self.bases.len(),
+            flags: self
+                .skus
+                .iter()
+                .map(|(sku_id, meta)| (sku_id.clone(), self.sku_meta_is_tradable(meta)))
+                .collect(),
+        });
+        if cache.sku_len != self.skus.len() || cache.base_len != self.bases.len() {
+            let Some(meta) = self.sku(sku) else {
+                return false;
+            };
+            return self.sku_meta_is_tradable(meta);
+        }
+        cache.flags.get(sku).copied().unwrap_or(false)
     }
 
     /// Whether known SKU metadata is tradable (caller already has `meta`).

@@ -9,6 +9,7 @@ use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::fmt;
 use std::sync::Mutex;
 
+use crate::cow::CowSlotIdentity;
 use crate::util::FastHashMap;
 use crate::valuation::dynamics::{
     DerivedMarketState, DerivedNoiseCache, derived_market_state_with_origin_cache,
@@ -19,6 +20,8 @@ use crate::world::World;
 #[derive(Default)]
 pub(crate) struct TransientCaches {
     derived_markets: Mutex<DerivedMarketCache>,
+    derived_fast: Mutex<DerivedFastCache>,
+    sku_fvm: Mutex<SkuFvmCache>,
     derived_history: Mutex<DerivedHistoryCache>,
     derived_noise_origins: Mutex<DerivedNoiseCache>,
     pub(crate) npc_tape: Mutex<crate::world_events::rivals::npc::RivalryTapeCache>,
@@ -26,6 +29,63 @@ pub(crate) struct TransientCaches {
     /// Cached active-event target shock sum keyed by `(world_time_ms,
     /// world_events lineage, world_events generation)`.
     pub(crate) event_shock: Mutex<EventShockCache>,
+}
+
+/// Complete input fingerprint for the fast non-touched derived-market memo.
+/// Every time/config/partition input consumed by the pure formula is part of
+/// the epoch so any mutation invalidates stale entries; touched market states
+/// bypass this memo and use the fully-keyed per-SKU cache instead.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct DerivedFastEpoch {
+    world_time_ms: i64,
+    created_at_ms: i64,
+    seed: u64,
+    active_speed: u64,
+    rules: CowSlotIdentity,
+    seeds_epoch: u64,
+    supply_tiers_epoch: u64,
+    dynamics_speed_time_ms: i64,
+    supply_ledger: CowSlotIdentity,
+    fundamentals: CowSlotIdentity,
+    world_events: CowSlotIdentity,
+    catalog_ptr: usize,
+}
+
+#[derive(Default)]
+struct DerivedFastCache {
+    epoch: Option<DerivedFastEpoch>,
+    by_sku: FastHashMap<String, DerivedMarketState>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct SkuFvmEpoch {
+    base: DerivedFastEpoch,
+    market: CowSlotIdentity,
+}
+
+#[derive(Default)]
+struct SkuFvmCache {
+    epoch: Option<SkuFvmEpoch>,
+    by_sku: FastHashMap<String, i64>,
+}
+
+impl DerivedFastCache {
+    fn epoch_for(world: &World) -> DerivedFastEpoch {
+        DerivedFastEpoch {
+            world_time_ms: world.world_time_ms,
+            created_at_ms: world.created_at_ms,
+            seed: world.seed,
+            active_speed: world.market_active_speed(),
+            rules: world.rules.identity(),
+            seeds_epoch: world.market.seeds.epoch(),
+            supply_tiers_epoch: world.market.supply_tiers.epoch(),
+            dynamics_speed_time_ms: world.market.dynamics_speed_time_ms,
+            supply_ledger: world.supply_ledger.identity(),
+            fundamentals: world.fundamentals.identity(),
+            world_events: world.world_events.identity(),
+            catalog_ptr: std::sync::Arc::as_ptr(&world.catalog) as usize,
+        }
+    }
 }
 
 #[derive(Default)]
@@ -311,6 +371,147 @@ impl World {
             .collect()
     }
 
+    /// Fast memoized derived state keyed by the complete valuation epoch and
+    /// SKU. On a miss delegates to the fully-keyed historical cache so exact
+    /// formula results are preserved; returns `InvalidSku` unchanged (unknown
+    /// SKUs are never cached).
+    pub(crate) fn fast_derived_market_state(
+        &self,
+        sku: &str,
+    ) -> Result<DerivedMarketState, crate::error::WorldError> {
+        let touched = self.market.skus.get(sku);
+        if let Some(state) = touched {
+            let seed_override = Some(state.seed_price_cents).filter(|value| *value > 0);
+            let phase = self.effective_dynamics_phase_ms();
+            return self.cached_derived_market_state(sku, phase, Some(state), seed_override);
+        }
+        let epoch = DerivedFastCache::epoch_for(self);
+        {
+            let cache = self
+                .transient_caches
+                .derived_fast
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            if cache.epoch == Some(epoch)
+                && let Some(value) = cache.by_sku.get(sku)
+            {
+                return Ok(*value);
+            }
+        }
+        let phase = self.effective_dynamics_phase_ms();
+        let value = self.cached_derived_market_state(sku, phase, None, None)?;
+        let mut cache = self
+            .transient_caches
+            .derived_fast
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if cache.epoch != Some(epoch) {
+            cache.by_sku.clear();
+            cache.epoch = Some(epoch);
+        }
+        if cache.by_sku.len() >= 16_384 && !cache.by_sku.contains_key(sku) {
+            cache.by_sku.clear();
+        }
+        cache.by_sku.insert(sku.to_string(), value);
+        Ok(value)
+    }
+
+    /// Fast memoized derived state when the caller already resolved the
+    /// catalog seed row. Touched states bypass the memo; non-touched entries
+    /// share the fully-keyed epoch above.
+    pub(crate) fn fast_derived_market_state_with_seed(
+        &self,
+        sku: &str,
+        seed: &crate::market::SeedInfo,
+    ) -> DerivedMarketState {
+        let touched = self.market.skus.get(sku);
+        if let Some(state) = touched {
+            let seed_override = Some(state.seed_price_cents).filter(|value| *value > 0);
+            let phase = self.effective_dynamics_phase_ms();
+            return self.cached_derived_market_state_for_seed(
+                sku,
+                phase,
+                Some(state),
+                seed_override,
+                seed,
+            );
+        }
+        let epoch = DerivedFastCache::epoch_for(self);
+        {
+            let cache = self
+                .transient_caches
+                .derived_fast
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            if cache.epoch == Some(epoch)
+                && let Some(value) = cache.by_sku.get(sku)
+            {
+                return *value;
+            }
+        }
+        let phase = self.effective_dynamics_phase_ms();
+        let value = self.cached_derived_market_state_for_seed(sku, phase, None, None, seed);
+        let mut cache = self
+            .transient_caches
+            .derived_fast
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if cache.epoch != Some(epoch) {
+            cache.by_sku.clear();
+            cache.epoch = Some(epoch);
+        }
+        if cache.by_sku.len() >= 16_384 && !cache.by_sku.contains_key(sku) {
+            cache.by_sku.clear();
+        }
+        cache.by_sku.insert(sku.to_string(), value);
+        value
+    }
+
+    /// Fast memoized `sku_fvm_cents` for both materialized and derived market
+    /// states. The epoch includes the market slot identity so touched state
+    /// mutations invalidate stale entries; clone resets the cache.
+    pub(crate) fn cached_sku_fvm_cents(&self, sku: &str) -> i64 {
+        let epoch = SkuFvmEpoch {
+            base: DerivedFastCache::epoch_for(self),
+            market: self.market.identity(),
+        };
+        {
+            let cache = self
+                .transient_caches
+                .sku_fvm
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            if cache.epoch == Some(epoch)
+                && let Some(value) = cache.by_sku.get(sku)
+            {
+                return *value;
+            }
+        }
+        let min_price = self.rules.valuation.reference.min_price_cents.max(1);
+        let value = if self.market.seeds.contains_key(sku)
+            && let Some(state) = self.market.skus.get(sku)
+        {
+            state.fvm_cents.max(min_price).max(1)
+        } else {
+            self.derived_market_state(sku)
+                .map_or(1, |derived| derived.fvm_cents.max(1))
+        };
+        let mut cache = self
+            .transient_caches
+            .sku_fvm
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if cache.epoch != Some(epoch) {
+            cache.by_sku.clear();
+            cache.epoch = Some(epoch);
+        }
+        if cache.by_sku.len() >= 16_384 && !cache.by_sku.contains_key(sku) {
+            cache.by_sku.clear();
+        }
+        cache.by_sku.insert(sku.to_string(), value);
+        value
+    }
+
     /// Cached pure baseline derived state for an untouched SKU at the current
     /// dynamics phase. Keyed by every input consumed by the pure formula, so
     /// mutable market/vault state changes always miss instead of serving stale
@@ -549,5 +750,118 @@ impl World {
             entries.push(DerivedMarketEntry { key, value });
         }
         value
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::world::{World, initialize_new_world};
+
+    const T0: i64 = 1_700_006_400_000;
+
+    fn test_world() -> World {
+        let (catalog, content) = crate::test_support::load_curated_catalog_and_content();
+        let config = content.config.clone();
+        initialize_new_world(&catalog, &content, &config, 730, T0).expect("world")
+    }
+
+    fn assert_matches_cold(world: &World, skus: &[String]) {
+        let cold = world.clone();
+        assert!(
+            cold.transient_caches
+                .derived_fast
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .by_sku
+                .is_empty(),
+            "world clone must reset the fast derived cache"
+        );
+        for sku in skus {
+            assert_eq!(
+                world.derived_market_state(sku),
+                cold.derived_market_state(sku),
+                "fast derived cache diverged from cold computation for {sku}"
+            );
+            assert_eq!(
+                world.sku_fvm_cents(sku),
+                cold.sku_fvm_cents(sku),
+                "cached sku fvm diverged from cold computation for {sku}"
+            );
+        }
+    }
+
+    #[test]
+    fn fast_derived_cache_matches_cold_and_invalidates_on_state_changes() {
+        let mut world = test_world();
+        let mut skus: Vec<String> = world.catalog.skus.keys().take(48).cloned().collect();
+        skus.extend(world.market.skus.keys().take(16).cloned());
+        skus.sort();
+        skus.dedup();
+        assert!(!skus.is_empty());
+
+        // Warm the fast memo and compare with a cold world clone.
+        for sku in &skus {
+            let first = world.derived_market_state(sku).expect("derived");
+            let second = world.derived_market_state(sku).expect("cached derived");
+            assert_eq!(first, second);
+        }
+        assert_matches_cold(&world, &skus);
+
+        // Unknown SKUs return InvalidSku and are never memoized.
+        let missing = "__missing_fast_derived_sku__";
+        assert!(world.derived_market_state(missing).is_err());
+        assert!(
+            !world
+                .transient_caches
+                .derived_fast
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .by_sku
+                .contains_key(missing)
+        );
+
+        // World time change invalidates the epoch.
+        world.world_time_ms = world.world_time_ms.saturating_add(1_234_567);
+        assert_matches_cold(&world, &skus);
+
+        // Dynamics phase mutation invalidates the non-touched memo.
+        world.market.make_mut().dynamics_speed_time_ms =
+            world.market.dynamics_speed_time_ms.saturating_add(300_000);
+        assert_matches_cold(&world, &skus);
+
+        // Touched market state mutation invalidates the epoch when any
+        // materialized market state exists in the fixture world.
+        if let Some(state_sku) = world.market.skus.keys().next().cloned() {
+            let market = world.market.make_mut();
+            if let Some(state) = market.skus.get_mut(&state_sku) {
+                state.fvm_cents = state.fvm_cents.saturating_add(777_777);
+                state.reference_price_cents = state.reference_price_cents.saturating_add(111_111);
+            }
+            assert_matches_cold(&world, &skus);
+        }
+
+        // Rules mutation invalidates the epoch.
+        let next_min_price = world
+            .rules
+            .valuation
+            .reference
+            .min_price_cents
+            .saturating_add(500_000);
+        world.rules.make_mut().valuation.reference.min_price_cents = next_min_price;
+        assert_matches_cold(&world, &skus);
+
+        // Transient caches remain excluded from clone/equality semantics.
+        let clone = world.clone();
+        assert_eq!(world, clone);
+        assert!(
+            clone
+                .transient_caches
+                .derived_fast
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .epoch
+                .is_none()
+        );
+        assert!(clone.transient_caches.derived_markets.lock().is_ok());
     }
 }

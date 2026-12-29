@@ -28,19 +28,13 @@ pub struct ContainerOpenRequest {
 }
 
 fn stack_qty(world: &crate::world::World, owner: &str, sku: &str) -> u64 {
-    if let Some(by_sku) = world
-        .inventory
-        .owner_index
-        .as_ref()
-        .and_then(|index| index.stacks.get(owner))
-    {
-        return by_sku.get(sku).map_or(0, |ids| {
-            ids.iter()
-                .filter_map(|id| world.inventory.stacks.get(id))
-                .filter(|stack| stack.qty > 0 && !stack.is_collateral())
-                .map(|stack| stack.qty)
-                .fold(0u64, u64::saturating_add)
-        });
+    if let Some(ids) = world.inventory.indexed_stack_ids_for(owner, sku) {
+        return ids
+            .iter()
+            .filter_map(|id| world.inventory.stacks.get(id))
+            .filter(|stack| stack.qty > 0 && !stack.is_collateral())
+            .map(|stack| stack.qty)
+            .fold(0u64, u64::saturating_add);
     }
     world
         .inventory
@@ -54,19 +48,13 @@ fn stack_qty(world: &crate::world::World, owner: &str, sku: &str) -> u64 {
 }
 
 fn collateral_stack_qty(world: &crate::world::World, owner: &str, sku: &str) -> u64 {
-    if let Some(by_sku) = world
-        .inventory
-        .owner_index
-        .as_ref()
-        .and_then(|index| index.stacks.get(owner))
-    {
-        return by_sku.get(sku).map_or(0, |ids| {
-            ids.iter()
-                .filter_map(|id| world.inventory.stacks.get(id))
-                .filter(|stack| stack.qty > 0 && stack.is_collateral())
-                .map(|stack| stack.qty)
-                .fold(0u64, u64::saturating_add)
-        });
+    if let Some(ids) = world.inventory.indexed_stack_ids_for(owner, sku) {
+        return ids
+            .iter()
+            .filter_map(|id| world.inventory.stacks.get(id))
+            .filter(|stack| stack.qty > 0 && stack.is_collateral())
+            .map(|stack| stack.qty)
+            .fold(0u64, u64::saturating_add);
     }
     world
         .inventory
@@ -106,37 +94,32 @@ fn consume_stack_units(
     sku: &str,
     qty: u64,
 ) -> Result<ConsumedStackUnits, WorldError> {
-    let mut stack_ids: Vec<String> = if let Some(by_sku) = world
-        .inventory
-        .owner_index
-        .as_ref()
-        .and_then(|index| index.stacks.get(owner))
-    {
-        let mut ids: Vec<String> = by_sku.get(sku).map_or_else(Vec::new, |ids| {
-            ids.iter()
+    let mut stack_ids: Vec<String> =
+        if let Some(index_ids) = world.inventory.indexed_stack_ids_for(owner, sku) {
+            let mut ids: Vec<String> = index_ids
+                .iter()
                 .filter_map(|id| world.inventory.stacks.get(id))
                 .filter(|stack| stack.qty > 0 && !stack.is_collateral())
                 .map(|stack| stack.id.clone())
-                .collect()
-        });
-        ids.sort();
-        ids
-    } else {
-        let mut ids: Vec<String> = world
-            .inventory
-            .stacks
-            .values()
-            .filter(|stack| {
-                stack.owner_id == owner
-                    && stack.sku == sku
-                    && stack.qty > 0
-                    && !stack.is_collateral()
-            })
-            .map(|stack| stack.id.clone())
-            .collect();
-        ids.sort();
-        ids
-    };
+                .collect();
+            ids.sort();
+            ids
+        } else {
+            let mut ids: Vec<String> = world
+                .inventory
+                .stacks
+                .values()
+                .filter(|stack| {
+                    stack.owner_id == owner
+                        && stack.sku == sku
+                        && stack.qty > 0
+                        && !stack.is_collateral()
+                })
+                .map(|stack| stack.id.clone())
+                .collect();
+            ids.sort();
+            ids
+        };
     stack_ids.sort();
     let available = stack_qty(world, owner, sku);
     if available < qty {
@@ -290,4 +273,54 @@ pub(crate) fn reward_lock_until_ms(world: &crate::world::World) -> i64 {
     world
         .world_time_ms
         .saturating_add(mul_div_sat(base, world.trade_lock_multiplier_bps(), 10_000))
+}
+
+#[cfg(test)]
+mod tests {
+    use domain::enums::Difficulty;
+
+    use super::*;
+    use crate::world::{World, initialize_new_world};
+
+    const T0: i64 = 1_700_006_400_000;
+
+    fn test_world() -> World {
+        let (catalog, content) = crate::test_support::load_curated_catalog_and_content();
+        let config = content.config.clone();
+        initialize_new_world(&catalog, &content, &config, 730, T0).expect("world")
+    }
+
+    #[test]
+    fn stack_qty_indexed_missing_owner_and_full_scan_match() {
+        let mut world = test_world();
+        let sku = world
+            .catalog
+            .skus
+            .iter()
+            .filter(|(sku, meta)| meta.stackable && world.is_sku_tradable(sku))
+            .min_by_key(|(sku, meta)| (meta.seed_price_cents, (*sku).clone()))
+            .map(|(sku, _)| sku.clone())
+            .expect("tradable stack sku");
+        let missing = "p_missing_owner";
+        assert_eq!(stack_qty(&world, missing, &sku), 0);
+        assert_eq!(collateral_stack_qty(&world, missing, &sku), 0);
+        world.inventory.ensure_owner_index();
+        assert_eq!(stack_qty(&world, missing, &sku), 0);
+        assert_eq!(collateral_stack_qty(&world, missing, &sku), 0);
+
+        let alice = world
+            .create_profile("Alice", Difficulty::Standard, None, T0)
+            .expect("profile")
+            .id;
+        world
+            .mint_stack(&alice, &sku, 5, 500, "test", None, None)
+            .expect("mint stack");
+        assert!(world.inventory.owner_index.is_some());
+        assert_eq!(stack_qty(&world, &alice, &sku), 5);
+        assert_eq!(collateral_stack_qty(&world, &alice, &sku), 0);
+
+        world.inventory.clear_owner_index_for_test();
+        assert_eq!(stack_qty(&world, &alice, &sku), 5);
+        assert_eq!(collateral_stack_qty(&world, &alice, &sku), 0);
+    }
 }
