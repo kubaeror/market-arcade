@@ -58,7 +58,8 @@ impl Default for TickPerfMetrics {
 pub struct TickPerfMetricsSnapshot {
     /// Tick lock-slice batch duration histograms in ms.
     pub batch_total_ms: PerfHistogramSnapshot,
-    /// Wait for `save_lock` histograms in ms.
+    /// Wait for `tick_commit_lock` (trial-commit serialization) histograms in
+    /// ms; field name retained for API compatibility.
     pub wait_save_lock_ms: PerfHistogramSnapshot,
     /// Wait for `world` mutex histograms in ms.
     pub wait_world_lock_ms: PerfHistogramSnapshot,

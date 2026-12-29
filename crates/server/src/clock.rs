@@ -125,11 +125,19 @@ pub async fn shutdown_background_tasks(state: &AppState, tasks: Vec<JoinHandle<(
 /// a session is active, in bounded lock slices of at most
 /// [`MAX_TICKS_PER_TICK_SLICE`] tick(s), yielding between slices until the
 /// backlog for `now` is drained (or an interruption/shutdown/blocked state is
-/// observed). Both `save_lock` and the world mutex are released between slices
-/// and never held during metrics, broadcast or yield. One coalesced `tick`
+/// observed). Each slice takes `tick_commit_lock` and the world mutex (never
+/// `save_lock`): `tick_commit_lock` serializes ticker slices against
+/// trial-based world commits (mutation/catch-up/reset clone→swap), while the
+/// world mutex serializes the slice state itself. Both locks are released
+/// between slices and never held during metrics, broadcast or yield. Because
+/// the ticker never holds `save_lock`, coalesced snapshot capture/final writes
+/// do not wait behind ticker engine work; captures still take the world mutex
+/// and defer while a sliced online batch is pending. One coalesced `tick`
 /// event and snapshot-persist request are emitted only after the batch has its
 /// single final revision bump. Whole-pass tick counters stay on
 /// `record_tick_latency`, while breakdown histograms are recorded per slice.
+/// The `wait_save_lock` histogram records the per-slice wait for
+/// `tick_commit_lock` (preserving its name and count semantics; normally ~0).
 #[allow(clippy::too_many_lines)]
 pub async fn tick_once(state: &AppState) {
     if !state.writer_lock_healthy() {
@@ -146,9 +154,9 @@ pub async fn tick_once(state: &AppState) {
         }
         let slice_started = Instant::now();
         let slice = {
-            let save_wait_started = Instant::now();
-            let save_guard = state.save_lock.lock().await;
-            let wait_save_lock = save_wait_started.elapsed();
+            let commit_wait_started = Instant::now();
+            let tick_commit_guard = state.tick_commit_lock.lock().await;
+            let wait_save_lock = commit_wait_started.elapsed();
             let world_wait_started = Instant::now();
             let mut world = state.world.lock().await;
             let wait_world_lock = world_wait_started.elapsed();
@@ -203,7 +211,7 @@ pub async fn tick_once(state: &AppState) {
             }
             let work = work_started.elapsed();
             drop(world);
-            drop(save_guard);
+            drop(tick_commit_guard);
             (
                 slice_outcome,
                 finalize_outcome,
@@ -658,6 +666,37 @@ mod tests {
         assert_eq!(tick.batches_total, 1);
         assert_eq!(tick.ticks_total, perf.ticks_per_batch.sum);
         assert!(tick.last_ms >= perf.batch_total_ms.max);
+    }
+
+    #[tokio::test]
+    async fn tick_once_advances_due_tick_while_save_lock_is_held() {
+        let state = test_state().await;
+        let initial_ticks = {
+            let mut world = state.world.lock().await;
+            let now = now_ms();
+            let profile = world
+                .create_profile("Save Lock Held", domain::Difficulty::Standard, None, now)
+                .expect("profile");
+            world
+                .select_session(&profile.id, false, now)
+                .expect("session");
+            let tick_ms = world.rules.tick_ms.max(1);
+            world.last_clock_real_ms = now.saturating_sub(tick_ms.saturating_mul(2));
+            world.ticks_processed
+        };
+        // Persistence-style external contention on save_lock must not stall the
+        // ticker, which serializes with trial commits via tick_commit_lock only.
+        let _save_guard = state.save_lock.lock().await;
+        tokio::time::timeout(std::time::Duration::from_secs(2), tick_once(&state))
+            .await
+            .expect("tick_once must not block on save_lock");
+        let world = state.world.lock().await;
+        assert_eq!(world.ticks_processed, initial_ticks + 2);
+        assert!(!world.online_batch_pending());
+        let perf = state.observability.metrics().tick_perf_metrics();
+        assert_eq!(perf.wait_save_lock_ms.count, 2);
+        assert_eq!(perf.wait_world_lock_ms.count, 2);
+        assert_eq!(perf.ticks_per_batch.sum, 2);
     }
 
     #[tokio::test]

@@ -684,9 +684,18 @@ pub struct AppState {
     /// Whether `/api/test/*` helper routes are registered (`TEST_HELPERS=1`).
     pub test_helpers: bool,
     /// Serializes snapshot commits/saves so mutations and persisted revisions
-    /// stay totally ordered. Mutating handlers/background ticks acquire this
-    /// before touching the world, while reads only use `world`.
+    /// stay totally ordered. Mutating handlers/background saves acquire this
+    /// before touching the world, while reads only use `world`. The coalesced
+    /// tick persistence worker takes this lock only for capture/final write so
+    /// snapshot I/O is not blocked by ticker engine work.
     pub save_lock: Arc<Mutex<()>>,
+    /// Serializes ticker slices with trial-based world commits (mutations,
+    /// catch-up finish, operator reset) so a tick slice cannot interleave
+    /// between a commit's world clone and its trial swap. The ticker takes this
+    /// lock plus `world` but never `save_lock`; the coalesced tick persistence
+    /// worker takes `save_lock` but never this lock. Global lock order is
+    /// `tick_commit_lock` -> `save_lock` -> `world`.
+    pub tick_commit_lock: Arc<Mutex<()>>,
     /// Revision of the last successfully persisted snapshot.
     pub last_saved_revision: Arc<AtomicU64>,
     /// Fingerprint of the last successfully persisted snapshot payload.
@@ -1545,6 +1554,7 @@ impl AppState {
         Box::pin(async move {
             self.ensure_writer_lock_healthy()?;
             let attempt_start = Instant::now();
+            let _tick_commit_guard = self.tick_commit_lock.lock().await;
             let save_wait = Instant::now();
             let _guard = self.save_lock.lock().await;
             self.ensure_writer_lock_healthy()?;
@@ -2088,6 +2098,7 @@ impl AppState {
         Box::pin(async move {
             self.ensure_writer_lock_healthy()?;
             let attempt_start = Instant::now();
+            let _tick_commit_guard = self.tick_commit_lock.lock().await;
             let save_wait = Instant::now();
             let _guard = self.save_lock.lock().await;
             self.ensure_writer_lock_healthy()?;
@@ -2404,6 +2415,7 @@ impl AppState {
         Box::pin(async move {
             self.ensure_writer_lock_healthy()?;
             let attempt_start = Instant::now();
+            let _tick_commit_guard = self.tick_commit_lock.lock().await;
             let save_wait = Instant::now();
             let _guard = self.save_lock.lock().await;
             self.ensure_writer_lock_healthy()?;
@@ -2788,6 +2800,7 @@ impl AppState {
         Box::pin(async move {
             self.ensure_writer_lock_healthy()?;
             let attempt_start = Instant::now();
+            let _tick_commit_guard = self.tick_commit_lock.lock().await;
             let save_wait = Instant::now();
             let _guard = self.save_lock.lock().await;
             self.ensure_writer_lock_healthy()?;

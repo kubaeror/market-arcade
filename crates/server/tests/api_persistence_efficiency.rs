@@ -24,6 +24,7 @@ use persistence::{MemoryWorldStore, StoreError, StoredWorld, WorldStore};
 use serde_json::{Value, json};
 use server::app::build_router;
 use server::bootstrap::bootstrap_with_store;
+use server::clock::tick_once;
 use server::state::{AppState, PersistOutcome, now_ms};
 use tokio::sync::Semaphore;
 
@@ -423,6 +424,86 @@ async fn slow_store_save_and_serialization_do_not_hold_world_lock() {
         "{stats:?}"
     );
     assert!(stats.last_serialize_ms > 0 || stats.last_serialized_bytes > 0);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn tick_once_waits_for_in_flight_trial_commit_without_losing_ticks() {
+    let store = Arc::new(ControlledStore::default());
+    let (app, state) = app_with_store(store.clone(), 314, None).await;
+    let alice = create_profile(&app, "Tick Commit Gate Alice", "standard").await;
+    let (cookie, _) = select_profile(&app, &alice, true).await;
+    let (initial_ticks, base_revision) = {
+        let mut world = state.world.lock().await;
+        let now = now_ms();
+        let tick_ms = world.rules.tick_ms.max(1);
+        world.last_clock_real_ms = now.saturating_sub(tick_ms.saturating_mul(2));
+        (world.ticks_processed, world.revision)
+    };
+
+    store.block_next_save();
+    let mutation_app = app.clone();
+    let mutation_cookie = cookie.clone();
+    let mutation = tokio::spawn(async move {
+        journal_put(&mutation_app, &mutation_cookie, "tick-commit-gate", "note").await
+    });
+    store.wait_for_blocked_save().await;
+
+    // The mutation holds tick_commit_lock + save_lock and has released the
+    // world mutex while its trial save is in flight. A ticker slice must wait
+    // behind the trial commit rather than advancing the live world and then
+    // being overwritten by the stale trial swap.
+    let ticker_state = state.clone();
+    let ticker = tokio::spawn(async move { tick_once(&ticker_state).await });
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    {
+        let world = state.world.lock().await;
+        assert_eq!(
+            world.ticks_processed, initial_ticks,
+            "ticker must not advance while an in-flight trial commit owns tick_commit_lock"
+        );
+    }
+    store.release_blocked_save();
+    let mutation_response = tokio::time::timeout(Duration::from_secs(5), mutation)
+        .await
+        .expect("mutation completes")
+        .expect("mutation task");
+    assert_eq!(
+        mutation_response.status,
+        StatusCode::OK,
+        "{:?}",
+        mutation_response.json
+    );
+    tokio::time::timeout(Duration::from_secs(5), ticker)
+        .await
+        .expect("ticker completes after trial commit")
+        .expect("ticker task");
+
+    let world = state.world.lock().await;
+    assert_eq!(
+        world.ticks_processed,
+        initial_ticks + 2,
+        "trial swap must not drop ticks applied after the commit"
+    );
+    assert!(!world.online_batch_pending());
+    assert!(
+        world.revision > base_revision + 1,
+        "both commit and tick batch revisions must survive"
+    );
+    let final_revision = world.revision;
+    drop(world);
+    let perf = state.observability.metrics().tick_perf_metrics();
+    assert_eq!(perf.wait_save_lock_ms.count, 2);
+    assert!(
+        perf.wait_save_lock_ms.max >= 1,
+        "ticker wait for tick/commit serialization must be recorded: {perf:?}"
+    );
+    let flushed = state
+        .flush_tick_persist_if_due(now_ms().saturating_add(60_000))
+        .await
+        .expect("coalesced tick flush is due")
+        .expect("coalesced tick flush succeeds");
+    assert!(matches!(flushed, PersistOutcome::Saved(revision) if revision == final_revision));
+    assert_store_matches_live(&state, &store).await;
 }
 
 #[tokio::test]

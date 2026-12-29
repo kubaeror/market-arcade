@@ -793,7 +793,11 @@ Snapshot save/load and tick performance are measured in release mode by
   bumped revision would numerically exceed the current saved revision. The
   save/commit lock still serializes mutations, idle/catch-up saves and those
   final coalesced tick writes so snapshots cannot overlap; reads only take the
-  world mutex.
+  world mutex. Ticker slices do not take `save_lock`: they serialize against
+  trial-based world commits (mutation/catch-up/reset clone→swap) through
+  `tick_commit_lock` and against snapshot capture through the world mutex, so
+  coalesced capture/final writes never wait behind ticker engine work. Global
+  lock order is `tick_commit_lock` → `save_lock` → `world`.
 - **Immediate vs coalesced durability:** HTTP mutations
   (`commit_mutation`/`commit_mutation_if`/`commit_idempotent_mutation`),
   idle-session end, operator reset, catch-up checkpoints (every 200 ticks) and
@@ -887,10 +891,10 @@ Snapshot save/load and tick performance are measured in release mode by
 4. Mutation handlers call `AppState::commit_mutation` (or
    `commit_mutation_if` when a command can legitimately be a no-op, or
    `commit_idempotent_mutation` for the five idempotency-key endpoints): under
-   the `save_lock` and world mutex it clones the world into a trial, runs the
-   command on the trial, serializes and saves the snapshot with the optimistic
-   revision check, and only after a successful store write swaps the trial into
-   memory and updates the last-saved revision/fingerprint. A failed save
+   the `tick_commit_lock`, `save_lock` and world mutex it clones the world into a
+   trial, runs the command on the trial, serializes and saves the snapshot with
+   the optimistic revision check, and only after a successful store write swaps
+   the trial into memory and updates the last-saved revision/fingerprint. A failed save
    discards the trial and returns `500 internal_error`, leaving the in-memory
    world identical and flipping `GET /api/ready` to 503 until a later store
    save succeeds; the returned `revision` is the persisted revision. Every
@@ -910,8 +914,9 @@ Snapshot save/load and tick performance are measured in release mode by
    and store the bounded response cache in `World.idempotency` inside the same
    snapshot (`409 idempotency_key_reused` on a different body). Trial
    serialization runs after releasing the world mutex on Tokio's blocking
-   pool; the save lock still prevents concurrent mutations/ticks from
-   interleaving with the trial. Background tick-boundary saves are coalesced
+   pool; `tick_commit_lock` serializes the trial with ticker slices (and
+   `save_lock` serializes snapshots/commits) so neither mutations nor ticks can
+   interleave with the clone→apply→swap sequence. Background tick-boundary saves are coalesced
    through the latest-wins worker at `TICK_PERSIST_INTERVAL_MS` (default
    15000 ms); idle-session end, catch-up checkpoints/final save and shutdown
    use immediate `AppState::persist_world()` with the same lock and
@@ -1075,8 +1080,12 @@ Snapshot save/load and tick performance are measured in release mode by
   boundaries crossed and emits a throttled `tick` event. Coalesced tick saves
   flush at most every `TICK_PERSIST_INTERVAL_MS` (default 15000 ms) via a
   single-flight latest-wins worker, so high-speed ticks do not serialize and
-  write the whole snapshot on every tick. Tick mutations take `save_lock` so
-  they cannot race a committed mutation's trial/swap. The idle watchdog runs
+  write the whole snapshot on every tick. Ticker slices take
+  `tick_commit_lock` (plus the world mutex) instead of `save_lock` so they
+  cannot interleave with a trial-based commit's clone/swap, while coalesced
+  snapshot capture/final writes are not blocked by ticker engine work. The
+  `tick_wait_save_lock_ms` histogram name is retained for API compatibility and
+  records the per-slice wait for `tick_commit_lock`. The idle watchdog runs
   every second, ends a session after the configured inactivity window (30 s),
   returns speed to x1 and persists the session change immediately. Speed
   presets are `[1,5,10,25,100,250,1000]`; offline catch-up is always x1.
