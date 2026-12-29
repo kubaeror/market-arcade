@@ -909,26 +909,38 @@ mod tests {
         }
         assert_matches_cold(&world, std::slice::from_ref(&touched_sku));
 
-        // Rules mutation invalidates the epoch.
-        let next_min_price = world
-            .rules
-            .valuation
-            .reference
-            .min_price_cents
-            .saturating_add(500_000);
-        world.rules.make_mut().valuation.reference.min_price_cents = next_min_price;
-        assert_matches_cold(&world, &skus);
-
         // Supply-tier, supply-ledger, fundamental, event, speed and seed
         // mutations each invalidate the relevant valuation epoch inputs.
+        // Keep min_price low during these checks so anchor clamping cannot mask
+        // a stale cache result; assert the derived state actually changed
+        // before comparing against a cold world clone.
         let target_sku = skus[0].clone();
+        let before = world
+            .derived_market_state(&target_sku)
+            .expect("derived before supply-tier mutation");
+        let next_tier = match world.market.supply_tiers.get(&target_sku).copied() {
+            Some(SupplyTier::Finite | SupplyTier::Scarce | SupplyTier::Thin) => {
+                SupplyTier::Abundant
+            }
+            _ => SupplyTier::Finite,
+        };
         world
             .market
             .make_mut()
             .supply_tiers
-            .insert(target_sku.clone(), SupplyTier::Abundant);
+            .insert(target_sku.clone(), next_tier);
+        let after = world
+            .derived_market_state(&target_sku)
+            .expect("derived after supply-tier mutation");
+        assert_ne!(
+            before, after,
+            "supply-tier mutation must change the derived state"
+        );
         assert_matches_cold(&world, &skus);
 
+        let before = world
+            .derived_market_state(&target_sku)
+            .expect("derived before ledger mutation");
         world
             .supply_ledger
             .make_mut()
@@ -936,8 +948,18 @@ mod tests {
             .entry(target_sku.clone())
             .or_default()
             .lazy_house_issued_units = 10;
+        let after = world
+            .derived_market_state(&target_sku)
+            .expect("derived after ledger mutation");
+        assert_ne!(
+            before, after,
+            "supply-ledger mutation must change the derived state"
+        );
         assert_matches_cold(&world, &skus);
 
+        let before = world
+            .derived_market_state(&target_sku)
+            .expect("derived before fundamental mutation");
         world
             .fundamentals
             .make_mut()
@@ -945,8 +967,18 @@ mod tests {
             .entry(target_sku.clone())
             .or_default()
             .burned_units = 1_000;
+        let after = world
+            .derived_market_state(&target_sku)
+            .expect("derived after fundamental mutation");
+        assert_ne!(
+            before, after,
+            "fundamental pressure mutation must change the derived state"
+        );
         assert_matches_cold(&world, &skus);
 
+        let before = world
+            .derived_market_state(&target_sku)
+            .expect("derived before event mutation");
         let now = world.world_time_ms;
         world.world_events.make_mut().events.push(WorldEvent {
             id: "epoch-event".to_string(),
@@ -972,17 +1004,66 @@ mod tests {
             finalized: false,
             boom_id: None,
         });
+        let after = world
+            .derived_market_state(&target_sku)
+            .expect("derived after event mutation");
+        assert_ne!(
+            before, after,
+            "event mutation must change the derived state"
+        );
         assert_matches_cold(&world, &skus);
 
+        let before = world
+            .derived_market_state(&target_sku)
+            .expect("derived before speed mutation");
         world.speed = world.speed.saturating_add(4);
+        let after = world
+            .derived_market_state(&target_sku)
+            .expect("derived after speed mutation");
+        assert_ne!(
+            before, after,
+            "speed mutation must change the derived state"
+        );
         assert_matches_cold(&world, &skus);
 
+        let before = world
+            .derived_market_state(&target_sku)
+            .expect("derived before seed mutation");
         {
             let market = world.market.make_mut();
-            if let Some(seed) = market.seeds.get_mut(&target_sku) {
-                seed.seed_price_cents = seed.seed_price_cents.saturating_add(1_000);
-            }
+            let seed = market
+                .seeds
+                .get_mut(&target_sku)
+                .expect("target sku seed row");
+            seed.seed_price_cents = seed.seed_price_cents.saturating_add(10_000);
         }
+        let after = world
+            .derived_market_state(&target_sku)
+            .expect("derived after seed mutation");
+        assert_ne!(
+            before, after,
+            "seed price mutation above min_price must change the derived state"
+        );
+        assert_matches_cold(&world, &skus);
+
+        // Rules mutation invalidates the epoch.
+        let before = world
+            .derived_market_state(&target_sku)
+            .expect("derived before rules mutation");
+        let next_min_price = world
+            .rules
+            .valuation
+            .reference
+            .min_price_cents
+            .saturating_add(500_000);
+        world.rules.make_mut().valuation.reference.min_price_cents = next_min_price;
+        let after = world
+            .derived_market_state(&target_sku)
+            .expect("derived after rules mutation");
+        assert_ne!(
+            before, after,
+            "rules mutation must change the derived state"
+        );
         assert_matches_cold(&world, &skus);
 
         // Transient caches remain excluded from clone/equality semantics.

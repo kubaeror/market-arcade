@@ -995,10 +995,12 @@ impl CatalogIndex {
 
     /// Whether a SKU id is known and tradable. Unknown ids return `false`.
     ///
-    /// Uses a lazily built per-SKU flag map. The map is only invalidated when
-    /// the catalog SKU/base map lengths change; direct in-place edits of an
-    /// existing [`SkuMeta`]/[`BaseMeta`] after warm-up are not supported
-    /// (production catalogs are immutable behind `Arc`).
+    /// Uses a lazily built per-SKU flag map. If the catalog SKU/base map
+    /// lengths change after warm-up, the cached map is bypassed and the result
+    /// is recomputed instead of serving stale flags. Direct in-place edits of
+    /// an existing [`SkuMeta`]/[`BaseMeta`] without a length change after
+    /// warm-up are not supported (production catalogs are immutable behind
+    /// `Arc`).
     #[must_use]
     pub fn sku_is_tradable(&self, sku: &str) -> bool {
         let cache = self.tradable_flags.get_or_init(|| TradableFlagsCache {
