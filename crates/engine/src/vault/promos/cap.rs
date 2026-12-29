@@ -22,15 +22,50 @@ pub(crate) struct PromoBuyCap {
 
 impl PromoBuyCap {
     pub(crate) fn for_sku(world: &crate::world::World, sku: &str, now_ms: i64) -> Self {
-        let overhang_window_ms = i64::try_from(world.rules.promos.promo_overhang_ms).unwrap_or(0);
         if !world.is_sku_promo_eligible(sku) {
+            let overhang_window_ms =
+                i64::try_from(world.rules.promos.promo_overhang_ms).unwrap_or(0);
             return Self {
                 kind: PromoBuyCapKind::None,
                 now_ms,
                 overhang_window_ms,
             };
         }
-        if let Some(discount_bps) = world.vault_active_promo_discount_bps_at(sku, now_ms)
+        let active_discount = world.vault_active_promo_discount_bps_at(sku, now_ms);
+        Self::for_eligible_sku_with_active_discount(world, sku, now_ms, active_discount)
+    }
+
+    /// Same as [`Self::for_sku`] with a caller-supplied active promo discount
+    /// for `sku` at `now_ms` (avoids rescanning promo records when the caller
+    /// already resolved it for retail-ask pricing).
+    pub(crate) fn for_sku_with_active_discount(
+        world: &crate::world::World,
+        sku: &str,
+        now_ms: i64,
+        active_discount: Option<u64>,
+    ) -> Self {
+        if !world.is_sku_promo_eligible(sku) {
+            let overhang_window_ms =
+                i64::try_from(world.rules.promos.promo_overhang_ms).unwrap_or(0);
+            return Self {
+                kind: PromoBuyCapKind::None,
+                now_ms,
+                overhang_window_ms,
+            };
+        }
+        Self::for_eligible_sku_with_active_discount(world, sku, now_ms, active_discount)
+    }
+
+    /// Same as [`Self::for_sku_with_active_discount`] for a SKU already known
+    /// to be promo-eligible.
+    pub(crate) fn for_eligible_sku_with_active_discount(
+        world: &crate::world::World,
+        sku: &str,
+        now_ms: i64,
+        active_discount: Option<u64>,
+    ) -> Self {
+        let overhang_window_ms = i64::try_from(world.rules.promos.promo_overhang_ms).unwrap_or(0);
+        if let Some(discount_bps) = active_discount
             && let Some(sale) = world.sku_promo_sale_cents(sku, discount_bps)
         {
             return Self {
@@ -61,6 +96,12 @@ impl PromoBuyCap {
             now_ms,
             overhang_window_ms,
         }
+    }
+
+    /// Whether [`Self::apply`] is the identity for every non-negative input.
+    #[must_use]
+    pub(crate) const fn is_noop(&self) -> bool {
+        matches!(self.kind, PromoBuyCapKind::None)
     }
 
     #[must_use]

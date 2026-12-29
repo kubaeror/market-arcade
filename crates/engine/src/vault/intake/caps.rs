@@ -872,15 +872,27 @@ impl crate::world::World {
     /// Current retail stock units for a SKU.
     #[must_use]
     pub fn vault_stock_units(&self, sku: &str) -> u64 {
-        if !self.is_sku_retail_sellable(sku) {
+        let Some(meta) = self.catalog.sku(sku) else {
+            return 0;
+        };
+        self.vault_stock_units_for_meta(sku, meta)
+    }
+
+    /// Current retail stock units for a SKU whose catalog metadata is already
+    /// in hand (avoids a duplicate catalog lookup).
+    #[must_use]
+    pub(crate) fn vault_stock_units_for_meta(
+        &self,
+        sku: &str,
+        meta: &crate::catalog_index::SkuMeta,
+    ) -> u64 {
+        if !self.catalog.sku_meta_is_retail_sellable(meta) {
             return 0;
         }
         if let Some(stock) = self.vault.stock_units.get(sku) {
             return *stock;
         }
-        if self.vault_virtual_stock_enabled()
-            && let Some(meta) = self.catalog.sku(sku)
-        {
+        if self.vault_virtual_stock_enabled() {
             let baseline =
                 cached_vault_virtual_baseline(&self.catalog, &self.market, &self.rules, self.seed);
             if let Some(base) = baseline.sku_baseline(sku) {

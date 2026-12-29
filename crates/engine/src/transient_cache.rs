@@ -9,13 +9,16 @@ use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::fmt;
 use std::sync::Mutex;
 
-use crate::valuation::dynamics::DerivedMarketState;
+use crate::valuation::dynamics::{
+    DerivedMarketState, DerivedNoiseCache, derived_market_state_with_origin_cache,
+};
 use crate::vault::supply::SupplyTier;
 use crate::world::World;
 
 #[derive(Default)]
 pub(crate) struct TransientCaches {
     derived_markets: Mutex<DerivedMarketCache>,
+    derived_noise_origins: Mutex<DerivedNoiseCache>,
     pub(crate) npc_tape: Mutex<crate::world_events::rivals::npc::RivalryTapeCache>,
     regime_tape: Mutex<RegimeTapeCache>,
 }
@@ -299,6 +302,18 @@ impl World {
         seed_override: Option<i64>,
     ) -> Result<DerivedMarketState, crate::error::WorldError> {
         let seed = self.market.require_seed(sku)?;
+        Ok(self.cached_derived_market_state_for_seed(sku, phase_ms, touched, seed_override, seed))
+    }
+
+    #[allow(clippy::too_many_lines)]
+    pub(crate) fn cached_derived_market_state_for_seed(
+        &self,
+        sku: &str,
+        phase_ms: i64,
+        touched: Option<&crate::market::state::SkuMarketState>,
+        seed_override: Option<i64>,
+        seed: &crate::market::SeedInfo,
+    ) -> DerivedMarketState {
         let tick_ms = self.rules.tick_ms.max(1);
         let active_speed = self.market_active_speed();
         let rules_generation = self.rules.generation();
@@ -337,10 +352,37 @@ impl World {
                 cache.by_sku.clear();
                 cache.epoch = Some(epoch);
             }
-            if let Some(entries) = cache.by_sku.get(sku)
-                && let Some(entry) = entries.iter().find(|entry| entry.key == key)
-            {
-                return Ok(entry.value);
+            if let Some(entries) = cache.by_sku.get(sku) {
+                if let Some(entry) = entries.iter().find(|entry| entry.key == key) {
+                    return entry.value;
+                }
+                if let Some(state) = touched {
+                    let baseline_key = DerivedMarketKey {
+                        touched_reference_cents: None,
+                        touched_fvm_cents: None,
+                        ..key
+                    };
+                    if let Some(entry) = entries.iter().find(|entry| entry.key == baseline_key) {
+                        let baseline = entry.value;
+                        let min_price = key.min_price_cents.max(1);
+                        let reference = state
+                            .reference_price_cents
+                            .max(min_price)
+                            .clamp(baseline.collar_min_cents, baseline.collar_max_cents);
+                        let fvm_cents = state.fvm_cents.max(min_price);
+                        let mid_offset_bps = crate::valuation::mul_div_sat(
+                            reference.saturating_sub(baseline.anchor_cents),
+                            10_000,
+                            baseline.anchor_cents.max(1),
+                        );
+                        return DerivedMarketState {
+                            reference_cents: reference,
+                            fvm_cents,
+                            mid_offset_bps,
+                            ..baseline
+                        };
+                    }
+                }
             }
         }
         let inputs = crate::valuation::dynamics::DerivedMarketInputs {
@@ -361,7 +403,14 @@ impl World {
             pressure_bps: key.pressure_bps,
             event_shock_bps: key.event_shock_bps,
         };
-        let value = crate::valuation::dynamics::derived_market_state(&inputs);
+        let value = {
+            let mut origins = self
+                .transient_caches
+                .derived_noise_origins
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            derived_market_state_with_origin_cache(&inputs, Some(&mut origins))
+        };
         let mut cache = self
             .transient_caches
             .derived_markets
@@ -377,6 +426,6 @@ impl World {
             }
             entries.push(DerivedMarketEntry { key, value });
         }
-        Ok(value)
+        value
     }
 }

@@ -220,8 +220,7 @@ impl crate::world::World {
             if candidate_ids.is_empty() {
                 return;
             }
-            let retail = crate::vault::pricing::effective_retail_ask_cents(self, sku);
-            let promo_cap = crate::vault::promos::PromoBuyCap::for_sku(self, sku, now_ms);
+            let (retail, promo_cap) = crate::vault::pricing::automated_buy_caps(self, sku, now_ms);
             candidate_ids
                 .into_iter()
                 .filter(|id| {
@@ -242,12 +241,12 @@ impl crate::world::World {
             let lower = start
                 .as_deref()
                 .map_or(std::ops::Bound::Unbounded, std::ops::Bound::Included);
-            let mut retail_asks: std::collections::BTreeMap<String, Option<i64>> =
-                std::collections::BTreeMap::new();
-            let mut promo_caps: std::collections::BTreeMap<
-                String,
-                crate::vault::promos::PromoBuyCap,
-            > = std::collections::BTreeMap::new();
+            let promo_index =
+                (now_ms == self.world_time_ms).then(|| self.active_promo_discount_index_at(now_ms));
+            let mut caps: std::collections::HashMap<
+                &str,
+                (Option<i64>, crate::vault::promos::PromoBuyCap),
+            > = std::collections::HashMap::new();
             let mut ids: Vec<String> = Vec::new();
             for (_, ad) in self
                 .wanted
@@ -263,12 +262,25 @@ impl crate::world::World {
                 let Some(sku) = ad.criteria.sku.as_deref() else {
                     continue;
                 };
-                let retail = *retail_asks.entry(sku.to_string()).or_insert_with(|| {
-                    crate::vault::pricing::effective_retail_ask_cents(self, sku)
-                });
-                let promo_cap = *promo_caps.entry(sku.to_string()).or_insert_with(|| {
-                    crate::vault::promos::PromoBuyCap::for_sku(self, sku, now_ms)
-                });
+                let (retail, promo_cap) = if let Some(caps) = caps.get(sku) {
+                    *caps
+                } else {
+                    let value = if let Some(index) = promo_index.as_ref() {
+                        crate::vault::pricing::automated_buy_caps_with_promo_discount(
+                            self,
+                            sku,
+                            now_ms,
+                            index.discount_bps(sku),
+                        )
+                    } else {
+                        crate::vault::pricing::automated_buy_caps(self, sku, now_ms)
+                    };
+                    caps.insert(sku, value);
+                    value
+                };
+                if retail.is_none() && promo_cap.is_noop() {
+                    continue;
+                }
                 let promo_capped = promo_cap.apply(ad.price_per_unit_cents);
                 if ad.price_per_unit_cents > Self::apply_retail_ask_cap(promo_capped, retail) {
                     ids.push(ad.id.clone());

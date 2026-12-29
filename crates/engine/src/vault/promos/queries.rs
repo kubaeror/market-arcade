@@ -1,12 +1,55 @@
 //! Active promo lookups, views and affected-SKU queries.
 
+use std::collections::HashMap;
+
 use domain::enums::TradePlatform;
 
 use crate::vault::state::{HOUSE_RETAIL_ACTOR, Promo};
 
 use super::types::PromoView;
 
+/// Per-call index of the active promo discount for every eligible SKU,
+/// matching [`crate::world::World::vault_active_promo_discount_bps_at`]
+/// selection (earliest start time, then lowest promo id).
+pub(crate) struct ActivePromoDiscountIndex {
+    entries: HashMap<String, (i64, String, u64)>,
+}
+
+impl ActivePromoDiscountIndex {
+    /// Active promo discount in bps for `sku`, if any.
+    pub(crate) fn discount_bps(&self, sku: &str) -> Option<u64> {
+        self.entries.get(sku).map(|entry| entry.2)
+    }
+}
+
 impl crate::world::World {
+    /// Builds a per-call active-promo discount index over all promo records at
+    /// `now_ms`, avoiding a repeated promo-record scan for every SKU in a
+    /// multi-SKU sweep. Values are identical to calling
+    /// `vault_active_promo_discount_bps_at(sku, now_ms)` per SKU.
+    pub(crate) fn active_promo_discount_index_at(&self, now_ms: i64) -> ActivePromoDiscountIndex {
+        let mut entries: HashMap<String, (i64, String, u64)> = HashMap::new();
+        for promo in &self.vault.promos {
+            if !promo.is_active(now_ms) || !self.is_sku_promo_eligible(&promo.sku) {
+                continue;
+            }
+            let replace = match entries.get(&promo.sku) {
+                None => true,
+                Some((start_at_ms, id, _)) => {
+                    promo.start_at_ms < *start_at_ms
+                        || (promo.start_at_ms == *start_at_ms && promo.id < *id)
+                }
+            };
+            if replace {
+                entries.insert(
+                    promo.sku.clone(),
+                    (promo.start_at_ms, promo.id.clone(), promo.discount_bps),
+                );
+            }
+        }
+        ActivePromoDiscountIndex { entries }
+    }
+
     /// Enforceable purchasable retail stack units for `sku` at `now_ms`:
     /// unlocked, non-collateral concrete house stacks at `now_ms` plus
     /// synthetic virtual baseline capacity only for genuinely unmaterialized
@@ -224,5 +267,29 @@ impl crate::world::World {
         out.sort();
         out.dedup();
         out
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::world::initialize_new_world;
+
+    #[test]
+    fn active_promo_discount_index_matches_per_sku_query() {
+        let (catalog, content) = crate::test_support::load_curated_catalog_and_content();
+        let now_ms = 1_700_006_400_000;
+        let mut world =
+            initialize_new_world(&catalog, &content, &content.config, 730, now_ms).expect("world");
+        world.advance_ticks(2);
+        let index = world.active_promo_discount_index_at(world.world_time_ms);
+        let skus: Vec<String> = world.catalog.skus.keys().cloned().collect();
+        assert!(!skus.is_empty());
+        for sku in skus {
+            assert_eq!(
+                index.discount_bps(&sku),
+                world.vault_active_promo_discount_bps_at(&sku, world.world_time_ms),
+                "promo discount index mismatch for {sku}"
+            );
+        }
     }
 }
