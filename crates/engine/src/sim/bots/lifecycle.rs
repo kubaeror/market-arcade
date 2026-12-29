@@ -10,6 +10,7 @@
 //! firm into the bounded compact `FormerAgent` archive.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
 
 use domain::Wallet;
 use domain::content::agent::AGENT_ARCHETYPES;
@@ -40,13 +41,31 @@ fn lifecycle_bias_bps(seed: u64, actor_id: &str, serial: u64) -> i64 {
     i64::try_from(mixed % 701).unwrap_or(0) - 350
 }
 
+struct LifecycleUsedSets {
+    ids: BTreeSet<String>,
+    names: BTreeSet<String>,
+    slugs: BTreeSet<String>,
+}
+
+impl LifecycleUsedSets {
+    fn record(&mut self, id: &str, name: &str, slug: &str) {
+        self.ids.insert(id.to_string());
+        self.names.insert(name.to_string());
+        self.slugs.insert(if slug.is_empty() {
+            id.to_ascii_lowercase()
+        } else {
+            slug.to_ascii_lowercase()
+        });
+    }
+}
+
 impl World {
     fn lifecycle_tick_index(&self, now_ms: i64) -> u64 {
         let tick_ms = self.rules.tick_ms.max(1);
         u64::try_from(now_ms.div_euclid(tick_ms)).unwrap_or(0)
     }
 
-    fn lifecycle_used_sets(&self) -> (BTreeSet<String>, BTreeSet<String>, BTreeSet<String>) {
+    fn lifecycle_used_sets(&self) -> LifecycleUsedSets {
         let mut ids = BTreeSet::new();
         let mut names = BTreeSet::new();
         let mut slugs = BTreeSet::new();
@@ -81,7 +100,7 @@ impl World {
             names.insert(analyst.name.clone());
             slugs.insert(analyst.id.to_ascii_lowercase());
         }
-        (ids, names, slugs)
+        LifecycleUsedSets { ids, names, slugs }
     }
 
     fn lifecycle_founder_counts(&self) -> BTreeMap<String, usize> {
@@ -108,25 +127,24 @@ impl World {
         counts
     }
 
-    fn lifecycle_generate_identity(
+    fn lifecycle_generate_identity_with_used(
         &self,
         archetype: &str,
         start_serial: u64,
+        used: &LifecycleUsedSets,
     ) -> Option<(u64, super::GeneratedIdentity)> {
-        let (used_ids, used_names, used_slugs) = self.lifecycle_used_sets();
-        let pools = self.agent_identities.clone();
         for attempt in 0..64_u64 {
             let serial = start_serial.saturating_add(attempt);
             let identity = generate_agent_identity(
                 self.seed,
                 archetype,
                 serial,
-                &pools,
-                &used_ids,
-                &used_names,
-                &used_slugs,
+                &self.agent_identities,
+                &used.ids,
+                &used.names,
+                &used.slugs,
             );
-            if !used_ids.contains(&identity.id)
+            if !used.ids.contains(&identity.id)
                 && !self.bots.former_agents.contains_key(&identity.id)
                 && !self.bots.frozen_agents.contains_key(&identity.id)
             {
@@ -134,6 +152,15 @@ impl World {
             }
         }
         None
+    }
+
+    fn lifecycle_generate_identity(
+        &self,
+        archetype: &str,
+        start_serial: u64,
+    ) -> Option<(u64, super::GeneratedIdentity)> {
+        let used = self.lifecycle_used_sets();
+        self.lifecycle_generate_identity_with_used(archetype, start_serial, &used)
     }
 
     fn lifecycle_difficulty(&self) -> String {
@@ -190,8 +217,13 @@ impl World {
         };
         let difficulty = self.lifecycle_difficulty();
         let focus_pool = self.bot_focus_pool();
-        let actor =
-            self.bot_register_with_pool(&seed, &difficulty, serial, now_ms, Some(&focus_pool));
+        let actor = self.bot_register_with_pool(
+            &seed,
+            &difficulty,
+            serial,
+            now_ms,
+            Some(focus_pool.as_ref()),
+        );
         if actor.is_empty() {
             return None;
         }
@@ -203,11 +235,14 @@ impl World {
     }
 
     /// Birth using an already-built focus pool (batch replenishment reuse).
-    fn birth_agent_with_pool(
+    /// `used` carries the shared identity-avoidance sets across a replenish
+    /// batch; `None` rebuilds them for a standalone birth.
+    fn birth_agent_with_pool_tracked(
         &mut self,
         archetype: &str,
         now_ms: i64,
         focus_pool: &super::init::BotFocusPool,
+        used: Option<&mut LifecycleUsedSets>,
     ) -> Option<String> {
         let archetype = archetype.trim();
         if !AGENT_ARCHETYPES.contains(&archetype) {
@@ -222,7 +257,13 @@ impl World {
             .next_agent_serial
             .max(self.bots.next_entrant_serial)
             .saturating_add(1);
-        let (serial, identity) = self.lifecycle_generate_identity(archetype, start_serial)?;
+        let identity_result = if let Some(used_sets) = used.as_deref() {
+            self.lifecycle_generate_identity_with_used(archetype, start_serial, used_sets)
+        } else {
+            let used_sets = self.lifecycle_used_sets();
+            self.lifecycle_generate_identity_with_used(archetype, start_serial, &used_sets)
+        };
+        let (serial, identity) = identity_result?;
         let capital_tier = self.generated_capital_tier(archetype, serial);
         let seed = SeedFirm {
             id: identity.id.clone(),
@@ -246,6 +287,9 @@ impl World {
             self.bot_register_with_pool(&seed, &difficulty, serial, now_ms, Some(focus_pool));
         if actor.is_empty() {
             return None;
+        }
+        if let Some(used_sets) = used {
+            used_sets.record(&seed.id, &seed.name, &seed.slug);
         }
         self.bots.next_agent_serial = serial;
         self.bots.lifecycle_births_total = self.bots.lifecycle_births_total.saturating_add(1);
@@ -767,7 +811,8 @@ impl World {
             .collect();
         let mut births = 0usize;
         let mut active_by_archetype = self.lifecycle_active_by_archetype();
-        let mut focus_pool: Option<super::init::BotFocusPool> = None;
+        let mut focus_pool: Option<Arc<super::init::BotFocusPool>> = None;
+        let mut used_sets: Option<LifecycleUsedSets> = None;
         let target_for = |archetype: &str| {
             targets
                 .get(archetype)
@@ -791,14 +836,21 @@ impl World {
             if focus_pool.is_none() {
                 focus_pool = Some(self.bot_focus_pool());
             }
-            if self
-                .birth_agent_with_pool(
+            if used_sets.is_none() {
+                used_sets = Some(self.lifecycle_used_sets());
+            }
+            let born = self
+                .birth_agent_with_pool_tracked(
                     &entry.archetype,
                     now_ms,
-                    focus_pool.as_ref().expect("focus pool initialized"),
+                    focus_pool
+                        .as_ref()
+                        .expect("focus pool initialized")
+                        .as_ref(),
+                    used_sets.as_mut(),
                 )
-                .is_some()
-            {
+                .is_some();
+            if born {
                 births += 1;
                 *active_by_archetype.entry(entry.archetype).or_insert(0) += 1;
             }
@@ -823,14 +875,21 @@ impl World {
                 if focus_pool.is_none() {
                     focus_pool = Some(self.bot_focus_pool());
                 }
-                if self
-                    .birth_agent_with_pool(
+                if used_sets.is_none() {
+                    used_sets = Some(self.lifecycle_used_sets());
+                }
+                let born = self
+                    .birth_agent_with_pool_tracked(
                         archetype,
                         now_ms,
-                        focus_pool.as_ref().expect("focus pool initialized"),
+                        focus_pool
+                            .as_ref()
+                            .expect("focus pool initialized")
+                            .as_ref(),
+                        used_sets.as_mut(),
                     )
-                    .is_some()
-                {
+                    .is_some();
+                if born {
                     births += 1;
                     *active_by_archetype
                         .entry(archetype.to_string())
@@ -1224,23 +1283,24 @@ impl World {
         {
             self.bots.last_lifecycle_retire_tick = Some(tick_index);
             let cap = usize::try_from(config.max_retirements_per_tick).unwrap_or(1);
-            let mut candidates: Vec<String> = self
+            let retire_salt = self.seed
+                ^ fnv1a(b"agent_retire_pick")
+                ^ tick_index.wrapping_mul(0x9E37_79B9_7F4A_7C15);
+            let mut candidates: Vec<(u64, String)> = self
                 .bots
                 .bots
                 .values()
                 .filter(|bot| bot.is_active() && bot.id.starts_with("firm_"))
-                .map(|bot| bot.id.clone())
+                .map(|bot| {
+                    (
+                        domain::rng::splitmix64(retire_salt ^ fnv1a(bot.id.as_bytes())),
+                        bot.id.clone(),
+                    )
+                })
                 .collect();
-            candidates.sort_by_key(|firm_id| {
-                domain::rng::splitmix64(
-                    self.seed
-                        ^ fnv1a(b"agent_retire_pick")
-                        ^ tick_index.wrapping_mul(0x9E37_79B9_7F4A_7C15)
-                        ^ fnv1a(firm_id.as_bytes()),
-                )
-            });
+            candidates.sort_by_key(|a| a.0);
             candidates.truncate(cap);
-            for firm_id in candidates {
+            for (_, firm_id) in candidates {
                 let _ = self.retire_agent(&firm_id, tick_end_ms);
             }
         }
@@ -1357,6 +1417,44 @@ mod tests {
                 .any(|actor| actor != &parent.actor_id
                     && actor.starts_with("bot_firm_")
                     && !before_accounts.contains_key(actor))
+        );
+    }
+
+    #[test]
+    fn batch_births_with_reused_used_sets_match_per_birth_rebuild() {
+        let mut batch_world = enabled_world();
+        let mut single_world = enabled_world();
+        assert_eq!(batch_world, single_world);
+        let batch_focus = batch_world.bot_focus_pool();
+        let single_focus = single_world.bot_focus_pool();
+        let mut used = batch_world.lifecycle_used_sets();
+        let archetypes = ["flipper", "sniper", "unboxer_alchemist", "market_maker"];
+        let mut batch_ids = Vec::new();
+        let mut single_ids = Vec::new();
+        for (index, archetype) in archetypes.iter().enumerate() {
+            let now = T0 + 1_000 + i64::try_from(index).expect("index");
+            let batch_id = batch_world
+                .birth_agent_with_pool_tracked(
+                    archetype,
+                    now,
+                    batch_focus.as_ref(),
+                    Some(&mut used),
+                )
+                .expect("batch birth");
+            let single_id = single_world
+                .birth_agent_with_pool_tracked(archetype, now, single_focus.as_ref(), None)
+                .expect("single birth");
+            batch_ids.push(batch_id);
+            single_ids.push(single_id);
+        }
+        assert_eq!(batch_ids, single_ids);
+        let rebuilt = batch_world.lifecycle_used_sets();
+        assert_eq!(used.ids, rebuilt.ids);
+        assert_eq!(used.names, rebuilt.names);
+        assert_eq!(used.slugs, rebuilt.slugs);
+        assert_eq!(
+            batch_world, single_world,
+            "reused identity sets and per-birth rebuilds must be equivalent"
         );
     }
 }

@@ -224,6 +224,7 @@ impl World {
             .filter(|bot| bot.is_active())
             .map(|bot| bot.id.clone())
             .collect();
+        let valuation_memo = crate::economy::accounts::AccountingValuationMemo::default();
         for firm_id in ids {
             let Some(bot) = self.bots.bots.get(&firm_id) else {
                 continue;
@@ -232,7 +233,8 @@ impl World {
             let bot_record_id = bot.id.clone();
             let initial_capital_cents = bot.initial_capital_cents;
             let previous_realized = bot.realized_pnl_cents;
-            let fin = self.refresh_agent_accounting(&actor_id);
+            let fin =
+                self.refresh_agent_accounting_with_valuation_memo(&actor_id, Some(&valuation_memo));
             let net_worth = fin.map_or_else(
                 || self.bot_net_worth_cents(&actor_id),
                 |financials| financials.net_worth_cents,
@@ -316,6 +318,7 @@ impl World {
                     },
                     tick_end_ms,
                 );
+                valuation_memo.clear();
             }
             let threshold = mul_div_sat(initial_capital_cents.max(1), 1_000, 10_000);
             let distress = net_worth < threshold;
@@ -332,6 +335,7 @@ impl World {
             }
             if trigger {
                 let _ = self.bankrupt_agent(&firm_id, tick_end_ms);
+                valuation_memo.clear();
             }
         }
     }

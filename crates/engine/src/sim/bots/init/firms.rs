@@ -1,6 +1,7 @@
 #![allow(clippy::wildcard_imports)]
 
 use std::collections::BTreeMap;
+use std::sync::Arc;
 
 use super::*;
 
@@ -155,8 +156,20 @@ impl World {
         selected
     }
 
-    pub(crate) fn bot_focus_pool(&self) -> BotFocusPool {
-        BotFocusPool::from_world(self)
+    pub(crate) fn bot_focus_pool(&self) -> Arc<BotFocusPool> {
+        let mut cache = self
+            .transient_caches
+            .focus_pool
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Some((catalog, pool)) = cache.as_ref()
+            && Arc::ptr_eq(catalog, &self.catalog)
+        {
+            return Arc::clone(pool);
+        }
+        let pool = Arc::new(BotFocusPool::from_world(self));
+        *cache = Some((Arc::clone(&self.catalog), Arc::clone(&pool)));
+        pool
     }
 
     fn select_focus_candidates(
@@ -314,5 +327,51 @@ impl World {
         let variation = hash_range(self.seed, "bot_capital", salt, 0, -1200, 1200);
         let candidate = mul_div_sat(scaled_mid, 10_000 + variation, 10_000);
         candidate.clamp(lower, upper)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::catalog_index::CatalogIndex;
+    use crate::world::initialize_new_world;
+
+    use super::*;
+
+    const T0: i64 = 1_700_006_400_000;
+
+    #[test]
+    fn focus_pool_cache_hits_recomputes_on_clone_and_catalog_replacement() {
+        let (catalog, content) = crate::test_support::load_curated_catalog_and_content();
+        let config = content.config.clone();
+        let mut world = initialize_new_world(&catalog, &content, &config, 730, T0).expect("world");
+        let first = world.bot_focus_pool();
+        let second = world.bot_focus_pool();
+        assert!(
+            Arc::ptr_eq(&first, &second),
+            "repeated focus-pool lookups must hit the catalog-keyed cache"
+        );
+
+        // Clone resets transient caches; the recomputed pool must be
+        // content-identical and world equality must ignore the cache.
+        let cold = world.clone();
+        assert_eq!(world, cold);
+        let cold_pool = cold.bot_focus_pool();
+        assert!(!Arc::ptr_eq(&first, &cold_pool));
+        assert_eq!(first.all, cold_pool.all);
+        assert_eq!(first.by_category, cold_pool.by_category);
+        assert_eq!(first.containers, cold_pool.containers);
+
+        // Replacing the catalog allocation invalidates the cached pool.
+        world.catalog = Arc::new(CatalogIndex::from_catalog(&catalog));
+        let replaced = world.bot_focus_pool();
+        assert!(!Arc::ptr_eq(&first, &replaced));
+        assert_eq!(replaced.all, first.all);
+        assert_eq!(replaced.by_category, first.by_category);
+        assert_eq!(replaced.containers, first.containers);
+
+        // The transient cache never leaks into snapshot serialization.
+        let snapshot = world.to_snapshot_value().expect("snapshot");
+        assert!(snapshot.get("transient_caches").is_none());
+        assert!(snapshot.get("focus_pool").is_none());
     }
 }

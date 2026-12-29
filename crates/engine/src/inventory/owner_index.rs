@@ -19,6 +19,18 @@ pub(crate) struct OwnerIndex {
 static EMPTY_IDS: BTreeSet<String> = BTreeSet::new();
 
 impl InventoryState {
+    /// Index visible to bot decision helpers and order-sensitive legacy
+    /// fallback paths. A trial commit may keep a rebuilt index for
+    /// read/accounting helpers while these consumers must keep observing the
+    /// clone-default absence until the next tick boundary.
+    pub(crate) fn visible_owner_index(&self) -> Option<&OwnerIndex> {
+        if self.owner_index_hidden {
+            None
+        } else {
+            self.owner_index.as_ref()
+        }
+    }
+
     /// Indexed instance ids for `(owner, sku)`, or `None` when the index is
     /// not built (callers must fall back to a full scan). A missing pair under
     /// a built index yields `Some` with an empty set.
@@ -84,6 +96,7 @@ impl InventoryState {
     }
 
     pub(crate) fn ensure_owner_index(&mut self) {
+        self.owner_index_hidden = false;
         if self.owner_index.is_some() {
             return;
         }

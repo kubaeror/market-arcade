@@ -373,6 +373,12 @@ pub struct InventoryState {
     /// Transient derived index (rebuilt lazily after load/clone).
     #[serde(skip, default)]
     pub(crate) owner_index: Option<OwnerIndex>,
+    /// Transient flag hiding `owner_index` from bot decision helpers and
+    /// order-sensitive legacy fallback paths until the next tick boundary
+    /// after a transactional trial commit that would historically have reset
+    /// the index (never persisted).
+    #[serde(skip, default)]
+    pub(crate) owner_index_hidden: bool,
 }
 
 const fn one() -> u64 {
@@ -387,6 +393,7 @@ impl Default for InventoryState {
             instances: BTreeMap::new(),
             stacks: BTreeMap::new(),
             owner_index: None,
+            owner_index_hidden: false,
         }
     }
 }
@@ -399,6 +406,7 @@ impl Clone for InventoryState {
             instances: self.instances.clone(),
             stacks: self.stacks.clone(),
             owner_index: None,
+            owner_index_hidden: false,
         }
     }
 }

@@ -875,7 +875,7 @@ impl World {
         queues.gap_skus = gaps.into_iter().map(|(_, sku)| sku).collect();
 
         // Bounded Quiet counterparty item candidates from the owner/SKU index.
-        if let Some(index) = self.inventory.owner_index.as_ref() {
+        if let Some(index) = self.inventory.visible_owner_index() {
             let mut quiet_candidates: Vec<(i64, String, String, BotQuietOpportunity)> = Vec::new();
             for counterparty in self
                 .quiet

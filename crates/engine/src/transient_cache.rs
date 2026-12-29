@@ -7,7 +7,7 @@
 
 use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::fmt;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 
 use crate::cow::CowSlotIdentity;
 use crate::util::FastHashMap;
@@ -29,6 +29,14 @@ pub(crate) struct TransientCaches {
     /// Cached active-event target shock sum keyed by `(world_time_ms,
     /// world_events lineage, world_events generation)`.
     pub(crate) event_shock: Mutex<EventShockCache>,
+    /// Cached tradable/category SKU focus pool keyed by the catalog `Arc`
+    /// identity so hydration/catalog replacement recomputes it.
+    pub(crate) focus_pool: Mutex<
+        Option<(
+            Arc<crate::catalog_index::CatalogIndex>,
+            Arc<crate::sim::bots::BotFocusPool>,
+        )>,
+    >,
 }
 
 /// Complete input fingerprint for the fast non-touched derived-market memo.

@@ -250,7 +250,7 @@ impl World {
                 difficulty,
                 serial_salt,
                 now_ms,
-                Some(&focus_pool),
+                Some(focus_pool.as_ref()),
             );
         }
 
@@ -300,7 +300,7 @@ impl World {
                     difficulty,
                     serial_salt,
                     now_ms,
-                    Some(&focus_pool),
+                    Some(focus_pool.as_ref()),
                 );
             }
         }

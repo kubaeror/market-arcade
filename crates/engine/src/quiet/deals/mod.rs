@@ -294,27 +294,42 @@ impl crate::world::World {
         }
         // Run the whole counter on a transactional clone so an invalid
         // replacement leaves the old deal and its escrow untouched.
-        let mut trial = self.clone();
-        let mut old_trial = trial.find_own_deal(profile_id, deal_id)?;
-        let fallback_counterparty = old_trial.counterparty_id.clone();
-        trial.release_quiet_escrow(&mut old_trial, now_ms);
-        old_trial.status = QuietDealStatus::Declined;
-        old_trial.decline_reason = Some("countered by profile".to_string());
-        trial.quiet.deals.insert(deal_id.to_string(), old_trial);
-        trial.note_quiet_negotiation(deal_id, profile_id, &fallback_counterparty, now_ms)?;
-        let mut new_request = request.clone();
-        if new_request.counterparty_id.is_none() {
-            new_request.counterparty_id = Some(fallback_counterparty);
-        }
-        let mut new_deal = trial.create_quiet_deal(profile_id, &new_request, now_ms)?;
-        if trial.realism_enabled() && trial.rules.simulation.realism.negotiation_depth_enabled {
-            new_deal.counter_of = Some(deal_id.to_string());
-            if let Some(stored) = trial.quiet.deals.get_mut(&new_deal.id) {
-                stored.counter_of = Some(deal_id.to_string());
+        // Preserve the snapshot-excluded read caches across the trial commit:
+        // every transient cache entry validates its complete input epoch. A
+        // rebuilt owner index speeds read/accounting paths while remaining
+        // hidden from bot decision helpers until the next tick boundary so the
+        // legacy clone-reset fallback ordering/behavior is unchanged.
+        let preserved_transient = std::mem::take(&mut self.transient_caches);
+        let had_owner_index = self.inventory.owner_index.is_some();
+        let result = (|| -> Result<QuietDeal, WorldError> {
+            let mut trial = self.clone();
+            let mut old_trial = trial.find_own_deal(profile_id, deal_id)?;
+            let fallback_counterparty = old_trial.counterparty_id.clone();
+            trial.release_quiet_escrow(&mut old_trial, now_ms);
+            old_trial.status = QuietDealStatus::Declined;
+            old_trial.decline_reason = Some("countered by profile".to_string());
+            trial.quiet.deals.insert(deal_id.to_string(), old_trial);
+            trial.note_quiet_negotiation(deal_id, profile_id, &fallback_counterparty, now_ms)?;
+            let mut new_request = request.clone();
+            if new_request.counterparty_id.is_none() {
+                new_request.counterparty_id = Some(fallback_counterparty);
             }
+            let mut new_deal = trial.create_quiet_deal(profile_id, &new_request, now_ms)?;
+            if trial.realism_enabled() && trial.rules.simulation.realism.negotiation_depth_enabled {
+                new_deal.counter_of = Some(deal_id.to_string());
+                if let Some(stored) = trial.quiet.deals.get_mut(&new_deal.id) {
+                    stored.counter_of = Some(deal_id.to_string());
+                }
+            }
+            *self = trial;
+            Ok(new_deal)
+        })();
+        self.transient_caches = preserved_transient;
+        if result.is_ok() && had_owner_index && self.inventory.owner_index.is_none() {
+            self.inventory.ensure_owner_index();
+            self.inventory.owner_index_hidden = true;
         }
-        *self = trial;
-        Ok(new_deal)
+        result
     }
 
     /// Private exposure view for the owning profile only.
@@ -421,5 +436,116 @@ impl QuietDeal {
             QuietDealStatus::Cancelled => "cancelled",
             QuietDealStatus::Expired => "expired",
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+
+    use domain::enums::{ContactId, Difficulty};
+
+    use super::QuietDealStatus;
+    use crate::quiet::{QuietDealRequest, QuietDecision};
+    use crate::venues::StackLine;
+    use crate::world::initialize_new_world;
+
+    const T0: i64 = 1_700_006_400_000;
+
+    #[test]
+    fn counter_quiet_deal_preserves_transient_caches_and_owner_index() {
+        let (catalog, content) = crate::test_support::load_curated_catalog_and_content();
+        let config = content.config.clone();
+        let mut world = initialize_new_world(&catalog, &content, &config, 730, T0).expect("world");
+        let alice = world
+            .create_profile("Alice", Difficulty::Casual, None, T0)
+            .expect("profile")
+            .id;
+        {
+            let profile = world.profile_mut(&alice).expect("profile");
+            let state = profile
+                .contacts
+                .get_mut(&ContactId::CipherNowak)
+                .expect("contact");
+            state.unlocked = true;
+            state.level = 1;
+        }
+        let _ = world.quiet_indications(&alice).expect("seed quiet books");
+        world.inventory.ensure_owner_index();
+        let warm_pool = world.bot_focus_pool();
+        let cp = world.quiet.counterparties.get("qc_1").expect("cp").clone();
+        let holdings = world.quiet_counterparty_holdings(&cp.id);
+        let (sku, _) = holdings
+            .iter()
+            .find(|(sku, qty)| sku.ends_with("_stack") && **qty >= 2)
+            .map(|(sku, qty)| (sku.clone(), *qty))
+            .expect("counterparty stack");
+        let receive_fvm = world.venue_unit_fvm_cents(&sku, None);
+        world
+            .mint_stack(&alice, &sku, 1, 1_000, "test", None, None)
+            .expect("mint give stack");
+        let receive_value = crate::valuation::mul_div_sat(
+            receive_fvm,
+            cp.archetype.default_receive_pct_bps(),
+            10_000,
+        );
+        let required = crate::valuation::mul_div_sat(
+            receive_value,
+            10_000 + cp.archetype.margin_bps(),
+            10_000,
+        );
+        let mut request = QuietDealRequest {
+            counterparty_id: Some(cp.id.clone()),
+            give_stacks: vec![StackLine {
+                sku: sku.clone(),
+                qty: 1,
+            }],
+            receive_stacks: vec![StackLine {
+                sku: sku.clone(),
+                qty: 1,
+            }],
+            profile_topup_cents: required * 80 / 100,
+            ..QuietDealRequest::default()
+        };
+        let mut countered_request = None;
+        for topup in [
+            0,
+            required / 10,
+            required / 4,
+            required / 2,
+            required * 80 / 100,
+        ] {
+            request.profile_topup_cents = topup;
+            if let Ok(preview) = world.preview_quiet_deal(&alice, &request)
+                && preview.decision == QuietDecision::Counter
+            {
+                countered_request = Some(request.clone());
+                break;
+            }
+        }
+        let request = countered_request.expect("countered quiet request");
+        let old = world
+            .create_quiet_deal(&alice, &request, T0)
+            .expect("countered");
+        assert_eq!(old.status, QuietDealStatus::Countered);
+
+        let mut bad = request.clone();
+        bad.counterparty_id = Some("missing_counterparty".to_string());
+        assert!(world.counter_quiet_deal(&alice, &old.id, &bad, T0).is_err());
+        assert!(world.inventory.visible_owner_index().is_some());
+        assert!(Arc::ptr_eq(&warm_pool, &world.bot_focus_pool()));
+
+        let replacement = world
+            .counter_quiet_deal(&alice, &old.id, &request, T0)
+            .expect("valid counter");
+        assert_eq!(replacement.status, QuietDealStatus::Countered);
+        assert!(world.inventory.owner_index.is_some());
+        assert!(
+            world.inventory.visible_owner_index().is_none(),
+            "rebuilt index must stay hidden for the rest of the tick"
+        );
+        assert!(Arc::ptr_eq(&warm_pool, &world.bot_focus_pool()));
+        world.inventory.ensure_owner_index();
+        assert!(world.inventory.visible_owner_index().is_some());
     }
 }
