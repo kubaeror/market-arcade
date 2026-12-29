@@ -128,49 +128,27 @@ impl World {
             if price <= 0 {
                 continue;
             }
-            match order.side {
-                OrderSide::Buy => {
-                    if let Some(skus) = cache.open_buy_skus.get_mut(&order.owner_id) {
-                        if !skus.contains(&order.sku) {
-                            skus.insert(order.sku.clone());
-                        }
-                    } else {
-                        let mut skus = BTreeSet::new();
-                        skus.insert(order.sku.clone());
-                        cache.open_buy_skus.insert(order.owner_id.clone(), skus);
-                    }
-                    if let Some(count) = cache.open_buy_counts.get_mut(&order.owner_id) {
-                        *count = count.saturating_add(1);
-                    } else {
-                        cache.open_buy_counts.insert(order.owner_id.clone(), 1);
-                    }
-                }
-                OrderSide::Sell => {
-                    if let Some(skus) = cache.open_sell_skus.get_mut(&order.owner_id) {
-                        if !skus.contains(&order.sku) {
-                            skus.insert(order.sku.clone());
-                        }
-                    } else {
-                        let mut skus = BTreeSet::new();
-                        skus.insert(order.sku.clone());
-                        cache.open_sell_skus.insert(order.owner_id.clone(), skus);
-                    }
-                    if let Some(count) = cache.open_sell_counts.get_mut(&order.owner_id) {
-                        *count = count.saturating_add(1);
-                    } else {
-                        cache.open_sell_counts.insert(order.owner_id.clone(), 1);
-                    }
-                    let ask = BotBestAsk {
-                        price_cents: price,
-                        seq: order.seq,
-                        order_id: order.id.clone(),
-                        owner_id: order.owner_id.clone(),
-                    };
-                    if let Some(asks) = cache.asks.get_mut(&order.sku) {
-                        asks.push(ask);
-                    } else {
-                        cache.asks.insert(order.sku.clone(), vec![ask]);
-                    }
+            let (open_skus, open_counts) = match order.side {
+                OrderSide::Buy => (&mut cache.open_buy_skus, &mut cache.open_buy_counts),
+                OrderSide::Sell => (&mut cache.open_sell_skus, &mut cache.open_sell_counts),
+            };
+            open_skus
+                .entry(order.owner_id.clone())
+                .or_default()
+                .insert(order.sku.clone());
+            let count = open_counts.entry(order.owner_id.clone()).or_insert(0);
+            *count = count.saturating_add(1);
+            if order.side == OrderSide::Sell {
+                let ask = BotBestAsk {
+                    price_cents: price,
+                    seq: order.seq,
+                    order_id: order.id.clone(),
+                    owner_id: order.owner_id.clone(),
+                };
+                if let Some(asks) = cache.asks.get_mut(&order.sku) {
+                    asks.push(ask);
+                } else {
+                    cache.asks.insert(order.sku.clone(), vec![ask]);
                 }
             }
         }

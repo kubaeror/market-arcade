@@ -254,6 +254,12 @@ impl World {
     /// transient [`Self::online_batch_pending`] marker tracks that the single
     /// batch revision bump is still owed; call [`Self::finalize_online_batch`]
     /// when a sliced batch is interrupted before it completes.
+    ///
+    /// Config validation rejects speed presets greater than `tick_ms` because a
+    /// single real millisecond would advance more than one tick and cannot be
+    /// sliced at millisecond granularity. Legacy snapshots with such a
+    /// degenerate rule set fall back to the unlimited advance semantics rather
+    /// than losing or duplicating time.
     pub fn advance_online_with_limit(&mut self, now_ms: i64, max_ticks: u64) -> TickSummary {
         if self.operator_paused {
             self.finalize_online_batch();

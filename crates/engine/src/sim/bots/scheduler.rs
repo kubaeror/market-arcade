@@ -1276,32 +1276,11 @@ impl World {
 
     /// Runs one bounded fair scheduler tick over the persistent incremental
     /// active-agent index. Called from `on_sim_bots_actions` after bot
-    /// initialization, index sync, and book-cache setup.
-    #[allow(dead_code)]
-    pub(crate) fn bot_run_scheduler_tick(
-        &mut self,
-        tick_index: u64,
-        now_ms: i64,
-        opp: &BotOpportunityQueues,
-        scan: BotOpportunityScanStats,
-        scheduler_index_rebuilds: u32,
-        active_agents_scanned: u32,
-    ) {
-        self.bot_run_scheduler_tick_observed(
-            tick_index,
-            now_ms,
-            opp,
-            scan,
-            scheduler_index_rebuilds,
-            active_agents_scanned,
-            |_, _, _, _| {},
-        );
-    }
-
-    /// Observed variant of [`World::bot_run_scheduler_tick`]: emits pure
+    /// initialization, index sync, and book-cache setup. Emits pure
     /// `(SchedulerStep, TickStagePhase::Start/End, venue, archetype)` events
     /// around action execution, post-action bookkeeping and finalize. The
-    /// observer performs no timing or I/O on its own.
+    /// engine performs no timing or I/O; callers may time inside their
+    /// observer closure.
     #[allow(clippy::too_many_lines, clippy::too_many_arguments)]
     pub(crate) fn bot_run_scheduler_tick_observed<F>(
         &mut self,

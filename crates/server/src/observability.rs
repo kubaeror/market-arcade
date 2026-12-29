@@ -29,7 +29,7 @@ fn duration_ms(duration: Duration) -> u64 {
     u64::try_from(duration.as_millis()).unwrap_or(u64::MAX)
 }
 
-/// Tick batch time breakdown histograms (wait for locks vs engine work).
+/// Per tick lock-slice time breakdown histograms (wait for locks vs engine work).
 #[derive(Debug)]
 pub struct TickPerfMetrics {
     batch_total_ms: PerfHistogram,
@@ -56,7 +56,7 @@ impl Default for TickPerfMetrics {
 /// Point-in-time snapshot of [`TickPerfMetrics`].
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct TickPerfMetricsSnapshot {
-    /// Full tick batch duration histograms in ms.
+    /// Tick lock-slice batch duration histograms in ms.
     pub batch_total_ms: PerfHistogramSnapshot,
     /// Wait for `save_lock` histograms in ms.
     pub wait_save_lock_ms: PerfHistogramSnapshot,
@@ -72,7 +72,7 @@ pub struct TickPerfMetricsSnapshot {
 
 impl TickPerfMetrics {
     /// Records one tick lock-slice breakdown.
-    pub fn record_batch(
+    fn record_batch(
         &self,
         batch_total: Duration,
         wait_save_lock: Duration,

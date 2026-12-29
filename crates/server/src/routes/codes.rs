@@ -39,7 +39,7 @@ pub async fn redeem_code(
             StatusCode::OK,
             |world| {
                 if world.restart_catchup_pending() {
-                    return Err(crate::routes::market::catching_up_error());
+                    return Err(crate::error::catching_up_error());
                 }
                 let _ = verify_session(world, &claims)?;
                 if world
@@ -47,7 +47,7 @@ pub async fn redeem_code(
                     .as_ref()
                     .is_some_and(|session| session.catching_up)
                 {
-                    return Err(crate::routes::market::catching_up_error());
+                    return Err(crate::error::catching_up_error());
                 }
                 Ok(())
             },

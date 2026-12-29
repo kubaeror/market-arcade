@@ -18,7 +18,7 @@ use domain::enums::TradePlatform;
 use domain::rng::StreamRng;
 
 use crate::error::WorldError;
-use crate::inventory::{ItemInstance, SellPlan, StackMintSpec, StackTake};
+use crate::inventory::{ItemInstance, ItemStack, SellPlan, StackMintSpec, StackTake};
 use crate::items::provenance::InstanceProvenance;
 use crate::util::fnv1a;
 use crate::vault::floats::draw_unique_float_attributes;
@@ -471,49 +471,71 @@ impl World {
             && stack.source == "vault_initial"
     }
 
-    /// Total live house-owned units for one SKU (lazy baseline + concrete).
-    #[must_use]
-    pub(crate) fn vault_total_house_qty(&self, sku: &str) -> u64 {
-        let mut total = 0u64;
+    /// Visits house-owned instances for `sku`. The transient `owner_index` is
+    /// only a candidate-id locator: each hit is revalidated against canonical
+    /// owner/SKU fields so stale direct mutations cannot leak into results; a
+    /// missing index falls back to the full map scan with the same predicate.
+    fn visit_house_instances_for_sku(&self, sku: &str, mut visit: impl FnMut(&ItemInstance)) {
+        let matches = |instance: &ItemInstance| {
+            instance.owner_id == HOUSE_RETAIL_ACTOR && instance.sku == sku
+        };
         if let Some(ids) = self
             .inventory
             .indexed_instance_ids_for(HOUSE_RETAIL_ACTOR, sku)
         {
             for id in ids {
                 if let Some(instance) = self.inventory.instances.get(id)
-                    && instance.owner_id == HOUSE_RETAIL_ACTOR
-                    && instance.sku == sku
+                    && matches(instance)
                 {
-                    total = total.saturating_add(1);
+                    visit(instance);
                 }
             }
         } else {
             for instance in self.inventory.instances.values() {
-                if instance.owner_id == HOUSE_RETAIL_ACTOR && instance.sku == sku {
-                    total = total.saturating_add(1);
+                if matches(instance) {
+                    visit(instance);
                 }
             }
         }
+    }
+
+    /// Visits positive-quantity house-owned stacks for `sku` with the same
+    /// indexed-hit revalidation and full-scan fallback contract as
+    /// [`Self::visit_house_instances_for_sku`].
+    fn visit_house_stacks_for_sku(&self, sku: &str, mut visit: impl FnMut(&ItemStack)) {
+        let matches = |stack: &ItemStack| {
+            stack.owner_id == HOUSE_RETAIL_ACTOR && stack.sku == sku && stack.qty > 0
+        };
         if let Some(ids) = self
             .inventory
             .indexed_stack_ids_for(HOUSE_RETAIL_ACTOR, sku)
         {
             for id in ids {
                 if let Some(stack) = self.inventory.stacks.get(id)
-                    && stack.owner_id == HOUSE_RETAIL_ACTOR
-                    && stack.sku == sku
-                    && stack.qty > 0
+                    && matches(stack)
                 {
-                    total = total.saturating_add(stack.qty);
+                    visit(stack);
                 }
             }
         } else {
             for stack in self.inventory.stacks.values() {
-                if stack.owner_id == HOUSE_RETAIL_ACTOR && stack.sku == sku && stack.qty > 0 {
-                    total = total.saturating_add(stack.qty);
+                if matches(stack) {
+                    visit(stack);
                 }
             }
         }
+    }
+
+    /// Total live house-owned units for one SKU (lazy baseline + concrete).
+    #[must_use]
+    pub(crate) fn vault_total_house_qty(&self, sku: &str) -> u64 {
+        let mut total = 0u64;
+        self.visit_house_instances_for_sku(sku, |_| {
+            total = total.saturating_add(1);
+        });
+        self.visit_house_stacks_for_sku(sku, |stack| {
+            total = total.saturating_add(stack.qty);
+        });
         total
     }
 
@@ -991,29 +1013,13 @@ impl World {
     /// that have not been materialized into inventory or the unique registry.
     #[must_use]
     pub fn vault_available_offer_instances_at(&self, sku: &str, now_ms: i64) -> Vec<ItemInstance> {
-        let available = |instance: &ItemInstance| {
-            instance.owner_id == HOUSE_RETAIL_ACTOR
-                && instance.sku == sku
-                && !instance.is_locked_for(now_ms, TradePlatform::NonMarket)
-                && !instance.is_escrowed()
-        };
-        let mut out: Vec<ItemInstance> = if let Some(ids) = self
-            .inventory
-            .indexed_instance_ids_for(HOUSE_RETAIL_ACTOR, sku)
-        {
-            ids.iter()
-                .filter_map(|id| self.inventory.instances.get(id))
-                .filter(|instance| available(instance))
-                .cloned()
-                .collect()
-        } else {
-            self.inventory
-                .instances
-                .values()
-                .filter(|instance| available(instance))
-                .cloned()
-                .collect()
-        };
+        let mut out: Vec<ItemInstance> = Vec::new();
+        self.visit_house_instances_for_sku(sku, |instance| {
+            if !instance.is_locked_for(now_ms, TradePlatform::NonMarket) && !instance.is_escrowed()
+            {
+                out.push(instance.clone());
+            }
+        });
         if self.vault_virtual_stock_enabled() {
             let sold = self.vault_virtual_sold_slots(sku);
             let concrete = self.vault_concrete_house_qty(sku);
@@ -1079,54 +1085,16 @@ impl World {
     #[must_use]
     pub fn vault_concrete_house_qty(&self, sku: &str) -> u64 {
         let mut total = 0u64;
-        if let Some(ids) = self
-            .inventory
-            .indexed_instance_ids_for(HOUSE_RETAIL_ACTOR, sku)
-        {
-            for id in ids {
-                if let Some(instance) = self.inventory.instances.get(id)
-                    && instance.owner_id == HOUSE_RETAIL_ACTOR
-                    && instance.sku == sku
-                    && !self.vault_is_lazy_baseline_instance(instance)
-                {
-                    total = total.saturating_add(1);
-                }
+        self.visit_house_instances_for_sku(sku, |instance| {
+            if !self.vault_is_lazy_baseline_instance(instance) {
+                total = total.saturating_add(1);
             }
-        } else {
-            for instance in self.inventory.instances.values() {
-                if instance.owner_id == HOUSE_RETAIL_ACTOR
-                    && instance.sku == sku
-                    && !self.vault_is_lazy_baseline_instance(instance)
-                {
-                    total = total.saturating_add(1);
-                }
+        });
+        self.visit_house_stacks_for_sku(sku, |stack| {
+            if !self.vault_is_lazy_baseline_stack(stack) {
+                total = total.saturating_add(stack.qty);
             }
-        }
-        if let Some(ids) = self
-            .inventory
-            .indexed_stack_ids_for(HOUSE_RETAIL_ACTOR, sku)
-        {
-            for id in ids {
-                if let Some(stack) = self.inventory.stacks.get(id)
-                    && stack.owner_id == HOUSE_RETAIL_ACTOR
-                    && stack.sku == sku
-                    && stack.qty > 0
-                    && !self.vault_is_lazy_baseline_stack(stack)
-                {
-                    total = total.saturating_add(stack.qty);
-                }
-            }
-        } else {
-            for stack in self.inventory.stacks.values() {
-                if stack.owner_id == HOUSE_RETAIL_ACTOR
-                    && stack.sku == sku
-                    && stack.qty > 0
-                    && !self.vault_is_lazy_baseline_stack(stack)
-                {
-                    total = total.saturating_add(stack.qty);
-                }
-            }
-        }
+        });
         total
     }
 
@@ -1250,34 +1218,14 @@ impl World {
         };
         let mut next_ledger = self.supply_ledger.clone();
         if meta.stackable {
-            let candidate = |stack: &crate::inventory::ItemStack| {
-                (
+            let mut candidates: Vec<(String, u64, bool)> = Vec::new();
+            self.visit_house_stacks_for_sku(sku, |stack| {
+                candidates.push((
                     stack.id.clone(),
                     stack.qty,
                     self.vault_is_lazy_baseline_stack(stack),
-                )
-            };
-            let mut candidates: Vec<(String, u64, bool)> = if let Some(ids) = self
-                .inventory
-                .indexed_stack_ids_for(HOUSE_RETAIL_ACTOR, sku)
-            {
-                ids.iter()
-                    .filter_map(|id| self.inventory.stacks.get(id))
-                    .filter(|stack| {
-                        stack.owner_id == HOUSE_RETAIL_ACTOR && stack.sku == sku && stack.qty > 0
-                    })
-                    .map(candidate)
-                    .collect()
-            } else {
-                self.inventory
-                    .stacks
-                    .values()
-                    .filter(|stack| {
-                        stack.owner_id == HOUSE_RETAIL_ACTOR && stack.sku == sku && stack.qty > 0
-                    })
-                    .map(candidate)
-                    .collect()
-            };
+                ));
+            });
             // Prefer lazy-baseline stacks first (true before false) so
             // concrete buyback/event stock is preserved.
             candidates.sort_by(|a, b| b.2.cmp(&a.2).then_with(|| a.0.cmp(&b.0)));
@@ -1335,35 +1283,15 @@ impl World {
                 }
             }
         } else {
-            let candidate = |instance: &ItemInstance| {
+            let mut candidates: Vec<(String, u32, bool)> = Vec::new();
+            self.visit_house_instances_for_sku(sku, |instance| {
                 let slot = parse_virtual_instance_id(&instance.id).map_or(0, |(_, slot)| slot);
-                (
+                candidates.push((
                     instance.id.clone(),
                     slot,
                     self.vault_is_lazy_baseline_instance(instance),
-                )
-            };
-            let mut candidates: Vec<(String, u32, bool)> = if let Some(ids) = self
-                .inventory
-                .indexed_instance_ids_for(HOUSE_RETAIL_ACTOR, sku)
-            {
-                ids.iter()
-                    .filter_map(|id| self.inventory.instances.get(id))
-                    .filter(|instance| {
-                        instance.owner_id == HOUSE_RETAIL_ACTOR && instance.sku == sku
-                    })
-                    .map(candidate)
-                    .collect()
-            } else {
-                self.inventory
-                    .instances
-                    .values()
-                    .filter(|instance| {
-                        instance.owner_id == HOUSE_RETAIL_ACTOR && instance.sku == sku
-                    })
-                    .map(candidate)
-                    .collect()
-            };
+                ));
+            });
             // Prefer lazy-baseline offers first (true before false), highest
             // slots first so concrete buyback instances and low slots stay.
             candidates.sort_by(|a, b| {
@@ -1468,10 +1396,8 @@ impl World {
 
 #[cfg(test)]
 mod tests {
-    use std::collections::{BTreeMap, BTreeSet};
+    use std::collections::BTreeSet;
 
-    use domain::catalog::parse_catalog;
-    use domain::content::{CONTENT_FILES, parse_content};
     use domain::enums::{LockKind, LockScope};
 
     use super::{insert_sold_slot, parse_virtual_instance_id, virtual_instance_id};
@@ -1482,21 +1408,7 @@ mod tests {
     const T0: i64 = 1_700_006_400_000;
 
     fn parity_world() -> World {
-        let data_dir =
-            std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../testdata/curated");
-        let catalog_text =
-            std::fs::read_to_string(data_dir.join("catalog.json")).expect("read curated catalog");
-        let mut catalog = parse_catalog(&catalog_text).expect("catalog parses");
-        let documents = CONTENT_FILES
-            .into_iter()
-            .map(|stem| {
-                let path = data_dir.join("content").join(format!("{stem}.json"));
-                let text = std::fs::read_to_string(&path)
-                    .unwrap_or_else(|err| panic!("read {}: {err}", path.display()));
-                (stem.to_string(), text)
-            })
-            .collect::<BTreeMap<_, _>>();
-        let content = parse_content(&documents).expect("content parses");
+        let (mut catalog, content) = crate::test_support::load_curated_catalog_and_content();
         let template = catalog
             .skus
             .iter()
@@ -1672,7 +1584,7 @@ mod tests {
             world.inventory.stacks.insert(stack.id.clone(), stack);
         }
 
-        world.inventory.owner_index = None;
+        world.inventory.clear_owner_index_for_test();
         world.inventory.ensure_owner_index();
         assert!(world.inventory.owner_index.is_some());
         assert!(
@@ -1716,7 +1628,7 @@ mod tests {
         assert!(indexed.6.is_empty());
         assert!(indexed.7.is_empty());
 
-        world.inventory.owner_index = None;
+        world.inventory.clear_owner_index_for_test();
         let scanned = snapshot(&world);
         assert_eq!(
             indexed, scanned,
@@ -1741,7 +1653,7 @@ mod tests {
             .find(|(_, meta)| !meta.stackable)
             .map(|(id, _)| id.clone())
             .expect("unique sku");
-        world
+        let stack_id = world
             .mint_stack(
                 HOUSE_RETAIL_ACTOR,
                 &stack_sku,
@@ -1752,7 +1664,7 @@ mod tests {
                 None,
             )
             .expect("mint house stack");
-        world
+        let instance_id = world
             .mint_instance(
                 HOUSE_RETAIL_ACTOR,
                 &unique_sku,
@@ -1767,10 +1679,10 @@ mod tests {
             .expect("mint house instance");
 
         let mut indexed = world.clone();
-        indexed.inventory.owner_index = None;
+        indexed.inventory.clear_owner_index_for_test();
         indexed.inventory.ensure_owner_index();
         let mut scanned = world.clone();
-        scanned.inventory.owner_index = None;
+        scanned.inventory.clear_owner_index_for_test();
         assert!(indexed.inventory.owner_index.is_some());
         assert!(scanned.inventory.owner_index.is_none());
 
@@ -1782,9 +1694,30 @@ mod tests {
             .expect("scanned stack burn");
         assert_eq!(indexed.inventory.stacks, scanned.inventory.stacks);
         assert_eq!(indexed.supply_ledger, scanned.supply_ledger);
+        assert!(
+            indexed
+                .inventory
+                .indexed_stack_ids_for(HOUSE_RETAIL_ACTOR, &stack_sku)
+                .is_some_and(|ids| ids.contains(&stack_id))
+        );
         assert_eq!(
             indexed.vault_total_house_qty(&stack_sku),
             scanned.vault_total_house_qty(&stack_sku)
+        );
+
+        indexed
+            .burn_vault_house_units(&stack_sku, 2, "parity_sink")
+            .expect("indexed remaining stack burn");
+        scanned
+            .burn_vault_house_units(&stack_sku, 2, "parity_sink")
+            .expect("scanned remaining stack burn");
+        assert_eq!(indexed.inventory.stacks, scanned.inventory.stacks);
+        assert!(!indexed.inventory.stacks.contains_key(&stack_id));
+        assert!(
+            indexed
+                .inventory
+                .indexed_stack_ids_for(HOUSE_RETAIL_ACTOR, &stack_sku)
+                .is_some_and(BTreeSet::is_empty)
         );
 
         indexed
@@ -1794,6 +1727,13 @@ mod tests {
             .burn_vault_house_units(&unique_sku, 1, "parity_sink")
             .expect("scanned instance burn");
         assert_eq!(indexed.inventory.instances, scanned.inventory.instances);
+        assert!(!indexed.inventory.instances.contains_key(&instance_id));
+        assert!(
+            indexed
+                .inventory
+                .indexed_instance_ids_for(HOUSE_RETAIL_ACTOR, &unique_sku)
+                .is_some_and(BTreeSet::is_empty)
+        );
         assert_eq!(indexed.supply_ledger, scanned.supply_ledger);
         assert_eq!(
             indexed.vault_concrete_house_qty(&unique_sku),

@@ -235,8 +235,9 @@ pub fn top_of_book_for_skus<'a, I>(
 where
     I: IntoIterator<Item = &'a str>,
 {
+    let skus = skus.into_iter();
     let mut out: std::collections::HashMap<String, (BookSide, BookSide)> =
-        std::collections::HashMap::new();
+        std::collections::HashMap::with_capacity(skus.size_hint().0);
     for sku in skus {
         let bid = market.book_index.best_level(sku, OrderSide::Buy);
         let ask = market.book_index.best_level(sku, OrderSide::Sell);
@@ -641,6 +642,11 @@ mod tests {
         let selected = top_of_book_for_skus(&market, ["sku_a", "sku_b", "sku_missing", "sku_a"]);
 
         assert_eq!(selected.len(), 3);
+        assert_eq!(
+            selected.get("sku_a"),
+            Some(&(Some((990, 3)), Some((1010, 4))))
+        );
+        assert_eq!(selected.get("sku_b"), Some(&(Some((500, 7)), None)));
         assert_eq!(selected.get("sku_a"), full.get("sku_a"));
         assert_eq!(selected.get("sku_b"), full.get("sku_b"));
         assert_eq!(selected.get("sku_missing"), Some(&(None, None)));

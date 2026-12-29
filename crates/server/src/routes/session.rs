@@ -154,7 +154,7 @@ pub async fn leave_session(
     let (session_ended_at_ms, revision, world_time_ms) = state
         .commit_mutation_command("session.leave", |world| {
             if world.restart_catchup_pending() {
-                return Err(crate::routes::market::catching_up_error());
+                return Err(crate::error::catching_up_error());
             }
             verify_session(world, &claims)?;
             world

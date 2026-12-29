@@ -452,20 +452,20 @@ pub struct EconomySnapshotMetrics {
 pub struct EconomyTickLatencyMetrics {
     /// Tick batches processed.
     pub batches_total: u64,
-    /// Ticks processed across batches.
+    /// Ticks processed across whole ticker passes.
     pub ticks_total: u64,
-    /// Last batch duration in ms.
+    /// Last whole-pass duration in ms.
     pub last_ms: u64,
-    /// Maximum batch duration in ms.
+    /// Maximum whole-pass duration in ms.
     pub max_ms: u64,
-    /// Sum of batch durations in ms.
+    /// Sum of whole-pass durations in ms.
     pub latency_ms_sum: u64,
 }
 
 /// Tick and persistence phase latency histogram snapshots (`count/sum/min/max/p50/p95/p99`).
 #[derive(Debug, Clone, Copy, Default, Serialize)]
 pub struct EconomyLatencyHistograms {
-    /// Full tick batch duration histogram in ms.
+    /// Tick lock-slice batch duration histogram in ms.
     pub tick_batch_total_ms: PerfHistogramSnapshot,
     /// Tick wait for `save_lock` histogram in ms.
     pub tick_wait_save_lock_ms: PerfHistogramSnapshot,

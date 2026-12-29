@@ -57,6 +57,20 @@ fn other_active_bot(world: &World, exclude_firm: &str) -> BotFirm {
         .expect("second active bot")
 }
 
+fn insert_manual_bot(world: &mut World, firm_id: &str, actor_id: &str, archetype: &str) {
+    world.bots.bots.insert(
+        firm_id.to_string(),
+        manual_bot(firm_id, actor_id, archetype),
+    );
+}
+
+fn retire_other_bot(world: &mut World, exclude_firm: &str) -> String {
+    let former = other_active_bot(world, exclude_firm);
+    let actor = former.actor_id.clone();
+    assert!(world.retire_agent(&former.id, T0 + 1_000));
+    actor
+}
+
 fn ensure_venue_account(world: &mut World, actor: &str) {
     if !world.venue_accounts.accounts.contains_key(actor) {
         open_venue_account(world, actor).expect("venue account");
@@ -180,15 +194,15 @@ fn agent_financials_preserves_exact_bot_alias_and_non_bot_semantics() {
     assert_eq!(alias_fin.weekly_budget_cents, 456);
 
     // Former bot actor no longer resolves as a live bot.
-    let former_bot = other_active_bot(&world, &bot.id);
-    let former_actor = former_bot.actor_id.clone();
-    world
+    let former_actor = retire_other_bot(&mut world, &bot.id);
+    let former_firm_id = world
         .bots
-        .bots
-        .get_mut(&former_bot.id)
+        .former_agents
+        .values()
+        .find(|former| former.actor_id == former_actor)
         .expect("former stored bot")
-        .fees_cents = 999;
-    assert!(world.retire_agent(&former_bot.id, T0 + 1_000));
+        .id
+        .clone();
     ensure_venue_account(&mut world, &former_actor);
     let former_fin = world
         .agent_financials(&former_actor)
@@ -197,16 +211,25 @@ fn agent_financials_preserves_exact_bot_alias_and_non_bot_semantics() {
     assert_eq!(former_fin.weekly_budget_cents, 0);
     assert_eq!(
         world.firm_id_for_actor_alias(&former_actor).as_deref(),
-        Some(former_bot.id.as_str()),
+        Some(former_firm_id.as_str()),
         "archive alias resolution remains intact"
     );
 
     // Manually inserted unindexed bot still resolves through the fallback scan.
     let manual_actor = "bot_manual_unindexed_a32";
-    let mut manual = manual_bot("firm_manual_unindexed_a32", manual_actor, "flipper");
+    insert_manual_bot(
+        &mut world,
+        "firm_manual_unindexed_a32",
+        manual_actor,
+        "flipper",
+    );
+    let manual = world
+        .bots
+        .bots
+        .get_mut("firm_manual_unindexed_a32")
+        .expect("manual bot");
     manual.fees_cents = 77;
     manual.weekly_budget_cents = 88;
-    world.bots.bots.insert(manual.id.clone(), manual);
     ensure_venue_account(&mut world, manual_actor);
     let manual_fin = world
         .agent_financials(manual_actor)
@@ -253,9 +276,8 @@ fn fee_paid_routes_only_to_registered_bots() {
 
     // Manually inserted unindexed bot.
     let manual_actor = "bot_manual_fee_a32";
-    let manual = manual_bot("firm_manual_fee_a32", manual_actor, "flipper");
-    let manual_id = manual.id.clone();
-    world.bots.bots.insert(manual_id.clone(), manual);
+    let manual_id = "firm_manual_fee_a32";
+    insert_manual_bot(&mut world, manual_id, manual_actor, "flipper");
     set_vault(&mut world, manual_actor, 100_000);
     post_fee_to_house(
         &mut world,
@@ -267,12 +289,10 @@ fn fee_paid_routes_only_to_registered_bots() {
         T0,
     )
     .expect("manual bot fee");
-    assert_eq!(world.bots.bots[&manual_id].fees_cents, 111);
+    assert_eq!(world.bots.bots[manual_id].fees_cents, 111);
 
     // Former bot actor no longer mutates any live bot.
-    let former_bot = other_active_bot(&world, &bot.id);
-    let former_actor = former_bot.actor_id.clone();
-    assert!(world.retire_agent(&former_bot.id, T0 + 1_000));
+    let former_actor = retire_other_bot(&mut world, &bot.id);
     set_vault(&mut world, &former_actor, 100_000);
     let before_bots = world.bots.bots.clone();
     post_fee_to_house(
@@ -352,9 +372,11 @@ fn refresh_accounting_if_bot_updates_indexed_and_manual_bots_only() {
 
     // Manually inserted unindexed bot is found through the fallback scan.
     let manual_actor = "bot_manual_refresh_a32";
-    world.bots.bots.insert(
-        "firm_manual_refresh_a32".to_string(),
-        manual_bot("firm_manual_refresh_a32", manual_actor, "flipper"),
+    insert_manual_bot(
+        &mut world,
+        "firm_manual_refresh_a32",
+        manual_actor,
+        "flipper",
     );
     ensure_funded_venue_seed_account(&mut world, manual_actor, T0)
         .expect("manual bot venue funding");
@@ -367,9 +389,7 @@ fn refresh_accounting_if_bot_updates_indexed_and_manual_bots_only() {
     );
 
     // Former bot, plain venue account and legacy seed never refresh bot state.
-    let former_bot = other_active_bot(&world, &bot.id);
-    let former_actor = former_bot.actor_id.clone();
-    assert!(world.retire_agent(&former_bot.id, T0 + 1_000));
+    let former_actor = retire_other_bot(&mut world, &bot.id);
     set_vault(&mut world, &former_actor, 10_000);
     set_vault(&mut world, "bot_plain_venue_a32", 10_000);
     let before_bots = world.bots.bots.clone();
@@ -427,9 +447,11 @@ fn actor_exists_uses_profile_venue_and_bot_paths() {
 
     // Manually inserted unindexed bot resolves through the fallback scan.
     let manual_actor = "bot_manual_exists_a32";
-    world.bots.bots.insert(
-        "firm_manual_exists_a32".to_string(),
-        manual_bot("firm_manual_exists_a32", manual_actor, "flipper"),
+    insert_manual_bot(
+        &mut world,
+        "firm_manual_exists_a32",
+        manual_actor,
+        "flipper",
     );
     world
         .set_agent_ownership(manual_actor, &external, T0)
@@ -453,9 +475,7 @@ fn actor_exists_uses_profile_venue_and_bot_paths() {
         .expect("legacy seed exists as venue account");
 
     // Former bot without a venue account is not a live bot.
-    let former_bot = other_active_bot(&world, &bot.id);
-    let former_actor = former_bot.actor_id.clone();
-    assert!(world.retire_agent(&former_bot.id, T0 + 1_000));
+    let former_actor = retire_other_bot(&mut world, &bot.id);
     world.venue_accounts.accounts.remove(&former_actor);
     world.market.actor_cash.remove(&former_actor);
     let err = world
@@ -495,9 +515,11 @@ fn external_inflow_tracking_updates_indexed_and_manual_bots_only() {
 
     // Manually inserted unindexed bot receives tracked external inflow.
     let manual_actor = "bot_manual_inflow_a32";
-    world.bots.bots.insert(
-        "firm_manual_inflow_a32".to_string(),
-        manual_bot("firm_manual_inflow_a32", manual_actor, "flipper"),
+    insert_manual_bot(
+        &mut world,
+        "firm_manual_inflow_a32",
+        manual_actor,
+        "flipper",
     );
     ensure_funded_venue_seed_account(&mut world, manual_actor, T0).expect("fund manual bot venue");
     assert_eq!(
@@ -532,9 +554,11 @@ fn interbank_offer_eligibility_uses_bot_lookup_without_venue_account() {
 
     // Manually inserted unindexed bot passes eligibility through fallback scan.
     let manual_actor = "bot_manual_lender_a32";
-    world.bots.bots.insert(
-        "firm_manual_lender_a32".to_string(),
-        manual_bot("firm_manual_lender_a32", manual_actor, "flipper"),
+    insert_manual_bot(
+        &mut world,
+        "firm_manual_lender_a32",
+        manual_actor,
+        "flipper",
     );
     let err = world
         .open_interbank_offer(manual_actor, &interbank_request(), T0)
@@ -570,9 +594,7 @@ fn interbank_offer_eligibility_uses_bot_lookup_without_venue_account() {
     assert!(matches!(err, WorldError::ProfileNotFound));
 
     // Former bot actor is rejected by the inactive-actor guard.
-    let former_bot = other_active_bot(&world, &bot.id);
-    let former_actor = former_bot.actor_id.clone();
-    assert!(world.retire_agent(&former_bot.id, T0 + 1_000));
+    let former_actor = retire_other_bot(&mut world, &bot.id);
     set_vault(&mut world, &former_actor, 100_000);
     let err = world
         .open_interbank_offer(&former_actor, &interbank_request(), T0)
@@ -607,9 +629,11 @@ fn insurance_policyholder_validation_uses_bot_lookup_without_venue_account() {
 
     // Manually inserted unindexed bot passes validation via fallback scan.
     let manual_actor = "bot_manual_insured_a32";
-    world.bots.bots.insert(
-        "firm_manual_insured_a32".to_string(),
-        manual_bot("firm_manual_insured_a32", manual_actor, "flipper"),
+    insert_manual_bot(
+        &mut world,
+        "firm_manual_insured_a32",
+        manual_actor,
+        "flipper",
     );
     let err = world
         .open_insurance_policy(manual_actor, &missing_loan("missing_a32"), T0)
@@ -663,9 +687,7 @@ fn insurance_policyholder_validation_uses_bot_lookup_without_venue_account() {
         .expect_err("unknown policyholder rejected");
     assert!(matches!(err, WorldError::ProfileNotFound));
 
-    let former_bot = other_active_bot(&world, &bot.id);
-    let former_actor = former_bot.actor_id.clone();
-    assert!(world.retire_agent(&former_bot.id, T0 + 1_000));
+    let former_actor = retire_other_bot(&mut world, &bot.id);
     set_vault(&mut world, &former_actor, 100_000);
     let err = world
         .open_insurance_policy(&former_actor, &missing_loan("missing_a32"), T0)
@@ -736,10 +758,7 @@ fn plan_auction_bid_recognizes_manual_unindexed_bot_archetype() {
     // Manually inserted sniper bot resolves through fallback; its 10_000 max
     // multiple and aggressive zero-shade produce a bid equal to the lot FVM.
     let manual_actor = "bot_manual_sniper_a32";
-    world.bots.bots.insert(
-        "firm_manual_sniper_a32".to_string(),
-        manual_bot("firm_manual_sniper_a32", manual_actor, "sniper"),
-    );
+    insert_manual_bot(&mut world, "firm_manual_sniper_a32", manual_actor, "sniper");
     set_vault(&mut world, manual_actor, 100_000_000);
     let snipe_at = lot.end_at_ms - 100_000;
     let plan = world
@@ -750,9 +769,7 @@ fn plan_auction_bid_recognizes_manual_unindexed_bot_archetype() {
     assert_eq!(plan.shade_bps, 0);
 
     // Former bot actor keeps the profile fallback (not the bot archetype).
-    let former_bot = other_active_bot(&world, &seller.id);
-    let former_actor = former_bot.actor_id.clone();
-    assert!(world.retire_agent(&former_bot.id, T0 + 1_000));
+    let former_actor = retire_other_bot(&mut world, &seller.id);
     set_vault(&mut world, &former_actor, 100_000_000);
     let former_plan = world
         .plan_auction_bid(&former_actor, &lot.id, snipe_at)

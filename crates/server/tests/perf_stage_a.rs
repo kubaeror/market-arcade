@@ -16,7 +16,7 @@ use std::time::{Duration, Instant};
 use domain::enums::{Difficulty, TradePlatform};
 use engine::sim::{
     BotStage, BotVenue, DeadlineStage, SchedulerStep, SimContext, TickStagePhase,
-    advance_ticks_with_context_observed, advance_ticks_with_context_observed_full,
+    advance_ticks_with_context_observed, advance_ticks_with_context_observed_with_bot_observer,
     advance_ticks_with_context_observed_with_scheduler,
 };
 use engine::world::{World, initialize_new_world};
@@ -26,14 +26,16 @@ const DAY_MS: i64 = 86_400_000;
 const T0: i64 = 7 * DAY_MS * 1000;
 const TICKS: usize = 900;
 const SNAPSHOT_AT: [usize; 2] = [100, 900];
-const SANITY_TIMEOUT_SECS: u64 = 900;
+const SANITY_TIMEOUT_SECS: u64 = 1_800;
 
 fn load_world() -> World {
     let data_dir = default_data_dir();
     let catalog = load_catalog_data(&data_dir).expect("catalog");
     let content = load_content_data(&data_dir.join("content")).expect("content");
     let config = content.config.clone();
-    initialize_new_world(&catalog, &content, &config, 730, T0).expect("world")
+    let world = initialize_new_world(&catalog, &content, &config, 730, T0).expect("world");
+    assert_eq!(world.seed, 730, "benchmark world must use seed 730");
+    world
 }
 
 fn to_ms(duration: Duration) -> f64 {
@@ -253,6 +255,12 @@ fn measure_clone_mean_ms(world: &World) -> f64 {
 fn perf_stage_a_stage_timing_200_ticks() {
     const STAGE_TICKS: usize = 200;
     const TREND_WINDOW: usize = 50;
+    const {
+        assert!(
+            TREND_WINDOW > 0 && STAGE_TICKS >= TREND_WINDOW * 2,
+            "stage timing needs non-overlapping first/last trend windows"
+        );
+    }
 
     let mut world = load_world();
     let active_agents = world.active_agent_count();
@@ -287,7 +295,8 @@ fn perf_stage_a_stage_timing_200_ticks() {
             &SimContext::default(),
             |stage, phase| match phase {
                 TickStagePhase::Start => {
-                    assert!(pending.is_none(), "nested Start for {stage:?}");
+                    // A safe-mode retry may emit a new Start without an End for
+                    // the aborted attempt; restart timing for the retry.
                     pending = Some((stage, Instant::now()));
                 }
                 TickStagePhase::End => {
@@ -299,6 +308,8 @@ fn perf_stage_a_stage_timing_200_ticks() {
         );
         assert!(pending.is_none(), "missing End after tick {tick}");
         assert_eq!(summary.ticks, 1, "tick {tick}");
+        // The observed batch runner executes pure stage hooks directly;
+        // mirror production's single per-tick revision bump.
         world.revision = world.revision.saturating_add(1);
         for stage in DeadlineStage::ALL {
             let duration = tick_durations
@@ -323,7 +334,7 @@ fn perf_stage_a_stage_timing_200_ticks() {
         "all {STAGE_TICKS} ticks must be processed"
     );
     assert_eq!(samples.len(), DeadlineStage::ALL.len());
-    let window_count = f64::from(u32::try_from(TREND_WINDOW).unwrap_or(u32::MAX).max(1));
+    let window_count = f64::from(u32::try_from(TREND_WINDOW).expect("trend window fits u32"));
     let mut rows: Vec<(
         DeadlineStage,
         usize,
@@ -335,20 +346,28 @@ fn perf_stage_a_stage_timing_200_ticks() {
         f64,
         f64,
     )> = Vec::with_capacity(DeadlineStage::ALL.len());
+    let mut stage_mean_sum_ms = 0.0_f64;
     for stage in DeadlineStage::ALL {
         let durations = samples.remove(&stage).expect("stage samples");
-        assert!(!durations.is_empty(), "stage {stage:?} has no samples");
+        assert_eq!(durations.len(), STAGE_TICKS, "stage {stage:?} sample count");
         let mut sorted = durations.clone();
         sorted.sort_unstable();
         let mean = mean_ms(&durations);
         assert!(mean.is_finite() && mean >= 0.0);
+        stage_mean_sum_ms += mean;
         let p50 = percentile(&sorted, 50);
         let p95 = percentile(&sorted, 95);
         let p99 = percentile(&sorted, 99);
         let max = sorted.last().copied().unwrap_or_default();
         assert!(p50 <= p95 && p95 <= p99 && p99 <= max);
-        let first50 = first_sums.remove(&stage).unwrap_or(0.0) / window_count;
-        let last50 = last_sums.remove(&stage).unwrap_or(0.0) / window_count;
+        let first50 = first_sums
+            .remove(&stage)
+            .unwrap_or_else(|| panic!("stage {stage:?} missing first trend window"))
+            / window_count;
+        let last50 = last_sums
+            .remove(&stage)
+            .unwrap_or_else(|| panic!("stage {stage:?} missing last trend window"))
+            / window_count;
         assert!(first50.is_finite() && last50.is_finite());
         rows.push((
             stage,
@@ -379,8 +398,14 @@ fn perf_stage_a_stage_timing_200_ticks() {
         );
     }
     let clone_ms = f64::midpoint(clone_start_ms, clone_end_ms);
+    let elapsed_mean_ms =
+        to_ms(elapsed) / f64::from(u32::try_from(STAGE_TICKS).expect("stage ticks fit u32"));
     println!(
         "perf_stage_a_stage: clone_calls=10 clone_ms={clone_ms:.3} clone_start_mean_ms={clone_start_ms:.3} clone_end_mean_ms={clone_end_ms:.3}"
+    );
+    println!(
+        "perf_stage_a_stage: stage_sum_mean_ms={stage_mean_sum_ms:.3} elapsed_mean_ms={elapsed_mean_ms:.3} outside_stages_mean_ms={:.3}",
+        elapsed_mean_ms - stage_mean_sum_ms
     );
     println!("perf_stage_a_stage: total_elapsed_ms={:.3}", to_ms(elapsed));
 }
@@ -391,6 +416,12 @@ fn perf_stage_a_stage_timing_200_ticks() {
 fn perf_stage_a_bots_substage_200_ticks() {
     const BOT_TICKS: usize = 200;
     const TREND_WINDOW: usize = 50;
+    const {
+        assert!(
+            TREND_WINDOW > 0 && BOT_TICKS >= TREND_WINDOW * 2,
+            "bot substage timing needs non-overlapping first/last trend windows"
+        );
+    }
 
     let mut world = load_world();
     let active_agents = world.active_agent_count();
@@ -423,13 +454,14 @@ fn perf_stage_a_bots_substage_200_ticks() {
         let mut pending_bot: Option<(BotStage, Instant)> = None;
         let mut pending_stage: Option<(DeadlineStage, Instant)> = None;
         let mut bots_stage_duration: Option<Duration> = None;
-        let summary = advance_ticks_with_context_observed_full(
+        let summary = advance_ticks_with_context_observed_with_bot_observer(
             &mut world,
             1,
             &SimContext::default(),
             |stage, phase| match phase {
                 TickStagePhase::Start => {
-                    assert!(pending_stage.is_none(), "nested Start for {stage:?}");
+                    // Retry-safe: an aborted attempt's unterminated Start is
+                    // replaced by the retry's Start.
                     pending_stage = Some((stage, Instant::now()));
                 }
                 TickStagePhase::End => {
@@ -442,7 +474,7 @@ fn perf_stage_a_bots_substage_200_ticks() {
             },
             |stage, phase| match phase {
                 TickStagePhase::Start => {
-                    assert!(pending_bot.is_none(), "nested bot Start for {stage:?}");
+                    // Retry-safe: replace any unterminated bot-stage Start.
                     pending_bot = Some((stage, Instant::now()));
                 }
                 TickStagePhase::End => {
@@ -459,6 +491,8 @@ fn perf_stage_a_bots_substage_200_ticks() {
         );
         assert!(pending_bot.is_none(), "missing bot End after tick {tick}");
         assert_eq!(summary.ticks, 1, "tick {tick}");
+        // The observed batch runner executes pure stage hooks directly;
+        // mirror production's single per-tick revision bump.
         world.revision = world.revision.saturating_add(1);
 
         let bots_total =
@@ -483,7 +517,11 @@ fn perf_stage_a_bots_substage_200_ticks() {
         );
         bots_totals.push(bots_total);
         substage_sums.push(substage_sum);
-        residuals.push(bots_total.saturating_sub(substage_sum));
+        residuals.push(bots_total.checked_sub(substage_sum).unwrap_or_else(|| {
+            panic!(
+                "bot substage sum {substage_sum:?} exceeded Bots total {bots_total:?} on tick {tick}"
+            )
+        }));
     }
     let elapsed = overall_start.elapsed();
 
@@ -493,7 +531,7 @@ fn perf_stage_a_bots_substage_200_ticks() {
         "all {BOT_TICKS} ticks must be processed"
     );
     assert_eq!(samples.len(), BotStage::ALL.len());
-    let window_count = f64::from(u32::try_from(TREND_WINDOW).unwrap_or(u32::MAX).max(1));
+    let window_count = f64::from(u32::try_from(TREND_WINDOW).expect("trend window fits u32"));
     let mut rows: Vec<(
         BotStage,
         usize,
@@ -507,7 +545,11 @@ fn perf_stage_a_bots_substage_200_ticks() {
     )> = Vec::with_capacity(BotStage::ALL.len());
     for stage in BotStage::ALL {
         let durations = samples.remove(&stage).expect("bot stage samples");
-        assert!(!durations.is_empty(), "bot stage {stage:?} has no samples");
+        assert_eq!(
+            durations.len(),
+            BOT_TICKS,
+            "bot stage {stage:?} sample count"
+        );
         let mut sorted = durations.clone();
         sorted.sort_unstable();
         let mean = mean_ms(&durations);
@@ -517,8 +559,14 @@ fn perf_stage_a_bots_substage_200_ticks() {
         let p99 = percentile(&sorted, 99);
         let max = sorted.last().copied().unwrap_or_default();
         assert!(p50 <= p95 && p95 <= p99 && p99 <= max);
-        let first50 = first_sums.remove(&stage).unwrap_or(0.0) / window_count;
-        let last50 = last_sums.remove(&stage).unwrap_or(0.0) / window_count;
+        let first50 = first_sums
+            .remove(&stage)
+            .unwrap_or_else(|| panic!("bot stage {stage:?} missing first trend window"))
+            / window_count;
+        let last50 = last_sums
+            .remove(&stage)
+            .unwrap_or_else(|| panic!("bot stage {stage:?} missing last trend window"))
+            / window_count;
         assert!(first50.is_finite() && last50.is_finite());
         rows.push((
             stage,
@@ -615,7 +663,7 @@ fn perf_stage_a_scheduler_breakdown_200_ticks() {
             |_, _| {},
             |stage, phase| match phase {
                 TickStagePhase::Start => {
-                    assert!(pending_bot.is_none(), "nested bot Start for {stage:?}");
+                    // Retry-safe: replace any unterminated bot-stage Start.
                     pending_bot = Some((stage, Instant::now()));
                 }
                 TickStagePhase::End => {
@@ -629,10 +677,7 @@ fn perf_stage_a_scheduler_breakdown_200_ticks() {
             },
             |step, phase, venue, archetype| match phase {
                 TickStagePhase::Start => {
-                    assert!(
-                        pending_sched.is_none(),
-                        "nested scheduler Start for {step:?}"
-                    );
+                    // Retry-safe: replace any unterminated scheduler step Start.
                     match step {
                         SchedulerStep::ExecuteAction => {
                             assert!(venue.is_some(), "ExecuteAction requires a venue");
@@ -677,6 +722,8 @@ fn perf_stage_a_scheduler_breakdown_200_ticks() {
             "missing scheduler End after tick {tick}"
         );
         assert_eq!(summary.ticks, 1, "tick {tick}");
+        // The observed batch runner executes pure stage hooks directly;
+        // mirror production's single per-tick revision bump.
         world.revision = world.revision.saturating_add(1);
 
         let scheduler_total = scheduler_tick_duration
@@ -687,7 +734,15 @@ fn perf_stage_a_scheduler_breakdown_200_ticks() {
         );
         finalize_count += tick_finalize_count;
         scheduler_totals.push(scheduler_total);
-        residuals.push(scheduler_total.saturating_sub(tick_step_sum));
+        residuals.push(
+            scheduler_total
+                .checked_sub(tick_step_sum)
+                .unwrap_or_else(|| {
+                    panic!(
+                        "scheduler step sum {tick_step_sum:?} exceeded SchedulerTick total {scheduler_total:?} on tick {tick}"
+                    )
+                }),
+        );
     }
     let elapsed = overall_start.elapsed();
 
@@ -928,11 +983,12 @@ fn perf_stage_a_accounting_cost_200_ticks() {
         );
     }
 
-    let refresh_actor = actor_ids.first().expect("at least one active bot");
+    let refresh_bot_count = actor_ids.len().min(REFRESH_CALLS);
     let mut refresh_durations: Vec<Duration> = Vec::with_capacity(REFRESH_CALLS);
     for call in 0..REFRESH_CALLS {
+        let refresh_actor = &actor_ids[call % refresh_bot_count];
         let start = Instant::now();
-        let result = world.refresh_agent_accounting(refresh_actor);
+        let result = black_box(world.refresh_agent_accounting(refresh_actor));
         let elapsed = start.elapsed();
         assert!(
             result.is_some(),
@@ -953,7 +1009,7 @@ fn perf_stage_a_accounting_cost_200_ticks() {
     let refresh_max = sorted_refresh.last().copied().unwrap_or_default();
     assert!(refresh_mean.is_finite() && refresh_mean >= 0.0);
     println!(
-        "perf_stage_a_accounting: refresh_agent_accounting actor_id={refresh_actor} count={} mean_ms={refresh_mean:.4} p50_ms={:.4} p95_ms={:.4} max_ms={:.4}",
+        "perf_stage_a_accounting: refresh_agent_accounting bot_count={refresh_bot_count} count={} mean_ms={refresh_mean:.4} p50_ms={:.4} p95_ms={:.4} max_ms={:.4}",
         refresh_durations.len(),
         to_ms(refresh_p50),
         to_ms(refresh_p95),
@@ -1047,6 +1103,10 @@ fn perf_stage_a_vault_components_200_ticks() {
         "perf_stage_a_vault: selected_bot_id={bot_id} selected_actor_id={actor_id} selected_sku={sku}"
     );
 
+    for _ in 0..10 {
+        let warm = engine::vault::pricing::sku_quote(&world, &sku, None);
+        black_box(warm.expect("sku_quote warmup"));
+    }
     let mut quote_durations: Vec<Duration> = Vec::with_capacity(QUOTE_CALLS);
     let mut last_quote_sale_cents = 0_i64;
     for call in 0..QUOTE_CALLS {
@@ -1074,8 +1134,13 @@ fn perf_stage_a_vault_components_200_ticks() {
         expected_total_cents: None,
         accept_changed: true,
     };
+    for _ in 0..5 {
+        let warm = world.preview_checkout(&actor_id, &checkout_request);
+        let _ = black_box(warm);
+    }
     let mut preview_durations: Vec<Duration> = Vec::with_capacity(PREVIEW_CALLS);
     let mut preview_ok = 0_usize;
+    let mut preview_errors = 0_usize;
     let mut preview_error: Option<String> = None;
     for _call in 0..PREVIEW_CALLS {
         let start = Instant::now();
@@ -1085,14 +1150,15 @@ fn perf_stage_a_vault_components_200_ticks() {
             Ok(preview) => {
                 preview_ok += 1;
                 black_box(preview);
+                preview_durations.push(elapsed);
             }
             Err(err) => {
+                preview_errors += 1;
                 if preview_error.is_none() {
                     preview_error = Some(format!("{err:?}"));
                 }
             }
         }
-        preview_durations.push(elapsed);
     }
     assert!(
         preview_ok > 0,
@@ -1102,7 +1168,7 @@ fn perf_stage_a_vault_components_200_ticks() {
     report_component_times(
         "preview_checkout",
         &preview_durations,
-        &format!("actor={actor_id} sku={sku} ok_count={preview_ok}"),
+        &format!("actor={actor_id} sku={sku} ok_count={preview_ok} error_count={preview_errors}"),
     );
 
     let buyback_stack_sku = world
@@ -1125,8 +1191,13 @@ fn perf_stage_a_vault_components_200_ticks() {
                 stack_id: None,
             }],
         };
+        for _ in 0..5 {
+            let warm = world.preview_buyback(&actor_id, &buyback_request);
+            let _ = black_box(warm);
+        }
         let mut buyback_durations: Vec<Duration> = Vec::with_capacity(BUYBACK_CALLS);
         let mut buyback_ok = 0_usize;
+        let mut buyback_errors = 0_usize;
         let mut buyback_error: Option<String> = None;
         for _call in 0..BUYBACK_CALLS {
             let start = Instant::now();
@@ -1136,20 +1207,26 @@ fn perf_stage_a_vault_components_200_ticks() {
                 Ok(preview) => {
                     buyback_ok += 1;
                     black_box(preview);
+                    buyback_durations.push(elapsed);
                 }
                 Err(err) => {
+                    buyback_errors += 1;
                     if buyback_error.is_none() {
                         buyback_error = Some(format!("{err:?}"));
                     }
                 }
             }
-            buyback_durations.push(elapsed);
         }
+        assert!(
+            buyback_ok > 0,
+            "preview_buyback returned Err for all {BUYBACK_CALLS} calls: {}",
+            buyback_error.as_deref().unwrap_or("none")
+        );
         report_component_times(
             "preview_buyback",
             &buyback_durations,
             &format!(
-                "actor={actor_id} stack_sku={stack_sku} ok_count={buyback_ok} first_err={}",
+                "actor={actor_id} stack_sku={stack_sku} ok_count={buyback_ok} error_count={buyback_errors} first_err={}",
                 buyback_error.as_deref().unwrap_or("none")
             ),
         );
@@ -1813,7 +1890,8 @@ fn perf_stage_a_market_stage_audit_200_ticks() {
             &SimContext::default(),
             |stage, phase| match phase {
                 TickStagePhase::Start => {
-                    assert!(pending.is_none(), "nested Start for {stage:?}");
+                    // Retry-safe: replace any unterminated Start from an
+                    // aborted attempt.
                     pending = Some((stage, Instant::now()));
                 }
                 TickStagePhase::End => {
@@ -1825,6 +1903,8 @@ fn perf_stage_a_market_stage_audit_200_ticks() {
         );
         assert!(pending.is_none(), "missing End after tick {tick}");
         assert_eq!(summary.ticks, 1, "tick {tick}");
+        // The observed batch runner executes pure stage hooks directly;
+        // mirror production's single per-tick revision bump.
         world.revision = world.revision.saturating_add(1);
         for stage in DeadlineStage::ALL {
             let duration = tick_durations

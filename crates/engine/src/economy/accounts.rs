@@ -722,35 +722,18 @@ impl World {
         else {
             return self.agent_financials(actor_id);
         };
-        let Some((
-            manual_override,
-            stored_weekly_budget,
-            weekly_spent,
-            previous_high_water,
-            external_inflow_cents,
-            fees_cents,
-        )) = self.bots.bots.get(&firm_id).map(|firm| {
-            (
-                firm.weekly_budget_overridden,
-                firm.weekly_budget_cents,
-                firm.weekly_spent_cents,
-                firm.high_water_net_worth_cents,
-                firm.external_inflow_cents,
-                firm.fees_cents,
-            )
-        })
-        else {
+        let Some(firm) = self.bots.bots.get(&firm_id) else {
             return self.agent_financials(actor_id);
         };
+        let manual_override = firm.weekly_budget_overridden;
+        let stored_weekly_budget = firm.weekly_budget_cents;
+        let weekly_spent = firm.weekly_spent_cents;
+        let previous_high_water = firm.high_water_net_worth_cents;
+        let external_inflow_cents = firm.external_inflow_cents;
+        let fees_cents = firm.fees_cents;
         let mut fin = self.agent_financials(actor_id)?;
-        let computed_budget = match self.bots.bots.get(&firm_id) {
-            Some(firm) => Self::agent_risk_budget_from_financials(
-                &fin,
-                &firm.risk_profile,
-                previous_high_water,
-            ),
-            None => return self.agent_financials(actor_id),
-        };
+        let computed_budget =
+            Self::agent_risk_budget_from_financials(&fin, &firm.risk_profile, previous_high_water);
         // Explicit override flag only: never infer a manual override from
         // comparing stored budget vs computed (the spend floor can differ).
         let effective_budget = if manual_override {
@@ -870,10 +853,6 @@ pub fn agent_risk_budget(world: &World, firm: &BotFirm) -> i64 {
 
 #[cfg(test)]
 mod tests {
-    use std::collections::BTreeMap;
-
-    use domain::catalog::parse_catalog;
-    use domain::content::{CONTENT_FILES, parse_content};
     use domain::enums::Difficulty;
 
     use super::*;
@@ -882,21 +861,7 @@ mod tests {
     const T0: i64 = 1_700_006_400_000;
 
     fn test_world() -> World {
-        let data_dir =
-            std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../testdata/curated");
-        let catalog_text =
-            std::fs::read_to_string(data_dir.join("catalog.json")).expect("read curated catalog");
-        let catalog = parse_catalog(&catalog_text).expect("catalog parses");
-        let documents = CONTENT_FILES
-            .into_iter()
-            .map(|stem| {
-                let path = data_dir.join("content").join(format!("{stem}.json"));
-                let text = std::fs::read_to_string(&path)
-                    .unwrap_or_else(|err| panic!("read {}: {err}", path.display()));
-                (stem.to_string(), text)
-            })
-            .collect::<BTreeMap<_, _>>();
-        let content = parse_content(&documents).expect("content parses");
+        let (catalog, content) = crate::test_support::load_curated_catalog_and_content();
         let config = content.config.clone();
         initialize_new_world(&catalog, &content, &config, 730, T0).expect("world")
     }
@@ -943,11 +908,26 @@ mod tests {
             .expect("mint stack");
 
         assert!(world.inventory.owner_index.is_some());
+        let instance = world
+            .inventory
+            .instances
+            .values()
+            .find(|instance| instance.owner_id == alice)
+            .expect("minted unique instance");
+        let stack = world
+            .inventory
+            .stacks
+            .values()
+            .find(|stack| stack.owner_id == alice)
+            .expect("minted stack");
+        let expected_value = instance_value_cents(&world, instance).saturating_add(
+            stack_value_cents(&world, &stack.sku)
+                .saturating_mul(i64::try_from(stack.qty).expect("stack qty")),
+        );
         let indexed = inventory_totals(&world, &alice, None);
-        assert!(indexed.0 > 0);
-        assert!(indexed.1 > 0);
+        assert_eq!(indexed, (expected_value, 4_000));
 
-        world.inventory.owner_index = None;
+        world.inventory.clear_owner_index_for_test();
         let scanned = inventory_totals(&world, &alice, None);
         assert_eq!(
             indexed, scanned,

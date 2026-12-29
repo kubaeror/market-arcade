@@ -602,9 +602,16 @@ impl World {
     }
 
     /// Exact-actor lookup returning the live bot in `bots.bots` whose canonical
-    /// `actor_id` equals `actor_id`. Uses the transient actor index with a
-    /// bounded fallback scan only for unindexed manually mutated registries;
-    /// former/frozen archives never match.
+    /// `actor_id` equals `actor_id`. Uses the transient actor index with a full
+    /// linear fallback scan (bounded by the number of live bot firms) only for
+    /// unindexed manually mutated registries; former/frozen archives never
+    /// match.
+    ///
+    /// A stale index entry (possible only via direct registry corruption) is
+    /// trusted for the lookup and yields `None` instead of falling back to a
+    /// scan. Venue accounts sharing a `bot_` prefix deliberately stay on the
+    /// fallback path because manually inserted unindexed bot firms can also own
+    /// venue accounts.
     #[must_use]
     pub(crate) fn bot_firm_for_actor(&self, actor_id: &str) -> Option<&BotFirm> {
         if let Some(firm_id) = self.agent_actor_index.get(actor_id) {
@@ -621,6 +628,33 @@ impl World {
         self.bots.bots.values().find(|bot| bot.actor_id == actor_id)
     }
 
+    /// Adds `delta` to the live bot firm matching `actor_id` without allocating
+    /// an owned firm id. Mirrors [`Self::bot_firm_for_actor`] lookup semantics.
+    pub(crate) fn adjust_bot_external_inflow(&mut self, actor_id: &str, delta: i64) -> bool {
+        if let Some(firm_id) = self.agent_actor_index.get(actor_id).map(String::as_str) {
+            let Some(bot) = self.bots.bots.get_mut(firm_id) else {
+                return false;
+            };
+            if bot.actor_id != actor_id {
+                return false;
+            }
+            bot.external_inflow_cents = bot.external_inflow_cents.saturating_add(delta);
+            return true;
+        }
+        if is_known_non_agent_actor(actor_id) || crate::venues::is_legacy_venue_seed_actor(actor_id)
+        {
+            return false;
+        }
+        self.bots
+            .bots
+            .values_mut()
+            .find(|bot| bot.actor_id == actor_id)
+            .is_some_and(|bot| {
+                bot.external_inflow_cents = bot.external_inflow_cents.saturating_add(delta);
+                true
+            })
+    }
+
     /// Firm id of the live bot whose canonical `actor_id` equals `actor_id`
     /// (exact match; aliases are handled by [`Self::firm_id_for_actor_alias`]).
     #[must_use]
@@ -629,16 +663,17 @@ impl World {
     }
 
     /// Whether `actor_id` is the canonical actor id of one bot firm currently
-    /// present in `bots.bots`. Uses the transient actor index with a bounded
-    /// fallback scan only for unindexed manually mutated registries.
+    /// present in `bots.bots`. Uses the transient actor index with a full linear
+    /// fallback scan (bounded by the number of live bot firms) only for
+    /// unindexed manually mutated registries.
     #[must_use]
     pub(crate) fn is_registered_bot_actor(&self, actor_id: &str) -> bool {
         self.bot_firm_for_actor(actor_id).is_some()
     }
 
     /// Borrowing reverse lookup from an actor id or safe firm alias to its
-    /// owning firm using the transient alias/actor index (with bounded fallback
-    /// only for manually mutated registries).
+    /// owning firm using the transient alias/actor index (with a full linear
+    /// fallback only for manually mutated unindexed registries).
     #[must_use]
     pub(crate) fn firm_id_for_actor_alias_ref(&self, actor_id: &str) -> Option<&str> {
         let actor_id = actor_id.trim();
@@ -690,8 +725,8 @@ impl World {
     }
 
     /// Reverse lookup from an actor id or safe firm alias to its owning firm
-    /// using the transient alias/actor index (with bounded fallback only for
-    /// manually mutated registries).
+    /// using the transient alias/actor index (with a full linear fallback only
+    /// for manually mutated unindexed registries).
     #[must_use]
     pub fn firm_id_for_actor_alias(&self, actor_id: &str) -> Option<String> {
         self.firm_id_for_actor_alias_ref(actor_id)
@@ -1250,5 +1285,20 @@ mod tests {
             world.firm_id_for_actor_alias(&actor).as_deref(),
             Some(bot.id.as_str())
         );
+
+        // A stale/corrupted index entry is trusted and rejected without a
+        // linear fallback scan.
+        world.agent_actor_index.insert(
+            "stale_missing_firm_actor".to_string(),
+            "missing_firm".to_string(),
+        );
+        assert_eq!(
+            world.bot_firm_id_for_actor("stale_missing_firm_actor"),
+            None
+        );
+        world
+            .agent_actor_index
+            .insert("stale_mismatched_actor".to_string(), bot.id.clone());
+        assert_eq!(world.bot_firm_id_for_actor("stale_mismatched_actor"), None);
     }
 }

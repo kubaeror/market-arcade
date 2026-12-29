@@ -51,12 +51,6 @@ pub struct PerfHistogram {
     max: AtomicU64,
 }
 
-impl Default for PerfHistogram {
-    fn default() -> Self {
-        Self::millis()
-    }
-}
-
 impl PerfHistogram {
     /// Creates a histogram with millisecond bucket bounds.
     #[must_use]
@@ -71,8 +65,16 @@ impl PerfHistogram {
     }
 
     fn new(bounds: &'static [u64]) -> Self {
-        debug_assert!(bounds.len() < MAX_BUCKETS);
-        debug_assert!(bounds.windows(2).all(|pair| pair[0] < pair[1]));
+        assert!(
+            bounds.len() < MAX_BUCKETS,
+            "histogram requires at most {} bounds, got {}",
+            MAX_BUCKETS - 1,
+            bounds.len()
+        );
+        assert!(
+            bounds.windows(2).all(|pair| pair[0] < pair[1]),
+            "histogram bounds must be strictly ascending"
+        );
         Self {
             bounds,
             buckets: std::array::from_fn(|_| AtomicU64::new(0)),

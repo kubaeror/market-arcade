@@ -44,6 +44,17 @@ pub struct ApiError {
     envelope: ErrorEnvelope,
 }
 
+/// Structured `409 catching_up` error used while any deferred catch-up
+/// (session-owned or startup/restart recovery) is still running.
+#[must_use]
+pub(crate) fn catching_up_error() -> ApiError {
+    ApiError::new(
+        StatusCode::CONFLICT,
+        "catching_up",
+        "Offline catch-up is still in progress; retry shortly",
+    )
+}
+
 impl ApiError {
     /// Creates an error with the given status, code and message.
     #[must_use]

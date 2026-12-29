@@ -77,6 +77,12 @@ impl InventoryState {
     }
 
     /// Builds the transient owner/sku index when absent.
+    /// Drops the transient index for tests that exercise full-scan fallbacks.
+    #[cfg(test)]
+    pub(crate) fn clear_owner_index_for_test(&mut self) {
+        self.owner_index = None;
+    }
+
     pub(crate) fn ensure_owner_index(&mut self) {
         if self.owner_index.is_some() {
             return;

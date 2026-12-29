@@ -94,10 +94,9 @@ async fn newer_revision_prepare_matches_direct_encode_bytes_and_fingerprint() {
             .expect("world");
     let revision = world.revision;
     assert!(revision >= 1);
-    let outcome =
-        crate::snapshot::prepare_snapshot_off_executor(world.clone(), revision - 1, Some(0))
-            .await
-            .expect("prepare snapshot");
+    let outcome = crate::snapshot::prepare_snapshot_off_executor(world.clone(), revision - 1, None)
+        .await
+        .expect("prepare snapshot");
     assert_eq!(outcome.world.revision, revision);
     let prepared = outcome.prepared.expect("newer revision must prepare");
     let direct_value = world.to_snapshot_value().expect("direct value");
@@ -112,6 +111,58 @@ async fn newer_revision_prepare_matches_direct_encode_bytes_and_fingerprint() {
     assert_eq!(prepared.serialized_bytes, direct.uncompressed_bytes);
     assert_eq!(prepared.stored_bytes, direct.stored_bytes());
     assert_eq!(prepared.snapshot.state, direct.state);
+}
+
+#[test]
+fn newer_revision_prepare_skips_streaming_fingerprint_pass() {
+    let data_dir =
+        std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../testdata/curated");
+    let catalog = crate::bootstrap::load_catalog_data(&data_dir).expect("catalog");
+    let content = crate::bootstrap::load_content_data(&data_dir.join("content")).expect("content");
+    let world =
+        engine::world::initialize_new_world(&catalog, &content, &content.config, 730, 1_000)
+            .expect("world");
+    let revision = world.revision;
+    let mut fingerprint_calls = 0_u32;
+    let outcome = super::prepare::prepare_snapshot_blocking_with(
+        world.clone(),
+        revision - 1,
+        None,
+        1_000,
+        |value| {
+            fingerprint_calls += 1;
+            snapshot_fingerprint_with_len(value).map_err(|err| err.to_string())
+        },
+    )
+    .expect("newer revision prepare");
+    assert!(
+        outcome.prepared.is_some(),
+        "newer revision must prepare a snapshot"
+    );
+    assert_eq!(
+        fingerprint_calls, 0,
+        "newer revision must not run the streaming fingerprint pass"
+    );
+
+    let value = world.to_snapshot_value().expect("snapshot value");
+    let (fingerprint, _) = snapshot_fingerprint_with_len(&value).expect("fingerprint");
+    let mut unchanged_fingerprint_calls = 0_u32;
+    let unchanged = super::prepare::prepare_snapshot_blocking_with(
+        world,
+        revision,
+        Some(fingerprint),
+        1_000,
+        |value| {
+            unchanged_fingerprint_calls += 1;
+            snapshot_fingerprint_with_len(value).map_err(|err| err.to_string())
+        },
+    )
+    .expect("unchanged prepare");
+    assert!(unchanged.prepared.is_none(), "unchanged world must skip");
+    assert_eq!(
+        unchanged_fingerprint_calls, 1,
+        "same-revision path still needs the streaming fingerprint check"
+    );
 }
 
 #[test]

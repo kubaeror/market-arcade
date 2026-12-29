@@ -21,19 +21,20 @@ impl World {
     /// `(BotStage, TickStagePhase::Start/End)` events around each sequential
     /// substage of the normal bot path. Early returns (tick index already
     /// processed, or uninitialized bots with no active profile) emit no events.
-    /// The observer does no timing or I/O on its own.
+    /// The engine performs no timing or I/O; callers may time inside their
+    /// observer closure.
     pub fn on_sim_bots_actions_observed<F>(&mut self, tick_end_ms: i64, observer: F)
     where
         F: FnMut(BotStage, TickStagePhase),
     {
-        self.on_sim_bots_actions_observed_full(tick_end_ms, observer, |_, _, _, _| {});
+        self.on_sim_bots_actions_observed_with_scheduler(tick_end_ms, observer, |_, _, _, _| {});
     }
 
     /// Observed variant of [`World::on_sim_bots_actions_observed`] that also
     /// forwards pure scheduler step events
     /// `(SchedulerStep, TickStagePhase::Start/End, venue, archetype)` from the
     /// scheduler tick to `scheduler_observer`.
-    pub fn on_sim_bots_actions_observed_full<F, S>(
+    pub fn on_sim_bots_actions_observed_with_scheduler<F, S>(
         &mut self,
         tick_end_ms: i64,
         mut observer: F,

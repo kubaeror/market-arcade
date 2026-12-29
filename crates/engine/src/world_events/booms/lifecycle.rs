@@ -294,7 +294,9 @@ impl World {
         let books = if runtimes.is_empty() {
             std::collections::HashMap::new()
         } else {
-            let targets: std::collections::BTreeSet<&str> = runtimes
+            // Only membership/iteration into a HashMap-backed lookup is needed;
+            // ordering does not affect any persisted state or calculation.
+            let targets: std::collections::HashSet<&str> = runtimes
                 .iter()
                 .flat_map(|boom| boom.targets.iter().map(String::as_str))
                 .collect();

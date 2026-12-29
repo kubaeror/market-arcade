@@ -10,12 +10,23 @@ fn duration_ms(duration: Duration) -> u64 {
 }
 
 /// Persistence phase latency histograms (millisecond scale).
-#[derive(Debug, Default)]
+#[derive(Debug)]
 struct PersistenceHistograms {
     save_lock_wait: PerfHistogram,
     serialize: PerfHistogram,
     store_save: PerfHistogram,
     save_total: PerfHistogram,
+}
+
+impl Default for PersistenceHistograms {
+    fn default() -> Self {
+        Self {
+            save_lock_wait: PerfHistogram::millis(),
+            serialize: PerfHistogram::millis(),
+            store_save: PerfHistogram::millis(),
+            save_total: PerfHistogram::millis(),
+        }
+    }
 }
 
 /// Lock-free persistence counters shared across request and background paths.

@@ -539,7 +539,7 @@ impl AppState {
     ) -> Result<(u64, i64, SessionInfo), ApiError> {
         let mut world = self.world.lock().await;
         if world.restart_catchup_pending() {
-            return Err(crate::routes::market::catching_up_error());
+            return Err(crate::error::catching_up_error());
         }
         verify_session(&world, claims)?;
         world
@@ -578,24 +578,51 @@ impl AppState {
     /// heartbeat for a different (or no longer active) session is discarded so
     /// a stale session id can never extend a newer session. Calls that mutate
     /// the live world happen under its mutex so reconciliation is ordered with
-    /// heartbeats and swaps; best-effort merges into owned trial worlds before
-    /// saving are re-applied under the mutex at swap time.
+    /// heartbeats and swaps.
+    ///
+    /// The runtime cache lock is held across the match and clear so a
+    /// concurrent heartbeat recorded for a newer session cannot be wiped
+    /// between inspecting a stale entry and clearing it.
     pub(crate) fn merge_runtime_heartbeat(&self, world: &mut World) {
+        let mut runtime = self
+            .runtime_heartbeat
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        let matches = runtime.as_ref().is_some_and(|entry| {
+            world
+                .active_session
+                .as_ref()
+                .is_some_and(|session| session.id == entry.session_id)
+        });
+        if matches {
+            if let (Some(entry), Some(session)) = (runtime.as_ref(), world.active_session.as_mut())
+                && entry.last_heartbeat_ms > session.last_heartbeat_ms
+            {
+                session.last_heartbeat_ms = entry.last_heartbeat_ms;
+            }
+        } else {
+            *runtime = None;
+        }
+    }
+
+    /// Best-effort merge of the runtime heartbeat into an owned trial world
+    /// before persistence. A mismatch must not clear the shared cache because
+    /// the trial may be discarded on a failed save and the live world still
+    /// owns that heartbeat; authoritative swaps call
+    /// [`Self::merge_runtime_heartbeat`] under the live world mutex.
+    pub(crate) fn merge_runtime_heartbeat_into_trial(&self, world: &mut World) {
         let runtime = self
             .runtime_heartbeat
             .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .clone();
-        let Some(runtime) = runtime else {
+            .unwrap_or_else(PoisonError::into_inner);
+        let Some(entry) = runtime.as_ref() else {
             return;
         };
-        match world.active_session.as_mut() {
-            Some(session) if session.id == runtime.session_id => {
-                if runtime.last_heartbeat_ms > session.last_heartbeat_ms {
-                    session.last_heartbeat_ms = runtime.last_heartbeat_ms;
-                }
-            }
-            _ => self.clear_runtime_heartbeat(),
+        if let Some(session) = world.active_session.as_mut()
+            && session.id == entry.session_id
+            && entry.last_heartbeat_ms > session.last_heartbeat_ms
+        {
+            session.last_heartbeat_ms = entry.last_heartbeat_ms;
         }
     }
 }
@@ -1534,7 +1561,7 @@ impl AppState {
                 cloned
             };
             let value = apply(&mut trial)?;
-            self.merge_runtime_heartbeat(&mut trial);
+            self.merge_runtime_heartbeat_into_trial(&mut trial);
             let world_time_ms = trial.world_time_ms;
             let trial_revision = trial.revision;
             let saved_marker = Some(trial.persistence_marker());
@@ -1648,6 +1675,7 @@ impl AppState {
                 // save until the batch finalizes so persistence cannot bump the
                 // live revision an extra time (which would diverge from an
                 // unlimited advance). The batch's final request re-arms saving.
+                self.persistence_stats.record_skipped_unchanged();
                 return Ok(PersistOutcome::Unchanged(captured_revision));
             }
             if marker_matches && self.store.journal_len().await.unwrap_or(0) == 0 {
@@ -1893,7 +1921,7 @@ impl AppState {
             if !changed {
                 return Ok((value, base_revision, base_world_time));
             }
-            self.merge_runtime_heartbeat(&mut trial);
+            self.merge_runtime_heartbeat_into_trial(&mut trial);
             if let Some(marker) = journal_marker {
                 let prep =
                     prepare_delta_off_executor(trial, marker, last_revision, WORLD_SCHEMA_VERSION)
@@ -2222,7 +2250,7 @@ impl AppState {
                 .record_world_lock_hold(hold_start.elapsed());
             drop(world_guard);
             let value = apply(&mut trial)?;
-            self.merge_runtime_heartbeat(&mut trial);
+            self.merge_runtime_heartbeat_into_trial(&mut trial);
             if let Some(marker) = journal_marker {
                 let mut trial = trial;
                 if trial.revision <= last_revision {

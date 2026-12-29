@@ -96,8 +96,8 @@ pub fn run_one_tick(world: &mut World, tick_index: u64) {
 
 /// Runs one tick like [`run_one_tick`] while emitting pure observer events
 /// `(DeadlineStage, TickStagePhase::Start)` / `(stage, End)` around every
-/// stage in canonical order. The observer performs no timing or I/O on its
-/// own; the engine stays free of wall-clock APIs.
+/// stage in canonical order. The engine performs no timing or I/O; callers
+/// may time inside their observer closure.
 ///
 /// If an [`OrderAtomicityAbort`](crate::market::orders::OrderAtomicityAbort)
 /// triggers the safe-mode retry, the observer may see the aborted attempt's
@@ -128,7 +128,13 @@ pub fn run_one_tick_observed_with_bot_observer<F, B>(
     F: FnMut(DeadlineStage, TickStagePhase),
     B: FnMut(BotStage, TickStagePhase),
 {
-    run_one_tick_observed_full(world, tick_index, observer, bot_observer, |_, _, _, _| {});
+    run_one_tick_observed_with_scheduler(
+        world,
+        tick_index,
+        observer,
+        bot_observer,
+        |_, _, _, _| {},
+    );
 }
 
 /// Runs one tick like [`run_one_tick_observed_with_bot_observer`] while
@@ -140,7 +146,7 @@ pub fn run_one_tick_observed_with_bot_observer<F, B>(
 /// Retry semantics on an atomicity abort are identical to
 /// [`run_one_tick_observed`] (all observers may see the aborted attempt's
 /// events followed by the retry's events).
-pub fn run_one_tick_observed_full<F, B, S>(
+pub fn run_one_tick_observed_with_scheduler<F, B, S>(
     world: &mut World,
     tick_index: u64,
     mut observer: F,
@@ -273,7 +279,7 @@ fn run_one_tick_inner<F, B, S>(
         w.on_venues_tick(tick_end_ms);
     });
     run_observed_stage(world, tick_index, observer, DeadlineStage::Bots, |w| {
-        w.on_sim_bots_actions_observed_full(
+        w.on_sim_bots_actions_observed_with_scheduler(
             tick_end_ms,
             |stage, phase| {
                 bot_observer(stage, phase);
@@ -365,12 +371,18 @@ pub fn advance_ticks_with_context_observed<F>(
 where
     F: FnMut(DeadlineStage, TickStagePhase),
 {
-    advance_ticks_with_context_observed_full(world, ticks, context, observer, |_, _| {})
+    advance_ticks_with_context_observed_with_bot_observer(
+        world,
+        ticks,
+        context,
+        observer,
+        |_, _| {},
+    )
 }
 
 /// Observed variant of [`advance_ticks_with_context`] that forwards both
 /// [`DeadlineStage`] and [`BotStage`] boundaries from the same tick run.
-pub fn advance_ticks_with_context_observed_full<F, B>(
+pub fn advance_ticks_with_context_observed_with_bot_observer<F, B>(
     world: &mut World,
     ticks: u64,
     context: &SimContext,
@@ -425,7 +437,7 @@ where
                 .unwrap_or(i64::MAX)
                 .saturating_mul(tick_ms);
             world.world_time_ms = tick_end_ms;
-            run_one_tick_observed_full(
+            run_one_tick_observed_with_scheduler(
                 world,
                 tick_index,
                 &mut observer,

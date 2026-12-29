@@ -48,6 +48,37 @@ fn collect_rs_files(dir: &Path, base: &Path, out: &mut BTreeMap<String, String>)
     }
 }
 
+const DEPENDENCY_SECTIONS: [&str; 3] = ["dependencies", "dev-dependencies", "build-dependencies"];
+
+fn first_toml_key(rest: &str) -> Option<String> {
+    let rest = rest.trim();
+    if rest.is_empty() {
+        return None;
+    }
+    let key = if let Some(inner) = rest.strip_prefix('"') {
+        &inner[..inner.find('"')?]
+    } else if let Some(inner) = rest.strip_prefix('\'') {
+        &inner[..inner.find('\'')?]
+    } else {
+        rest.split('.').next().unwrap_or(rest).trim()
+    };
+    (!key.is_empty()).then(|| key.to_string())
+}
+
+fn dependency_subtable_name(section: &str) -> Option<String> {
+    for kind in DEPENDENCY_SECTIONS {
+        let direct_prefix = format!("{kind}.");
+        if let Some(rest) = section.strip_prefix(&direct_prefix) {
+            return first_toml_key(rest);
+        }
+        let nested_marker = format!(".{kind}.");
+        if let Some(index) = section.find(&nested_marker) {
+            return first_toml_key(&section[index + nested_marker.len()..]);
+        }
+    }
+    None
+}
+
 fn dependency_names(manifest: &str) -> BTreeSet<String> {
     let mut names = BTreeSet::new();
     let mut in_dependency_section = false;
@@ -58,12 +89,13 @@ fn dependency_names(manifest: &str) -> BTreeSet<String> {
         }
         if line.starts_with('[') && line.ends_with(']') {
             let section = line[1..line.len() - 1].trim();
-            in_dependency_section = matches!(
-                section,
-                "dependencies" | "dev-dependencies" | "build-dependencies"
-            ) || section.ends_with(".dependencies")
-                || section.ends_with(".dev-dependencies")
-                || section.ends_with(".build-dependencies");
+            in_dependency_section = DEPENDENCY_SECTIONS.contains(&section)
+                || DEPENDENCY_SECTIONS
+                    .iter()
+                    .any(|kind| section.ends_with(&format!(".{kind}")));
+            if !in_dependency_section && let Some(name) = dependency_subtable_name(section) {
+                names.insert(name);
+            }
             continue;
         }
         if !in_dependency_section {
@@ -135,6 +167,35 @@ fn crate_dependency_directions_are_enforced() {
     // `engine` is a known persistence debt tracked for B4 and stays allowed.
     assert_dependency_direction("persistence", &["server", "importer", "axum"]);
     assert_dependency_direction("server", &["importer"]);
+}
+
+#[test]
+fn dependency_parser_detects_table_style_dependencies() {
+    let manifest = r#"
+[package]
+name = "domain"
+
+[dependencies.axum]
+version = "0.8"
+features = ["macros"]
+
+[dev-dependencies.serde]
+version = "1"
+
+[target.'cfg(unix)'.build-dependencies.tokio.features]
+version = "1"
+
+[features]
+default = []
+"#;
+    assert_eq!(
+        dependency_names(manifest),
+        BTreeSet::from(["axum".to_string(), "serde".to_string(), "tokio".to_string(),])
+    );
+    assert_eq!(
+        check_forbidden_dependencies(manifest, &["axum", "tokio"]),
+        vec!["axum".to_string(), "tokio".to_string()]
+    );
 }
 
 #[test]
@@ -271,6 +332,8 @@ fn occurrence_counter_counts_both_json_variants_and_world_locks() {
         count_occurrences(&sources, &[".world.lock()"]),
         BTreeMap::from([("route.rs".to_string(), 2)])
     );
+    // The route allowlist intentionally counts `ApiJson<Value>` too because
+    // `Json<Value>` is a literal substring of it (frozen at 87 occurrences).
     assert_eq!(
         count_occurrences(&sources, &["Json<Value>", "Json<serde_json::Value>"]),
         BTreeMap::from([("json.rs".to_string(), 3)])

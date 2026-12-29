@@ -5,7 +5,7 @@
 use domain::enums::Difficulty;
 use engine::sim::{
     BotStage, SimContext, TickStagePhase, advance_ticks_with_context,
-    advance_ticks_with_context_observed_full, run_one_tick,
+    advance_ticks_with_context_observed_with_bot_observer, run_one_tick,
     run_one_tick_observed_with_bot_observer,
 };
 use engine::world::World;
@@ -95,12 +95,12 @@ fn no_op_bot_observer_matches_unobserved_world_snapshot() {
 }
 
 #[test]
-fn full_observed_batch_emits_bot_events_and_matches_unobserved_batch() {
+fn with_bot_observer_batch_emits_bot_events_and_matches_unobserved_batch() {
     let mut observed = world();
     let mut baseline = observed.clone();
     let mut deadline_events = 0_usize;
     let mut bot_events = Vec::new();
-    let observed_summary = advance_ticks_with_context_observed_full(
+    let observed_summary = advance_ticks_with_context_observed_with_bot_observer(
         &mut observed,
         1,
         &SimContext::default(),

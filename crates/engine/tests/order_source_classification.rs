@@ -113,14 +113,15 @@ fn former_and_frozen_bot_actors_are_not_bots() {
     assert!(world.bots.former_agents.contains_key(&firm_id));
     assert!(world.bots.frozen_agents.contains_key(&firm_id));
 
-    let expected = if world.profile(&actor).is_some() {
-        OrderSource::Trader
-    } else if world.venue_accounts.accounts.contains_key(&actor) {
+    // Retired actors remain in the alias index but the indexed firm is gone
+    // from `bots.bots`, so the indexed missing-firm branch must reject Bot and
+    // fall through to the explicit venue-account outcome.
+    assert!(world.profile(&actor).is_none());
+    assert!(world.venue_accounts.accounts.contains_key(&actor));
+    assert_eq!(
+        world.classify_order_source(&actor),
         OrderSource::VenueAccount
-    } else {
-        OrderSource::Trader
-    };
-    assert_eq!(world.classify_order_source(&actor), expected);
+    );
     assert_ne!(world.classify_order_source(&actor), OrderSource::Bot);
 }
 

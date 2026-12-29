@@ -199,11 +199,7 @@ fn adjust_actor_external_inflow(world: &mut World, actor_id: &str, delta: i64) {
     if let Some(profile) = world.profile_mut(actor_id) {
         profile.external_inflow_cents = profile.external_inflow_cents.saturating_add(delta);
     }
-    if let Some(bot_id) = world.bot_firm_id_for_actor(actor_id)
-        && let Some(bot) = world.bots.bots.get_mut(&bot_id)
-    {
-        bot.external_inflow_cents = bot.external_inflow_cents.saturating_add(delta);
-    }
+    world.adjust_bot_external_inflow(actor_id, delta);
 }
 
 /// Internal transfer from an actor's available cash (Vault first, then

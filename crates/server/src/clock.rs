@@ -591,7 +591,7 @@ mod tests {
     use super::{MAX_TICKS_PER_TICK_SLICE, idle_check_once, tick_once};
     use crate::bootstrap::{ServerConfig, bootstrap_with_store};
     use crate::hardening::HardeningConfig;
-    use crate::state::{DEFAULT_TICK_PERSIST_INTERVAL_MS, PersistOutcome, now_ms};
+    use crate::state::{PersistOutcome, now_ms};
 
     fn test_data_dir() -> std::path::PathBuf {
         std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../testdata/curated")
@@ -620,7 +620,6 @@ mod tests {
     #[tokio::test]
     async fn default_tick_persist_interval_bootstraps_to_15_seconds() {
         let state = test_state().await;
-        assert_eq!(DEFAULT_TICK_PERSIST_INTERVAL_MS, 15_000);
         assert_eq!(state.tick_persist_interval_ms, 15_000);
     }
 
@@ -824,6 +823,10 @@ mod tests {
             matches!(flush_outcome, Ok(PersistOutcome::Unchanged(_))),
             "mid-backlog coalesced flush must defer without bumping: {flush_outcome:?}"
         );
+        assert!(
+            state.persistence_metrics().save_skipped_unchanged >= 1,
+            "mid-backlog deferral must be counted as skipped unchanged"
+        );
         let final_saved = state
             .flush_tick_persist_if_due(flush_now + 60_000)
             .await
@@ -964,6 +967,53 @@ mod tests {
         assert!(
             world.active_session.is_none(),
             "stale cache for another session must not extend {session_id}"
+        );
+    }
+
+    #[tokio::test]
+    async fn trial_heartbeat_merge_preserves_shared_cache_until_authoritative_swap() {
+        let state = test_state().await;
+        let session_id = {
+            let mut world = state.world.lock().await;
+            let now = now_ms();
+            let profile = world
+                .create_profile("Trial Merge", domain::Difficulty::Standard, None, now)
+                .expect("profile");
+            let start = world
+                .select_session(&profile.id, false, now)
+                .expect("session");
+            start.session.id
+        };
+        state.record_runtime_heartbeat("s_failed_trial_other", 12_345);
+        let mut trial = state.world.lock().await.clone();
+
+        state.merge_runtime_heartbeat_into_trial(&mut trial);
+        assert_eq!(
+            trial
+                .active_session
+                .as_ref()
+                .map(|session| session.id.as_str()),
+            Some(session_id.as_str())
+        );
+        assert!(
+            state
+                .runtime_heartbeat
+                .lock()
+                .expect("runtime cache")
+                .as_ref()
+                .is_some_and(|entry| entry.session_id == "s_failed_trial_other"),
+            "non-authoritative trial merge must not clear the shared cache"
+        );
+
+        let mut live = state.world.lock().await.clone();
+        state.merge_runtime_heartbeat(&mut live);
+        assert!(
+            state
+                .runtime_heartbeat
+                .lock()
+                .expect("runtime cache")
+                .is_none(),
+            "authoritative live merge clears a mismatched stale entry"
         );
     }
 }

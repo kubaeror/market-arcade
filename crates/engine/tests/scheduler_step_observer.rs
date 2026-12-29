@@ -5,7 +5,8 @@
 use domain::enums::Difficulty;
 use engine::sim::{
     BotVenue, SchedulerStep, SimContext, TickStagePhase, advance_ticks_with_context,
-    advance_ticks_with_context_observed_with_scheduler, run_one_tick, run_one_tick_observed_full,
+    advance_ticks_with_context_observed_with_scheduler, run_one_tick,
+    run_one_tick_observed_with_scheduler,
 };
 use engine::world::World;
 
@@ -90,7 +91,7 @@ fn scheduler_observer_emits_balanced_pairs_with_labels_and_finalize_once_per_tic
     let mut world = world();
     for tick_index in 1..=2 {
         let mut events = Vec::new();
-        run_one_tick_observed_full(
+        run_one_tick_observed_with_scheduler(
             &mut world,
             tick_index,
             |_, _| {},
@@ -108,7 +109,7 @@ fn no_op_scheduler_observer_matches_unobserved_world_snapshot() {
     let mut observed = world();
     let mut baseline = observed.clone();
 
-    run_one_tick_observed_full(&mut observed, 1, |_, _| {}, |_, _| {}, |_, _, _, _| {});
+    run_one_tick_observed_with_scheduler(&mut observed, 1, |_, _| {}, |_, _| {}, |_, _, _, _| {});
     run_one_tick(&mut baseline, 1);
 
     assert_eq!(
@@ -120,28 +121,23 @@ fn no_op_scheduler_observer_matches_unobserved_world_snapshot() {
 }
 
 #[test]
-fn full_observed_batch_forwards_scheduler_events_and_matches_unobserved_batch() {
+fn with_scheduler_batch_forwards_scheduler_events_and_matches_unobserved_batch() {
     let mut observed = world();
     let mut baseline = observed.clone();
-    let mut scheduler_events = 0_usize;
+    let mut scheduler_events = Vec::new();
     let observed_summary = advance_ticks_with_context_observed_with_scheduler(
         &mut observed,
         1,
         &SimContext::default(),
         |_, _| {},
         |_, _| {},
-        |_, phase, _, _| {
-            if phase == TickStagePhase::End {
-                scheduler_events += 1;
-            }
+        |step, phase, venue, archetype| {
+            scheduler_events.push((step, phase, venue, archetype.to_string()));
         },
     );
     let baseline_summary = advance_ticks_with_context(&mut baseline, 1, &SimContext::default());
 
-    assert!(
-        scheduler_events >= 3,
-        "expected Execute/PostAction/Finalize End events"
-    );
+    validate_tick_events(&scheduler_events);
     assert_eq!(observed_summary, baseline_summary);
     assert_eq!(
         observed.to_snapshot_value().expect("observed snapshot"),

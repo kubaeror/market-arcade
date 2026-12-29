@@ -234,8 +234,9 @@ state can lag up to
 this interval on a hard crash; committed mutations, session ends, catch-up
 checkpoints and graceful shutdown persist immediately. Failed coalesced tick
 saves mark `/api/ready` persistence failed and retry with bounded exponential
-backoff (base cadence doubling up to 30 s) while readiness stays degraded
-until a save succeeds; warnings log once per failure streak, then at debug.
+backoff (the first retry waits one configured cadence — 15 s by default — then
+doubles up to 30 s) while readiness stays degraded until a save succeeds;
+warnings log once per failure streak, then at debug.
 Persistence counters are available on server state for logs/health and the
 `/api/metrics` hook.
 
