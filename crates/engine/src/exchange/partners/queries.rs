@@ -45,6 +45,83 @@ pub fn list_partners(world: &crate::world::World, viewer: Option<&str>) -> Vec<P
     list_partners_page(world, viewer, None, Some(PARTNER_PAGE_DEFAULT_LIMIT), None).items
 }
 
+/// Lightweight partner list for autonomous incoming offers: exactly the
+/// non-profile, unlocked, non-trade-desk partners from [`list_partners`]'s
+/// default page that have at least one available inventory position, without
+/// building full [`PartnerInfo`] / [`partner_inventory`] metadata.
+#[must_use]
+pub(crate) fn list_partners_for_offers(
+    world: &crate::world::World,
+    viewer: Option<&str>,
+) -> Vec<PartnerRef> {
+    partner_candidates(world, viewer)
+        .into_iter()
+        .map(|(id, _)| id)
+        .take(PARTNER_PAGE_DEFAULT_LIMIT)
+        .filter_map(|id| resolve_partner(world, &id, viewer).ok())
+        .filter(|partner| partner.unlocked)
+        .filter(|partner| {
+            !partner.is_profile()
+                && partner.id != TRADE_DESK_PARTNER_ID
+                && has_available_partner_inventory(world, partner)
+        })
+        .collect()
+}
+
+fn has_available_partner_inventory(world: &crate::world::World, partner: &PartnerRef) -> bool {
+    let now = world.world_time_ms;
+    let sku_available = |sku: &str| world.is_sku_tradable(sku) && world.catalog.sku(sku).is_some();
+    if let Some(ids) = world.indexed_owned_instance_ids(&partner.actor_id) {
+        for id in ids {
+            let Some(instance) = world.inventory.instances.get(id) else {
+                continue;
+            };
+            if !instance.is_escrowed()
+                && !instance.is_locked_for(now, TradePlatform::NonMarket)
+                && sku_available(&instance.sku)
+            {
+                return true;
+            }
+        }
+    } else {
+        for instance in world.inventory.instances.values() {
+            if instance.owner_id == partner.actor_id
+                && !instance.is_escrowed()
+                && !instance.is_locked_for(now, TradePlatform::NonMarket)
+                && sku_available(&instance.sku)
+            {
+                return true;
+            }
+        }
+    }
+    if let Some(ids) = world.indexed_owned_stack_ids(&partner.actor_id) {
+        for id in ids {
+            let Some(stack) = world.inventory.stacks.get(id) else {
+                continue;
+            };
+            if stack.qty > 0
+                && !stack.is_locked_for(now, TradePlatform::NonMarket)
+                && !stack.is_collateral()
+                && sku_available(&stack.sku)
+            {
+                return true;
+            }
+        }
+    } else {
+        for stack in world.inventory.stacks.values() {
+            if stack.owner_id == partner.actor_id
+                && stack.qty > 0
+                && !stack.is_locked_for(now, TradePlatform::NonMarket)
+                && !stack.is_collateral()
+                && sku_available(&stack.sku)
+            {
+                return true;
+            }
+        }
+    }
+    false
+}
+
 #[allow(clippy::too_many_lines)]
 fn partner_candidates(world: &crate::world::World, viewer: Option<&str>) -> Vec<(String, String)> {
     let mut candidates: Vec<(String, String)> = Vec::new();
@@ -532,7 +609,7 @@ mod tests {
     use crate::inventory::{ItemInstance, ItemStack};
     use crate::items::provenance::InstanceProvenance;
     use crate::world::{World, initialize_new_world};
-    use domain::enums::{LockKind, LockScope};
+    use domain::enums::{ContactId, Difficulty, LockKind, LockScope};
 
     const T0: i64 = 1_700_006_400_000;
 
@@ -780,5 +857,281 @@ mod tests {
         world.inventory.ensure_owner_index();
         assert!(partner_stack_offer_values(&world, &partner).is_empty());
         assert!(expected_stack_values(&world, &partner).is_empty());
+    }
+
+    fn expected_offer_partners(world: &World, viewer: Option<&str>) -> Vec<(String, PartnerModel)> {
+        list_partners(world, viewer)
+            .into_iter()
+            .filter(|info| {
+                !info.partner.is_profile()
+                    && info.partner.unlocked
+                    && info.partner.id != TRADE_DESK_PARTNER_ID
+                    && info.inventory_positions > 0
+            })
+            .map(|info| (info.partner.id, info.partner.model))
+            .collect()
+    }
+
+    fn actual_offer_partners(world: &World, viewer: Option<&str>) -> Vec<(String, PartnerModel)> {
+        list_partners_for_offers(world, viewer)
+            .into_iter()
+            .map(|partner| (partner.id, partner.model))
+            .collect()
+    }
+
+    fn unlock_test_contact(world: &mut World, profile_id: &str, contact: ContactId) {
+        let state = world
+            .profile_mut(profile_id)
+            .expect("profile")
+            .contacts
+            .get_mut(&contact)
+            .expect("contact");
+        state.unlocked = true;
+        state.level = state.level.max(1);
+    }
+
+    fn clear_owned_inventory(world: &mut World, actor_id: &str) {
+        world
+            .inventory
+            .instances
+            .retain(|_, instance| instance.owner_id != actor_id);
+        world
+            .inventory
+            .stacks
+            .retain(|_, stack| stack.owner_id != actor_id);
+    }
+
+    fn add_invalid_only_inventory(world: &mut World, actor_id: &str, skus: &[String]) {
+        let untradable_sku = skus[0].as_str();
+        let tradable_sku = skus[1].as_str();
+        let now = world.world_time_ms;
+        let escrow_id = format!("inst_invalid_escrow_{actor_id}");
+        let mut escrowed = make_instance(&escrow_id, actor_id, tradable_sku);
+        escrowed.escrow_order_id = Some("ord_invalid".to_string());
+        world
+            .inventory
+            .instances
+            .insert(escrowed.id.clone(), escrowed);
+        let lock_id = format!("inst_invalid_lock_{actor_id}");
+        let mut locked = make_instance(&lock_id, actor_id, tradable_sku);
+        locked.unlock_at_ms = Some(now + 60_000);
+        locked.lock_kind = Some(LockKind::Purchase);
+        locked.lock_scope = LockScope::NonMarket;
+        world.inventory.instances.insert(locked.id.clone(), locked);
+        let sku_instance_id = format!("inst_invalid_sku_{actor_id}");
+        world.inventory.instances.insert(
+            sku_instance_id.clone(),
+            make_instance(&sku_instance_id, actor_id, untradable_sku),
+        );
+        let lock_stack_id = format!("stk_invalid_lock_{actor_id}");
+        let mut locked_stack = make_stack(&lock_stack_id, actor_id, tradable_sku, 4);
+        locked_stack.unlock_at_ms = Some(now + 60_000);
+        locked_stack.lock_kind = Some(LockKind::Purchase);
+        locked_stack.lock_scope = LockScope::NonMarket;
+        world
+            .inventory
+            .stacks
+            .insert(locked_stack.id.clone(), locked_stack);
+        let collateral_stack_id = format!("stk_invalid_collateral_{actor_id}");
+        let mut collateral_stack = make_stack(&collateral_stack_id, actor_id, tradable_sku, 5);
+        collateral_stack.collateral_id = Some("loan_invalid".to_string());
+        world
+            .inventory
+            .stacks
+            .insert(collateral_stack.id.clone(), collateral_stack);
+        let sku_stack_id = format!("stk_invalid_sku_{actor_id}");
+        world.inventory.stacks.insert(
+            sku_stack_id.clone(),
+            make_stack(&sku_stack_id, actor_id, untradable_sku, 6),
+        );
+    }
+
+    #[test]
+    #[allow(clippy::too_many_lines)]
+    fn list_partners_for_offers_matches_filtered_partner_listing_with_page_limit() {
+        let (catalog, mut content) = crate::test_support::load_curated_catalog_and_content();
+        content.config.simulation.population.enabled = true;
+        let config = content.config.clone();
+        let mut world = initialize_new_world(&catalog, &content, &config, 730, T0).expect("world");
+        let viewer = world
+            .create_profile("Offer Viewer", Difficulty::Standard, None, T0)
+            .expect("viewer")
+            .id;
+        let valid_profile = world
+            .create_profile("Offer Profile Valid", Difficulty::Standard, None, T0)
+            .expect("valid profile")
+            .id;
+        let invalid_profile = world
+            .create_profile("Offer Profile Invalid", Difficulty::Standard, None, T0)
+            .expect("invalid profile")
+            .id;
+        let empty_profile = world
+            .create_profile("Offer Profile Empty", Difficulty::Standard, None, T0)
+            .expect("empty profile")
+            .id;
+        let tradable_stack_sku = world
+            .catalog
+            .skus
+            .iter()
+            .find(|(sku, meta)| meta.stackable && world.is_sku_tradable(sku))
+            .map(|(sku, _)| sku.clone())
+            .expect("tradable stack SKU");
+        let tradable_unique_sku = world
+            .catalog
+            .skus
+            .iter()
+            .find(|(sku, meta)| !meta.stackable && world.is_sku_tradable(sku))
+            .map(|(sku, _)| sku.clone())
+            .expect("tradable unique SKU");
+        let untradable_sku = world
+            .catalog
+            .skus
+            .iter()
+            .find(|(sku, _)| !world.is_sku_tradable(sku))
+            .map(|(sku, _)| sku.clone())
+            .expect("untradable SKU");
+        let invalid_skus = vec![untradable_sku.clone(), tradable_unique_sku.clone()];
+
+        let contact_valid = ContactId::ALL[0];
+        let contact_invalid = ContactId::ALL[1];
+        unlock_test_contact(&mut world, &viewer, contact_valid);
+        unlock_test_contact(&mut world, &viewer, contact_invalid);
+        let contact_valid_actor = contact_actor(contact_valid);
+        let contact_invalid_actor = contact_actor(contact_invalid);
+        clear_owned_inventory(&mut world, &contact_valid_actor);
+        clear_owned_inventory(&mut world, &contact_invalid_actor);
+        world.inventory.stacks.insert(
+            "stk_contact_valid".to_string(),
+            make_stack(
+                "stk_contact_valid",
+                &contact_valid_actor,
+                &tradable_stack_sku,
+                7,
+            ),
+        );
+        add_invalid_only_inventory(&mut world, &contact_invalid_actor, &invalid_skus);
+
+        let desk_actor = crate::venues::trade_desk_actor();
+        world.inventory.stacks.insert(
+            "stk_desk_offer".to_string(),
+            make_stack("stk_desk_offer", desk_actor, &tradable_stack_sku, 3),
+        );
+
+        clear_owned_inventory(&mut world, &valid_profile);
+        world.inventory.instances.insert(
+            "inst_profile_valid".to_string(),
+            make_instance("inst_profile_valid", &valid_profile, &tradable_unique_sku),
+        );
+        clear_owned_inventory(&mut world, &invalid_profile);
+        add_invalid_only_inventory(&mut world, &invalid_profile, &invalid_skus);
+        clear_owned_inventory(&mut world, &empty_profile);
+
+        let all_candidates = partner_candidates(&world, Some(&viewer));
+        let is_generated_bot = |id: &str| {
+            id != TRADE_DESK_PARTNER_ID
+                && !id.starts_with(crate::venues::CONTACT_PREFIX)
+                && !id.starts_with(PROFILE_PREFIX)
+                && !crate::venues::LEGACY_VENUE_BOT_ACTORS.contains(&id)
+        };
+        let generated_candidates: Vec<String> = all_candidates
+            .iter()
+            .map(|(id, _)| id.clone())
+            .filter(|id| is_generated_bot(id))
+            .collect();
+        assert!(
+            generated_candidates.len() >= 4,
+            "needs generated bot candidates in the default page"
+        );
+        let generated_instance = generated_candidates[0].clone();
+        clear_owned_inventory(&mut world, &generated_instance);
+        world.inventory.instances.insert(
+            "inst_generated_valid".to_string(),
+            make_instance(
+                "inst_generated_valid",
+                &generated_instance,
+                &tradable_unique_sku,
+            ),
+        );
+        let generated_stack = generated_candidates[1].clone();
+        clear_owned_inventory(&mut world, &generated_stack);
+        world.inventory.stacks.insert(
+            "stk_generated_valid".to_string(),
+            make_stack(
+                "stk_generated_valid",
+                &generated_stack,
+                &tradable_stack_sku,
+                2,
+            ),
+        );
+        let generated_invalid = generated_candidates[2].clone();
+        clear_owned_inventory(&mut world, &generated_invalid);
+        add_invalid_only_inventory(&mut world, &generated_invalid, &invalid_skus);
+        let generated_empty = generated_candidates[3].clone();
+        clear_owned_inventory(&mut world, &generated_empty);
+
+        let beyond_page = all_candidates
+            .iter()
+            .skip(PARTNER_PAGE_DEFAULT_LIMIT)
+            .map(|(id, _)| id.clone())
+            .find(|id| is_generated_bot(id))
+            .expect("generated candidate beyond default page");
+        clear_owned_inventory(&mut world, &beyond_page);
+        world.inventory.stacks.insert(
+            "stk_beyond_page".to_string(),
+            make_stack("stk_beyond_page", &beyond_page, &tradable_stack_sku, 8),
+        );
+
+        world.inventory.owner_index = None;
+        world.inventory.ensure_owner_index();
+        let mut expected = expected_offer_partners(&world, Some(&viewer));
+        let actual = actual_offer_partners(&world, Some(&viewer));
+        assert_eq!(actual, expected);
+        assert_eq!(
+            actual_offer_partners(&world, None),
+            expected_offer_partners(&world, None)
+        );
+        let raw_partners = list_partners(&world, Some(&viewer));
+        assert!(
+            raw_partners.iter().any(
+                |info| info.partner.id == TRADE_DESK_PARTNER_ID && info.inventory_positions > 0
+            ),
+            "trade desk must remain filtered by the offers selection"
+        );
+        effective_offers_subset_checks(
+            &actual,
+            &contact_valid_actor,
+            &contact_invalid_actor,
+            &generated_instance,
+            &generated_stack,
+            &generated_invalid,
+            &generated_empty,
+            &beyond_page,
+        );
+
+        world.inventory.clear_owner_index_for_test();
+        expected = expected_offer_partners(&world, Some(&viewer));
+        assert_eq!(actual_offer_partners(&world, Some(&viewer)), expected);
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn effective_offers_subset_checks(
+        actual: &[(String, PartnerModel)],
+        contact_valid: &str,
+        contact_invalid: &str,
+        generated_instance: &str,
+        generated_stack: &str,
+        generated_invalid: &str,
+        generated_empty: &str,
+        beyond_page: &str,
+    ) {
+        let ids: Vec<&str> = actual.iter().map(|(id, _)| id.as_str()).collect();
+        assert!(ids.contains(&contact_valid));
+        assert!(!ids.contains(&contact_invalid));
+        assert!(ids.contains(&generated_instance));
+        assert!(ids.contains(&generated_stack));
+        assert!(!ids.contains(&generated_invalid));
+        assert!(!ids.contains(&generated_empty));
+        assert!(!ids.contains(&beyond_page));
+        assert!(!ids.contains(&TRADE_DESK_PARTNER_ID));
     }
 }

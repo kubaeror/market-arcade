@@ -1,11 +1,11 @@
 //! Deterministic Exchange offer tick hooks: autonomous incoming offers and
 //! expiry/desk recapitalization.
 
-use super::super::partners::{list_partners, partner_stack_offer_values};
+use super::super::partners::{list_partners_for_offers, partner_stack_offer_values};
 use super::super::state::{ExchangeOfferRequest, OfferInitiator, OfferStatus};
 use crate::progression::time::day_index;
 use crate::util::fnv1a;
-use crate::venues::{StackLine, TRADE_DESK_PARTNER_ID};
+use crate::venues::StackLine;
 use domain::Wallet;
 use domain::rng::StreamRng;
 
@@ -65,16 +65,8 @@ impl crate::world::World {
             if vault_balance < 100 {
                 continue;
             }
-            let mut partners: Vec<_> = list_partners(self, Some(&profile_id))
-                .into_iter()
-                .filter(|info| {
-                    !info.partner.is_profile()
-                        && info.partner.unlocked
-                        && info.partner.id != TRADE_DESK_PARTNER_ID
-                        && info.inventory_positions > 0
-                })
-                .collect();
-            partners.sort_by(|a, b| a.partner.id.cmp(&b.partner.id));
+            let mut partners = list_partners_for_offers(self, Some(&profile_id));
+            partners.sort_by(|a, b| a.id.cmp(&b.id));
             if partners.is_empty() {
                 continue;
             }
@@ -83,14 +75,13 @@ impl crate::world::World {
                 .wrapping_add(fnv1a(profile_id.as_bytes()));
             let mut rng = StreamRng::derive(self.seed, "exchange_incoming_offer", salt);
             rng.shuffle(&mut partners);
-            for info in partners.into_iter().take(4) {
-                let mut options: Vec<(i64, String)> =
-                    partner_stack_offer_values(self, &info.partner)
-                        .into_iter()
-                        .map(|(sku, unit_value)| (unit_value, sku))
-                        .collect();
+            for partner in partners.into_iter().take(4) {
+                let mut options: Vec<(i64, String)> = partner_stack_offer_values(self, &partner)
+                    .into_iter()
+                    .map(|(sku, unit_value)| (unit_value, sku))
+                    .collect();
                 options.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.cmp(&b.1)));
-                let margin = info.partner.model.margin_bps().max(0);
+                let margin = partner.model.margin_bps().max(0);
                 let commission_bps = self.exchange_commission_bps();
                 let chosen = options.into_iter().find_map(|(unit_value, sku)| {
                     let topup =
@@ -103,7 +94,7 @@ impl crate::world::World {
                     continue;
                 };
                 let request = ExchangeOfferRequest {
-                    partner_id: info.partner.id.clone(),
+                    partner_id: partner.id.clone(),
                     receive_stacks: vec![StackLine { sku, qty: 1 }],
                     profile_topup_cents: topup,
                     message: "Unsolicited Exchange offer".to_string(),
