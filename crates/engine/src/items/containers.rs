@@ -28,19 +28,13 @@ pub struct ContainerOpenRequest {
 }
 
 fn stack_qty(world: &crate::world::World, owner: &str, sku: &str) -> u64 {
-    if let Some(by_sku) = world
-        .inventory
-        .owner_index
-        .as_ref()
-        .and_then(|index| index.stacks.get(owner))
-    {
-        return by_sku.get(sku).map_or(0, |ids| {
-            ids.iter()
-                .filter_map(|id| world.inventory.stacks.get(id))
-                .filter(|stack| stack.qty > 0 && !stack.is_collateral())
-                .map(|stack| stack.qty)
-                .fold(0u64, u64::saturating_add)
-        });
+    if let Some(ids) = world.inventory.indexed_stack_ids_for(owner, sku) {
+        return ids
+            .iter()
+            .filter_map(|id| world.inventory.stacks.get(id))
+            .filter(|stack| stack.qty > 0 && !stack.is_collateral())
+            .map(|stack| stack.qty)
+            .fold(0u64, u64::saturating_add);
     }
     world
         .inventory
@@ -54,19 +48,13 @@ fn stack_qty(world: &crate::world::World, owner: &str, sku: &str) -> u64 {
 }
 
 fn collateral_stack_qty(world: &crate::world::World, owner: &str, sku: &str) -> u64 {
-    if let Some(by_sku) = world
-        .inventory
-        .owner_index
-        .as_ref()
-        .and_then(|index| index.stacks.get(owner))
-    {
-        return by_sku.get(sku).map_or(0, |ids| {
-            ids.iter()
-                .filter_map(|id| world.inventory.stacks.get(id))
-                .filter(|stack| stack.qty > 0 && stack.is_collateral())
-                .map(|stack| stack.qty)
-                .fold(0u64, u64::saturating_add)
-        });
+    if let Some(ids) = world.inventory.indexed_stack_ids_for(owner, sku) {
+        return ids
+            .iter()
+            .filter_map(|id| world.inventory.stacks.get(id))
+            .filter(|stack| stack.qty > 0 && stack.is_collateral())
+            .map(|stack| stack.qty)
+            .fold(0u64, u64::saturating_add);
     }
     world
         .inventory
@@ -106,37 +94,32 @@ fn consume_stack_units(
     sku: &str,
     qty: u64,
 ) -> Result<ConsumedStackUnits, WorldError> {
-    let mut stack_ids: Vec<String> = if let Some(by_sku) = world
-        .inventory
-        .owner_index
-        .as_ref()
-        .and_then(|index| index.stacks.get(owner))
-    {
-        let mut ids: Vec<String> = by_sku.get(sku).map_or_else(Vec::new, |ids| {
-            ids.iter()
+    let mut stack_ids: Vec<String> =
+        if let Some(index_ids) = world.inventory.indexed_stack_ids_for(owner, sku) {
+            let mut ids: Vec<String> = index_ids
+                .iter()
                 .filter_map(|id| world.inventory.stacks.get(id))
                 .filter(|stack| stack.qty > 0 && !stack.is_collateral())
                 .map(|stack| stack.id.clone())
-                .collect()
-        });
-        ids.sort();
-        ids
-    } else {
-        let mut ids: Vec<String> = world
-            .inventory
-            .stacks
-            .values()
-            .filter(|stack| {
-                stack.owner_id == owner
-                    && stack.sku == sku
-                    && stack.qty > 0
-                    && !stack.is_collateral()
-            })
-            .map(|stack| stack.id.clone())
-            .collect();
-        ids.sort();
-        ids
-    };
+                .collect();
+            ids.sort();
+            ids
+        } else {
+            let mut ids: Vec<String> = world
+                .inventory
+                .stacks
+                .values()
+                .filter(|stack| {
+                    stack.owner_id == owner
+                        && stack.sku == sku
+                        && stack.qty > 0
+                        && !stack.is_collateral()
+                })
+                .map(|stack| stack.id.clone())
+                .collect();
+            ids.sort();
+            ids
+        };
     stack_ids.sort();
     let available = stack_qty(world, owner, sku);
     if available < qty {
@@ -290,4 +273,178 @@ pub(crate) fn reward_lock_until_ms(world: &crate::world::World) -> i64 {
     world
         .world_time_ms
         .saturating_add(mul_div_sat(base, world.trade_lock_multiplier_bps(), 10_000))
+}
+
+#[cfg(test)]
+mod tests {
+    use domain::enums::{Difficulty, LockKind, LockScope, TradePlatform};
+
+    use super::*;
+    use crate::world::{World, initialize_new_world};
+
+    const T0: i64 = 1_700_006_400_000;
+
+    fn test_world() -> World {
+        let (catalog, content) = crate::test_support::load_curated_catalog_and_content();
+        let config = content.config.clone();
+        initialize_new_world(&catalog, &content, &config, 730, T0).expect("world")
+    }
+
+    #[test]
+    #[allow(clippy::too_many_lines)]
+    fn stack_qty_indexed_missing_owner_and_full_scan_match() {
+        let mut world = test_world();
+        let sku = world
+            .catalog
+            .skus
+            .iter()
+            .filter(|(sku, meta)| meta.stackable && world.is_sku_tradable(sku))
+            .min_by_key(|(sku, meta)| (meta.seed_price_cents, (*sku).clone()))
+            .map(|(sku, _)| sku.clone())
+            .expect("tradable stack sku");
+        let unique_sku = world
+            .catalog
+            .skus
+            .iter()
+            .filter(|(sku, meta)| !meta.stackable && world.is_sku_tradable(sku))
+            .min_by_key(|(sku, meta)| (meta.seed_price_cents, (*sku).clone()))
+            .map(|(sku, _)| sku.clone())
+            .expect("tradable unique sku");
+        let missing = "p_missing_owner";
+
+        let alice = world
+            .create_profile("Alice", Difficulty::Standard, None, T0)
+            .expect("profile")
+            .id;
+        world
+            .mint_stack(&alice, &sku, 5, 500, "test", None, None)
+            .expect("mint stack");
+        let base_stack_id = world
+            .inventory
+            .stacks
+            .values()
+            .find(|stack| stack.owner_id == alice && stack.sku == sku)
+            .expect("minted stack")
+            .id
+            .clone();
+        let base_stack = world
+            .inventory
+            .stacks
+            .get(&base_stack_id)
+            .cloned()
+            .expect("stack");
+        let mut locked_stack = base_stack.clone();
+        locked_stack.id = "stk_test_locked".to_string();
+        locked_stack.qty = 2;
+        locked_stack.unlock_at_ms = Some(T0 + 10_000_000);
+        locked_stack.lock_kind = Some(LockKind::Purchase);
+        locked_stack.lock_scope = LockScope::Both;
+        let mut collateral_stack = base_stack;
+        collateral_stack.id = "stk_test_collateral".to_string();
+        collateral_stack.qty = 3;
+        collateral_stack.collateral_id = Some("col_test".to_string());
+        world.inventory.ensure_owner_index();
+        {
+            let inventory = world.inventory.make_mut();
+            inventory
+                .stacks
+                .insert(locked_stack.id.clone(), locked_stack.clone());
+            inventory.on_stack_inserted(&locked_stack.id, &alice, &sku);
+            inventory
+                .stacks
+                .insert(collateral_stack.id.clone(), collateral_stack.clone());
+            inventory.on_stack_inserted(&collateral_stack.id, &alice, &sku);
+        }
+
+        let meta = world.catalog.sku(&unique_sku).cloned().expect("meta");
+        let unlocked_instance = world
+            .mint_instance(
+                &alice,
+                &unique_sku,
+                100_000,
+                meta.wear.clone(),
+                meta.edition.clone(),
+                1_000,
+                "test",
+                None,
+                None,
+            )
+            .expect("mint unlocked instance");
+        let locked_instance = world
+            .mint_instance(
+                &alice,
+                &unique_sku,
+                100_000,
+                meta.wear.clone(),
+                meta.edition.clone(),
+                1_000,
+                "test",
+                Some(T0 + 10_000_000),
+                Some(LockKind::Purchase),
+            )
+            .expect("mint locked instance");
+        let escrowed_instance = world
+            .mint_instance(
+                &alice,
+                &unique_sku,
+                100_000,
+                meta.wear.clone(),
+                meta.edition.clone(),
+                1_000,
+                "test",
+                None,
+                None,
+            )
+            .expect("mint escrowed instance");
+        {
+            let inventory = world.inventory.make_mut();
+            inventory
+                .instances
+                .get_mut(&locked_instance)
+                .expect("locked instance")
+                .lock_scope = LockScope::Both;
+            inventory
+                .instances
+                .get_mut(&escrowed_instance)
+                .expect("escrowed instance")
+                .escrow_order_id = Some("ord_test".to_string());
+        }
+        let _ = unlocked_instance;
+
+        // Missing owner: indexed path must not full-scan and match an
+        // unindexed scan even while other owners hold real locked/escrowed data.
+        let indexed_missing = (
+            stack_qty(&world, missing, &sku),
+            collateral_stack_qty(&world, missing, &sku),
+            world.available_units_for(TradePlatform::NonMarket, missing, &sku, true),
+            world.available_units_for(TradePlatform::NonMarket, missing, &unique_sku, false),
+        );
+        assert_eq!(indexed_missing, (0, 0, 0, 0));
+
+        let alice_indexed = (
+            stack_qty(&world, &alice, &sku),
+            collateral_stack_qty(&world, &alice, &sku),
+            world.available_units_for(TradePlatform::NonMarket, &alice, &sku, true),
+            world.available_units_for(TradePlatform::NonMarket, &alice, &unique_sku, false),
+            world.available_units_for(TradePlatform::Market, &alice, &sku, true),
+        );
+        assert_eq!(alice_indexed, (7, 3, 5, 1, 5));
+
+        world.inventory.clear_owner_index_for_test();
+        let scanned_missing = (
+            stack_qty(&world, missing, &sku),
+            collateral_stack_qty(&world, missing, &sku),
+            world.available_units_for(TradePlatform::NonMarket, missing, &sku, true),
+            world.available_units_for(TradePlatform::NonMarket, missing, &unique_sku, false),
+        );
+        let alice_scanned = (
+            stack_qty(&world, &alice, &sku),
+            collateral_stack_qty(&world, &alice, &sku),
+            world.available_units_for(TradePlatform::NonMarket, &alice, &sku, true),
+            world.available_units_for(TradePlatform::NonMarket, &alice, &unique_sku, false),
+            world.available_units_for(TradePlatform::Market, &alice, &sku, true),
+        );
+        assert_eq!(scanned_missing, indexed_missing);
+        assert_eq!(alice_scanned, alice_indexed);
+    }
 }

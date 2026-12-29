@@ -41,7 +41,10 @@ pub const SNAPSHOT_FORMAT_VERSION: u16 = 1;
 /// Envelope compression codec id for zstd.
 pub const SNAPSHOT_CODEC_ZSTD: u8 = 1;
 /// Fixed zstd compression level used for deterministic snapshots.
-pub const SNAPSHOT_COMPRESSION_LEVEL: i32 = 3;
+///
+/// Level 1 favors encode speed while remaining deterministic and
+/// format-compatible on decode.
+pub const SNAPSHOT_COMPRESSION_LEVEL: i32 = 1;
 /// Fixed envelope header length in bytes.
 pub const SNAPSHOT_HEADER_LEN: usize = 52;
 /// Maximum accepted uncompressed snapshot payload (`512 MiB`) to bound
@@ -510,11 +513,26 @@ pub(crate) fn encode_snapshot_envelope(
     };
     let uncompressed =
         serde_json::to_vec(value).map_err(|err| CodecError::Serialization(err.to_string()))?;
-    let uncompressed_len =
-        u64::try_from(uncompressed.len()).map_err(|_| CodecError::PayloadTooLarge {
-            bytes: u64::MAX,
-            maximum: MAX_SNAPSHOT_UNCOMPRESSED_BYTES,
-        })?;
+    let fingerprint = fnv1a(&uncompressed);
+    encode_canonical_envelope(&uncompressed, fingerprint, schema_version, revision)
+}
+
+fn validate_envelope_bounds(
+    uncompressed_len: u64,
+    schema_version: u32,
+    revision: u64,
+) -> Result<(), StoreError> {
+    if schema_version == 0 {
+        return Err(CodecError::InvalidSchemaVersion(
+            "expected a positive integer, found 0".to_string(),
+        )
+        .into());
+    }
+    if revision == 0 {
+        return Err(
+            CodecError::InvalidRevision("revision must be a positive integer".to_string()).into(),
+        );
+    }
     if uncompressed_len > MAX_SNAPSHOT_UNCOMPRESSED_BYTES {
         return Err(CodecError::PayloadTooLarge {
             bytes: uncompressed_len,
@@ -522,8 +540,16 @@ pub(crate) fn encode_snapshot_envelope(
         }
         .into());
     }
-    let compressed = zstd::bulk::compress(&uncompressed, SNAPSHOT_COMPRESSION_LEVEL)
-        .map_err(|err| CodecError::CompressionFailed(err.to_string()))?;
+    Ok(())
+}
+
+fn build_envelope(
+    compressed: &[u8],
+    uncompressed_len: u64,
+    fingerprint: u64,
+    schema_version: u32,
+    revision: u64,
+) -> Result<(Vec<u8>, SnapshotEnvelopeMeta), StoreError> {
     let compressed_len =
         u64::try_from(compressed.len()).map_err(|_| CodecError::PayloadTooLarge {
             bytes: u64::MAX,
@@ -536,8 +562,7 @@ pub(crate) fn encode_snapshot_envelope(
         }
         .into());
     }
-    let fingerprint = fnv1a(&uncompressed);
-    let checksum = crc32(&compressed);
+    let checksum = crc32(compressed);
     let meta = SnapshotEnvelopeMeta {
         format_version: SNAPSHOT_FORMAT_VERSION,
         codec: SNAPSHOT_CODEC_ZSTD,
@@ -567,8 +592,62 @@ pub(crate) fn encode_snapshot_envelope(
     out.extend_from_slice(&meta.compressed_len.to_be_bytes());
     out.extend_from_slice(&meta.fingerprint.to_be_bytes());
     out.extend_from_slice(&meta.checksum.to_be_bytes());
-    out.extend_from_slice(&compressed);
+    out.extend_from_slice(compressed);
     Ok((out, meta))
+}
+
+pub(crate) fn encode_canonical_envelope(
+    uncompressed: &[u8],
+    fingerprint: u64,
+    schema_version: u32,
+    revision: u64,
+) -> Result<(Vec<u8>, SnapshotEnvelopeMeta), StoreError> {
+    let uncompressed_len =
+        u64::try_from(uncompressed.len()).map_err(|_| CodecError::PayloadTooLarge {
+            bytes: u64::MAX,
+            maximum: MAX_SNAPSHOT_UNCOMPRESSED_BYTES,
+        })?;
+    validate_envelope_bounds(uncompressed_len, schema_version, revision)?;
+    let compressed = zstd::bulk::compress(uncompressed, SNAPSHOT_COMPRESSION_LEVEL)
+        .map_err(|err| CodecError::CompressionFailed(err.to_string()))?;
+    build_envelope(
+        &compressed,
+        uncompressed_len,
+        fingerprint,
+        schema_version,
+        revision,
+    )
+}
+
+pub(crate) fn encode_canonical_envelope_with_hash(
+    uncompressed: &[u8],
+    schema_version: u32,
+    revision: u64,
+) -> Result<(Vec<u8>, SnapshotEnvelopeMeta), StoreError> {
+    let uncompressed_len =
+        u64::try_from(uncompressed.len()).map_err(|_| CodecError::PayloadTooLarge {
+            bytes: u64::MAX,
+            maximum: MAX_SNAPSHOT_UNCOMPRESSED_BYTES,
+        })?;
+    validate_envelope_bounds(uncompressed_len, schema_version, revision)?;
+    // Compression and the sequential FNV pass both read the same immutable
+    // bytes; overlap them on a scoped worker thread.
+    let (compressed, fingerprint) = std::thread::scope(|scope| {
+        let hash_handle = scope.spawn(|| fnv1a(uncompressed));
+        let compressed = zstd::bulk::compress(uncompressed, SNAPSHOT_COMPRESSION_LEVEL)
+            .map_err(|err| CodecError::CompressionFailed(err.to_string()))?;
+        let fingerprint = hash_handle.join().map_err(|_| {
+            CodecError::CompressionFailed("snapshot fingerprint worker panicked".to_string())
+        })?;
+        Ok::<_, StoreError>((compressed, fingerprint))
+    })?;
+    build_envelope(
+        &compressed,
+        uncompressed_len,
+        fingerprint,
+        schema_version,
+        revision,
+    )
 }
 
 /// Encodes a snapshot JSON value into the deterministic compressed envelope.

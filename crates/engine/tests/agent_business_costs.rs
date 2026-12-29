@@ -838,6 +838,32 @@ fn scheduled_dividends_use_remaining_positive_pnl_and_self_shares_are_retained()
 }
 
 #[test]
+fn scheduled_business_tick_is_noop_when_no_interval_is_due() {
+    let (mut world, _) = setup();
+    enable_business(&mut world);
+    world
+        .rules
+        .simulation
+        .agent_business
+        .operating_cost_flat_cents = 250;
+    world.rules.simulation.agent_business.payroll_interval_ticks = 2;
+    world
+        .rules
+        .simulation
+        .agent_business
+        .payroll_cents_per_period = 0;
+    let before = world.clone();
+    // Tick index 0 is guarded, non-due intervals must not touch actors or
+    // last_* schedule markers, and a payroll interval with zero pay is not due.
+    world.on_agent_business_tick(0);
+    assert_eq!(world, before);
+    world.on_agent_business_tick(T0 + TICK_MS);
+    assert_eq!(world, before);
+    world.on_agent_business_tick(T0 + 2 * TICK_MS);
+    assert_eq!(world, before);
+}
+
+#[test]
 fn business_snapshot_roundtrip_and_ownership_validation() {
     let (mut world, alice) = setup();
     enable_business(&mut world);

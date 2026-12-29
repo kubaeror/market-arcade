@@ -10,9 +10,10 @@ use domain::enums::Difficulty;
 use engine::sim::bots::BotFirm;
 use engine::world::{WORLD_SCHEMA_VERSION, World, initialize_new_world};
 use persistence::codec::{
-    CodecError, MAX_SNAPSHOT_UNCOMPRESSED_BYTES, SNAPSHOT_CODEC_ZSTD, SNAPSHOT_FORMAT_VERSION,
-    SNAPSHOT_HEADER_LEN, SNAPSHOT_SIZE_TARGET_BYTES, decode_snapshot_value, decode_world_snapshot,
-    encode_snapshot_value, encode_world_snapshot, inspect_snapshot, snapshot_within_size_target,
+    CodecError, MAX_SNAPSHOT_UNCOMPRESSED_BYTES, SNAPSHOT_CODEC_ZSTD, SNAPSHOT_COMPRESSION_LEVEL,
+    SNAPSHOT_FORMAT_VERSION, SNAPSHOT_HEADER_LEN, SNAPSHOT_SIZE_TARGET_BYTES,
+    decode_snapshot_value, decode_world_snapshot, encode_snapshot_value, encode_world_snapshot,
+    inspect_snapshot, snapshot_within_size_target,
 };
 use persistence::{StoreError, StoredWorld};
 use serde_json::{Value, json};
@@ -142,6 +143,25 @@ fn golden_current_snapshot_roundtrips_byte_identically_and_deterministically() {
     assert_eq!(world, expected);
     let reencoded = encode_world_snapshot(&world).expect("re-encode decoded world");
     assert_eq!(reencoded, first.state, "re-encode must be byte-identical");
+}
+
+#[test]
+fn zstd_level_1_encoding_is_deterministic_and_roundtrips() {
+    assert_eq!(SNAPSHOT_COMPRESSION_LEVEL, 1);
+    let value = fixture_value("v2_current.json");
+    let first = StoredWorld::from_world_value(value.clone(), T0).expect("encode level 1");
+    let second = StoredWorld::from_world_value(value.clone(), T0).expect("encode level 1 again");
+    assert_eq!(
+        first.state, second.state,
+        "fixed zstd level 1 encoding must be byte-deterministic"
+    );
+    assert_eq!(
+        decode_snapshot_value(&first.state).expect("decode level 1 value"),
+        value
+    );
+    let world = decode_world_snapshot(&first.state).expect("decode level 1 world");
+    let reencoded = encode_world_snapshot(&world).expect("re-encode level 1 world");
+    assert_eq!(reencoded, first.state);
 }
 
 #[test]

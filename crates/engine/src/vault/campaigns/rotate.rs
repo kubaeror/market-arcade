@@ -6,8 +6,63 @@ use std::collections::{BTreeMap, BTreeSet};
 use domain::rng::StreamRng;
 
 use crate::mib::MibSignal;
+use crate::util::FastHashMap;
+use crate::vault::promos::PromoBuyCap;
+use crate::vault::state::PromoCampaign;
 use crate::world::World;
 use crate::world_events::content::PromoCampaignTemplate;
+
+/// Per-tick index of each campaign's summed remaining eligible promo units,
+/// built once and refreshed only when campaigns/promos are created or pruned.
+pub(super) struct CampaignLeftIndex {
+    left: FastHashMap<String, u64>,
+}
+
+impl CampaignLeftIndex {
+    pub(super) fn new(world: &World) -> Self {
+        let mut index = Self {
+            left: FastHashMap::default(),
+        };
+        index.rebuild(world);
+        index
+    }
+
+    pub(super) fn rebuild(&mut self, world: &World) {
+        self.left.clear();
+        for promo in &world.vault.promos {
+            let Some(campaign_id) = promo.campaign_id.as_deref() else {
+                continue;
+            };
+            if !world.is_sku_promo_eligible(&promo.sku) {
+                continue;
+            }
+            let entry = self.left.entry(campaign_id.to_string()).or_insert(0);
+            *entry = entry.saturating_add(promo.remaining());
+        }
+    }
+
+    pub(super) fn left(&self, campaign_id: &str) -> u64 {
+        self.left.get(campaign_id).copied().unwrap_or(0)
+    }
+
+    pub(super) fn remove_campaign(&mut self, campaign_id: &str) {
+        self.left.remove(campaign_id);
+    }
+}
+
+pub(super) fn campaign_state_with_left(
+    campaign: &PromoCampaign,
+    now_ms: i64,
+    left: u64,
+) -> &'static str {
+    if campaign.ended_early_ms.is_some() || now_ms >= campaign.ends_at_ms || left == 0 {
+        "ended"
+    } else if now_ms < campaign.starts_at_ms {
+        "upcoming"
+    } else {
+        "active"
+    }
+}
 
 impl World {
     /// Counts promo records that are live now or scheduled in the future
@@ -37,12 +92,14 @@ impl World {
 
     /// Marks naturally activated scheduled campaign promos with
     /// `last_promo_at_ms` and emits their demand/attention signals once.
-    fn activate_scheduled_campaign_promos(&mut self, now_ms: i64) {
+    fn activate_scheduled_campaign_promos(&mut self, now_ms: i64, index: &CampaignLeftIndex) {
         let active_campaign_ids: BTreeMap<String, Option<String>> = self
             .vault
             .promo_campaigns
             .iter()
-            .filter(|campaign| self.vault_campaign_state(campaign, now_ms) == "active")
+            .filter(|campaign| {
+                campaign_state_with_left(campaign, now_ms, index.left(&campaign.id)) == "active"
+            })
             .map(|campaign| (campaign.id.clone(), campaign.collection.clone()))
             .collect();
         let mut activated = Vec::new();
@@ -53,7 +110,7 @@ impl World {
             let Some(campaign_id) = promo.campaign_id.as_deref() else {
                 continue;
             };
-            let Some(collection) = active_campaign_ids.get(campaign_id).cloned() else {
+            let Some(collection) = active_campaign_ids.get(campaign_id) else {
                 continue;
             };
             let last = self
@@ -62,7 +119,7 @@ impl World {
                 .get(&promo.sku)
                 .and_then(|state| state.last_promo_at_ms);
             if last.is_none_or(|last| last < promo.start_at_ms) {
-                activated.push((promo.clone(), collection));
+                activated.push((promo.clone(), collection.clone()));
             }
         }
         let mut promo_caps: BTreeMap<String, i64> = BTreeMap::new();
@@ -126,6 +183,7 @@ impl World {
     /// Attempts weighted campaign templates (excluding already active kinds)
     /// until one has candidates and promo capacity, instead of stopping at the
     /// first failed template.
+    #[allow(clippy::too_many_arguments)]
     fn try_create_campaign_with_templates(
         &mut self,
         templates: &[PromoCampaignTemplate],
@@ -134,6 +192,7 @@ impl World {
         now_ms: i64,
         excluded_skus: &BTreeSet<String>,
         max_promos: usize,
+        index: &mut CampaignLeftIndex,
     ) -> bool {
         let label = if start_at_ms <= now_ms {
             "vault_campaign_schedule"
@@ -163,6 +222,7 @@ impl World {
                     now_ms,
                     excluded_skus,
                     max_promos,
+                    index,
                 )
                 .is_some()
             {
@@ -174,12 +234,23 @@ impl World {
 
     /// Ensures a hero campaign is live for an active boom; returns its id.
     pub fn ensure_campaign_for_boom(&mut self, boom_kind: &str, now_ms: i64) -> Option<String> {
+        let mut index = CampaignLeftIndex::new(self);
+        self.ensure_campaign_for_boom_with_index(boom_kind, now_ms, &mut index)
+    }
+
+    #[allow(clippy::too_many_lines)]
+    fn ensure_campaign_for_boom_with_index(
+        &mut self,
+        boom_kind: &str,
+        now_ms: i64,
+        index: &mut CampaignLeftIndex,
+    ) -> Option<String> {
         if self.world_events.content.promo_campaigns.is_empty() {
             return None;
         }
         if let Some(campaign) = self.vault.promo_campaigns.iter().find(|campaign| {
             campaign.boom_kinds.iter().any(|kind| kind == boom_kind)
-                && self.vault_campaign_state(campaign, now_ms) == "active"
+                && campaign_state_with_left(campaign, now_ms, index.left(&campaign.id)) == "active"
         }) {
             return Some(campaign.id.clone());
         }
@@ -189,7 +260,8 @@ impl World {
             .iter()
             .find(|campaign| {
                 campaign.boom_kinds.iter().any(|kind| kind == boom_kind)
-                    && self.vault_campaign_state(campaign, now_ms) == "upcoming"
+                    && campaign_state_with_left(campaign, now_ms, index.left(&campaign.id))
+                        == "upcoming"
             })
             .cloned()
         {
@@ -215,7 +287,7 @@ impl World {
                     promo.end_at_ms = new_end;
                 }
             }
-            self.activate_scheduled_campaign_promos(now_ms);
+            self.activate_scheduled_campaign_promos(now_ms, index);
             return Some(upcoming.id);
         }
         let templates = self.vault_promo_templates();
@@ -235,7 +307,9 @@ impl World {
             .vault
             .promo_campaigns
             .iter()
-            .filter(|campaign| self.vault_campaign_state(campaign, now_ms) == "active")
+            .filter(|campaign| {
+                campaign_state_with_left(campaign, now_ms, index.left(&campaign.id)) == "active"
+            })
             .map(|campaign| {
                 (
                     campaign.id.clone(),
@@ -265,13 +339,20 @@ impl World {
         }
         let mut excluded_skus = BTreeSet::new();
         for campaign in &self.vault.promo_campaigns {
-            if self.vault_campaign_state(campaign, now_ms) != "ended" {
+            if campaign_state_with_left(campaign, now_ms, index.left(&campaign.id)) != "ended" {
                 for sku in &campaign.featured_skus {
                     excluded_skus.insert(sku.clone());
                 }
             }
         }
-        self.create_campaign_from_template(&template, now_ms, now_ms, &excluded_skus, usize::MAX)
+        self.create_campaign_from_template(
+            &template,
+            now_ms,
+            now_ms,
+            &excluded_skus,
+            usize::MAX,
+            index,
+        )
     }
 
     /// Deterministic campaign maintenance: marks exhausted campaigns ended,
@@ -281,12 +362,13 @@ impl World {
     #[allow(clippy::too_many_lines)]
     pub fn ensure_vault_campaigns(&mut self) {
         let now = self.world_time_ms;
+        let mut index = CampaignLeftIndex::new(self);
         let exhausted: Vec<String> = self
             .vault
             .promo_campaigns
             .iter()
             .filter(|campaign| campaign.window_active(now))
-            .filter(|campaign| self.vault_campaign_stock(campaign).1 == 0)
+            .filter(|campaign| index.left(&campaign.id) == 0)
             .map(|campaign| campaign.id.clone())
             .collect();
         for campaign_id in exhausted {
@@ -299,7 +381,7 @@ impl World {
                 campaign.ended_early_ms = Some(now);
             }
         }
-        self.activate_scheduled_campaign_promos(now);
+        self.activate_scheduled_campaign_promos(now, &index);
         if !self.seed_only {
             self.cancel_overpriced_bot_quotes_for_promos(now);
         }
@@ -314,7 +396,7 @@ impl World {
             .map(|boom| boom.kind.clone())
             .collect();
         for boom_kind in active_boom_kinds {
-            let _ = self.ensure_campaign_for_boom(&boom_kind, now);
+            let _ = self.ensure_campaign_for_boom_with_index(&boom_kind, now, &mut index);
         }
         let max_concurrent = usize::from(self.rules.promos.max_concurrent.max(1));
         let hero_min = usize::from(self.rules.promos.hero_min_active.max(1));
@@ -342,7 +424,9 @@ impl World {
                 .vault
                 .promo_campaigns
                 .iter()
-                .filter(|campaign| self.vault_campaign_state(campaign, now) == "active")
+                .filter(|campaign| {
+                    campaign_state_with_left(campaign, now, index.left(&campaign.id)) == "active"
+                })
                 .count();
             let live_promos = self.vault_live_promo_count(now);
             if active >= target || live_promos >= max_concurrent {
@@ -355,12 +439,14 @@ impl World {
             if max_promos_this < min_featured {
                 break;
             }
-            let mut excluded = self.active_campaign_kinds(now);
+            let mut excluded = self.active_campaign_kinds(now, &index);
             let excluded_skus: BTreeSet<String> = self
                 .vault
                 .promo_campaigns
                 .iter()
-                .filter(|campaign| self.vault_campaign_state(campaign, now) != "ended")
+                .filter(|campaign| {
+                    campaign_state_with_left(campaign, now, index.left(&campaign.id)) != "ended"
+                })
                 .flat_map(|campaign| campaign.featured_skus.iter().cloned())
                 .collect();
             if templates.is_none() {
@@ -374,6 +460,7 @@ impl World {
                 now,
                 &excluded_skus,
                 max_promos_this,
+                &mut index,
             ) {
                 break;
             }
@@ -385,7 +472,10 @@ impl World {
                     .vault
                     .promo_campaigns
                     .iter()
-                    .filter(|campaign| self.vault_campaign_state(campaign, now) == "upcoming")
+                    .filter(|campaign| {
+                        campaign_state_with_left(campaign, now, index.left(&campaign.id))
+                            == "upcoming"
+                    })
                     .count();
                 if upcoming >= desired_upcoming
                     || self.vault_live_promo_count(now) >= max_concurrent
@@ -396,15 +486,20 @@ impl World {
                     .vault
                     .promo_campaigns
                     .iter()
-                    .filter(|campaign| self.vault_campaign_state(campaign, now) == "active")
+                    .filter(|campaign| {
+                        campaign_state_with_left(campaign, now, index.left(&campaign.id))
+                            == "active"
+                    })
                     .map(|campaign| campaign.ends_at_ms)
                     .min();
                 let Some(start_at) = active_end else {
                     break;
                 };
-                let mut excluded = self.active_campaign_kinds(now);
+                let mut excluded = self.active_campaign_kinds(now, &index);
                 for campaign in &self.vault.promo_campaigns {
-                    if self.vault_campaign_state(campaign, now) == "upcoming" {
+                    if campaign_state_with_left(campaign, now, index.left(&campaign.id))
+                        == "upcoming"
+                    {
                         excluded.insert(campaign.kind.clone());
                     }
                 }
@@ -412,7 +507,9 @@ impl World {
                     .vault
                     .promo_campaigns
                     .iter()
-                    .filter(|campaign| self.vault_campaign_state(campaign, now) != "ended")
+                    .filter(|campaign| {
+                        campaign_state_with_left(campaign, now, index.left(&campaign.id)) != "ended"
+                    })
                     .flat_map(|campaign| campaign.featured_skus.iter().cloned())
                     .collect();
                 if templates.is_none() {
@@ -426,6 +523,7 @@ impl World {
                     now,
                     &excluded_skus,
                     usize::MAX,
+                    &mut index,
                 ) {
                     break;
                 }
@@ -437,7 +535,9 @@ impl World {
                 .vault
                 .promo_campaigns
                 .iter()
-                .filter(|campaign| self.vault_campaign_state(campaign, now) == "active")
+                .filter(|campaign| {
+                    campaign_state_with_left(campaign, now, index.left(&campaign.id)) == "active"
+                })
                 .map(|campaign| {
                     (
                         campaign.id.clone(),
@@ -476,24 +576,34 @@ impl World {
                 break;
             }
         }
-        self.prune_campaign_records();
+        self.prune_campaign_records(&mut index);
     }
 
     /// Cancels bot buy orders and wanted ads priced above the current
     /// promo-aware cap for every promo-affected SKU. Idempotent and
     /// revision-free; side effects from legacy hydration defer to this tick.
     fn cancel_overpriced_bot_quotes_for_promos(&mut self, now_ms: i64) {
+        let active_discounts = self.active_promo_discount_index_at(now_ms);
         let mut caps = BTreeMap::new();
         for sku in self.promo_affected_skus(now_ms) {
-            let reference = self.market_reference_price(&sku).unwrap_or(1).max(1);
-            let fvm = self.sku_fvm_cents(&sku).max(1);
+            let (reference_cents, fvm) = match self.market_reference_and_fvm(&sku) {
+                Ok((reference, fvm)) => (Some(reference.max(1)), fvm.max(1)),
+                Err(_) => (None, self.sku_fvm_cents(&sku).max(1)),
+            };
+            let reference = reference_cents.unwrap_or(1);
             // Wanted collectors may bid up to ~116-120% of FVM; using the
             // highest channel desired value keeps the sweep from cancelling
             // ads the channel helper itself would allow during cooling.
             let desired = reference.max(crate::valuation::mul_div_sat(fvm, 12_000, 10_000));
-            let cap = self
-                .promo_aware_max_buy_price_at(&sku, desired, now_ms)
-                .max(1);
+            let cap = PromoBuyCap::for_sku_with_active_discount_and_reference(
+                self,
+                &sku,
+                now_ms,
+                active_discounts.discount_bps(&sku),
+                reference_cents,
+            )
+            .apply(desired)
+            .max(1);
             caps.insert(sku, cap);
         }
         if caps.is_empty() {

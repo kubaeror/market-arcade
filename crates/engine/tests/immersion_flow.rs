@@ -468,6 +468,65 @@ fn daily_streak_titles_and_daily_recap_are_bounded_and_cosmetic() {
 }
 
 #[test]
+fn daily_boundary_mover_articles_and_recap_use_stable_tiebreaks() {
+    fn configure_movers(world: &mut World, changes_cents: [i64; 3]) -> Vec<String> {
+        let skus: Vec<String> = world.catalog.skus.keys().take(3).cloned().collect();
+        assert_eq!(skus.len(), 3);
+        for state in world.market.skus.values_mut() {
+            state.daily_candles.clear();
+            state.seed_price_cents = 10_000;
+            state.fvm_cents = 10_000;
+        }
+        for (sku, change) in skus.iter().zip(changes_cents) {
+            let state = world.market.ensure_state(sku).expect("market state");
+            state.daily_candles.clear();
+            state.seed_price_cents = 10_000;
+            state.fvm_cents = 10_000 + change;
+        }
+        skus
+    }
+
+    let now = T0 + DAY_MS;
+    let mut world = new_world();
+    world.world_time_ms = now;
+    let skus = configure_movers(&mut world, [300, -300, 100]);
+    world.news_on_day_boundary(now);
+    let mover_articles: Vec<_> = world
+        .world_events
+        .articles
+        .iter()
+        .filter(|article| article.section.as_deref() == Some("movers"))
+        .collect();
+    assert_eq!(mover_articles.len(), 2);
+    assert_eq!(mover_articles[0].related_skus, vec![skus[0].clone()]);
+    assert_eq!(mover_articles[1].related_skus, vec![skus[1].clone()]);
+    assert_eq!(mover_articles[0].world_time_ms, now);
+    assert_eq!(mover_articles[1].world_time_ms, now + 1);
+    let recap = world.daily_recaps().pop().expect("recap");
+    assert_eq!(recap.top_mover_sku.as_deref(), Some(skus[0].as_str()));
+    assert_eq!(recap.top_mover_change_bps, 300);
+
+    // Larger absolute move leads, with sku-ascending tie-break and signed bps.
+    let now = T0 + 2 * DAY_MS;
+    let mut world = new_world();
+    world.world_time_ms = now;
+    let skus = configure_movers(&mut world, [250, -400, 400]);
+    world.news_on_day_boundary(now);
+    let mover_articles: Vec<_> = world
+        .world_events
+        .articles
+        .iter()
+        .filter(|article| article.section.as_deref() == Some("movers"))
+        .collect();
+    assert_eq!(mover_articles.len(), 2);
+    assert_eq!(mover_articles[0].related_skus, vec![skus[1].clone()]);
+    assert_eq!(mover_articles[1].related_skus, vec![skus[2].clone()]);
+    let recap = world.daily_recaps().pop().expect("recap");
+    assert_eq!(recap.top_mover_sku.as_deref(), Some(skus[1].as_str()));
+    assert_eq!(recap.top_mover_change_bps, -400);
+}
+
+#[test]
 fn auction_ending_soon_and_incoming_exchange_offer_notifications() {
     let mut world = new_world();
     let alice = profile(&mut world, "Auction Alice");

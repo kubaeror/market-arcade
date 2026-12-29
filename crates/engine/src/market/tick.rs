@@ -206,22 +206,23 @@ impl crate::world::World {
         let volatility_config = self.rules.simulation.volatility.clone();
         let min_price = self.rules.valuation.reference.min_price_cents.max(1);
         let sku_keys: Vec<String> = self.market.skus.keys().cloned().collect();
-        let best_books =
-            valuation::top_of_book_for_skus(&self.market, sku_keys.iter().map(String::as_str));
         for sku in sku_keys {
-            let Some(seed) = self.market.seed(&sku).cloned() else {
-                continue;
+            let (liquidity_tier, baseline) = {
+                let Some(seed) = self.market.seed(&sku) else {
+                    continue;
+                };
+                let liquidity_tier = seed.liquidity_tier.clone();
+                let seed_override = self
+                    .market
+                    .skus
+                    .get(&sku)
+                    .map(|state| state.seed_price_cents)
+                    .filter(|value| *value > 0);
+                let baseline =
+                    self.derived_market_baseline_with_seed_info(&sku, seed_override, seed);
+                (liquidity_tier, baseline)
             };
-            let seed_override = self
-                .market
-                .skus
-                .get(&sku)
-                .map(|state| state.seed_price_cents)
-                .filter(|value| *value > 0);
-            let Ok(baseline) = self.derived_market_baseline_with_seed(&sku, seed_override) else {
-                continue;
-            };
-            let (best_bid, best_ask) = best_books.get(&sku).copied().unwrap_or((None, None));
+            let (best_bid, best_ask) = valuation::top_of_book(&self.market, &sku, None);
             if let Some(state) = self.market.skus.get_mut(&sku) {
                 valuation::dynamics::update_touched_dynamics(
                     state,
@@ -237,7 +238,7 @@ impl crate::world::World {
                 }
                 let target = valuation::fvm_target(
                     state.reference_price_cents,
-                    &seed.liquidity_tier,
+                    &liquidity_tier,
                     best_bid,
                     best_ask,
                     state.vault_quote_cents,

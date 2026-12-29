@@ -53,6 +53,67 @@ struct DeskQuotePlan {
     asks: Vec<DeskQuoteLevelPlan>,
 }
 
+/// Copyable snapshot of the persisted mandate fields consumed by quote
+/// planning, letting callers avoid repeated `mandate_key` allocations and
+/// `mandates` map lookups per desk/SKU.
+#[derive(Clone, Copy)]
+struct MandateQuoteState {
+    generation: u64,
+    revision: u64,
+    issued_tick: u64,
+    expires_tick: u64,
+    inventory_delta_units: i64,
+    lazy_baseline_units: u64,
+    lazy_issued_units: u64,
+}
+
+impl MandateQuoteState {
+    fn capture(mandate: &QuoteMandate, lazy_issued_units: u64) -> Self {
+        Self {
+            generation: mandate.generation,
+            revision: mandate.revision,
+            issued_tick: mandate.issued_tick,
+            expires_tick: mandate.expires_tick,
+            inventory_delta_units: mandate.inventory_delta_units,
+            lazy_baseline_units: mandate.lazy_baseline_units,
+            lazy_issued_units,
+        }
+    }
+}
+
+/// Fully resolved per-desk/SKU inputs for one quote-plan calculation.
+#[derive(Clone, Copy)]
+struct DeskPlanInputs<'a> {
+    desk: &'a LiquidityDesk,
+    sku: &'a str,
+    rank: usize,
+    anchor_mid_cents: i64,
+    anchor_spread_bps: i64,
+    retail_ask: Option<i64>,
+    promo_cap: crate::vault::promos::PromoBuyCap,
+    current_tick: u64,
+    ttl_ticks: u64,
+    stackable: bool,
+    base_units: u64,
+    fundamental_pressure: i64,
+    rivalry_tightening: i64,
+    available_cash: i64,
+    mandate: Option<MandateQuoteState>,
+}
+
+/// Precomputed per-SKU requote context reused across the mandates that share
+/// one SKU.
+struct RequoteSkuPlan {
+    desks: Vec<usize>,
+    anchor: Option<(i64, i64)>,
+    retail_ask: Option<i64>,
+    promo_cap: crate::vault::promos::PromoBuyCap,
+    tradable: bool,
+    stackable: Option<bool>,
+    base_units: u64,
+    fundamental_pressure: i64,
+}
+
 /// One deterministic liquidity desk bound to a real T28 `market_maker`
 /// firm account.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -522,7 +583,7 @@ impl World {
 
     fn effective_mandate_schedule(
         &self,
-        mandate: Option<&QuoteMandate>,
+        mandate: Option<MandateQuoteState>,
         current_tick: u64,
     ) -> (u64, u64, u64, u64) {
         let ttl = self.rules.simulation.liquidity.quote_ttl_ticks.max(1);
@@ -552,9 +613,24 @@ impl World {
         }
     }
 
+    fn base_quote_units(&self, sku: &str, stackable: bool) -> u64 {
+        if stackable {
+            let tier = self
+                .market
+                .seed(sku)
+                .map_or("medium", |seed| seed.liquidity_tier.as_str());
+            match tier {
+                "high" => 16_u64,
+                "medium" => 8_u64,
+                _ => 4_u64,
+            }
+        } else {
+            1_u64
+        }
+    }
+
     /// Plans deterministic derived quote prices/quantities for one desk/SKU
     /// pair without allocating quote ids, labels or materialized levels.
-    #[allow(clippy::too_many_lines)]
     fn build_desk_quote_plan(
         &self,
         desk: &LiquidityDesk,
@@ -575,16 +651,65 @@ impl World {
             return None;
         }
         let meta = self.catalog.sku(sku)?;
-        let config = &self.rules.simulation.liquidity;
         let key = mandate_key(&desk.actor_id, sku);
-        let mandate = self.liquidity.mandates.get(&key);
+        let mandate = self
+            .liquidity
+            .mandates
+            .get(&key)
+            .map(|mandate| MandateQuoteState::capture(mandate, mandate.lazy_issued_units));
         let current_tick = quote_tick(self, self.world_time_ms);
+        let ttl_ticks = self.rules.simulation.liquidity.quote_ttl_ticks.max(1);
+        let fundamental_pressure = self.fundamental_pressure_bps(sku).clamp(-1_000, 1_000);
+        let rivalry_tightening = self.npc_rivalry_spread_tightening_for_actor(&desk.actor_id, sku);
+        let available_cash = self.owner_available_cash(&desk.actor_id).max(0);
+        let base_units = self.base_quote_units(sku, meta.stackable);
+        let retail_ask = match precomputed_retail_ask {
+            RetailAskOverride::Precomputed(ask) => ask,
+            RetailAskOverride::Auto => crate::vault::pricing::effective_retail_ask_cents(self, sku),
+        };
+        Some(self.build_desk_quote_plan_core(DeskPlanInputs {
+            desk,
+            sku,
+            rank,
+            anchor_mid_cents: anchor.mid_cents,
+            anchor_spread_bps: anchor.spread_bps,
+            retail_ask,
+            promo_cap,
+            current_tick,
+            ttl_ticks,
+            stackable: meta.stackable,
+            base_units,
+            fundamental_pressure,
+            rivalry_tightening,
+            available_cash,
+            mandate,
+        }))
+    }
+
+    #[allow(clippy::too_many_lines)]
+    fn build_desk_quote_plan_core(&self, inputs: DeskPlanInputs<'_>) -> DeskQuotePlan {
+        let DeskPlanInputs {
+            desk,
+            sku,
+            rank,
+            anchor_mid_cents,
+            anchor_spread_bps,
+            retail_ask,
+            promo_cap,
+            current_tick,
+            ttl_ticks,
+            stackable,
+            base_units,
+            fundamental_pressure,
+            rivalry_tightening,
+            available_cash,
+            mandate,
+        } = inputs;
+        let config = &self.rules.simulation.liquidity;
         let (generation, revision, issued_tick, expires_tick) =
             self.effective_mandate_schedule(mandate, current_tick);
-        let ttl_ticks = config.quote_ttl_ticks.max(1);
         let levels_count = usize::from(config.levels_per_side.clamp(1, 5));
         let inventory_delta = mandate.map_or(0, |m| m.inventory_delta_units);
-        let fundamental_pressure = self.fundamental_pressure_bps(sku).clamp(-1_000, 1_000);
         let regime = self.bots.regime.current.as_str();
         let regime_premium = match regime {
             "crash" | "fear" => 150_i64,
@@ -597,9 +722,7 @@ impl World {
         let spread_floor = i64::try_from(self.rules.market_maker.min_spread_bps)
             .unwrap_or(60)
             .max(1);
-        let rivalry_tightening = self.npc_rivalry_spread_tightening_for_actor(&desk.actor_id, sku);
-        let base_spread = anchor
-            .spread_bps
+        let base_spread = anchor_spread_bps
             .saturating_add(fundamental_pressure.abs() / 4)
             .saturating_add(regime_premium)
             .clamp(spread_floor, spread_cap);
@@ -611,7 +734,7 @@ impl World {
             .saturating_add(fundamental_pressure / 2))
         .clamp(-max_skew, max_skew);
         let mid_cents = scale_bps(
-            anchor.mid_cents.max(1),
+            anchor_mid_cents.max(1),
             10_000_i64.saturating_add(inventory_skew),
         )
         .max(1);
@@ -639,10 +762,6 @@ impl World {
         // maximum buy price. The retail ask cap is independent of the desk,
         // level and desired bid, so callers that build multiple desks for one
         // SKU precompute it once instead of recomputing Vault state per level.
-        let retail_ask = match precomputed_retail_ask {
-            RetailAskOverride::Precomputed(ask) => ask,
-            RetailAskOverride::Auto => crate::vault::pricing::effective_retail_ask_cents(self, sku),
-        };
         bid_prices = bid_prices
             .into_iter()
             .filter_map(|price| {
@@ -689,13 +808,11 @@ impl World {
             }
         }
         let weights = &self.rules.market_maker.level_qty_weights_bps;
-        let stackable = meta.stackable;
         let max_quote_units = config.max_quote_units.max(1);
         let max_quote_notional = config.max_quote_notional_cents.max(1);
 
         // Finite per-desk/SKU cash budget: desk available cash above a bounded
         // reserve partitioned across assigned SKUs.
-        let available_cash = self.owner_available_cash(&desk.actor_id).max(0);
         let reserve = self
             .rules
             .market_maker
@@ -730,19 +847,6 @@ impl World {
                 bid_prices.dedup();
             }
         }
-        let base_units = if stackable {
-            let tier = self
-                .market
-                .seed(sku)
-                .map_or("medium", |seed| seed.liquidity_tier.as_str());
-            match tier {
-                "high" => 16_u64,
-                "medium" => 8_u64,
-                _ => 4_u64,
-            }
-        } else {
-            1_u64
-        };
         let mut bids = Vec::with_capacity(bid_prices.len());
         let mut remaining_budget = per_sku_budget;
         for (index, price) in bid_prices.iter().copied().enumerate() {
@@ -851,7 +955,7 @@ impl World {
                 });
             }
         }
-        Some(DeskQuotePlan {
+        DeskQuotePlan {
             mid_cents,
             spread_bps: base_spread,
             generation,
@@ -861,7 +965,7 @@ impl World {
             ttl_ticks,
             bids,
             asks,
-        })
+        }
     }
 
     /// Materializes deterministic derived quote levels from a desk quote plan.
@@ -1140,10 +1244,9 @@ impl World {
             return (None, None, Vec::new());
         };
         let indices = eligible_desks(self, sku);
-        let retail_ask = RetailAskOverride::Precomputed(
-            crate::vault::pricing::effective_retail_ask_cents(self, sku),
-        );
-        let promo_cap = crate::vault::promos::PromoBuyCap::for_sku(self, sku, self.world_time_ms);
+        let (retail_ask, promo_cap) =
+            crate::vault::pricing::automated_buy_caps(self, sku, self.world_time_ms);
+        let retail_ask = RetailAskOverride::Precomputed(retail_ask);
         let mut max_bid: Option<i64> = None;
         let mut min_ask: Option<i64> = None;
         let mut owners = Vec::new();
@@ -1385,6 +1488,62 @@ impl World {
         self.requote_liquidity_filtered(tick_end_ms, Some(skus))
     }
 
+    fn build_requote_sku_plan(
+        &self,
+        sku: &str,
+        promo_index: &crate::vault::promos::ActivePromoDiscountIndex,
+    ) -> RequoteSkuPlan {
+        let desks = eligible_desks(self, sku);
+        let anchor_full = compute_quote_anchor(self, sku).ok().flatten();
+        let anchor = anchor_full
+            .as_ref()
+            .map(|anchor| (anchor.mid_cents, anchor.spread_bps));
+        let meta = self.catalog.sku(sku);
+        let tradable = meta.is_some_and(|meta| self.catalog.sku_meta_is_tradable(meta));
+        let stackable = meta.map(|meta| meta.stackable);
+        let discount = promo_index.discount_bps(sku);
+        let retail_ask = meta.and_then(|meta| {
+            crate::vault::pricing::effective_retail_ask_cents_with_meta(self, sku, meta, discount)
+        });
+        let promo_cap = if tradable {
+            crate::vault::promos::PromoBuyCap::for_eligible_sku_with_active_discount(
+                self,
+                sku,
+                self.world_time_ms,
+                discount,
+            )
+        } else {
+            crate::vault::promos::PromoBuyCap::for_sku_with_active_discount(
+                self,
+                sku,
+                self.world_time_ms,
+                discount,
+            )
+        };
+        let base_units = if stackable == Some(true) {
+            anchor_full
+                .as_ref()
+                .map_or(1, |anchor| match anchor.liquidity_tier.as_str() {
+                    "high" => 16_u64,
+                    "medium" => 8_u64,
+                    _ => 4_u64,
+                })
+        } else {
+            1_u64
+        };
+        let fundamental_pressure = self.fundamental_pressure_bps(sku).clamp(-1_000, 1_000);
+        RequoteSkuPlan {
+            desks,
+            anchor,
+            retail_ask,
+            promo_cap,
+            tradable,
+            stackable,
+            base_units,
+            fundamental_pressure,
+        }
+    }
+
     #[allow(clippy::too_many_lines)]
     fn requote_liquidity_filtered(
         &mut self,
@@ -1412,10 +1571,26 @@ impl World {
             .enumerate()
             .map(|(index, desk)| (desk.actor_id.clone(), index))
             .collect();
-        let mut anchors: BTreeMap<String, Option<QuoteAnchor>> = BTreeMap::new();
-        let mut retail_asks: BTreeMap<String, Option<i64>> = BTreeMap::new();
-        let mut promo_caps: BTreeMap<String, crate::vault::promos::PromoBuyCap> = BTreeMap::new();
-        let mut desk_lists: BTreeMap<String, Vec<usize>> = BTreeMap::new();
+        let desk_plans: Vec<Option<(String, i64)>> = self
+            .liquidity
+            .desks
+            .iter()
+            .map(|desk| {
+                let firm_id = self.firm_id_for_actor_alias_ref(&desk.actor_id)?;
+                if !self
+                    .bots
+                    .bots
+                    .get(firm_id)
+                    .is_some_and(crate::sim::bots::BotFirm::is_active)
+                {
+                    return None;
+                }
+                let available_cash = self.owner_available_cash(&desk.actor_id).max(0);
+                Some((firm_id.to_string(), available_cash))
+            })
+            .collect();
+        let promo_index = self.active_promo_discount_index_at(self.world_time_ms);
+        let mut sku_plans: BTreeMap<String, RequoteSkuPlan> = BTreeMap::new();
         for key in keys {
             report.examined = report.examined.saturating_add(1);
             let Some((
@@ -1428,9 +1603,15 @@ impl World {
                 quote_signature,
                 lazy_issued_after,
                 lazy_baseline,
+                mandate_state,
             )) = self.liquidity.mandates.get(&key).map(|mandate| {
                 let reset_lazy = mandate.lazy_baseline_units > 0
                     && mandate.lazy_issued_units >= mandate.lazy_baseline_units;
+                let lazy_issued_after = if reset_lazy {
+                    0
+                } else {
+                    mandate.lazy_issued_units
+                };
                 (
                     desks_by_actor.get(mandate.desk_actor.as_str()).copied(),
                     mandate.sku.clone(),
@@ -1439,12 +1620,9 @@ impl World {
                     mandate.issued_tick,
                     mandate.inventory_delta_units,
                     mandate.quote_signature,
-                    if reset_lazy {
-                        0
-                    } else {
-                        mandate.lazy_issued_units
-                    },
+                    lazy_issued_after,
                     mandate.lazy_baseline_units,
+                    MandateQuoteState::capture(mandate, lazy_issued_after),
                 )
             })
             else {
@@ -1463,44 +1641,52 @@ impl World {
                     entry.lazy_issued_units = 0;
                 }
             }
-            let desks = desk_lists
-                .entry(sku_key.clone())
-                .or_insert_with(|| eligible_desks(self, &sku_key));
-            let rank = desks
+            if !sku_plans.contains_key(&sku_key) {
+                let sku_plan = self.build_requote_sku_plan(&sku_key, &promo_index);
+                sku_plans.insert(sku_key.clone(), sku_plan);
+            }
+            let Some(info) = sku_plans.get(&sku_key) else {
+                continue;
+            };
+            let rank = info
+                .desks
                 .iter()
                 .position(|index| *index == desk_index)
                 .unwrap_or(0);
-            if !anchors.contains_key(&sku_key) {
-                anchors.insert(
-                    sku_key.clone(),
-                    compute_quote_anchor(self, &sku_key).ok().flatten(),
-                );
+            let Some((anchor_mid_cents, anchor_spread_bps)) = info.anchor else {
+                continue;
+            };
+            if !info.tradable {
+                continue;
             }
-            let Some(anchor) = anchors.get(&sku_key).and_then(Clone::clone) else {
+            let Some(stackable) = info.stackable else {
                 continue;
             };
-            let retail_ask = retail_asks.entry(sku_key.clone()).or_insert_with(|| {
-                crate::vault::pricing::effective_retail_ask_cents(self, &sku_key)
-            });
-            let promo_cap = *promo_caps.entry(sku_key.clone()).or_insert_with(|| {
-                crate::vault::promos::PromoBuyCap::for_sku(self, &sku_key, self.world_time_ms)
-            });
-            let plan = {
-                let Some(desk) = self.liquidity.desks.get(desk_index) else {
-                    continue;
-                };
-                self.build_desk_quote_plan(
-                    desk,
-                    &sku_key,
-                    rank,
-                    &anchor,
-                    RetailAskOverride::Precomputed(*retail_ask),
-                    promo_cap,
-                )
-            };
-            let Some(plan) = plan else {
+            let Some(desk) = self.liquidity.desks.get(desk_index) else {
                 continue;
             };
+            let Some((firm_id, available_cash)) =
+                desk_plans.get(desk_index).and_then(Option::as_ref)
+            else {
+                continue;
+            };
+            let plan = self.build_desk_quote_plan_core(DeskPlanInputs {
+                desk,
+                sku: &sku_key,
+                rank,
+                anchor_mid_cents,
+                anchor_spread_bps,
+                retail_ask: info.retail_ask,
+                promo_cap: info.promo_cap,
+                current_tick,
+                ttl_ticks: ttl,
+                stackable,
+                base_units: info.base_units,
+                fundamental_pressure: info.fundamental_pressure,
+                rivalry_tightening: self.npc_rivalry_spread_tightening_bps(firm_id, &sku_key),
+                available_cash: *available_cash,
+                mandate: Some(mandate_state),
+            });
             let signature = quote_ladder_signature_plan(&plan.bids, &plan.asks);
             let expired = current_tick >= expires_tick || expires_tick <= issued_tick;
             let risky = lazy_issued_after > lazy_baseline.max(1)

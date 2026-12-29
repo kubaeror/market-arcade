@@ -185,13 +185,13 @@ impl crate::world::World {
             .map_or(std::ops::Bound::Unbounded, std::ops::Bound::Included);
         let mut expired_ids: Vec<String> = Vec::new();
         let mut first_open: Option<String> = None;
-        let mut last_seen: Option<String> = None;
+        let mut last_seen: Option<&str> = None;
         for (id, deal) in self
             .quiet
             .deals
             .range::<str, _>((lower, std::ops::Bound::Unbounded))
         {
-            last_seen = Some(id.clone());
+            last_seen = Some(id.as_str());
             if deal.status.is_open() {
                 if deal.expires_at_ms <= now {
                     expired_ids.push(id.clone());
@@ -200,7 +200,7 @@ impl crate::world::World {
                 }
             }
         }
-        self.venue_expiry_cursors.quiet_deals = first_open.or(last_seen);
+        self.venue_expiry_cursors.quiet_deals = first_open.or_else(|| last_seen.map(str::to_owned));
         let mut changed = false;
         for deal_id in expired_ids {
             if let Some(mut deal) = self.quiet.deals.get(&deal_id).cloned() {

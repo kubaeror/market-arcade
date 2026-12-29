@@ -9,6 +9,7 @@
 //! `DATABASE_URL` and with explicit `ALLOW_MEMORY_STORE=1` for local
 //! development/E2E.
 
+mod canonical;
 pub mod codec;
 pub mod db;
 pub mod delta;
@@ -17,6 +18,9 @@ pub mod postgres;
 pub mod store;
 pub mod writer_lock;
 
+pub use canonical::{
+    CanonicalError, CanonicalJson, canonical_json, canonical_world_bytes, canonical_world_snapshot,
+};
 pub use codec::{
     CodecError, MAX_SNAPSHOT_COMPRESSED_BYTES, MAX_SNAPSHOT_UNCOMPRESSED_BYTES,
     SNAPSHOT_CODEC_ZSTD, SNAPSHOT_COMPRESSION_LEVEL, SNAPSHOT_FORMAT_VERSION, SNAPSHOT_HEADER_LEN,

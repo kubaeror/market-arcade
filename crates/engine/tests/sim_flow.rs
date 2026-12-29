@@ -714,3 +714,126 @@ fn tick_batch_uses_the_crossed_boundary_timestamp_at_midnight() {
     assert_eq!(world.world_events.last_day_index, Some(next_day));
     assert_eq!(world.world_time_ms, next_midnight);
 }
+
+fn test_world_event(
+    id: &str,
+    start_at_ms: i64,
+    end_at_ms: i64,
+    targets: Vec<String>,
+    shock_bps: i64,
+    demand_bps: i64,
+) -> engine::world_events::WorldEvent {
+    engine::world_events::WorldEvent {
+        id: id.to_string(),
+        template_id: id.to_string(),
+        kind: "flash".to_string(),
+        name: "Test Event".to_string(),
+        description: String::new(),
+        tier: "flash".to_string(),
+        source: "manual".to_string(),
+        start_at_ms,
+        end_at_ms,
+        announced_at_ms: start_at_ms,
+        params: serde_json::Value::Null,
+        targets,
+        categories: Vec::new(),
+        summary: String::new(),
+        headline: String::new(),
+        effects: engine::world_events::EventEffects {
+            reference_shock_bps: shock_bps,
+            demand_bps,
+            ..engine::world_events::EventEffects::default()
+        },
+        news_id: None,
+        finalized: false,
+        boom_id: None,
+    }
+}
+
+fn manual_event_shock(world: &World, sku: &str) -> i64 {
+    let now = world.world_time_ms;
+    let mut total = 0i64;
+    for event in &world.world_events.events {
+        if !event.is_active(now) {
+            continue;
+        }
+        if event.targets.iter().any(|target| target == sku) {
+            total = total.saturating_add(event.effects.reference_shock_bps.saturating_add(
+                event.effects.demand_bps
+                    / engine::world_events::signals::EVENT_SHOCK_DEMAND_DIVISOR,
+            ));
+        }
+    }
+    engine::world_events::signals::scale_event_shock_bps(total)
+}
+
+#[test]
+fn event_shock_cache_matches_manual_sum_and_invalidates_on_time_or_event_mutation() {
+    let (mut world, _profile) = load_world_with_profile();
+    world.world_time_ms = T0 + 100;
+    world.world_events.events.clear();
+    world.world_events.events.push(test_world_event(
+        "e1",
+        T0,
+        T0 + 1_000,
+        vec![
+            "sku_a".to_string(),
+            "sku_a".to_string(),
+            "sku_b".to_string(),
+        ],
+        500,
+        123,
+    ));
+    world.world_events.events.push(test_world_event(
+        "e2",
+        T0 + 500,
+        T0 + 2_000,
+        vec!["sku_b".to_string(), "sku_c".to_string()],
+        -300,
+        40,
+    ));
+    let mut finalized = test_world_event("e3", T0, T0 + 1_000, vec!["sku_a".to_string()], 900, 90);
+    finalized.finalized = true;
+    world.world_events.events.push(finalized);
+
+    let snapshot_before = world.to_snapshot_value().expect("snapshot before");
+    for sku in ["sku_a", "sku_b", "sku_c", "sku_missing"] {
+        let expected = manual_event_shock(&world, sku);
+        assert_eq!(world.event_shock_bps_for_sku(sku), expected);
+        // Second cached read and unpublished event mutation both stay exact.
+        assert_eq!(world.event_shock_bps_for_sku(sku), expected);
+    }
+    assert_eq!(
+        world.to_snapshot_value().expect("snapshot after"),
+        snapshot_before,
+        "event shock transient cache must not alter snapshot bytes"
+    );
+
+    // Time advance activates e2 and expires e1's active state later.
+    world.world_time_ms = T0 + 500;
+    for sku in ["sku_a", "sku_b", "sku_c"] {
+        assert_eq!(
+            world.event_shock_bps_for_sku(sku),
+            manual_event_shock(&world, sku)
+        );
+    }
+    // In-place event mutation bumps CowSlot generation and invalidates the cache.
+    world.world_events.events[0].effects.reference_shock_bps = -200;
+    world.world_events.events[1]
+        .targets
+        .push("sku_a".to_string());
+    for sku in ["sku_a", "sku_b", "sku_c"] {
+        assert_eq!(
+            world.event_shock_bps_for_sku(sku),
+            manual_event_shock(&world, sku)
+        );
+    }
+    world.world_time_ms = T0 + 2_500;
+    for sku in ["sku_a", "sku_b", "sku_c"] {
+        assert_eq!(world.event_shock_bps_for_sku(sku), 0);
+        assert_eq!(
+            world.event_shock_bps_for_sku(sku),
+            manual_event_shock(&world, sku)
+        );
+    }
+}

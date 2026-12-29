@@ -220,8 +220,7 @@ impl crate::world::World {
             if candidate_ids.is_empty() {
                 return;
             }
-            let retail = crate::vault::pricing::effective_retail_ask_cents(self, sku);
-            let promo_cap = crate::vault::promos::PromoBuyCap::for_sku(self, sku, now_ms);
+            let (retail, promo_cap) = crate::vault::pricing::automated_buy_caps(self, sku, now_ms);
             candidate_ids
                 .into_iter()
                 .filter(|id| {
@@ -242,51 +241,52 @@ impl crate::world::World {
             let lower = start
                 .as_deref()
                 .map_or(std::ops::Bound::Unbounded, std::ops::Bound::Included);
-            let mut retail_asks: std::collections::BTreeMap<String, Option<i64>> =
-                std::collections::BTreeMap::new();
-            let mut promo_caps: std::collections::BTreeMap<
-                String,
-                crate::vault::promos::PromoBuyCap,
-            > = std::collections::BTreeMap::new();
+            let promo_index =
+                (now_ms == self.world_time_ms).then(|| self.active_promo_discount_index_at(now_ms));
+            let mut caps: std::collections::HashMap<
+                &str,
+                (Option<i64>, crate::vault::promos::PromoBuyCap),
+            > = std::collections::HashMap::new();
+            let mut ids: Vec<String> = Vec::new();
             for (_, ad) in self
                 .wanted
                 .ads
                 .range::<str, _>((lower, std::ops::Bound::Unbounded))
             {
-                if ad.status == WantedStatus::Open
-                    && ad.poster_profile_id.is_none()
-                    && ad.poster_kind != "profile"
-                    && let Some(sku) = ad.criteria.sku.as_deref()
-                    && !retail_asks.contains_key(sku)
+                if ad.status != WantedStatus::Open
+                    || ad.poster_profile_id.is_some()
+                    || ad.poster_kind == "profile"
                 {
-                    let retail = crate::vault::pricing::effective_retail_ask_cents(self, sku);
-                    retail_asks.insert(sku.to_string(), retail);
-                    promo_caps.insert(
-                        sku.to_string(),
-                        crate::vault::promos::PromoBuyCap::for_sku(self, sku, now_ms),
-                    );
+                    continue;
+                }
+                let Some(sku) = ad.criteria.sku.as_deref() else {
+                    continue;
+                };
+                let (retail, promo_cap) = if let Some(caps) = caps.get(sku) {
+                    *caps
+                } else {
+                    let value = if let Some(index) = promo_index.as_ref() {
+                        crate::vault::pricing::automated_buy_caps_with_promo_discount(
+                            self,
+                            sku,
+                            now_ms,
+                            index.discount_bps(sku),
+                        )
+                    } else {
+                        crate::vault::pricing::automated_buy_caps(self, sku, now_ms)
+                    };
+                    caps.insert(sku, value);
+                    value
+                };
+                if retail.is_none() && promo_cap.is_noop() {
+                    continue;
+                }
+                let promo_capped = promo_cap.apply(ad.price_per_unit_cents);
+                if ad.price_per_unit_cents > Self::apply_retail_ask_cap(promo_capped, retail) {
+                    ids.push(ad.id.clone());
                 }
             }
-            self.wanted
-                .ads
-                .range::<str, _>((lower, std::ops::Bound::Unbounded))
-                .map(|(_, ad)| ad)
-                .filter(|ad| {
-                    ad.status == WantedStatus::Open
-                        && ad.poster_profile_id.is_none()
-                        && ad.poster_kind != "profile"
-                        && ad.criteria.sku.as_deref().is_some_and(|sku| {
-                            let retail = retail_asks.get(sku).copied().flatten();
-                            let promo_capped =
-                                promo_caps.get(sku).map_or(ad.price_per_unit_cents, |cap| {
-                                    cap.apply(ad.price_per_unit_cents)
-                                });
-                            ad.price_per_unit_cents
-                                > Self::apply_retail_ask_cap(promo_capped, retail)
-                        })
-                })
-                .map(|ad| ad.id.clone())
-                .collect()
+            ids
         };
         if !ids.is_empty() {
             self.bump_wanted_cache_epoch();
@@ -412,13 +412,13 @@ impl crate::world::World {
             .map_or(std::ops::Bound::Unbounded, std::ops::Bound::Included);
         let mut ids: Vec<String> = Vec::new();
         let mut first_open: Option<String> = None;
-        let mut last_seen: Option<String> = None;
+        let mut last_seen: Option<&str> = None;
         for (id, ad) in self
             .wanted
             .ads
             .range::<str, _>((lower, std::ops::Bound::Unbounded))
         {
-            last_seen = Some(id.clone());
+            last_seen = Some(id.as_str());
             if ad.status == WantedStatus::Open {
                 if ad.expires_at_ms <= now {
                     ids.push(id.clone());
@@ -427,7 +427,7 @@ impl crate::world::World {
                 }
             }
         }
-        self.venue_expiry_cursors.wanted_ads = first_open.or(last_seen);
+        self.venue_expiry_cursors.wanted_ads = first_open.or_else(|| last_seen.map(str::to_owned));
         if ids.is_empty() {
             return;
         }

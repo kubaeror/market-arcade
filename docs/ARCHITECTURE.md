@@ -784,9 +784,24 @@ Snapshot save/load and tick performance are measured in release mode by
   mutex. `serde_json` value conversion, streaming FNV-1a fingerprinting/byte
   counting and `StoredWorld` construction run on Tokio's blocking pool
   (`tokio::task::spawn_blocking`) and the store write is awaited without the
-  world mutex. The save/commit lock (`save_lock`) still serializes mutations,
-  idle/catch-up saves and coalesced tick saves so snapshots cannot overlap or
-  overwrite newer revisions; reads only take the world mutex.
+  world mutex. Coalesced tick snapshots release `save_lock` after capture and
+  run the unchanged check, canonical serialization and compression without it,
+  then re-acquire `save_lock` for the final durable-identity check (persist
+  epoch plus last-saved revision/fingerprint/marker unchanged), store write and
+  bookkeeping. The epoch guard ensures a stale off-lock tick cannot overwrite a
+  newer commit, a same-revision checkpoint or an operator reset even when its
+  bumped revision would numerically exceed the current saved revision. The
+  save/commit lock still serializes mutations, idle/catch-up saves and those
+  final coalesced tick writes so snapshots cannot overlap; reads only take the
+  world mutex. Ticker slices do not take `save_lock`: they serialize against
+  trial-based world commits (mutation/catch-up/reset clone→swap) through
+  `tick_commit_lock` and against snapshot capture through the world mutex.
+  Coalesced persistence therefore never waits on `save_lock` behind a ticker
+  slice: its unchanged check, serialization and final store write/bookkeeping
+  avoid ticker engine contention, while its capture can still wait behind a
+  ticker slice on the world mutex (reported as world-lock wait, not
+  `persist_save_lock_wait_ms`, but still included in total save latency).
+  Global lock order is `tick_commit_lock` → `save_lock` → `world`.
 - **Immediate vs coalesced durability:** HTTP mutations
   (`commit_mutation`/`commit_mutation_if`/`commit_idempotent_mutation`),
   idle-session end, operator reset, catch-up checkpoints (every 200 ticks) and
@@ -797,24 +812,29 @@ Snapshot save/load and tick performance are measured in release mode by
   queued snapshot copy; each flush captures the latest world under lock, so
   pending memory is O(1) and no saves overlap. A crash can therefore lose at
   most the tick-only interval window, while commands/session state remain
-  durable immediately. The production worker reads the wall clock **after**
-  acquiring `save_lock` (so lock contention cannot record a stale cadence
-  timestamp); deterministic tests pass an explicit fake timestamp to
-  `flush_tick_persist_if_due`. `start_tick_persist_worker` is guarded against
-  duplicate starts and is terminal after shutdown; background workers are
-  spawned only after the listener binds so bind failure leaves none detached.
+  durable immediately. The production worker reads the wall clock once at
+  flush entry and uses that reading for both the pending/due check and the
+  recorded attempt timestamp; deterministic tests pass an explicit fake
+  timestamp to `flush_tick_persist_if_due`.
+  `start_tick_persist_worker` is guarded against duplicate starts and is
+  terminal after shutdown; background workers are spawned only after the
+  listener binds so bind failure leaves none detached.
 - **Failures and stale saves:** a failed coalesced tick save marks
   `persistence: "failed"` (readiness 503) and re-arms the pending flag with
   bounded exponential backoff (the configured cadence for the first retry,
   then doubling up to 30 s; the first consecutive failure logs at `warn`, later
   retries at `debug`). Readiness stays failed until a save succeeds; a later
   successful save clears it and resets the backoff. A coalesced tick save that
-  hits an optimistic `RevisionConflict` is treated as stale (recorded as
-  `save_skipped_stale`, not a failure): it never surfaces to clients,
-  never degrades readiness, advances the last-saved revision to the store's
-  newer revision and re-arms pending so the next cadence writes the latest
-  world with a fresh revision. Mutation conflicts/failures still return `500`
-  and roll back the trial.
+  loses a durable race is treated as stale (recorded as `save_skipped_stale`,
+  not a failure): its post-serialization check finds the durable identity
+  changed (newer commit, same-revision checkpoint or reset), its prepared
+  revision is not newer than the saved revision, or the store returns an
+  optimistic `RevisionConflict`. It never surfaces to clients, never degrades
+  readiness, never rewrites saved revision/fingerprint/marker from the stale
+  capture, keeps/advances the last-saved revision to the newer durable revision
+  and re-arms pending so the next cadence writes the latest world with a fresh
+  revision. Mutation conflicts/failures still return `500` and roll back the
+  trial.
 - **Readiness and cancellation ordering:** every readiness marker update
   (`mark_persistence_ok`/`mark_persistence_failed`) and last-saved bookkeeping
   write runs while `save_lock` is held, including `replace_world` (no marker
@@ -875,10 +895,10 @@ Snapshot save/load and tick performance are measured in release mode by
 4. Mutation handlers call `AppState::commit_mutation` (or
    `commit_mutation_if` when a command can legitimately be a no-op, or
    `commit_idempotent_mutation` for the five idempotency-key endpoints): under
-   the `save_lock` and world mutex it clones the world into a trial, runs the
-   command on the trial, serializes and saves the snapshot with the optimistic
-   revision check, and only after a successful store write swaps the trial into
-   memory and updates the last-saved revision/fingerprint. A failed save
+   the `tick_commit_lock`, `save_lock` and world mutex it clones the world into a
+   trial, runs the command on the trial, serializes and saves the snapshot with
+   the optimistic revision check, and only after a successful store write swaps
+   the trial into memory and updates the last-saved revision/fingerprint. A failed save
    discards the trial and returns `500 internal_error`, leaving the in-memory
    world identical and flipping `GET /api/ready` to 503 until a later store
    save succeeds; the returned `revision` is the persisted revision. Every
@@ -898,8 +918,9 @@ Snapshot save/load and tick performance are measured in release mode by
    and store the bounded response cache in `World.idempotency` inside the same
    snapshot (`409 idempotency_key_reused` on a different body). Trial
    serialization runs after releasing the world mutex on Tokio's blocking
-   pool; the save lock still prevents concurrent mutations/ticks from
-   interleaving with the trial. Background tick-boundary saves are coalesced
+   pool; `tick_commit_lock` serializes the trial with ticker slices (and
+   `save_lock` serializes snapshots/commits) so neither mutations nor ticks can
+   interleave with the clone→apply→swap sequence. Background tick-boundary saves are coalesced
    through the latest-wins worker at `TICK_PERSIST_INTERVAL_MS` (default
    15000 ms); idle-session end, catch-up checkpoints/final save and shutdown
    use immediate `AppState::persist_world()` with the same lock and
@@ -1063,8 +1084,16 @@ Snapshot save/load and tick performance are measured in release mode by
   boundaries crossed and emits a throttled `tick` event. Coalesced tick saves
   flush at most every `TICK_PERSIST_INTERVAL_MS` (default 15000 ms) via a
   single-flight latest-wins worker, so high-speed ticks do not serialize and
-  write the whole snapshot on every tick. Tick mutations take `save_lock` so
-  they cannot race a committed mutation's trial/swap. The idle watchdog runs
+  write the whole snapshot on every tick. Ticker slices take
+  `tick_commit_lock` (plus the world mutex) instead of `save_lock` so they
+  cannot interleave with a trial-based commit's clone/swap. Coalesced
+  persistence therefore never waits on `save_lock` behind a ticker slice:
+  unchanged check, off-lock serialization and final store write/bookkeeping
+  avoid ticker engine contention, while capture can still wait on the world
+  mutex for a ticker slice to finish (recorded as world-lock wait, not
+  `persist_save_lock_wait_ms`, but still included in total save latency). The
+  `tick_wait_save_lock_ms` histogram name is retained for API compatibility
+  and records the per-slice wait for `tick_commit_lock`. The idle watchdog runs
   every second, ends a session after the configured inactivity window (30 s),
   returns speed to x1 and persists the session change immediately. Speed
   presets are `[1,5,10,25,100,250,1000]`; offline catch-up is always x1.

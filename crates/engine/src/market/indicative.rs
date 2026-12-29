@@ -222,7 +222,7 @@ pub(crate) fn compute_quote_anchor(
     let seed = world.market.require_seed(sku)?;
     let config = &world.rules.market_maker;
     let state = world.market.skus.get(sku);
-    let derived = world.derived_market_state(sku)?;
+    let derived = world.derived_market_state_with_seed(sku, seed);
     // Anchor the synthetic ladder on the effective FVM (touched precedence,
     // else derived all-SKU process) without any order-book rescan.
     let fvm_anchor_cents = derived.fvm_cents.max(1);

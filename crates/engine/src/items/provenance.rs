@@ -51,14 +51,7 @@ impl crate::world::World {
     /// Current FVM for a SKU (derived all-SKU baseline, 1 when unknown).
     #[must_use]
     pub fn sku_fvm_cents(&self, sku: &str) -> i64 {
-        if self.market.seeds.contains_key(sku)
-            && let Some(state) = self.market.skus.get(sku)
-        {
-            let min_price = self.rules.valuation.reference.min_price_cents.max(1);
-            return state.fvm_cents.max(min_price).max(1);
-        }
-        self.derived_market_state(sku)
-            .map_or(1, |derived| derived.fvm_cents.max(1))
+        self.cached_sku_fvm_cents(sku)
     }
 
     /// Whether `sku` satisfies the rarity-class AND FVM-threshold provenance

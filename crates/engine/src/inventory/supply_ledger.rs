@@ -2003,27 +2003,28 @@ impl World {
     /// all item storage (used by bulk/read-model/tick callers).
     #[must_use]
     pub fn supply_storage_flag_map(&self) -> BTreeMap<String, (u64, u64, u64)> {
-        self.supply_storage_flag_map_filtered(None)
+        let mut out: BTreeMap<String, (u64, u64, u64)> = BTreeMap::new();
+        self.scan_storage_flags(
+            |_| true,
+            |sku, escrow, lock, coll| {
+                let entry = out.entry(sku.to_string()).or_insert((0, 0, 0));
+                entry.0 = entry.0.saturating_add(escrow);
+                entry.1 = entry.1.saturating_add(lock);
+                entry.2 = entry.2.saturating_add(coll);
+            },
+        );
+        out
     }
 
     #[allow(clippy::too_many_lines)]
-    fn supply_storage_flag_map_filtered(
+    fn scan_storage_flags(
         &self,
-        wanted: Option<&std::collections::HashSet<&str>>,
-    ) -> BTreeMap<String, (u64, u64, u64)> {
+        mut allowed: impl FnMut(&str) -> bool,
+        mut add: impl FnMut(&str, u64, u64, u64),
+    ) {
         let now = self.world_time_ms;
-        let mut out: BTreeMap<String, (u64, u64, u64)> = BTreeMap::new();
-        let mut add = |sku: &str, escrow: u64, lock: u64, coll: u64| {
-            if wanted.is_some_and(|set| !set.contains(sku)) {
-                return;
-            }
-            let entry = out.entry(sku.to_string()).or_insert((0, 0, 0));
-            entry.0 = entry.0.saturating_add(escrow);
-            entry.1 = entry.1.saturating_add(lock);
-            entry.2 = entry.2.saturating_add(coll);
-        };
         for instance in self.inventory.instances.values() {
-            if wanted.is_some_and(|set| !set.contains(instance.sku.as_str())) {
+            if !allowed(instance.sku.as_str()) {
                 continue;
             }
             let escrow = u64::from(instance.escrow_order_id.is_some());
@@ -2034,7 +2035,7 @@ impl World {
             }
         }
         for stack in self.inventory.stacks.values() {
-            if stack.qty == 0 || wanted.is_some_and(|set| !set.contains(stack.sku.as_str())) {
+            if stack.qty == 0 || !allowed(stack.sku.as_str()) {
                 continue;
             }
             let coll = u64::from(stack.collateral_id.is_some()).saturating_mul(stack.qty);
@@ -2048,7 +2049,7 @@ impl World {
                 continue;
             }
             for lot in &order.escrow.stack_lots {
-                if lot.qty == 0 || wanted.is_some_and(|set| !set.contains(lot.sku.as_str())) {
+                if lot.qty == 0 || !allowed(lot.sku.as_str()) {
                     continue;
                 }
                 let lock = u64::from(lot.unlock_at_ms.is_some_and(|until| until > now))
@@ -2058,7 +2059,7 @@ impl World {
         }
         for iceberg in self.market.icebergs.values() {
             for lot in &iceberg.hidden_escrow.stack_lots {
-                if lot.qty == 0 || wanted.is_some_and(|set| !set.contains(lot.sku.as_str())) {
+                if lot.qty == 0 || !allowed(lot.sku.as_str()) {
                     continue;
                 }
                 let lock = u64::from(lot.unlock_at_ms.is_some_and(|until| until > now))
@@ -2080,10 +2081,7 @@ impl World {
                 continue;
             }
             for item in &lot.items {
-                if item.kind != "stack"
-                    || item.qty == 0
-                    || wanted.is_some_and(|set| !set.contains(item.sku.as_str()))
-                {
+                if item.kind != "stack" || item.qty == 0 || !allowed(item.sku.as_str()) {
                     continue;
                 }
                 let coll = u64::from(item.collateral_id.is_some()).saturating_mul(item.qty);
@@ -2106,7 +2104,7 @@ impl World {
                 continue;
             };
             for lot in &escrow.stack_lots {
-                if lot.qty == 0 || wanted.is_some_and(|set| !set.contains(lot.sku.as_str())) {
+                if lot.qty == 0 || !allowed(lot.sku.as_str()) {
                     continue;
                 }
                 let coll = u64::from(lot.collateral_id.is_some()).saturating_mul(lot.qty);
@@ -2117,7 +2115,7 @@ impl World {
         }
         for quote in self.rfq.quotes.values() {
             for lot in &quote.escrow.stack_lots {
-                if lot.qty == 0 {
+                if lot.qty == 0 || !allowed(lot.sku.as_str()) {
                     continue;
                 }
                 let lock = u64::from(lot.unlock_at_ms.is_some_and(|until| until > now))
@@ -2125,7 +2123,6 @@ impl World {
                 add(&lot.sku, lot.qty, lock, 0);
             }
         }
-        out
     }
 
     /// Real ledger-derived supply/float view for one SKU using explicit
@@ -2169,11 +2166,30 @@ impl World {
         &self,
         skus: &[String],
     ) -> BTreeMap<String, SkuSupplyFloatView> {
-        let wanted: std::collections::HashSet<&str> = skus.iter().map(String::as_str).collect();
-        let flags = self.supply_storage_flag_map_filtered(Some(&wanted));
+        let mut wanted_index: crate::util::FastHashMap<&str, usize> =
+            crate::util::FastHashMap::default();
+        wanted_index.reserve(skus.len());
+        for (index, sku) in skus.iter().enumerate() {
+            wanted_index.entry(sku.as_str()).or_insert(index);
+        }
+        let mut flags: Vec<(u64, u64, u64)> = vec![(0, 0, 0); skus.len()];
+        self.scan_storage_flags(
+            |sku| wanted_index.contains_key(sku),
+            |sku, escrow, lock, coll| {
+                if let Some(&index) = wanted_index.get(sku) {
+                    let entry = &mut flags[index];
+                    entry.0 = entry.0.saturating_add(escrow);
+                    entry.1 = entry.1.saturating_add(lock);
+                    entry.2 = entry.2.saturating_add(coll);
+                }
+            },
+        );
         let mut out = BTreeMap::new();
         for sku in skus {
-            let (escrow, lock, coll) = flags.get(sku).copied().unwrap_or((0, 0, 0));
+            let (escrow, lock, coll) = wanted_index
+                .get(sku.as_str())
+                .and_then(|&index| flags.get(index).copied())
+                .unwrap_or((0, 0, 0));
             out.insert(
                 sku.clone(),
                 self.supply_float_view_with_flags(sku, escrow, lock, coll),

@@ -526,6 +526,7 @@ async fn bootstrap_inner(
         version: config.version,
         test_helpers: config.test_helpers,
         save_lock: Arc::new(Mutex::new(())),
+        tick_commit_lock: Arc::new(Mutex::new(())),
         last_saved_revision: Arc::new(AtomicU64::new(last_saved_revision)),
         // After replaying a non-empty durable journal the in-memory world is
         // newer than the full-snapshot fingerprint; leave the fingerprint
@@ -537,6 +538,7 @@ async fn bootstrap_inner(
             Some(fingerprint)
         })),
         last_saved_marker: Arc::new(std::sync::Mutex::new(Some(initial_marker))),
+        persist_epoch: Arc::new(AtomicU64::new(0)),
         journal_schema_ready: Arc::new(std::sync::atomic::AtomicBool::new(journal_schema_ready)),
         last_persistence_failed: Arc::new(std::sync::atomic::AtomicBool::new(false)),
         persistence_stats: Arc::new(PersistenceStats::default()),

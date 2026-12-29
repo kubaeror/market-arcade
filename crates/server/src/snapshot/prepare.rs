@@ -1,7 +1,7 @@
 //! Snapshot preparation, checkpoint and idempotency patching helpers.
 
 use engine::world::World;
-use persistence::StoredWorld;
+use persistence::{StoredWorld, canonical_world_snapshot};
 use serde_json::Value;
 
 use super::fingerprint::snapshot_fingerprint_with_len;
@@ -54,6 +54,22 @@ fn prepare_snapshot_blocking(
     )
 }
 
+fn prepared_from_snapshot(
+    snapshot: StoredWorld,
+    serialize_start: std::time::Instant,
+    bumped_revision: bool,
+) -> PreparedSnapshot {
+    PreparedSnapshot {
+        revision: snapshot.revision,
+        fingerprint: snapshot.fingerprint,
+        stored_bytes: snapshot.stored_bytes(),
+        serialized_bytes: snapshot.uncompressed_bytes,
+        snapshot,
+        serialize_ms: elapsed_ms(serialize_start),
+        bumped_revision,
+    }
+}
+
 pub(super) fn prepare_snapshot_blocking_with<F>(
     mut world: World,
     last_revision: u64,
@@ -65,55 +81,43 @@ where
     F: FnOnce(&Value) -> Result<(u64, u64), String>,
 {
     let serialize_start = std::time::Instant::now();
+    if world.revision > last_revision {
+        // Newer revisions always persist a fresh snapshot: encode canonical
+        // bytes directly from the world without building a `Value` tree or
+        // running the streaming fingerprint pass. Fingerprinting overlaps
+        // zstd compression inside the envelope encoder.
+        let snapshot = StoredWorld::from_world_canonical(&world, saved_at_ms)
+            .map_err(|err| err.to_string())?;
+        return Ok(SnapshotPrepOutcome {
+            prepared: Some(prepared_from_snapshot(snapshot, serialize_start, false)),
+            world,
+        });
+    }
     let mut value = world.to_snapshot_value().map_err(|err| err.to_string())?;
-    if world.revision <= last_revision {
-        // A newer revision always encodes a fresh snapshot below, so the
-        // streaming fingerprint is only needed to detect unchanged/volatile
-        // payloads at the same or an older revision.
-        let (value_fingerprint, _) = fingerprint(&value)?;
-        if last_fingerprint == Some(value_fingerprint) {
-            return Ok(SnapshotPrepOutcome {
-                world,
-                prepared: None,
-            });
-        }
-        // Volatile-only change (sub-tick clock, heartbeat): bump the revision
-        // in the captured world and patch the already-serialized payload
-        // instead of re-encoding the whole world. `revision` is a single
-        // top-level integer field, so this matches serializing the bumped
-        // world byte-for-byte.
-        world.bump_revision_for_persistence(last_revision);
-        if let Value::Object(map) = &mut value {
-            map.insert("revision".to_string(), Value::from(world.revision));
-        }
-        let snapshot =
-            StoredWorld::from_world_value(value, saved_at_ms).map_err(|err| err.to_string())?;
+    // At the same or older revision the streaming fingerprint detects
+    // unchanged/volatile payloads and the payload is patched in place for a
+    // volatile-only revision bump.
+    let (value_fingerprint, _) = fingerprint(&value)?;
+    if last_fingerprint == Some(value_fingerprint) {
         return Ok(SnapshotPrepOutcome {
             world,
-            prepared: Some(PreparedSnapshot {
-                revision: snapshot.revision,
-                fingerprint: snapshot.fingerprint,
-                stored_bytes: snapshot.stored_bytes(),
-                serialized_bytes: snapshot.uncompressed_bytes,
-                snapshot,
-                serialize_ms: elapsed_ms(serialize_start),
-                bumped_revision: true,
-            }),
+            prepared: None,
         });
+    }
+    // Volatile-only change (sub-tick clock, heartbeat): bump the revision
+    // in the captured world and patch the already-serialized payload
+    // instead of re-encoding the whole world. `revision` is a single
+    // top-level integer field, so this matches serializing the bumped
+    // world byte-for-byte.
+    world.bump_revision_for_persistence(last_revision);
+    if let Value::Object(map) = &mut value {
+        map.insert("revision".to_string(), Value::from(world.revision));
     }
     let snapshot =
         StoredWorld::from_world_value(value, saved_at_ms).map_err(|err| err.to_string())?;
     Ok(SnapshotPrepOutcome {
         world,
-        prepared: Some(PreparedSnapshot {
-            revision: snapshot.revision,
-            fingerprint: snapshot.fingerprint,
-            stored_bytes: snapshot.stored_bytes(),
-            serialized_bytes: snapshot.uncompressed_bytes,
-            snapshot,
-            serialize_ms: elapsed_ms(serialize_start),
-            bumped_revision: false,
-        }),
+        prepared: Some(prepared_from_snapshot(snapshot, serialize_start, true)),
     })
 }
 
@@ -158,24 +162,17 @@ pub async fn prepare_checkpoint_snapshot_off_executor(
 ) -> Result<Option<PreparedSnapshot>, String> {
     tokio::task::spawn_blocking(move || {
         let serialize_start = std::time::Instant::now();
-        let value = world.to_snapshot_value().map_err(|err| err.to_string())?;
-        let (fingerprint, _) =
-            snapshot_fingerprint_with_len(&value).map_err(|err| err.to_string())?;
-        if world.revision <= last_revision && last_fingerprint == Some(fingerprint) {
+        let canonical = canonical_world_snapshot(&world).map_err(|err| err.to_string())?;
+        if world.revision <= last_revision && last_fingerprint == Some(canonical.fingerprint) {
             return Ok(None);
         }
-        let snapshot =
-            StoredWorld::from_world_value(value, now_ms()).map_err(|err| err.to_string())?;
-        let revision = snapshot.revision;
-        Ok(Some(PreparedSnapshot {
-            revision,
-            fingerprint: snapshot.fingerprint,
-            stored_bytes: snapshot.stored_bytes(),
-            serialized_bytes: snapshot.uncompressed_bytes,
+        let snapshot = StoredWorld::from_world_canonical_json(&world, &canonical, now_ms())
+            .map_err(|err| err.to_string())?;
+        Ok(Some(prepared_from_snapshot(
             snapshot,
-            serialize_ms: elapsed_ms(serialize_start),
-            bumped_revision: false,
-        }))
+            serialize_start,
+            false,
+        )))
     })
     .await
     .map_err(|err| format!("snapshot serialization task failed: {err}"))?

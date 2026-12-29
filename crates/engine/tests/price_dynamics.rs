@@ -120,6 +120,35 @@ fn sampled_untouched_skus_move_over_day_within_target_bands_and_collars() {
 }
 
 #[test]
+fn cached_touched_derived_override_matches_direct_touched_computation() {
+    let (mut world, catalog) = common::market_world(T0);
+    let sku = catalog
+        .skus
+        .iter()
+        .find(|sku| world.market.seed(&sku.id).is_some())
+        .expect("sku")
+        .id
+        .clone();
+    world.market.ensure_state(&sku).expect("touch state");
+    world.advance_ticks(1);
+    {
+        let state = world.market.skus.get_mut(&sku).expect("state");
+        state.reference_price_cents = state.reference_price_cents.saturating_add(3);
+        state.fvm_cents = state.fvm_cents.saturating_add(5);
+    }
+    let direct_world = world.clone();
+    let baseline = world.derived_market_baseline(&sku).expect("baseline");
+    let cached_touched = world.derived_market_state(&sku).expect("cached touched");
+    let direct_touched = direct_world
+        .derived_market_state(&sku)
+        .expect("direct touched");
+    assert_eq!(cached_touched, direct_touched);
+    assert_eq!(cached_touched.volatility_bps, baseline.volatility_bps);
+    assert_eq!(cached_touched.collar_min_cents, baseline.collar_min_cents);
+    assert_eq!(cached_touched.collar_max_cents, baseline.collar_max_cents);
+}
+
+#[test]
 fn touched_sku_follows_derived_dynamics_and_respects_precedence_collar_and_cap() {
     let (mut world, catalog) = common::market_world(T0);
     let sku = catalog

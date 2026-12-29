@@ -467,7 +467,8 @@ pub struct EconomyTickLatencyMetrics {
 pub struct EconomyLatencyHistograms {
     /// Tick lock-slice batch duration histogram in ms.
     pub tick_batch_total_ms: PerfHistogramSnapshot,
-    /// Tick wait for `save_lock` histogram in ms.
+    /// Tick wait for the tick/commit serialization lock histogram in ms
+    /// (legacy field name `save_lock`; ticker no longer holds `save_lock`).
     pub tick_wait_save_lock_ms: PerfHistogramSnapshot,
     /// Tick wait for `world` mutex histogram in ms.
     pub tick_wait_world_lock_ms: PerfHistogramSnapshot,

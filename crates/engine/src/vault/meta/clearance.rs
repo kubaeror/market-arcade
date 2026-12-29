@@ -46,32 +46,30 @@ impl crate::world::World {
         let cutoff = now.saturating_sub(crate::vault::intake::DAY_MS);
         let k_soft = i64::try_from(self.rules.vault.intake.k_soft_bps).unwrap_or(13_000);
         if self.vault_virtual_stock_enabled() {
+            let baseline = crate::vault::intake::caps::cached_vault_virtual_baseline(
+                &self.catalog,
+                &self.market,
+                &self.rules,
+                self.seed,
+            );
             let mut candidates = Vec::new();
-            for (sku, meta) in &self.catalog.skus {
+            for entry in baseline.entries() {
                 if candidates.len() >= MAX_VIRTUAL_CLEARANCE_CANDIDATES {
                     break;
                 }
-                if !self.catalog.sku_meta_is_tradable(meta)
-                    || !self.catalog.sku_meta_is_retail_sellable(meta)
-                {
+                if !entry.tradable {
                     continue;
                 }
-                if active_skus.contains(sku.as_str()) {
+                let sku = entry.sku.as_str();
+                if active_skus.contains(sku) {
                     continue;
                 }
-                let supply_tier = self.market.supply_tiers.get(sku).copied();
-                let stock = if let Some(stock) = self.vault.stock_units.get(sku) {
-                    *stock
-                } else {
-                    crate::vault::virtual_stock::virtual_base_stock_with_tier_for_category(
-                        self.seed,
-                        &self.rules.vault,
-                        sku,
-                        meta.stackable,
-                        &meta.category,
-                        supply_tier,
-                    )
-                };
+                let stock = self
+                    .vault
+                    .stock_units
+                    .get(sku)
+                    .copied()
+                    .unwrap_or(entry.base_stock);
                 if stock == 0 {
                     continue;
                 }
@@ -89,17 +87,7 @@ impl crate::world::World {
                             sold,
                         )
                     } else {
-                        let target_micro = crate::vault::virtual_stock::target_units_micro_for_sku(
-                            &self.rules.vault,
-                            self.seed,
-                            sku,
-                            meta.stackable,
-                            &meta.category,
-                            &meta.liquidity_tier,
-                            supply_tier,
-                        )
-                        .max(1_000_000);
-                        (target_micro, None, 0)
+                        (entry.target_units_micro.max(1_000_000), None, 0)
                     };
                 if !self.vault_promo_cooldown_elapsed(last_promo_at_ms, now) {
                     continue;
@@ -125,8 +113,8 @@ impl crate::world::World {
                     "flood".to_string()
                 };
                 candidates.push(ClearanceCandidate {
-                    sku: sku.clone(),
-                    category: meta.category.clone(),
+                    sku: entry.sku.clone(),
+                    category: entry.category.clone(),
                     reason,
                     days_of_supply: days,
                     stock_units: stock,

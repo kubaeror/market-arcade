@@ -91,15 +91,7 @@ impl crate::world::World {
         now_ms: i64,
     ) -> u64 {
         if stackable {
-            if let Some(by_sku) = self
-                .inventory
-                .owner_index
-                .as_ref()
-                .and_then(|index| index.stacks.get(owner_id))
-            {
-                let Some(ids) = by_sku.get(sku) else {
-                    return 0;
-                };
+            if let Some(ids) = self.inventory.indexed_stack_ids_for(owner_id, sku) {
                 return ids
                     .iter()
                     .filter_map(|id| self.inventory.stacks.get(id))
@@ -124,15 +116,7 @@ impl crate::world::World {
                 .map(|stack| stack.qty)
                 .fold(0u64, u64::saturating_add)
         } else {
-            if let Some(by_sku) = self
-                .inventory
-                .owner_index
-                .as_ref()
-                .and_then(|index| index.instances.get(owner_id))
-            {
-                let Some(ids) = by_sku.get(sku) else {
-                    return 0;
-                };
+            if let Some(ids) = self.inventory.indexed_instance_ids_for(owner_id, sku) {
                 return u64::try_from(
                     ids.iter()
                         .filter_map(|id| self.inventory.instances.get(id))

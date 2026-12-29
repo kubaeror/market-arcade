@@ -1,6 +1,38 @@
 //! Shared deterministic helpers used across engine subsystems.
 
+use std::hash::{BuildHasherDefault, Hasher};
+
 use domain::rng::StreamRng;
+
+/// Fast deterministic non-cryptographic FNV-1a hasher for transient lookup
+/// tables keyed by already-bounded internal ids/SKU strings.
+#[derive(Clone, Copy)]
+pub(crate) struct FastHasher(u64);
+
+impl Default for FastHasher {
+    fn default() -> Self {
+        Self(0xCBF2_9CE4_8422_2325)
+    }
+}
+
+impl Hasher for FastHasher {
+    fn finish(&self) -> u64 {
+        self.0
+    }
+
+    fn write(&mut self, bytes: &[u8]) {
+        let mut hash = self.0;
+        for byte in bytes {
+            hash ^= u64::from(*byte);
+            hash = hash.wrapping_mul(0x0000_0100_0000_01B3);
+        }
+        self.0 = hash;
+    }
+}
+
+pub(crate) type FastBuildHasher = BuildHasherDefault<FastHasher>;
+pub(crate) type FastHashMap<K, V> = std::collections::HashMap<K, V, FastBuildHasher>;
+pub(crate) type FastHashSet<T> = std::collections::HashSet<T, FastBuildHasher>;
 
 /// FNV-1a 64-bit hash used to salt deterministic RNG streams.
 #[must_use]

@@ -8,8 +8,7 @@ use super::{CategoryCapStatus, DAY_MS, IntakeState, NO_SALES_DAYS_OF_SUPPLY};
 use crate::valuation::mul_div_sat;
 use crate::vault::state::SkuVaultState;
 use crate::vault::virtual_stock::{
-    derived_intake_state_with_supply_tier, target_units_micro_for_sku,
-    virtual_base_stock_with_tier_for_category,
+    intake_state_for_target, target_units_micro_for_sku, virtual_base_stock_with_tier_for_category,
 };
 
 /// Committed curated catalog SKU count used as the reference for scaling
@@ -303,6 +302,12 @@ struct VaultVirtualBaselineKey {
     seeds_len: usize,
     supply_tiers_epoch: u64,
     seeds_epoch: u64,
+    min_price_cents: i64,
+    collar_min_bps: u64,
+    collar_max_bps: u64,
+    standard_markup_bps: i64,
+    supply_pressure_max_bps: u64,
+    min_sale_cents: i64,
 }
 
 #[derive(Debug, Clone, Copy, Default)]
@@ -339,87 +344,45 @@ impl CapAcc {
     }
 }
 
-#[allow(clippy::too_many_arguments)]
 fn adjust_virtual_touched_sku(
-    market: &crate::market::MarketState,
     rules: &crate::world::WorldRules,
-    seed: u64,
-    sku: &str,
-    meta: &crate::catalog_index::SkuMeta,
-    supply_tier: Option<crate::vault::supply::SupplyTier>,
-    vault: &crate::vault::state::VaultState,
-    acc: Option<&mut CapAcc>,
+    base: &VaultVirtualSkuBaseline,
+    stock: u64,
+    market_fvm: Option<i64>,
+    intake_state_override: Option<crate::vault::state::IntakeState>,
+    entry: &mut CapAcc,
     stock_fvm_total: &mut i64,
 ) {
-    let base_stock = virtual_base_stock_with_tier_for_category(
-        seed,
-        &rules.vault,
-        sku,
-        meta.stackable,
-        &meta.category,
-        supply_tier,
-    );
-    let seed_price = market
-        .seeds
-        .get(sku)
-        .map(|seed| seed.seed_price_cents.max(1));
-    let stock = vault.stock_units.get(sku).copied().unwrap_or(base_stock);
-    let market_fvm = market.skus.get(sku).map(|state| state.fvm_cents.max(1));
+    let base_stock = base.base_stock;
     let base_stock_i64 = i64::try_from(base_stock).unwrap_or(i64::MAX);
-    let base_unit = seed_price.unwrap_or(1);
-    let base_fvm = base_stock_i64.saturating_mul(base_unit);
+    let base_fvm = base.base_fvm_cents;
     let stock_i64 = i64::try_from(stock).unwrap_or(i64::MAX);
-    let unit_fvm = market_fvm.or(seed_price).unwrap_or(1);
+    let unit_fvm = market_fvm.unwrap_or(base.seed_price_cents);
     let fvm = stock_i64.saturating_mul(unit_fvm);
-    if let Some(entry) = acc {
-        let base_intake = derived_intake_state_with_supply_tier(
-            &rules.vault,
-            seed,
-            sku,
-            &meta.liquidity_tier,
-            meta.stackable,
-            &meta.category,
-            supply_tier,
-            base_stock,
-        );
-        let heuristic_unit = meta.seed_price_cents.max(1);
-        let reference_unit = seed_price.unwrap_or(heuristic_unit);
-        let intake_state = vault.skus.get(sku).map_or_else(
-            || {
-                derived_intake_state_with_supply_tier(
-                    &rules.vault,
-                    seed,
-                    sku,
-                    &meta.liquidity_tier,
-                    meta.stackable,
-                    &meta.category,
-                    supply_tier,
-                    stock,
-                )
-            },
-            |state| state.intake_state,
-        );
-        entry.identified = entry.identified.saturating_sub(1);
-        entry.remove_state(base_intake);
-        entry.units = entry.units.saturating_sub(base_stock);
-        entry.fvm_cents = entry.fvm_cents.saturating_sub(base_fvm);
-        entry.heuristic_fvm_cents = entry
-            .heuristic_fvm_cents
-            .saturating_sub(base_stock_i64.saturating_mul(heuristic_unit));
-        entry.reference_fvm_cents = entry
-            .reference_fvm_cents
-            .saturating_sub(base_stock_i64.saturating_mul(reference_unit));
-        entry.identified = entry.identified.saturating_add(1);
-        entry.add_state(intake_state);
-        entry.units = entry.units.saturating_add(stock);
-        entry.fvm_cents = entry.fvm_cents.saturating_add(fvm);
-        entry.heuristic_fvm_cents = entry
-            .heuristic_fvm_cents
-            .saturating_add(stock_i64.saturating_mul(heuristic_unit));
-        entry.reference_fvm_cents = entry
-            .reference_fvm_cents
-            .saturating_add(stock_i64.saturating_mul(reference_unit));
-    }
+    let intake_state = intake_state_override
+        .unwrap_or_else(|| intake_state_for_target(&rules.vault, base.target_units_micro, stock));
+    let heuristic_unit = base.heuristic_unit_cents;
+    let reference_unit = base.reference_unit_cents;
+    entry.identified = entry.identified.saturating_sub(1);
+    entry.remove_state(base.state);
+    entry.units = entry.units.saturating_sub(base_stock);
+    entry.fvm_cents = entry.fvm_cents.saturating_sub(base_fvm);
+    entry.heuristic_fvm_cents = entry
+        .heuristic_fvm_cents
+        .saturating_sub(base_stock_i64.saturating_mul(heuristic_unit));
+    entry.reference_fvm_cents = entry
+        .reference_fvm_cents
+        .saturating_sub(base_stock_i64.saturating_mul(reference_unit));
+    entry.identified = entry.identified.saturating_add(1);
+    entry.add_state(intake_state);
+    entry.units = entry.units.saturating_add(stock);
+    entry.fvm_cents = entry.fvm_cents.saturating_add(fvm);
+    entry.heuristic_fvm_cents = entry
+        .heuristic_fvm_cents
+        .saturating_add(stock_i64.saturating_mul(heuristic_unit));
+    entry.reference_fvm_cents = entry
+        .reference_fvm_cents
+        .saturating_add(stock_i64.saturating_mul(reference_unit));
     *stock_fvm_total = stock_fvm_total.saturating_sub(base_fvm).saturating_add(fvm);
 }
 
@@ -584,7 +547,7 @@ fn compute_virtual_category_status(
             let Some(sku) = sku else {
                 continue;
             };
-            let Some(base) = baseline.per_sku.get(sku) else {
+            let Some(base) = baseline.sku_baseline(sku) else {
                 continue;
             };
             let stock = stock_entry.map_or(base.base_stock, |(_, qty)| *qty);
@@ -609,11 +572,18 @@ fn compute_virtual_category_status(
 
 #[derive(Debug, Clone)]
 pub(crate) struct VaultVirtualSkuBaseline {
+    pub(crate) sku: String,
     pub(crate) state: crate::vault::state::IntakeState,
     pub(crate) base_stock: u64,
     pub(crate) seed_price_cents: i64,
+    pub(crate) has_seed: bool,
     pub(crate) target_units_micro: i64,
     pub(crate) category: String,
+    pub(crate) collection: Option<String>,
+    pub(crate) tradable: bool,
+    pub(crate) untouched_sale_bps: i64,
+    pub(crate) untouched_sale_low_cents: i64,
+    pub(crate) untouched_sale_high_cents: i64,
     heuristic_unit_cents: i64,
     reference_unit_cents: i64,
     base_fvm_cents: i64,
@@ -624,16 +594,24 @@ pub(crate) struct VaultVirtualBaseline {
     key: VaultVirtualBaselineKey,
     by_category: BTreeMap<String, CapAcc>,
     stock_fvm_total: i64,
-    per_sku: std::collections::HashMap<String, VaultVirtualSkuBaseline>,
+    per_sku: std::collections::HashMap<String, usize>,
+    /// Baseline rows for every retail-sellable catalog SKU in sorted SKU order.
+    entries: Vec<VaultVirtualSkuBaseline>,
 }
 
 impl VaultVirtualBaseline {
     pub(crate) fn state_for(&self, sku: &str) -> Option<crate::vault::state::IntakeState> {
-        self.per_sku.get(sku).map(|baseline| baseline.state)
+        self.sku_baseline(sku).map(|baseline| baseline.state)
     }
 
     pub(crate) fn sku_baseline(&self, sku: &str) -> Option<&VaultVirtualSkuBaseline> {
-        self.per_sku.get(sku)
+        self.per_sku
+            .get(sku)
+            .and_then(|&index| self.entries.get(index))
+    }
+
+    pub(crate) fn entries(&self) -> &[VaultVirtualSkuBaseline] {
+        &self.entries
     }
 }
 
@@ -663,9 +641,19 @@ fn virtual_baseline_key(
         seeds_len: market.seeds.len(),
         supply_tiers_epoch: market.supply_tiers.epoch(),
         seeds_epoch: market.seeds.epoch(),
+        min_price_cents: rules.valuation.reference.min_price_cents,
+        collar_min_bps: rules.simulation.volatility.collar_min_bps,
+        collar_max_bps: rules.simulation.volatility.collar_max_bps,
+        standard_markup_bps: rules
+            .difficulties
+            .get("standard")
+            .map_or(1_600, |anchors| anchors.vault_base_markup_bps.max(0)),
+        supply_pressure_max_bps: rules.vault.pricing.supply_pressure_max_bps,
+        min_sale_cents: rules.vault.pricing.min_sale_cents,
     }
 }
 
+#[allow(clippy::too_many_lines)]
 fn build_vault_virtual_baseline(
     catalog: &crate::catalog_index::CatalogIndex,
     market: &crate::market::MarketState,
@@ -674,7 +662,9 @@ fn build_vault_virtual_baseline(
     key: VaultVirtualBaselineKey,
 ) -> VaultVirtualBaseline {
     let mut by_category: BTreeMap<String, CapAcc> = BTreeMap::new();
-    let mut per_sku = std::collections::HashMap::with_capacity(catalog.skus.len());
+    let mut per_sku: std::collections::HashMap<String, usize> =
+        std::collections::HashMap::with_capacity(catalog.skus.len());
+    let mut entries: Vec<VaultVirtualSkuBaseline> = Vec::with_capacity(catalog.skus.len());
     let mut stock_fvm_total = 0i64;
     let mut seed_iter = market.seeds.iter().peekable();
     for (sku, meta) in &catalog.skus {
@@ -719,19 +709,50 @@ fn build_vault_virtual_baseline(
         let fvm = stock_i64.saturating_mul(unit_fvm);
         let heuristic_unit = meta.seed_price_cents.max(1);
         let reference_unit = seed_price.unwrap_or(heuristic_unit);
-        per_sku.insert(
-            sku.clone(),
-            VaultVirtualSkuBaseline {
-                state: intake_state,
-                base_stock: stock,
-                seed_price_cents: seed_price.unwrap_or(1),
-                target_units_micro,
-                category: meta.category.clone(),
-                heuristic_unit_cents: heuristic_unit,
-                reference_unit_cents: reference_unit,
-                base_fvm_cents: fvm,
-            },
-        );
+        // Static untouched price-filter bounds matching derived dynamics
+        // collars and neutral-demand sale pressure (keyed by pricing rules).
+        let min_price = key.min_price_cents.max(1);
+        let anchor = seed_price.unwrap_or(1).max(min_price);
+        let collar_min_bps = i64::try_from(key.collar_min_bps)
+            .unwrap_or(3_500)
+            .clamp(1, 9_999);
+        let collar_max_bps = i64::try_from(key.collar_max_bps)
+            .unwrap_or(25_000)
+            .max(10_001);
+        let collar_min = crate::valuation::scale_bps(anchor, collar_min_bps).max(min_price);
+        let collar_max = crate::valuation::scale_bps(anchor, collar_max_bps).max(collar_min);
+        let target = (target_units_micro.max(1_000_000) / 1_000_000).max(1);
+        let shortage_ratio = target.saturating_sub(stock_i64).clamp(-target, target);
+        let supply_max = i64::try_from(key.supply_pressure_max_bps).unwrap_or(3_000);
+        let supply_term = mul_div_sat(supply_max, shortage_ratio, target.max(1));
+        let untouched_sale_bps = 10_000i64
+            .saturating_add(key.standard_markup_bps)
+            .saturating_add(supply_term)
+            .max(500);
+        let min_sale = key.min_sale_cents.max(1);
+        let untouched_sale_low_cents =
+            crate::vault::pricing::round_bps(collar_min, untouched_sale_bps.max(1)).max(min_sale);
+        let untouched_sale_high_cents =
+            crate::vault::pricing::round_bps(collar_max, untouched_sale_bps.max(1)).max(min_sale);
+        let index = entries.len();
+        entries.push(VaultVirtualSkuBaseline {
+            sku: sku.clone(),
+            state: intake_state,
+            base_stock: stock,
+            seed_price_cents: seed_price.unwrap_or(1),
+            has_seed: seed_price.is_some(),
+            target_units_micro,
+            category: meta.category.clone(),
+            collection: meta.collection.clone(),
+            tradable: catalog.sku_meta_is_tradable(meta),
+            untouched_sale_bps,
+            untouched_sale_low_cents,
+            untouched_sale_high_cents,
+            heuristic_unit_cents: heuristic_unit,
+            reference_unit_cents: reference_unit,
+            base_fvm_cents: fvm,
+        });
+        per_sku.insert(sku.clone(), index);
         entry.identified = entry.identified.saturating_add(1);
         entry.add_state(intake_state);
         entry.units = entry.units.saturating_add(stock);
@@ -749,6 +770,7 @@ fn build_vault_virtual_baseline(
         by_category,
         stock_fvm_total,
         per_sku,
+        entries,
     }
 }
 
@@ -799,34 +821,59 @@ fn compute_category_statuses_virtual<'a>(
     let mut acc: BTreeMap<String, CapAcc> = baseline.by_category.clone();
     let mut stock_fvm_total = baseline.stock_fvm_total;
     let total_skus = u64::try_from(catalog.skus.len()).unwrap_or(u64::MAX);
-    let mut touched: BTreeSet<&str> = BTreeSet::new();
-    for sku in vault.stock_units.keys() {
-        touched.insert(sku.as_str());
-    }
-    for sku in vault.skus.keys() {
-        touched.insert(sku.as_str());
-    }
-    for sku in market.skus.keys() {
-        touched.insert(sku.as_str());
-    }
-    for sku in touched {
-        let Some((_catalog_sku, meta)) = catalog.skus.get_key_value(sku) else {
+    // Single sorted three-way merge of sparse overrides replaces a BTreeSet
+    // allocation and per-SKU hash/BTree lookups for touched baseline rows.
+    let mut stock_iter = vault.stock_units.iter().peekable();
+    let mut vault_iter = vault.skus.iter().peekable();
+    let mut market_iter = market.skus.iter().peekable();
+    loop {
+        let next_key = stock_iter
+            .peek()
+            .map(|(sku, _)| sku.as_str())
+            .into_iter()
+            .chain(vault_iter.peek().map(|(sku, _)| sku.as_str()))
+            .chain(market_iter.peek().map(|(sku, _)| sku.as_str()))
+            .min();
+        let Some(next_key) = next_key else {
+            break;
+        };
+        let take_stock = stock_iter
+            .peek()
+            .is_some_and(|(sku, _)| sku.as_str() == next_key);
+        let take_vault = vault_iter
+            .peek()
+            .is_some_and(|(sku, _)| sku.as_str() == next_key);
+        let take_market = market_iter
+            .peek()
+            .is_some_and(|(sku, _)| sku.as_str() == next_key);
+        let stock_entry = if take_stock { stock_iter.next() } else { None };
+        let vault_entry = if take_vault { vault_iter.next() } else { None };
+        let market_entry = if take_market {
+            market_iter.next()
+        } else {
+            None
+        };
+        let sku = stock_entry
+            .map(|(sku, _)| sku.as_str())
+            .or_else(|| vault_entry.map(|(sku, _)| sku.as_str()))
+            .or_else(|| market_entry.map(|(sku, _)| sku.as_str()));
+        let Some(sku) = sku else {
             continue;
         };
-        if !catalog.sku_meta_is_retail_sellable(meta) {
+        let Some(base) = baseline.sku_baseline(sku) else {
             continue;
-        }
-        let supply_tier = market.supply_tiers.get(sku).copied();
-        let entry = acc.entry(meta.category.clone()).or_default();
+        };
+        let stock = stock_entry.map_or(base.base_stock, |(_, qty)| *qty);
+        let market_fvm = market_entry.map(|(_, state)| state.fvm_cents.max(1));
+        let override_state = vault_entry.map(|(_, state)| state.intake_state);
+        let entry = acc.entry(base.category.clone()).or_default();
         adjust_virtual_touched_sku(
-            market,
             rules,
-            seed,
-            sku,
-            meta,
-            supply_tier,
-            vault,
-            Some(entry),
+            base,
+            stock,
+            market_fvm,
+            override_state,
+            entry,
             &mut stock_fvm_total,
         );
     }
@@ -838,16 +885,20 @@ fn compute_category_statuses_virtual<'a>(
         if !catalog.sku_meta_is_retail_sellable(meta) {
             continue;
         }
-        let stock = vault.stock_units.get(sku).copied().unwrap_or_else(|| {
-            virtual_base_stock_with_tier_for_category(
-                seed,
-                &rules.vault,
-                sku,
-                meta.stackable,
-                &meta.category,
-                market.supply_tiers.get(sku).copied(),
-            )
-        });
+        let base_stock = baseline.sku_baseline(sku).map_or_else(
+            || {
+                virtual_base_stock_with_tier_for_category(
+                    seed,
+                    &rules.vault,
+                    sku,
+                    meta.stackable,
+                    &meta.category,
+                    market.supply_tiers.get(sku).copied(),
+                )
+            },
+            |base| base.base_stock,
+        );
+        let stock = vault.stock_units.get(sku).copied().unwrap_or(base_stock);
         rows.push((catalog_sku.as_str(), meta.category.as_str(), stock));
     }
     let reserve_cents = vault.house.treasury.reserve_cents;
@@ -872,15 +923,27 @@ impl crate::world::World {
     /// Current retail stock units for a SKU.
     #[must_use]
     pub fn vault_stock_units(&self, sku: &str) -> u64 {
-        if !self.is_sku_retail_sellable(sku) {
+        let Some(meta) = self.catalog.sku(sku) else {
+            return 0;
+        };
+        self.vault_stock_units_for_meta(sku, meta)
+    }
+
+    /// Current retail stock units for a SKU whose catalog metadata is already
+    /// in hand (avoids a duplicate catalog lookup).
+    #[must_use]
+    pub(crate) fn vault_stock_units_for_meta(
+        &self,
+        sku: &str,
+        meta: &crate::catalog_index::SkuMeta,
+    ) -> u64 {
+        if !self.catalog.sku_meta_is_retail_sellable(meta) {
             return 0;
         }
         if let Some(stock) = self.vault.stock_units.get(sku) {
             return *stock;
         }
-        if self.vault_virtual_stock_enabled()
-            && let Some(meta) = self.catalog.sku(sku)
-        {
+        if self.vault_virtual_stock_enabled() {
             let baseline =
                 cached_vault_virtual_baseline(&self.catalog, &self.market, &self.rules, self.seed);
             if let Some(base) = baseline.sku_baseline(sku) {

@@ -3,13 +3,13 @@
 //! real engine operations.
 
 use domain::enums::TradePlatform;
-use std::collections::BTreeSet;
 
 use domain::Wallet;
 
 use super::{BotFirm, fnv1a_local, regime_risk_multiplier_bps, regime_spread_multiplier_bps};
 use crate::market::OrderSide;
 use crate::market::requests::OrderRequest;
+use crate::util::FastHashSet;
 use crate::valuation::mul_div_sat;
 use crate::world::World;
 
@@ -288,51 +288,48 @@ impl World {
 
     pub(crate) fn bot_hot_skus(&self, limit: usize) -> Vec<String> {
         let now = self.world_time_ms;
-        let mut out: BTreeSet<String> = BTreeSet::new();
-        let mut boom_skus: BTreeSet<String> = BTreeSet::new();
+        let mut out: FastHashSet<&str> = FastHashSet::default();
+        let mut boom_skus: FastHashSet<&str> = FastHashSet::default();
         for boom in &self.world_events.active_booms {
             if boom.is_active_at(now) {
                 for sku in &boom.targets {
-                    boom_skus.insert(sku.clone());
+                    boom_skus.insert(sku.as_str());
                 }
             }
         }
-        for sku in &boom_skus {
-            out.insert(sku.clone());
-        }
-        let mut promo_skus: BTreeSet<String> = BTreeSet::new();
+        out.extend(boom_skus.iter().copied());
+        let mut promo_skus: FastHashSet<&str> = FastHashSet::default();
         for promo in &self.vault.promos {
             if promo.is_active(now) {
-                promo_skus.insert(promo.sku.clone());
+                promo_skus.insert(promo.sku.as_str());
             }
         }
-        for sku in &promo_skus {
-            out.insert(sku.clone());
-        }
+        out.extend(promo_skus.iter().copied());
         for entry in self.tape.entries.iter().rev().take(40) {
-            out.insert(entry.sku.clone());
+            out.insert(entry.sku.as_str());
         }
         for bot in self.bots.bots.values().filter(|bot| bot.is_active()) {
             for sku in bot.focus_skus.iter().take(2) {
-                out.insert(sku.clone());
+                out.insert(sku.as_str());
             }
         }
         for profile in self.profiles.iter().filter(|profile| !profile.retired) {
             for sku in &profile.watchlist {
-                out.insert(sku.clone());
+                out.insert(sku.as_str());
             }
         }
-        let mut hot: Vec<String> = out.into_iter().collect();
+        let mut hot: Vec<(&str, bool, bool)> = out
+            .into_iter()
+            .map(|sku| (sku, boom_skus.contains(sku), promo_skus.contains(sku)))
+            .collect();
         // Prefer active promos first then deterministic id order.
         hot.sort_by(|a, b| {
-            boom_skus
-                .contains(b)
-                .cmp(&boom_skus.contains(a))
-                .then_with(|| promo_skus.contains(b).cmp(&promo_skus.contains(a)))
-                .then_with(|| a.cmp(b))
+            b.1.cmp(&a.1)
+                .then_with(|| b.2.cmp(&a.2))
+                .then_with(|| a.0.cmp(b.0))
         });
         hot.truncate(limit.max(1));
-        hot
+        hot.into_iter().map(|(sku, _, _)| sku.to_string()).collect()
     }
 
     pub(crate) fn bot_buy_vault_sku(
@@ -427,3 +424,81 @@ mod market;
 mod models;
 mod orchestrate;
 mod strategy;
+
+#[cfg(test)]
+mod tests {
+    use domain::enums::Difficulty;
+
+    use crate::vault::state::Promo;
+    use crate::world::{World, initialize_new_world};
+    use crate::world_events::BoomRuntime;
+
+    const T0: i64 = 1_700_006_400_000;
+
+    fn test_world() -> World {
+        let (catalog, content) = crate::test_support::load_curated_catalog_and_content();
+        let config = content.config.clone();
+        initialize_new_world(&catalog, &content, &config, 730, T0).expect("world")
+    }
+
+    #[test]
+    fn bot_hot_skus_orders_booms_promos_then_skus_and_truncates() {
+        let mut world = test_world();
+        world.bots.make_mut().bots.clear();
+        world.tape.make_mut().entries.clear();
+        world.vault.make_mut().promos.clear();
+        world.world_events.make_mut().active_booms.clear();
+        world
+            .world_events
+            .make_mut()
+            .active_booms
+            .push(BoomRuntime {
+                id: "boom_test".to_string(),
+                targets: vec!["zz_boom".to_string(), "aa_boom".to_string()],
+                started_at_ms: T0 - 1,
+                ends_at_ms: T0 + 1_000_000,
+                ..BoomRuntime::default()
+            });
+        for sku in ["mm_promo", "zz_boom"] {
+            world.vault.make_mut().promos.push(Promo {
+                id: format!("promo_{sku}"),
+                kind: "clearance".to_string(),
+                sku: sku.to_string(),
+                discount_bps: 500,
+                qty_limit: 10,
+                qty_sold: 0,
+                start_at_ms: T0 - 1,
+                end_at_ms: T0 + 1_000_000,
+                created_at_ms: T0 - 1,
+                campaign_id: None,
+                campaign_kind: None,
+            });
+        }
+        let profile = world
+            .create_profile("Hot Watcher", Difficulty::Standard, None, T0)
+            .expect("profile")
+            .id;
+        world
+            .profile_mut(&profile)
+            .expect("profile")
+            .watchlist
+            .insert("bb_plain".to_string());
+        world
+            .profile_mut(&profile)
+            .expect("profile")
+            .watchlist
+            .insert("aa_plain".to_string());
+
+        assert_eq!(
+            world.bot_hot_skus(4),
+            vec!["zz_boom", "aa_boom", "mm_promo", "aa_plain"]
+        );
+        assert_eq!(world.bot_hot_skus(2), vec!["zz_boom", "aa_boom"]);
+        assert_eq!(
+            world.bot_hot_skus(24),
+            world.bot_hot_skus(24),
+            "hot SKU list must be deterministic"
+        );
+        assert_eq!(world.bot_hot_skus(0).len(), 1);
+    }
+}

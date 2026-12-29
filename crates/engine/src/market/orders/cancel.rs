@@ -178,23 +178,63 @@ impl crate::world::World {
     /// order rested; leaving that bid executable would create a Vault-ask ->
     /// automated-bid riskless loop.
     pub(crate) fn cancel_overpriced_automated_buy_orders_tick(&mut self, now_ms: i64) {
+        let promo_index =
+            (now_ms == self.world_time_ms).then(|| self.active_promo_discount_index_at(now_ms));
         let skus: Vec<String> = self.market.book_index.indexed_skus().cloned().collect();
         for sku in skus {
-            self.cancel_overpriced_automated_buy_orders_core(&sku, now_ms);
+            self.cancel_overpriced_automated_buy_orders_core_with_index(
+                &sku,
+                now_ms,
+                promo_index.as_ref(),
+            );
         }
     }
 
-    fn cancel_overpriced_automated_buy_orders_core(&mut self, sku: &str, now_ms: i64) {
-        let has_buy_levels = self
-            .market
+    /// Whether `sku` has at least one open, non-iceberg automated order on
+    /// `side`. Used to skip cross-venue pricing work when a cancel sweep has
+    /// nothing it could cancel.
+    fn has_open_automated_order_on_side(&self, sku: &str, side: OrderSide) -> bool {
+        self.market
             .book_index
-            .side_levels(sku, OrderSide::Buy)
-            .is_some_and(|levels| !levels.is_empty());
-        if !has_buy_levels {
+            .side_levels(sku, side)
+            .is_some_and(|levels| {
+                levels.values().any(|level| {
+                    level.orders.iter().any(|queued| {
+                        self.market
+                            .orders
+                            .get(&queued.order_id)
+                            .is_some_and(|order| {
+                                order.status.is_open()
+                                    && order.iceberg_id.is_none()
+                                    && self.is_automated_market_actor(&order.owner_id)
+                            })
+                    })
+                })
+            })
+    }
+
+    fn cancel_overpriced_automated_buy_orders_core_with_index(
+        &mut self,
+        sku: &str,
+        now_ms: i64,
+        promo_index: Option<&crate::vault::promos::ActivePromoDiscountIndex>,
+    ) {
+        if !self.has_open_automated_order_on_side(sku, OrderSide::Buy) {
             return;
         }
-        let retail_ask = crate::vault::pricing::effective_retail_ask_cents(self, sku);
-        let promo_cap = crate::vault::promos::PromoBuyCap::for_sku(self, sku, now_ms);
+        let (retail_ask, promo_cap) = if let Some(index) = promo_index {
+            crate::vault::pricing::automated_buy_caps_with_promo_discount(
+                self,
+                sku,
+                now_ms,
+                index.discount_bps(sku),
+            )
+        } else {
+            crate::vault::pricing::automated_buy_caps(self, sku, now_ms)
+        };
+        if retail_ask.is_none() && promo_cap.is_noop() {
+            return;
+        }
         let mut ids: Vec<(String, String)> = Vec::new();
         if let Some(levels) = self.market.book_index.side_levels(sku, OrderSide::Buy) {
             for (price, level) in levels {
@@ -234,20 +274,33 @@ impl crate::world::World {
         sku: &str,
         now_ms: i64,
     ) {
-        self.cancel_overpriced_automated_buy_orders_core(sku, now_ms);
+        self.cancel_overpriced_automated_buy_orders_core_with_index(sku, now_ms, None);
     }
 
     /// Tick sweep: cancels automated resting sell orders priced below the
     /// current Vault buyback quote, removing any stale venue-ask -> Vault
     /// buyback riskless loop after a fast upward buyback/reference move.
     pub(crate) fn cancel_undervalued_automated_sell_orders_tick(&mut self, now_ms: i64) {
+        let promo_index = self.active_promo_discount_index_at(self.world_time_ms);
+        let buyback_context = crate::vault::pricing::BuybackPricingContext::new(self);
         let skus: Vec<String> = self.market.book_index.indexed_skus().cloned().collect();
         for sku in skus {
-            self.cancel_undervalued_automated_sell_orders_core(&sku, now_ms);
+            self.cancel_undervalued_automated_sell_orders_core_with_index(
+                &sku,
+                now_ms,
+                Some(&promo_index),
+                Some(&buyback_context),
+            );
         }
     }
 
-    fn cancel_undervalued_automated_sell_orders_core(&mut self, sku: &str, now_ms: i64) {
+    fn cancel_undervalued_automated_sell_orders_core_with_index(
+        &mut self,
+        sku: &str,
+        now_ms: i64,
+        promo_index: Option<&crate::vault::promos::ActivePromoDiscountIndex>,
+        buyback_context: Option<&crate::vault::pricing::BuybackPricingContext>,
+    ) {
         if self
             .market
             .book_index
@@ -256,10 +309,18 @@ impl crate::world::World {
         {
             return;
         }
-        let Ok(quote) = crate::vault::pricing::sku_quote(self, sku, None) else {
-            return;
+        let buyback = if let (Some(index), Some(context)) = (promo_index, buyback_context) {
+            crate::vault::pricing::effective_buyback_cents_with_context(
+                self,
+                sku,
+                index.discount_bps(sku),
+                context,
+            )
+            .filter(|value| *value > 0)
+        } else {
+            crate::vault::pricing::effective_buyback_cents(self, sku).filter(|value| *value > 0)
         };
-        let Some(buyback) = quote.buyback_cents.filter(|value| *value > 0) else {
+        let Some(buyback) = buyback else {
             return;
         };
         let mut ids: Vec<(String, String)> = Vec::new();
@@ -297,7 +358,7 @@ impl crate::world::World {
         sku: &str,
         now_ms: i64,
     ) {
-        self.cancel_undervalued_automated_sell_orders_core(sku, now_ms);
+        self.cancel_undervalued_automated_sell_orders_core_with_index(sku, now_ms, None, None);
     }
 
     /// Bulk promo tick sweep: cancels every open bot buy order above its SKU

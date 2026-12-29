@@ -44,6 +44,7 @@ pub struct FvmTarget {
 
 /// Integer `a * b / c` with half-up rounding, saturating on overflow.
 #[must_use]
+#[inline]
 pub fn mul_div_sat(a: i64, b: i64, c: i64) -> i64 {
     if c <= 0 {
         return 0;

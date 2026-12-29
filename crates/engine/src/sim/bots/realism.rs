@@ -668,25 +668,20 @@ impl World {
         }
         let mut changed = 0usize;
         for firm_id in ids {
-            let Some(bot_snapshot) = self.bots.bots.get(&firm_id).cloned() else {
+            let Some(bot) = self.bots.bots.get(&firm_id) else {
                 continue;
             };
-            let realized_delta = bot_snapshot
-                .realized_pnl_cents
-                .saturating_sub(bot_snapshot.last_reputation_realized_pnl_cents);
-            let edge_bps = mul_div_sat(
-                realized_delta,
-                10_000,
-                bot_snapshot.initial_capital_cents.max(1),
-            )
-            .clamp(-2_000, 2_000);
-            let rep_decayed = bot_snapshot.reputation.saturating_sub(mul_div_sat(
-                bot_snapshot.reputation,
-                500,
-                10_000,
-            ));
-            let trust_decayed = bot_snapshot.trust_bps.saturating_sub(mul_div_sat(
-                bot_snapshot.trust_bps.saturating_sub(NEUTRAL_TRUST_BPS),
+            let realized_pnl_cents = bot.realized_pnl_cents;
+            let last_realized = bot.last_reputation_realized_pnl_cents;
+            let initial_capital_cents = bot.initial_capital_cents;
+            let reputation = bot.reputation;
+            let trust_bps = bot.trust_bps;
+            let realized_delta = realized_pnl_cents.saturating_sub(last_realized);
+            let edge_bps = mul_div_sat(realized_delta, 10_000, initial_capital_cents.max(1))
+                .clamp(-2_000, 2_000);
+            let rep_decayed = reputation.saturating_sub(mul_div_sat(reputation, 500, 10_000));
+            let trust_decayed = trust_bps.saturating_sub(mul_div_sat(
+                trust_bps.saturating_sub(NEUTRAL_TRUST_BPS),
                 500,
                 10_000,
             ));
@@ -775,19 +770,18 @@ impl World {
         }
         let mut changes = 0usize;
         for firm_id in ids {
-            let Some(bot) = self.bots.bots.get(&firm_id).cloned() else {
+            let Some(bot) = self.bots.bots.get_mut(&firm_id) else {
                 continue;
             };
-            if let Some(stored) = self.bots.bots.get_mut(&firm_id) {
-                stored.last_career_review_day = Some(day);
-            }
+            bot.last_career_review_day = Some(day);
             let tier = bot.career_tier.max(1);
+            let reputation = bot.reputation;
+            let trust_bps = bot.trust_bps;
             let promote = tier < MAX_CAREER_TIER
-                && (bot.reputation >= 200_i64.saturating_mul(i64::from(tier))
-                    || bot.trust_bps >= 6_500_i64.saturating_add(400 * i64::from(tier)));
+                && (reputation >= 200_i64.saturating_mul(i64::from(tier))
+                    || trust_bps >= 6_500_i64.saturating_add(400 * i64::from(tier)));
             let demote = tier > 1
-                && (bot.reputation <= -200_i64.saturating_mul(i64::from(tier))
-                    || bot.trust_bps <= 2_000);
+                && (reputation <= -200_i64.saturating_mul(i64::from(tier)) || trust_bps <= 2_000);
             let event = if promote {
                 self.promote_agent(&firm_id, now_ms)
             } else if demote {
