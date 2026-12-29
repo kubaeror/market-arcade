@@ -374,6 +374,73 @@ fn raw_noise_at_phase(params: &NoiseWaveParams, phase_ms: i64) -> (i64, i64, i64
     )
 }
 
+/// Reusable pure inputs for evaluating many untouched SKUs without touching the
+/// process-local derived-state caches (used by bulk analyst consensus passes,
+/// where per-SKU locking and bounded cache thrash dominate).
+pub(crate) struct DerivedBaselineContext<'a> {
+    world_seed: u64,
+    tick_ms: i64,
+    world_time_ms: i64,
+    created_at_ms: i64,
+    phase_ms: i64,
+    active_speed: u64,
+    config: &'a SimulationVolatilityConfig,
+    min_price_cents: i64,
+    tick: u64,
+}
+
+impl<'a> DerivedBaselineContext<'a> {
+    pub(crate) fn for_world(world: &'a World) -> Self {
+        let tick_ms = world.rules.tick_ms.max(1);
+        Self {
+            world_seed: world.seed,
+            tick_ms,
+            world_time_ms: world.world_time_ms,
+            created_at_ms: world.created_at_ms,
+            phase_ms: world.effective_dynamics_phase_ms(),
+            active_speed: world.market_active_speed(),
+            config: &world.rules.simulation.volatility,
+            min_price_cents: world.rules.valuation.reference.min_price_cents,
+            tick: u64::try_from(world.world_time_ms.div_euclid(tick_ms)).unwrap_or(0),
+        }
+    }
+
+    /// Exact untouched-SKU FVM value matching `World::sku_fvm_cents` for a SKU
+    /// without a materialized `market.skus` entry. `noise_cache` must be local to
+    /// one worker so the evaluation needs no shared locks.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn untouched_fvm_cents(
+        &self,
+        sku: &str,
+        seed_price_cents: i64,
+        liquidity_tier: &str,
+        supply_tier: Option<SupplyTier>,
+        pressure_bps: i64,
+        event_shock_bps: i64,
+        noise_cache: &mut DerivedNoiseCache,
+    ) -> i64 {
+        let inputs = DerivedMarketInputs {
+            world_seed: self.world_seed,
+            sku,
+            seed_price_cents,
+            liquidity_tier,
+            supply_tier,
+            tick: self.tick,
+            tick_ms: self.tick_ms,
+            world_time_ms: self.world_time_ms,
+            created_at_ms: self.created_at_ms,
+            speed_phase_ms: self.phase_ms,
+            active_speed: self.active_speed,
+            config: self.config,
+            min_price_cents: self.min_price_cents,
+            touched: None,
+            pressure_bps,
+            event_shock_bps,
+        };
+        derived_market_state_with_origin_cache(&inputs, Some(noise_cache)).fvm_cents
+    }
+}
+
 /// Computes the deterministic derived market state in O(1) with no mutation.
 #[must_use]
 pub fn derived_market_state(inputs: &DerivedMarketInputs<'_>) -> DerivedMarketState {

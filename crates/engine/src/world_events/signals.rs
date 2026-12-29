@@ -18,6 +18,7 @@ use super::state::{
     SignalRecord, SignalStream, SignalView, WireEntry, WorldEvent,
 };
 use crate::sim::bots::{AgentSignalKind, AgentSignalMemory};
+use crate::util::FastHashMap;
 use crate::world::World;
 
 const MAX_EVENT_SIGNAL_TARGETS: usize = 8;
@@ -831,48 +832,65 @@ impl World {
             .map_or_else(Vec::new, |bot| bot.model_state.signal_memory.clone())
     }
 
-    /// Public event/news shock hook in bps for derived market pricing (T40/T53).
-    /// Reads only active, already-started events; unrevealed future events never
-    /// contribute.
-    #[must_use]
-    pub fn event_shock_bps_for_sku(&self, sku: &str) -> i64 {
+    fn refresh_event_shock_cache(&self, cache: &mut crate::transient_cache::EventShockCache) {
         let now = self.world_time_ms;
         let epoch = (
             now,
             self.world_events.lineage(),
             self.world_events.generation(),
         );
+        if cache.epoch == Some(epoch) {
+            return;
+        }
+        cache.by_sku.clear();
+        cache.epoch = Some(epoch);
+        for event in &self.world_events.events {
+            if !event.is_active(now) {
+                continue;
+            }
+            let contribution = event
+                .effects
+                .reference_shock_bps
+                .saturating_add(event.effects.demand_bps / EVENT_SHOCK_DEMAND_DIVISOR);
+            if contribution == 0 {
+                continue;
+            }
+            for (index, target) in event.targets.iter().enumerate() {
+                if event.targets[..index].iter().any(|seen| seen == target) {
+                    continue;
+                }
+                let entry = cache.by_sku.entry(target.clone()).or_insert(0);
+                *entry = entry.saturating_add(contribution);
+            }
+        }
+        for value in cache.by_sku.values_mut() {
+            *value = scale_event_shock_bps(*value);
+        }
+    }
+
+    /// Public event/news shock hook in bps for derived market pricing (T40/T53).
+    /// Reads only active, already-started events; unrevealed future events never
+    /// contribute.
+    #[must_use]
+    pub fn event_shock_bps_for_sku(&self, sku: &str) -> i64 {
         let mut cache = self
             .transient_caches
             .event_shock
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        if cache.epoch != Some(epoch) {
-            cache.by_sku.clear();
-            cache.epoch = Some(epoch);
-            for event in &self.world_events.events {
-                if !event.is_active(now) {
-                    continue;
-                }
-                let contribution = event
-                    .effects
-                    .reference_shock_bps
-                    .saturating_add(event.effects.demand_bps / EVENT_SHOCK_DEMAND_DIVISOR);
-                if contribution == 0 {
-                    continue;
-                }
-                for (index, target) in event.targets.iter().enumerate() {
-                    if event.targets[..index].iter().any(|seen| seen == target) {
-                        continue;
-                    }
-                    let entry = cache.by_sku.entry(target.clone()).or_insert(0);
-                    *entry = entry.saturating_add(contribution);
-                }
-            }
-            for value in cache.by_sku.values_mut() {
-                *value = scale_event_shock_bps(*value);
-            }
-        }
+        self.refresh_event_shock_cache(&mut cache);
         cache.by_sku.get(sku).copied().unwrap_or(0)
+    }
+
+    /// Snapshot of the current active-event shock map for lock-free bulk reads
+    /// (analyst consensus passes). Values match `event_shock_bps_for_sku`.
+    pub(crate) fn event_shock_bps_map(&self) -> FastHashMap<String, i64> {
+        let mut cache = self
+            .transient_caches
+            .event_shock
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        self.refresh_event_shock_cache(&mut cache);
+        cache.by_sku.clone()
     }
 }
