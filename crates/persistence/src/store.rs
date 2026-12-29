@@ -7,9 +7,10 @@ use engine::world::World;
 use serde_json::Value;
 use tokio::sync::Mutex;
 
+use crate::canonical::{CanonicalJson, canonical_world_bytes};
 use crate::codec::{
-    CodecError, decode_snapshot_value, decode_world_snapshot, encode_snapshot_envelope,
-    inspect_snapshot,
+    CodecError, decode_snapshot_value, decode_world_snapshot, encode_canonical_envelope,
+    encode_canonical_envelope_with_hash, encode_snapshot_envelope, inspect_snapshot,
 };
 use crate::delta::{StoredDelta, apply_delta_to_value, inspect_delta};
 use crate::error::StoreError;
@@ -76,17 +77,80 @@ impl StoredWorld {
         })
     }
 
-    /// Builds a stored snapshot directly from an engine [`World`].
+    /// Builds a stored snapshot directly from an engine [`World`] using the
+    /// direct canonical JSON encoder (no intermediate [`Value`] tree).
     ///
     /// # Errors
     ///
     /// Returns [`StoreError::InvalidSnapshot`] when serialization fails or a
     /// structured codec error when the envelope cannot be encoded.
     pub fn from_world(world: &World, saved_at_ms: i64) -> Result<Self, StoreError> {
-        let state = world
-            .to_snapshot_value()
+        Self::from_world_canonical(world, saved_at_ms)
+    }
+
+    /// Builds a stored snapshot from precomputed canonical world JSON bytes
+    /// and fingerprint, avoiding a second serialization pass.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::InvalidSnapshot`] when the revision is non-positive
+    /// or a structured codec error when the envelope cannot be encoded.
+    pub fn from_world_canonical_json(
+        world: &World,
+        canonical: &CanonicalJson,
+        saved_at_ms: i64,
+    ) -> Result<Self, StoreError> {
+        if world.revision == 0 {
+            return Err(StoreError::InvalidSnapshot(
+                "snapshot has no positive integer revision".into(),
+            ));
+        }
+        let (encoded, meta) = encode_canonical_envelope(
+            &canonical.bytes,
+            canonical.fingerprint,
+            world.schema_version,
+            world.revision,
+        )?;
+        Ok(Self {
+            revision: world.revision,
+            saved_at_ms,
+            state: encoded,
+            format_version: meta.format_version,
+            codec: meta.codec,
+            schema_version: meta.schema_version,
+            uncompressed_bytes: meta.uncompressed_len,
+            fingerprint: meta.fingerprint,
+            checksum: meta.checksum,
+        })
+    }
+
+    /// Builds a stored snapshot directly from canonical world JSON.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::InvalidSnapshot`] when serialization fails or a
+    /// structured codec error when the envelope cannot be encoded.
+    pub fn from_world_canonical(world: &World, saved_at_ms: i64) -> Result<Self, StoreError> {
+        if world.revision == 0 {
+            return Err(StoreError::InvalidSnapshot(
+                "snapshot has no positive integer revision".into(),
+            ));
+        }
+        let bytes = canonical_world_bytes(world)
             .map_err(|err| StoreError::InvalidSnapshot(err.to_string()))?;
-        Self::from_world_value(state, saved_at_ms)
+        let (encoded, meta) =
+            encode_canonical_envelope_with_hash(&bytes, world.schema_version, world.revision)?;
+        Ok(Self {
+            revision: world.revision,
+            saved_at_ms,
+            state: encoded,
+            format_version: meta.format_version,
+            codec: meta.codec,
+            schema_version: meta.schema_version,
+            uncompressed_bytes: meta.uncompressed_len,
+            fingerprint: meta.fingerprint,
+            checksum: meta.checksum,
+        })
     }
 
     /// Rebuilds a stored snapshot from persisted envelope bytes, validating

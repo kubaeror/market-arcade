@@ -11,7 +11,7 @@
 mod common;
 
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::time::Duration;
 
 use async_trait::async_trait;
@@ -49,10 +49,14 @@ struct ControlledStore {
     conflict_stored: AtomicU64,
     block_next: AtomicBool,
     block_replace_next: AtomicBool,
+    block_next_journal_len: AtomicBool,
+    journal_len_value: AtomicUsize,
     entered: tokio::sync::Notify,
     replace_entered: tokio::sync::Notify,
+    journal_len_entered: tokio::sync::Notify,
     allow: Semaphore,
     allow_replace: Semaphore,
+    allow_journal_len: Semaphore,
 }
 
 impl Default for ControlledStore {
@@ -69,10 +73,14 @@ impl Default for ControlledStore {
             conflict_stored: AtomicU64::new(0),
             block_next: AtomicBool::new(false),
             block_replace_next: AtomicBool::new(false),
+            block_next_journal_len: AtomicBool::new(false),
+            journal_len_value: AtomicUsize::new(0),
             entered: tokio::sync::Notify::new(),
             replace_entered: tokio::sync::Notify::new(),
+            journal_len_entered: tokio::sync::Notify::new(),
             allow: Semaphore::new(0),
             allow_replace: Semaphore::new(0),
+            allow_journal_len: Semaphore::new(0),
         }
     }
 }
@@ -125,6 +133,24 @@ impl ControlledStore {
 
     fn release_blocked_save(&self) {
         self.allow.add_permits(1);
+    }
+
+    fn set_journal_len(&self, len: usize) {
+        self.journal_len_value.store(len, Ordering::SeqCst);
+    }
+
+    fn block_next_journal_len(&self) {
+        self.block_next_journal_len.store(true, Ordering::SeqCst);
+    }
+
+    async fn wait_for_blocked_journal_len(&self) {
+        tokio::time::timeout(Duration::from_secs(5), self.journal_len_entered.notified())
+            .await
+            .expect("store journal_len was entered");
+    }
+
+    fn release_blocked_journal_len(&self) {
+        self.allow_journal_len.add_permits(1);
     }
 
     async fn peek(&self) -> Option<StoredWorld> {
@@ -196,6 +222,19 @@ impl WorldStore for ControlledStore {
 
     async fn clear(&self) -> Result<(), StoreError> {
         self.inner.clear().await
+    }
+
+    async fn journal_len(&self) -> Result<usize, StoreError> {
+        if self.block_next_journal_len.swap(false, Ordering::SeqCst) {
+            self.journal_len_entered.notify_one();
+            let permit = self
+                .allow_journal_len
+                .acquire()
+                .await
+                .expect("blocked journal_len release permit");
+            permit.forget();
+        }
+        Ok(self.journal_len_value.load(Ordering::SeqCst))
     }
 }
 
@@ -542,6 +581,112 @@ async fn stale_coalesced_tick_save_is_dropped_and_retries_latest_without_degradi
     assert_eq!(stats.save_skipped_stale, 1);
     assert_eq!(stats.save_failed, 0);
     assert_eq!(stats.save_succeeded, 1);
+}
+
+#[tokio::test]
+async fn stale_coalesced_tick_serialized_off_save_lock_is_dropped_for_newer_commit() {
+    let store = Arc::new(ControlledStore::default());
+    // A non-empty journal at bootstrap leaves the cached fingerprint unknown
+    // while the saved marker still matches the world. That forces the tick
+    // snapshot through preparation (using a volatile revision bump) even
+    // though the world itself has not changed yet.
+    store.set_journal_len(1);
+    let (_app, state) = app_with_store(store.clone(), 316, Some(1500)).await;
+    let baseline_revision = state.world.lock().await.revision;
+    let saves_before = store.save_calls();
+
+    state.request_tick_persist();
+    store.block_next_journal_len();
+    let flush = {
+        let state = state.clone();
+        tokio::spawn(async move { state.flush_tick_persist_if_due(1_000_000).await })
+    };
+    store.wait_for_blocked_journal_len().await;
+
+    // The tick capture already happened and released `save_lock`; newer
+    // commits must be able to persist while tick encoding is still gated.
+    let first = tokio::time::timeout(
+        Duration::from_secs(5),
+        state.commit_mutation(|world| {
+            world.world_time_ms = world.world_time_ms.saturating_add(11);
+            world.last_clock_real_ms = world.last_clock_real_ms.saturating_add(11);
+            world.revision = world.revision.saturating_add(1);
+            Ok(())
+        }),
+    )
+    .await
+    .expect("concurrent commit must not wait for tick serialization")
+    .expect("first concurrent commit persists");
+    assert_eq!(first.1, baseline_revision + 1);
+
+    let second = tokio::time::timeout(
+        Duration::from_secs(5),
+        state.commit_mutation(|world| {
+            world.world_time_ms = world.world_time_ms.saturating_add(17);
+            world.last_clock_real_ms = world.last_clock_real_ms.saturating_add(17);
+            world.revision = world.revision.saturating_add(1);
+            Ok(())
+        }),
+    )
+    .await
+    .expect("second concurrent commit must not wait for tick serialization")
+    .expect("second concurrent commit persists");
+    let mutation_revision = second.1;
+    let mutation_world_time = second.2;
+    assert_eq!(mutation_revision, baseline_revision + 2);
+    assert_eq!(store.save_calls(), saves_before + 2);
+
+    store.release_blocked_journal_len();
+    let outcome = tokio::time::timeout(Duration::from_secs(5), flush)
+        .await
+        .expect("tick flush completes")
+        .expect("tick task")
+        .expect("tick flush due")
+        .expect("stale tick is handled");
+    assert!(
+        matches!(
+            outcome,
+            PersistOutcome::Stale {
+                attempted,
+                stored: Some(stored),
+            } if attempted == baseline_revision + 1 && stored == mutation_revision
+        ),
+        "{outcome:?}"
+    );
+    assert!(
+        state.tick_persist_pending(),
+        "stale off-lock tick snapshot must re-arm pending"
+    );
+    assert_eq!(
+        store.save_calls(),
+        saves_before + 2,
+        "stale tick must be dropped before attempting a store write"
+    );
+    let stored = assert_store_matches_live(&state, &store).await;
+    assert_eq!(stored.revision, mutation_revision);
+    assert_eq!(
+        stored.decoded_value().expect("decode stored snapshot")["world_time_ms"],
+        json!(mutation_world_time)
+    );
+    let stats = state.persistence_metrics();
+    assert_eq!(stats.save_skipped_stale, 1, "{stats:?}");
+    assert_eq!(stats.save_failed, 0, "{stats:?}");
+
+    // The re-armed pending flag lets the next cadence observe the already
+    // persisted newer world without another store write.
+    store.set_journal_len(0);
+    let retried = state
+        .flush_tick_persist_if_due(1_001_500)
+        .await
+        .expect("retry due")
+        .expect("retry succeeds");
+    assert!(
+        matches!(retried, PersistOutcome::Unchanged(rev) if rev == mutation_revision),
+        "{retried:?}"
+    );
+    assert!(!state.tick_persist_pending());
+    assert_eq!(store.save_calls(), saves_before + 2);
+    assert_store_matches_live(&state, &store).await;
 }
 
 #[tokio::test]

@@ -784,9 +784,12 @@ Snapshot save/load and tick performance are measured in release mode by
   mutex. `serde_json` value conversion, streaming FNV-1a fingerprinting/byte
   counting and `StoredWorld` construction run on Tokio's blocking pool
   (`tokio::task::spawn_blocking`) and the store write is awaited without the
-  world mutex. The save/commit lock (`save_lock`) still serializes mutations,
-  idle/catch-up saves and coalesced tick saves so snapshots cannot overlap or
-  overwrite newer revisions; reads only take the world mutex.
+  world mutex. Coalesced tick snapshots release `save_lock` after capture and
+  run the unchanged check, canonical serialization and compression without it,
+  then re-acquire `save_lock` for the final stale-revision check, store write
+  and bookkeeping. The save/commit lock still serializes mutations,
+  idle/catch-up saves and those final coalesced tick writes so snapshots cannot
+  overlap or overwrite newer revisions; reads only take the world mutex.
 - **Immediate vs coalesced durability:** HTTP mutations
   (`commit_mutation`/`commit_mutation_if`/`commit_idempotent_mutation`),
   idle-session end, operator reset, catch-up checkpoints (every 200 ticks) and
@@ -798,23 +801,25 @@ Snapshot save/load and tick performance are measured in release mode by
   pending memory is O(1) and no saves overlap. A crash can therefore lose at
   most the tick-only interval window, while commands/session state remain
   durable immediately. The production worker reads the wall clock **after**
-  acquiring `save_lock` (so lock contention cannot record a stale cadence
-  timestamp); deterministic tests pass an explicit fake timestamp to
-  `flush_tick_persist_if_due`. `start_tick_persist_worker` is guarded against
-  duplicate starts and is terminal after shutdown; background workers are
-  spawned only after the listener binds so bind failure leaves none detached.
+  the pending/due check and records the attempt before lock/serialization waits
+  (so contention cannot record a stale cadence timestamp); deterministic tests
+  pass an explicit fake timestamp to `flush_tick_persist_if_due`.
+  `start_tick_persist_worker` is guarded against duplicate starts and is
+  terminal after shutdown; background workers are spawned only after the
+  listener binds so bind failure leaves none detached.
 - **Failures and stale saves:** a failed coalesced tick save marks
   `persistence: "failed"` (readiness 503) and re-arms the pending flag with
   bounded exponential backoff (the configured cadence for the first retry,
   then doubling up to 30 s; the first consecutive failure logs at `warn`, later
   retries at `debug`). Readiness stays failed until a save succeeds; a later
   successful save clears it and resets the backoff. A coalesced tick save that
-  hits an optimistic `RevisionConflict` is treated as stale (recorded as
-  `save_skipped_stale`, not a failure): it never surfaces to clients,
-  never degrades readiness, advances the last-saved revision to the store's
-  newer revision and re-arms pending so the next cadence writes the latest
-  world with a fresh revision. Mutation conflicts/failures still return `500`
-  and roll back the trial.
+  loses a revision race is treated as stale (recorded as `save_skipped_stale`,
+  not a failure): either its post-serialization revision re-check finds a newer
+  saved revision or the store returns an optimistic `RevisionConflict`. It
+  never surfaces to clients, never degrades readiness, keeps/advances the
+  last-saved revision to the newer durable revision and re-arms pending so the
+  next cadence writes the latest world with a fresh revision. Mutation
+  conflicts/failures still return `500` and roll back the trial.
 - **Readiness and cancellation ordering:** every readiness marker update
   (`mark_persistence_ok`/`mark_persistence_failed`) and last-saved bookkeeping
   write runs while `save_lock` is held, including `replace_world` (no marker
