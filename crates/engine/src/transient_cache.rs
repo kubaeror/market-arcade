@@ -9,6 +9,7 @@ use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::fmt;
 use std::sync::Mutex;
 
+use crate::util::FastHashMap;
 use crate::valuation::dynamics::{
     DerivedMarketState, DerivedNoiseCache, derived_market_state_with_origin_cache,
 };
@@ -18,9 +19,19 @@ use crate::world::World;
 #[derive(Default)]
 pub(crate) struct TransientCaches {
     derived_markets: Mutex<DerivedMarketCache>,
+    derived_history: Mutex<DerivedHistoryCache>,
     derived_noise_origins: Mutex<DerivedNoiseCache>,
     pub(crate) npc_tape: Mutex<crate::world_events::rivals::npc::RivalryTapeCache>,
     regime_tape: Mutex<RegimeTapeCache>,
+    /// Cached active-event target shock sum keyed by `(world_time_ms,
+    /// world_events lineage, world_events generation)`.
+    pub(crate) event_shock: Mutex<EventShockCache>,
+}
+
+#[derive(Default)]
+pub(crate) struct EventShockCache {
+    pub(crate) epoch: Option<(i64, u64, u64)>,
+    pub(crate) by_sku: FastHashMap<String, i64>,
 }
 
 struct RegimeTapeContribution {
@@ -168,6 +179,16 @@ struct DerivedMarketEntry {
 #[derive(Default)]
 struct DerivedMarketCache {
     epoch: Option<(i64, u64, u64, u64)>,
+    by_sku: HashMap<String, Vec<DerivedMarketEntry>>,
+}
+
+/// Historical-phase derived market cache (index 24h/7d comparisons). Unlike
+/// the current-phase cache it is not cleared every phase; entries are keyed by
+/// every formula input in [`DerivedMarketKey`] and recency-bounded per SKU so
+/// constant historical phases (e.g. pre-ramp 7d) hit across ticks.
+#[derive(Default)]
+struct DerivedHistoryCache {
+    epoch: Option<(u64, u64, u64)>,
     by_sku: HashMap<String, Vec<DerivedMarketEntry>>,
 }
 
@@ -422,6 +443,107 @@ impl World {
             }
             let entries = cache.by_sku.entry(sku.to_string()).or_default();
             if entries.len() >= 8 {
+                entries.remove(0);
+            }
+            entries.push(DerivedMarketEntry { key, value });
+        }
+        value
+    }
+
+    /// Cached derived state for an explicit historical phase/time (used by the
+    /// index's 24h/7d comparison lookups). Keyed by every input consumed by
+    /// the pure formula; `touched`/`seed_override` are always `None` here.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn cached_derived_history_state_for_seed(
+        &self,
+        sku: &str,
+        phase_ms: i64,
+        seed: &crate::market::SeedInfo,
+        world_time_ms: i64,
+        tick: u64,
+    ) -> DerivedMarketState {
+        let tick_ms = self.rules.tick_ms.max(1);
+        let active_speed = self.market_active_speed();
+        let rules_generation = self.rules.generation();
+        let key = DerivedMarketKey {
+            seed: self.seed,
+            rules_generation,
+            seed_price_cents: seed.seed_price_cents,
+            min_price_cents: self.rules.valuation.reference.min_price_cents,
+            tick_ms,
+            phase_ms,
+            active_speed,
+            liquidity_tier: match seed.liquidity_tier.as_str() {
+                "high" => 0,
+                "medium" => 1,
+                "low" => 2,
+                _ => 3,
+            },
+            supply_tier: self.market.supply_tiers.get(sku).copied(),
+            pressure_bps: self
+                .supply_ledger_pressure_bps(sku)
+                .saturating_add(self.fundamental_pressure_bps(sku)),
+            event_shock_bps: self.event_shock_bps_for_sku(sku),
+            touched_reference_cents: None,
+            touched_fvm_cents: None,
+        };
+        let epoch = (active_speed, rules_generation, self.seed);
+        {
+            let mut cache = self
+                .transient_caches
+                .derived_history
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            if cache.epoch != Some(epoch) {
+                cache.by_sku.clear();
+                cache.epoch = Some(epoch);
+            }
+            if let Some(entries) = cache.by_sku.get_mut(sku)
+                && let Some(position) = entries.iter().position(|entry| entry.key == key)
+            {
+                let entry = entries.remove(position);
+                let value = entry.value;
+                entries.push(entry);
+                return value;
+            }
+        }
+        let inputs = crate::valuation::dynamics::DerivedMarketInputs {
+            world_seed: self.seed,
+            sku,
+            seed_price_cents: key.seed_price_cents,
+            liquidity_tier: seed.liquidity_tier.as_str(),
+            supply_tier: key.supply_tier,
+            tick,
+            tick_ms,
+            world_time_ms,
+            created_at_ms: self.created_at_ms,
+            speed_phase_ms: phase_ms,
+            active_speed,
+            config: &self.rules.simulation.volatility,
+            min_price_cents: key.min_price_cents,
+            touched: None,
+            pressure_bps: key.pressure_bps,
+            event_shock_bps: key.event_shock_bps,
+        };
+        let value = {
+            let mut origins = self
+                .transient_caches
+                .derived_noise_origins
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            derived_market_state_with_origin_cache(&inputs, Some(&mut origins))
+        };
+        let mut cache = self
+            .transient_caches
+            .derived_history
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if cache.epoch == Some(epoch) {
+            if cache.by_sku.len() >= 16_384 && !cache.by_sku.contains_key(sku) {
+                cache.by_sku.clear();
+            }
+            let entries = cache.by_sku.entry(sku.to_string()).or_default();
+            if entries.len() >= 4 {
                 entries.remove(0);
             }
             entries.push(DerivedMarketEntry { key, value });

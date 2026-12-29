@@ -1,38 +1,18 @@
 //! Post-promo overhang bookkeeping used for bot buy-price cooling.
 
+use std::collections::BTreeMap;
+
 use crate::vault::state::{Promo, PromoOverhang};
 
-impl crate::world::World {
-    /// Records a promo's end/discount for post-promo bot buy-price cooling.
-    /// Keeps the latest-ending (then deepest) promo per SKU; an early
-    /// exhaustion lowers the cooling start for the same promo id.
-    pub(crate) fn record_promo_overhang(&mut self, promo: &Promo) {
-        self.record_promo_overhang_fields(
-            &promo.id,
-            &promo.sku,
-            promo.end_at_ms,
-            promo.discount_bps,
-            false,
-        );
-    }
-
-    fn record_promo_overhang_fields(
-        &mut self,
-        promo_id: &str,
-        sku: &str,
-        end_at_ms: i64,
-        discount_bps: u64,
-        exhausted: bool,
-    ) {
-        let entry = self
-            .vault
-            .promo_overhangs
-            .entry(sku.to_string())
-            .or_insert_with(|| PromoOverhang {
-                promo_id: promo_id.to_string(),
-                end_at_ms,
-                discount_bps,
-            });
+fn record_promo_overhang_into(
+    overhangs: &mut BTreeMap<String, PromoOverhang>,
+    promo_id: &str,
+    sku: &str,
+    end_at_ms: i64,
+    discount_bps: u64,
+    exhausted: bool,
+) {
+    if let Some(entry) = overhangs.get_mut(sku) {
         if entry.promo_id == promo_id {
             entry.end_at_ms = entry.end_at_ms.min(end_at_ms);
             entry.discount_bps = entry.discount_bps.max(discount_bps);
@@ -50,6 +30,31 @@ impl crate::world::World {
                 entry.discount_bps = discount_bps;
             }
         }
+    } else {
+        overhangs.insert(
+            sku.to_string(),
+            PromoOverhang {
+                promo_id: promo_id.to_string(),
+                end_at_ms,
+                discount_bps,
+            },
+        );
+    }
+}
+
+impl crate::world::World {
+    /// Records a promo's end/discount for post-promo bot buy-price cooling.
+    /// Keeps the latest-ending (then deepest) promo per SKU; an early
+    /// exhaustion lowers the cooling start for the same promo id.
+    pub(crate) fn record_promo_overhang(&mut self, promo: &Promo) {
+        record_promo_overhang_into(
+            &mut self.vault.promo_overhangs,
+            &promo.id,
+            &promo.sku,
+            promo.end_at_ms,
+            promo.discount_bps,
+            false,
+        );
     }
 
     /// Marks a promo as early-exhausted so its cooling window starts now.
@@ -87,31 +92,32 @@ impl crate::world::World {
     /// history not yet in the persisted map (legacy snapshots/exhaustion) and
     /// prunes entries whose cooling window has fully elapsed.
     pub fn sync_promo_overhangs_tick(&mut self, now_ms: i64) {
-        let mut entries: Vec<(String, String, i64, u64, bool)> =
-            Vec::with_capacity(self.vault.promos.len());
-        for promo in &mut self.vault.promos {
-            let exhausted =
-                promo.remaining() == 0 && now_ms >= promo.start_at_ms && now_ms < promo.end_at_ms;
-            if exhausted {
-                // Clamp the record's effective end so the history fallback
-                // cannot restart cooling at the original end timestamp once
-                // the map entry has been pruned.
-                promo.end_at_ms = promo.end_at_ms.min(now_ms);
-            }
-            entries.push((
-                promo.id.clone(),
-                promo.sku.clone(),
-                promo.end_at_ms,
-                promo.discount_bps,
-                exhausted,
-            ));
-        }
-        for (promo_id, sku, end_at_ms, discount_bps, exhausted) in entries {
-            self.record_promo_overhang_fields(&promo_id, &sku, end_at_ms, discount_bps, exhausted);
-        }
         let window = i64::try_from(self.rules.promos.promo_overhang_ms).unwrap_or(0);
+        let vault = &mut *self.vault;
+        {
+            let (promos, overhangs) = (&mut vault.promos, &mut vault.promo_overhangs);
+            for promo in promos {
+                let exhausted = promo.remaining() == 0
+                    && now_ms >= promo.start_at_ms
+                    && now_ms < promo.end_at_ms;
+                if exhausted {
+                    // Clamp the record's effective end so the history fallback
+                    // cannot restart cooling at the original end timestamp once
+                    // the map entry has been pruned.
+                    promo.end_at_ms = promo.end_at_ms.min(now_ms);
+                }
+                record_promo_overhang_into(
+                    overhangs,
+                    &promo.id,
+                    &promo.sku,
+                    promo.end_at_ms,
+                    promo.discount_bps,
+                    exhausted,
+                );
+            }
+        }
         if window > 0 {
-            self.vault
+            vault
                 .promo_overhangs
                 .retain(|_, overhang| now_ms < overhang.end_at_ms.saturating_add(window));
         }
@@ -144,5 +150,51 @@ impl crate::world::World {
                     .then_with(|| a.discount_bps.cmp(&b.discount_bps))
             })
             .map(|promo| (promo.end_at_ms, promo.discount_bps))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::record_promo_overhang_into;
+    use crate::vault::state::PromoOverhang;
+
+    #[test]
+    fn record_overhang_preserves_tie_breaks_and_exhaustion_rules() {
+        let mut map = std::collections::BTreeMap::new();
+        record_promo_overhang_into(&mut map, "p1", "sku", 100, 5_000, false);
+        assert_eq!(
+            map.get("sku"),
+            Some(&PromoOverhang {
+                promo_id: "p1".to_string(),
+                end_at_ms: 100,
+                discount_bps: 5_000,
+            })
+        );
+        // Same promo id lowers its end and keeps the deepest discount.
+        record_promo_overhang_into(&mut map, "p1", "sku", 90, 6_000, false);
+        assert_eq!(
+            map.get("sku")
+                .map(|entry| (entry.end_at_ms, entry.discount_bps)),
+            Some((90, 6_000))
+        );
+        // A different promo only replaces on later end, or equal end with >= discount.
+        record_promo_overhang_into(&mut map, "p2", "sku", 90, 5_999, false);
+        record_promo_overhang_into(&mut map, "p2", "sku", 90, 6_001, false);
+        assert_eq!(
+            map.get("sku").map(|entry| entry.promo_id.as_str()),
+            Some("p2")
+        );
+        // Exhausted promos replace on equal end even with a lower discount.
+        record_promo_overhang_into(&mut map, "p3", "sku", 90, 1_000, true);
+        assert_eq!(
+            map.get("sku").map(|entry| entry.promo_id.as_str()),
+            Some("p3")
+        );
+        // Exhausted promos still require end >= existing end.
+        record_promo_overhang_into(&mut map, "p4", "sku", 89, 9_000, true);
+        assert_eq!(
+            map.get("sku").map(|entry| entry.promo_id.as_str()),
+            Some("p3")
+        );
     }
 }

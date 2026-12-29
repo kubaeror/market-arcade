@@ -233,34 +233,6 @@ pub fn sku_normal_sale_cents(
     sku_normal_sale_from_reference(world, sku, owner_id, reference)
 }
 
-/// Normal sale price from already-resolved effective sale inputs (used for
-/// untouched virtual-stock candidates in bulk campaign scans).
-pub(crate) fn sku_normal_sale_from_inputs(
-    world: &crate::world::World,
-    sku: &str,
-    owner_id: Option<&str>,
-    reference_cents: i64,
-    target_units_micro: i64,
-    stock: u64,
-) -> Result<i64, WorldError> {
-    let _meta = world
-        .catalog
-        .sku(sku)
-        .ok_or_else(|| WorldError::InvalidSku(sku.to_string()))?;
-    let difficulty = difficulty_for(world, owner_id);
-    let (sale_bps, _pressure) = sku_sale_bps_values(
-        world,
-        target_units_micro,
-        10_000,
-        0,
-        stock,
-        difficulty,
-        None,
-    );
-    let min_sale = world.rules.vault.pricing.min_sale_cents.max(1);
-    Ok(round_bps(reference_cents.max(1), sale_bps.max(1)).max(min_sale))
-}
-
 /// Compact VAULT730 list/filter key for one SKU under a viewer difficulty.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct VaultListKey {

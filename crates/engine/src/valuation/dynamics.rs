@@ -695,43 +695,6 @@ impl World {
         i64::try_from(pct.clamp(-200, 200)).unwrap_or(0)
     }
 
-    fn derived_state_at_phase(
-        &self,
-        sku: &str,
-        world_time_ms: i64,
-        phase_ms: i64,
-        touched: Option<&SkuMarketState>,
-        seed_override: Option<i64>,
-    ) -> Result<DerivedMarketState, WorldError> {
-        let seed = self.market.require_seed(sku)?;
-        let tick_ms = self.rules.tick_ms.max(1);
-        let tick = u64::try_from(world_time_ms.div_euclid(tick_ms)).unwrap_or(0);
-        let seed_price_cents = seed_override
-            .filter(|value| *value > 0)
-            .unwrap_or(seed.seed_price_cents);
-        let inputs = DerivedMarketInputs {
-            world_seed: self.seed,
-            sku,
-            seed_price_cents,
-            liquidity_tier: seed.liquidity_tier.as_str(),
-            supply_tier: self.market.supply_tiers.get(sku).copied(),
-            tick,
-            tick_ms,
-            world_time_ms,
-            created_at_ms: self.created_at_ms,
-            speed_phase_ms: phase_ms,
-            active_speed: self.market_active_speed(),
-            config: &self.rules.simulation.volatility,
-            min_price_cents: self.rules.valuation.reference.min_price_cents,
-            touched,
-            pressure_bps: self
-                .supply_ledger_pressure_bps(sku)
-                .saturating_add(self.fundamental_pressure_bps(sku)),
-            event_shock_bps: self.event_shock_bps_for_sku(sku),
-        };
-        Ok(derived_market_state(&inputs))
-    }
-
     /// Pure O(1) derived market state for `sku` (uses touched precedence when
     /// `market.skus` has a materialized entry; never mutates or scans).
     ///
@@ -806,6 +769,7 @@ impl World {
         sku: &str,
         at_world_time_ms: i64,
     ) -> Result<DerivedMarketState, WorldError> {
+        let seed = self.market.require_seed(sku)?;
         let tick_ms = self.rules.tick_ms.max(1);
         let now_tick = u64::try_from(self.world_time_ms.div_euclid(tick_ms)).unwrap_or(0);
         let at_tick = u64::try_from(at_world_time_ms.div_euclid(tick_ms)).unwrap_or(0);
@@ -819,13 +783,106 @@ impl World {
         let phase = phase_now
             .saturating_sub(mul_div_sat(delta_ms, multiplier, 10_000))
             .max(0);
-        self.derived_state_at_phase(sku, at_world_time_ms, phase, None, None)
+        Ok(self.cached_derived_history_state_for_seed(sku, phase, seed, at_world_time_ms, at_tick))
     }
 }
 
 #[cfg(test)]
 mod origin_cache_tests {
     use super::*;
+
+    #[test]
+    fn historical_derived_cache_matches_uncached_and_invalidates() {
+        let (catalog, content) = crate::test_support::load_curated_catalog_and_content();
+        let config = content.config.clone();
+        let mut world =
+            crate::world::initialize_new_world(&catalog, &content, &config, 730, 1_700_006_400_000)
+                .expect("world");
+        world.advance_ticks(2);
+        let sku = world.market.seeds.keys().next().cloned().expect("seed sku");
+        let at_world_time_ms = world.world_time_ms - 36_000_000;
+        let expected_for = |world: &World| {
+            let tick_ms = world.rules.tick_ms.max(1);
+            let now_tick = u64::try_from(world.world_time_ms.div_euclid(tick_ms)).unwrap_or(0);
+            let at_tick = u64::try_from(at_world_time_ms.div_euclid(tick_ms)).unwrap_or(0);
+            let delta_ticks = now_tick.saturating_sub(at_tick);
+            let phase_now = world.effective_dynamics_phase_ms();
+            let multiplier = SpeedSemantics::from_config(&world.rules.simulation.volatility)
+                .volatility_multiplier_bps(world.market_active_speed());
+            let delta_ms = i64::try_from(delta_ticks)
+                .unwrap_or(i64::MAX)
+                .saturating_mul(tick_ms);
+            let phase = phase_now
+                .saturating_sub(mul_div_sat(delta_ms, multiplier, 10_000))
+                .max(0);
+            let seed = world.market.require_seed(&sku).expect("seed");
+            let inputs = DerivedMarketInputs {
+                world_seed: world.seed,
+                sku: &sku,
+                seed_price_cents: seed.seed_price_cents,
+                liquidity_tier: seed.liquidity_tier.as_str(),
+                supply_tier: world.market.supply_tiers.get(&sku).copied(),
+                tick: at_tick,
+                tick_ms,
+                world_time_ms: at_world_time_ms,
+                created_at_ms: world.created_at_ms,
+                speed_phase_ms: phase,
+                active_speed: world.market_active_speed(),
+                config: &world.rules.simulation.volatility,
+                min_price_cents: world.rules.valuation.reference.min_price_cents,
+                touched: None,
+                pressure_bps: world
+                    .supply_ledger_pressure_bps(&sku)
+                    .saturating_add(world.fundamental_pressure_bps(&sku)),
+                event_shock_bps: world.event_shock_bps_for_sku(&sku),
+            };
+            derived_market_state(&inputs)
+        };
+        let expected = expected_for(&world);
+        let cached = world
+            .derived_market_state_at_world_time(&sku, at_world_time_ms)
+            .expect("cached history");
+        assert_eq!(cached, expected);
+        // Repeat hits the cache and stays identical.
+        assert_eq!(
+            world
+                .derived_market_state_at_world_time(&sku, at_world_time_ms)
+                .expect("cached history repeat"),
+            expected
+        );
+        // Active event shock changes the key and invalidates the cached entry.
+        world.world_time_ms = at_world_time_ms + 86_400_000;
+        let event = crate::world_events::WorldEvent {
+            id: "hist-evt".to_string(),
+            template_id: "hist-evt".to_string(),
+            kind: "flash".to_string(),
+            name: "History".to_string(),
+            description: String::new(),
+            tier: "flash".to_string(),
+            source: "manual".to_string(),
+            start_at_ms: at_world_time_ms - 1_000,
+            end_at_ms: at_world_time_ms + 2 * 86_400_000,
+            announced_at_ms: at_world_time_ms - 1_000,
+            params: serde_json::Value::Null,
+            targets: vec![sku.clone()],
+            categories: Vec::new(),
+            summary: String::new(),
+            headline: String::new(),
+            effects: crate::world_events::EventEffects {
+                reference_shock_bps: 800,
+                ..Default::default()
+            },
+            news_id: None,
+            finalized: false,
+            boom_id: None,
+        };
+        world.world_events.events.push(event);
+        let expected = expected_for(&world);
+        let cached = world
+            .derived_market_state_at_world_time(&sku, at_world_time_ms)
+            .expect("cached history after event");
+        assert_eq!(cached, expected);
+    }
 
     #[test]
     fn noise_origin_cache_matches_uncached_across_inputs() {

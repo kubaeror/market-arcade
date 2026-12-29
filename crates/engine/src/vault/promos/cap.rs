@@ -98,6 +98,58 @@ impl PromoBuyCap {
         }
     }
 
+    /// Same as [`Self::for_sku_with_active_discount`] when the caller already
+    /// resolved both the active promo discount and the market reference price.
+    /// `reference_cents` is `None` when the reference lookup failed, matching
+    /// the original fallback to a no-op cap.
+    pub(crate) fn for_sku_with_active_discount_and_reference(
+        world: &crate::world::World,
+        sku: &str,
+        now_ms: i64,
+        active_discount: Option<u64>,
+        reference_cents: Option<i64>,
+    ) -> Self {
+        let overhang_window_ms = i64::try_from(world.rules.promos.promo_overhang_ms).unwrap_or(0);
+        let none_cap = Self {
+            kind: PromoBuyCapKind::None,
+            now_ms,
+            overhang_window_ms,
+        };
+        if !world.is_sku_promo_eligible(sku) {
+            return none_cap;
+        }
+        let Some(reference_cents) = reference_cents else {
+            return none_cap;
+        };
+        let sale_from = |discount_bps: u64| {
+            let discount = i64::try_from(discount_bps).unwrap_or(0).min(9_000);
+            let min_sale = world.rules.vault.pricing.min_sale_cents.max(1);
+            crate::vault::pricing::round_bps(
+                reference_cents.max(1),
+                10_000i64.saturating_sub(discount).max(1),
+            )
+            .max(min_sale)
+        };
+        if let Some(discount_bps) = active_discount {
+            return Self {
+                kind: PromoBuyCapKind::Active(sale_from(discount_bps).max(1)),
+                now_ms,
+                overhang_window_ms,
+            };
+        }
+        let Some((cooling_start_ms, discount)) = world.promo_overhang_for_sku(sku, now_ms) else {
+            return none_cap;
+        };
+        Self {
+            kind: PromoBuyCapKind::Cooling {
+                sale_cents: sale_from(discount),
+                cooling_start_ms,
+            },
+            now_ms,
+            overhang_window_ms,
+        }
+    }
+
     /// Whether [`Self::apply`] is the identity for every non-negative input.
     #[must_use]
     pub(crate) const fn is_noop(&self) -> bool {

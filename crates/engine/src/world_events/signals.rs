@@ -837,20 +837,42 @@ impl World {
     #[must_use]
     pub fn event_shock_bps_for_sku(&self, sku: &str) -> i64 {
         let now = self.world_time_ms;
-        let mut total = 0i64;
-        for event in &self.world_events.events {
-            if !event.is_active(now) {
-                continue;
+        let epoch = (
+            now,
+            self.world_events.lineage(),
+            self.world_events.generation(),
+        );
+        let mut cache = self
+            .transient_caches
+            .event_shock
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if cache.epoch != Some(epoch) {
+            cache.by_sku.clear();
+            cache.epoch = Some(epoch);
+            for event in &self.world_events.events {
+                if !event.is_active(now) {
+                    continue;
+                }
+                let contribution = event
+                    .effects
+                    .reference_shock_bps
+                    .saturating_add(event.effects.demand_bps / EVENT_SHOCK_DEMAND_DIVISOR);
+                if contribution == 0 {
+                    continue;
+                }
+                for (index, target) in event.targets.iter().enumerate() {
+                    if event.targets[..index].iter().any(|seen| seen == target) {
+                        continue;
+                    }
+                    let entry = cache.by_sku.entry(target.clone()).or_insert(0);
+                    *entry = entry.saturating_add(contribution);
+                }
             }
-            if event.targets.iter().any(|target| target == sku) {
-                total = total.saturating_add(
-                    event
-                        .effects
-                        .reference_shock_bps
-                        .saturating_add(event.effects.demand_bps / EVENT_SHOCK_DEMAND_DIVISOR),
-                );
+            for value in cache.by_sku.values_mut() {
+                *value = scale_event_shock_bps(*value);
             }
         }
-        scale_event_shock_bps(total)
+        cache.by_sku.get(sku).copied().unwrap_or(0)
     }
 }

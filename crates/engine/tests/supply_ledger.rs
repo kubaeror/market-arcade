@@ -803,3 +803,63 @@ fn float_estimate_uses_real_ledger_counts_and_storage_flags() {
     assert_eq!(all.get(STICKER), Some(&view));
     assert_eq!(all.get(KNIFE), Some(&unique_view));
 }
+
+#[test]
+fn selected_float_views_match_per_sku_views_with_duplicates_and_storage_flags() {
+    let (mut world, profile) = setup("Flags Float");
+    let locked_stack = world
+        .mint_stack(&profile, STICKER, 3, 300, "test", None, None)
+        .expect("stack");
+    let collateral_stack = world
+        .mint_stack(&profile, STICKER, 2, 200, "test", None, None)
+        .expect("stack");
+    {
+        let stack = world
+            .inventory
+            .stacks
+            .get_mut(&locked_stack)
+            .expect("locked stack");
+        stack.unlock_at_ms = Some(T0 + 60_000);
+        stack.lock_kind = Some(domain::enums::LockKind::Purchase);
+        stack.lock_scope = domain::enums::LockScope::Both;
+    }
+    world
+        .inventory
+        .stacks
+        .get_mut(&collateral_stack)
+        .expect("collateral stack")
+        .collateral_id = Some("coll-1".to_string());
+    let instance_id = world
+        .mint_instance(
+            &profile, KNIFE, 100_000, None, None, 100, "test", None, None,
+        )
+        .expect("instance");
+    world
+        .inventory
+        .instances
+        .get_mut(&instance_id)
+        .expect("instance")
+        .collateral_id = Some("coll-2".to_string());
+
+    let skus = vec![
+        STICKER.to_string(),
+        KNIFE.to_string(),
+        STICKER.to_string(),
+        "unknown-sku".to_string(),
+    ];
+    let bulk = world.supply_float_views_for_skus(&skus);
+    for sku in [STICKER, KNIFE, "unknown-sku"] {
+        assert_eq!(
+            bulk.get(sku),
+            Some(&world.supply_float_view(sku)),
+            "bulk view mismatch for {sku}"
+        );
+    }
+    let flags = world.supply_storage_flag_map();
+    let (escrow, lock, coll) = flags.get(STICKER).copied().unwrap_or((0, 0, 0));
+    assert!(lock >= 3 && coll >= 2);
+    assert_eq!(
+        world.supply_float_view_with_flags(STICKER, escrow, lock, coll),
+        world.supply_float_view(STICKER)
+    );
+}

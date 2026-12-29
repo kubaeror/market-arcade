@@ -146,7 +146,7 @@ impl World {
 
     fn compute_regime_metrics(&self, now_ms: i64) -> RegimeMetrics {
         let sku_ids = self.market_skus_by_liquidity_tier();
-        let summary = self.market_index_summary_with_skus(now_ms, &sku_ids);
+        let summary = self.market_index_summary_with_skus(now_ms, sku_ids.as_ref());
         let mut spread_sum = 0i64;
         let mut spread_count = 0i64;
         let mut depth_score = 0i64;

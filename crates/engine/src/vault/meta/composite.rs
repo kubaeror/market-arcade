@@ -24,6 +24,7 @@ pub(super) fn mean_revert_popularity(value: i64) -> i64 {
 }
 
 /// Whether every popularity map is at the neutral baseline.
+#[cfg(test)]
 #[must_use]
 pub(super) fn all_popularity_neutral(meta: &MetaState) -> bool {
     meta.category_bps

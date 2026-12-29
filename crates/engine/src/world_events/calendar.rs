@@ -181,9 +181,9 @@ impl World {
     /// universe (base 1000.00 at `1_000_000` micros).
     #[must_use]
     #[allow(clippy::too_many_lines)]
-    pub(crate) fn market_skus_by_liquidity_tier(&self) -> Vec<String> {
+    pub(crate) fn market_skus_by_liquidity_tier(&self) -> std::borrow::Cow<'_, [String]> {
         if !self.market.index_universe.is_empty() {
-            return self.market.index_universe.clone();
+            return std::borrow::Cow::Borrowed(&self.market.index_universe);
         }
         let mut tagged: Vec<(u8, String)> = self
             .market
@@ -199,13 +199,13 @@ impl World {
             })
             .collect();
         tagged.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.cmp(&b.1)));
-        tagged.into_iter().map(|(_, sku)| sku).collect()
+        std::borrow::Cow::Owned(tagged.into_iter().map(|(_, sku)| sku).collect())
     }
 
     #[allow(clippy::too_many_lines)]
     pub fn market_index_summary(&self, now_ms: i64) -> IndexSummary {
         let sku_ids = self.market_skus_by_liquidity_tier();
-        self.market_index_summary_with_skus(now_ms, &sku_ids)
+        self.market_index_summary_with_skus(now_ms, sku_ids.as_ref())
     }
 
     #[allow(clippy::too_many_lines)]
