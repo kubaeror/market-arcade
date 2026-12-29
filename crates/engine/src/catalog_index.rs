@@ -314,6 +314,7 @@ pub struct CatalogIndex {
     #[serde(skip, default)]
     pub(crate) base_flags: Arc<HashMap<String, BaseClassFlags>>,
     /// Transient per-SKU tradability lookup cache (derived; never persisted).
+    /// Validated only by SKU/base map lengths; see [`Self::sku_is_tradable`].
     #[serde(skip, default)]
     pub(crate) tradable_flags: OnceLock<TradableFlagsCache>,
     /// Cached trade-up output variant/probability plans for the fundamental
@@ -993,6 +994,11 @@ impl CatalogIndex {
     }
 
     /// Whether a SKU id is known and tradable. Unknown ids return `false`.
+    ///
+    /// Uses a lazily built per-SKU flag map. The map is only invalidated when
+    /// the catalog SKU/base map lengths change; direct in-place edits of an
+    /// existing [`SkuMeta`]/[`BaseMeta`] after warm-up are not supported
+    /// (production catalogs are immutable behind `Arc`).
     #[must_use]
     pub fn sku_is_tradable(&self, sku: &str) -> bool {
         let cache = self.tradable_flags.get_or_init(|| TradableFlagsCache {
