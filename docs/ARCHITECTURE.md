@@ -795,9 +795,13 @@ Snapshot save/load and tick performance are measured in release mode by
   final coalesced tick writes so snapshots cannot overlap; reads only take the
   world mutex. Ticker slices do not take `save_lock`: they serialize against
   trial-based world commits (mutation/catch-up/reset clone→swap) through
-  `tick_commit_lock` and against snapshot capture through the world mutex, so
-  coalesced capture/final writes never wait behind ticker engine work. Global
-  lock order is `tick_commit_lock` → `save_lock` → `world`.
+  `tick_commit_lock` and against snapshot capture through the world mutex.
+  Coalesced persistence therefore never waits on `save_lock` behind a ticker
+  slice: its unchanged check, serialization and final store write/bookkeeping
+  avoid ticker engine contention, while its capture can still wait behind a
+  ticker slice on the world mutex (reported as world-lock wait, not
+  `persist_wait_save_lock_ms`). Global lock order is `tick_commit_lock` →
+  `save_lock` → `world`.
 - **Immediate vs coalesced durability:** HTTP mutations
   (`commit_mutation`/`commit_mutation_if`/`commit_idempotent_mutation`),
   idle-session end, operator reset, catch-up checkpoints (every 200 ticks) and
@@ -1082,10 +1086,14 @@ Snapshot save/load and tick performance are measured in release mode by
   single-flight latest-wins worker, so high-speed ticks do not serialize and
   write the whole snapshot on every tick. Ticker slices take
   `tick_commit_lock` (plus the world mutex) instead of `save_lock` so they
-  cannot interleave with a trial-based commit's clone/swap, while coalesced
-  snapshot capture/final writes are not blocked by ticker engine work. The
-  `tick_wait_save_lock_ms` histogram name is retained for API compatibility and
-  records the per-slice wait for `tick_commit_lock`. The idle watchdog runs
+  cannot interleave with a trial-based commit's clone/swap. Coalesced
+  persistence therefore never waits on `save_lock` behind a ticker slice:
+  unchanged check, off-lock serialization and final store write/bookkeeping
+  avoid ticker engine contention, while capture can still wait on the world
+  mutex for a ticker slice to finish (recorded as world-lock wait, not
+  `persist_wait_save_lock_ms`). The `tick_wait_save_lock_ms` histogram name is
+  retained for API compatibility and records the per-slice wait for
+  `tick_commit_lock`. The idle watchdog runs
   every second, ends a session after the configured inactivity window (30 s),
   returns speed to x1 and persists the session change immediately. Speed
   presets are `[1,5,10,25,100,250,1000]`; offline catch-up is always x1.

@@ -453,8 +453,13 @@ async fn tick_once_waits_for_in_flight_trial_commit_without_losing_ticks() {
     // behind the trial commit rather than advancing the live world and then
     // being overwritten by the stale trial swap.
     let ticker_state = state.clone();
-    let ticker = tokio::spawn(async move { tick_once(&ticker_state).await });
-    tokio::time::sleep(Duration::from_millis(50)).await;
+    let mut ticker = tokio::spawn(async move { tick_once(&ticker_state).await });
+    match tokio::time::timeout(Duration::from_secs(2), &mut ticker).await {
+        Err(_timeout) => {}
+        Ok(completed) => panic!(
+            "ticker must stay blocked on tick_commit_lock while the trial commit is in flight, but completed: {completed:?}"
+        ),
+    }
     {
         let world = state.world.lock().await;
         assert_eq!(

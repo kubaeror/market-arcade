@@ -130,14 +130,18 @@ pub async fn shutdown_background_tasks(state: &AppState, tasks: Vec<JoinHandle<(
 /// trial-based world commits (mutation/catch-up/reset clone→swap), while the
 /// world mutex serializes the slice state itself. Both locks are released
 /// between slices and never held during metrics, broadcast or yield. Because
-/// the ticker never holds `save_lock`, coalesced snapshot capture/final writes
-/// do not wait behind ticker engine work; captures still take the world mutex
-/// and defer while a sliced online batch is pending. One coalesced `tick`
-/// event and snapshot-persist request are emitted only after the batch has its
-/// single final revision bump. Whole-pass tick counters stay on
-/// `record_tick_latency`, while breakdown histograms are recorded per slice.
-/// The `wait_save_lock` histogram records the per-slice wait for
-/// `tick_commit_lock` (preserving its name and count semantics; normally ~0).
+/// the ticker never holds `save_lock`, coalesced persistence never waits on
+/// `save_lock` behind a ticker slice: its unchanged check, serialization and
+/// final store write/bookkeeping avoid ticker engine contention. Capture still
+/// acquires `save_lock` and then the world mutex, so it can wait for a ticker
+/// slice to release `world` (that wait is recorded as a world-lock wait, not
+/// `persist_wait_save_lock_ms`); captures also defer while a sliced online batch
+/// is pending. One coalesced `tick` event and snapshot-persist request are
+/// emitted only after the batch has its single final revision bump. Whole-pass
+/// tick counters stay on `record_tick_latency`, while breakdown histograms are
+/// recorded per slice. The `wait_save_lock` histogram records the per-slice
+/// wait for `tick_commit_lock` (preserving its name and count semantics;
+/// normally ~0).
 #[allow(clippy::too_many_lines)]
 pub async fn tick_once(state: &AppState) {
     if !state.writer_lock_healthy() {

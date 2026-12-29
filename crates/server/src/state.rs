@@ -686,8 +686,11 @@ pub struct AppState {
     /// Serializes snapshot commits/saves so mutations and persisted revisions
     /// stay totally ordered. Mutating handlers/background saves acquire this
     /// before touching the world, while reads only use `world`. The coalesced
-    /// tick persistence worker takes this lock only for capture/final write so
-    /// snapshot I/O is not blocked by ticker engine work.
+    /// tick persistence worker takes this lock around capture (with the world
+    /// mutex) and final write/bookkeeping, so its off-lock serialization/final
+    /// store I/O avoid ticker engine contention; capture can still wait behind
+    /// a ticker slice on `world`, and that wait is reported as world-lock wait
+    /// rather than `persist_wait_save_lock_ms`.
     pub save_lock: Arc<Mutex<()>>,
     /// Serializes ticker slices with trial-based world commits (mutations,
     /// catch-up finish, operator reset) so a tick slice cannot interleave
