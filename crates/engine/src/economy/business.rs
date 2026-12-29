@@ -844,6 +844,19 @@ impl World {
             return;
         }
         let cfg = self.rules.simulation.agent_business.clone();
+        let operating_due = cfg.operating_cost_interval_ticks > 0
+            && tick_index.is_multiple_of(cfg.operating_cost_interval_ticks)
+            && self.economy.business.last_operating_tick != Some(tick_index);
+        let payroll_due = cfg.payroll_cents_per_period > 0
+            && cfg.payroll_interval_ticks > 0
+            && tick_index.is_multiple_of(cfg.payroll_interval_ticks)
+            && self.economy.business.last_payroll_tick != Some(tick_index);
+        let dividend_due = cfg.dividend_interval_ticks > 0
+            && tick_index.is_multiple_of(cfg.dividend_interval_ticks)
+            && self.economy.business.last_dividend_tick != Some(tick_index);
+        if !(operating_due || payroll_due || dividend_due) {
+            return;
+        }
         let mut actors: Vec<String> = self
             .bots
             .bots
@@ -853,20 +866,13 @@ impl World {
             .collect();
         actors.sort();
         actors.dedup();
-        if cfg.operating_cost_interval_ticks > 0
-            && tick_index.is_multiple_of(cfg.operating_cost_interval_ticks)
-            && self.economy.business.last_operating_tick != Some(tick_index)
-        {
+        if operating_due {
             self.economy.business.last_operating_tick = Some(tick_index);
             for actor in &actors {
                 let _ = self.charge_agent_operating_cost(actor, tick_end_ms);
             }
         }
-        if cfg.payroll_cents_per_period > 0
-            && cfg.payroll_interval_ticks > 0
-            && tick_index.is_multiple_of(cfg.payroll_interval_ticks)
-            && self.economy.business.last_payroll_tick != Some(tick_index)
-        {
+        if payroll_due {
             self.economy.business.last_payroll_tick = Some(tick_index);
             let due = cfg
                 .payroll_cents_per_period
@@ -880,10 +886,7 @@ impl World {
                 }
             }
         }
-        if cfg.dividend_interval_ticks > 0
-            && tick_index.is_multiple_of(cfg.dividend_interval_ticks)
-            && self.economy.business.last_dividend_tick != Some(tick_index)
-        {
+        if dividend_due {
             self.economy.business.last_dividend_tick = Some(tick_index);
             for actor in &actors {
                 if self

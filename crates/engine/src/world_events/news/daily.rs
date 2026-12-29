@@ -2,17 +2,64 @@
 
 use super::super::calendar::world_week_number;
 use super::super::news::{format_index_micros, format_pct_bps};
+use super::super::state::IndexSummary;
 use super::{ArticleDraft, BTreeMap, World, format_usd, sanitize_plain};
 use crate::items::provenance::actor_handle;
-use crate::market::OrderSide;
+use crate::market::{OrderSide, SkuMarketState};
 use crate::progression::time::{DAY_MS, week_index};
 
+struct DailyMoverScan {
+    top: Option<(i64, String)>,
+    movers: Vec<(i64, String)>,
+}
+
+fn daily_change_bps(state: &SkuMarketState, day_cutoff: i64) -> Option<i64> {
+    let previous = state
+        .daily_candles
+        .iter()
+        .rev()
+        .find(|candle| candle.start_ms < day_cutoff)
+        .map_or(state.seed_price_cents.max(1), |candle| {
+            candle.close_cents.max(1)
+        });
+    if previous <= 0 {
+        return None;
+    }
+    Some(crate::valuation::mul_div_sat(
+        state.fvm_cents.saturating_sub(previous),
+        10_000,
+        previous,
+    ))
+}
+
 impl World {
+    fn scan_daily_movers(&self, now_ms: i64) -> DailyMoverScan {
+        let day_cutoff = now_ms.saturating_sub(DAY_MS);
+        let mut top: Option<(i64, String)> = None;
+        let mut movers: Vec<(i64, String)> = Vec::new();
+        for (sku, state) in &self.market.skus {
+            let Some(change) = daily_change_bps(state, day_cutoff) else {
+                continue;
+            };
+            if top.as_ref().is_none_or(|(best, best_sku)| {
+                change.abs() > best.abs() || (change.abs() == best.abs() && *sku < *best_sku)
+            }) {
+                top = Some((change, sku.clone()));
+            }
+            if change.abs() >= 100 {
+                movers.push((change, sku.clone()));
+            }
+        }
+        movers.sort_by(|a, b| b.0.abs().cmp(&a.0.abs()).then_with(|| a.1.cmp(&b.1)));
+        DailyMoverScan { top, movers }
+    }
+
     /// Daily newsroom refresh: market pulse, movers, calendar, promo, rumor
     /// mill and whale-watch summaries with real numbers.
     #[allow(clippy::too_many_lines)]
     pub fn news_on_day_boundary(&mut self, now_ms: i64) {
         let summary = self.market_index_summary(now_ms);
+        let scan = self.scan_daily_movers(now_ms);
         let mut ctx = BTreeMap::new();
         ctx.insert("regime".to_string(), summary.regime.clone());
         ctx.insert(
@@ -55,46 +102,31 @@ impl World {
             },
             now_ms,
         );
-        self.publish_mover_articles(now_ms);
+        self.publish_mover_articles(now_ms, scan.movers);
         self.publish_promo_article(now_ms);
         self.publish_calendar_article(now_ms);
         let _ = self.publish_rumor(None, now_ms);
         self.publish_daily_whale_watch(now_ms);
-        self.record_daily_recap(now_ms);
+        self.record_daily_recap_with(now_ms, &summary, scan.top.as_ref());
     }
 
     /// Builds/updates the bounded daily market recap card for the current game
     /// day (exposed through `/api/calendar`, the Newsroom and Offline Report).
-    #[allow(clippy::too_many_lines)]
     pub fn record_daily_recap(&mut self, now_ms: i64) {
-        use super::super::state::MAX_DAILY_RECAPS;
         let summary = self.market_index_summary(now_ms);
+        let scan = self.scan_daily_movers(now_ms);
+        self.record_daily_recap_with(now_ms, &summary, scan.top.as_ref());
+    }
+
+    #[allow(clippy::too_many_lines)]
+    fn record_daily_recap_with(
+        &mut self,
+        now_ms: i64,
+        summary: &IndexSummary,
+        top: Option<&(i64, String)>,
+    ) {
+        use super::super::state::MAX_DAILY_RECAPS;
         let day = crate::progression::time::day_index(now_ms);
-        let day_cutoff = now_ms.saturating_sub(DAY_MS);
-        let mut top: Option<(i64, String)> = None;
-        for (sku, state) in &self.market.skus {
-            let previous = state
-                .daily_candles
-                .iter()
-                .rev()
-                .find(|candle| candle.start_ms < day_cutoff)
-                .map_or(state.seed_price_cents.max(1), |candle| {
-                    candle.close_cents.max(1)
-                });
-            if previous <= 0 {
-                continue;
-            }
-            let change = crate::valuation::mul_div_sat(
-                state.fvm_cents.saturating_sub(previous),
-                10_000,
-                previous,
-            );
-            if top.as_ref().is_none_or(|(best, best_sku)| {
-                change.abs() > best.abs() || (change.abs() == best.abs() && *sku < *best_sku)
-            }) {
-                top = Some((change, sku.clone()));
-            }
-        }
         let mut active_events: Vec<String> = self
             .world_events
             .events
@@ -113,8 +145,8 @@ impl World {
             .collect();
         active_boom_kinds.sort();
         active_boom_kinds.dedup();
-        let top_sku = top.as_ref().map(|(_, sku)| sku.clone());
-        let top_change = top.as_ref().map_or(0, |(change, _)| *change);
+        let top_sku = top.map(|(_, sku)| sku.clone());
+        let top_change = top.map_or(0, |(change, _)| *change);
         let mover_label = top_sku.as_deref().map_or_else(
             || "the basket".to_string(),
             |sku| self.item_display_name(sku),
@@ -149,7 +181,7 @@ impl World {
             active_events,
             active_boom_kinds,
             top_mover_sku: top_sku,
-            top_mover_name: top.as_ref().map(|(_, sku)| self.item_display_name(sku)),
+            top_mover_name: top.map(|(_, sku)| self.item_display_name(sku)),
             top_mover_change_bps: top_change,
             headline: sanitize_plain(&headline),
         };
@@ -178,31 +210,7 @@ impl World {
     }
 
     #[allow(clippy::too_many_lines)]
-    fn publish_mover_articles(&mut self, now_ms: i64) {
-        let mut movers: Vec<(i64, String)> = Vec::new();
-        let day_cutoff = now_ms.saturating_sub(DAY_MS);
-        for (sku, state) in &self.market.skus {
-            let previous = state
-                .daily_candles
-                .iter()
-                .rev()
-                .find(|candle| candle.start_ms < day_cutoff)
-                .map_or(state.seed_price_cents.max(1), |candle| {
-                    candle.close_cents.max(1)
-                });
-            if previous <= 0 {
-                continue;
-            }
-            let change = crate::valuation::mul_div_sat(
-                state.fvm_cents.saturating_sub(previous),
-                10_000,
-                previous,
-            );
-            if change.abs() >= 100 {
-                movers.push((change, sku.clone()));
-            }
-        }
-        movers.sort_by(|a, b| b.0.abs().cmp(&a.0.abs()).then_with(|| a.1.cmp(&b.1)));
+    fn publish_mover_articles(&mut self, now_ms: i64, movers: Vec<(i64, String)>) {
         for (idx, (change, sku)) in movers.into_iter().take(2).enumerate() {
             let item = self.item_display_name(&sku);
             let active_kind = self

@@ -225,13 +225,16 @@ impl World {
             .map(|bot| bot.id.clone())
             .collect();
         for firm_id in ids {
-            let Some(firm) = self.bots.bots.get(&firm_id).cloned() else {
+            let Some(bot) = self.bots.bots.get(&firm_id) else {
                 continue;
             };
-            let previous_realized = firm.realized_pnl_cents;
-            let fin = self.refresh_agent_accounting(&firm.actor_id);
+            let actor_id = bot.actor_id.clone();
+            let bot_record_id = bot.id.clone();
+            let initial_capital_cents = bot.initial_capital_cents;
+            let previous_realized = bot.realized_pnl_cents;
+            let fin = self.refresh_agent_accounting(&actor_id);
             let net_worth = fin.map_or_else(
-                || self.bot_net_worth_cents(&firm.actor_id),
+                || self.bot_net_worth_cents(&actor_id),
                 |financials| financials.net_worth_cents,
             );
             let unrealized = fin.map_or(0, |financials| financials.unrealized_pnl_cents);
@@ -241,46 +244,40 @@ impl World {
                 let edge_bps = crate::valuation::mul_div_sat(
                     realized_delta,
                     10_000,
-                    firm.initial_capital_cents.max(1),
+                    initial_capital_cents.max(1),
                 )
                 .clamp(-2_000, 2_000);
                 let tick = tick_index;
                 let _ = self.record_agent_realized_outcome(&firm_id, "", edge_bps, tick);
             }
             let week = crate::progression::time::week_index(tick_end_ms);
-            let external = self
-                .bots
-                .bots
-                .get(&firm_id)
-                .map_or(0, |bot| bot.external_inflow_cents);
+            let (external, start_worth, start_external) =
+                self.bots
+                    .bots
+                    .get(&firm_id)
+                    .map_or((0, initial_capital_cents, 0), |bot| {
+                        (
+                            bot.external_inflow_cents,
+                            bot.week_start_net_worth_cents,
+                            bot.week_start_external_inflow_cents,
+                        )
+                    });
             let liquidation_value = net_worth.max(0);
-            let drawdown_bps = if firm.initial_capital_cents > 0 {
+            let drawdown_bps = if initial_capital_cents > 0 {
                 mul_div_sat(
-                    firm.initial_capital_cents.saturating_sub(net_worth).max(0),
+                    initial_capital_cents.saturating_sub(net_worth).max(0),
                     10_000,
-                    firm.initial_capital_cents,
+                    initial_capital_cents,
                 )
                 .clamp(0, 100_000)
             } else {
                 0
             };
-            let start_worth = self
-                .bots
-                .bots
-                .get(&firm_id)
-                .map_or(firm.initial_capital_cents, |bot| {
-                    bot.week_start_net_worth_cents
-                });
-            let start_external = self
-                .bots
-                .bots
-                .get(&firm_id)
-                .map_or(external, |bot| bot.week_start_external_inflow_cents);
             let delta = net_worth.saturating_sub(start_worth);
             let ext_delta = external.saturating_sub(start_external).max(0);
             let score = delta.saturating_sub(ext_delta);
             self.record_league_bot_week_result(
-                &firm.id,
+                &bot_record_id,
                 week,
                 start_worth,
                 net_worth,
@@ -289,34 +286,38 @@ impl World {
                 drawdown_bps,
                 score,
             );
-            let needs_report = self
-                .bots
-                .bots
-                .get(&firm_id)
-                .is_some_and(|bot| bot.last_report_week != week);
-            if needs_report {
-                if let Some(bot) = self.bots.bots.get_mut(&firm_id) {
-                    bot.last_report_week = week;
+            let report = self.bots.bots.get_mut(&firm_id).and_then(|bot| {
+                if bot.last_report_week == week {
+                    return None;
                 }
-                let top_positions: Vec<String> = firm.focus_skus.iter().take(3).cloned().collect();
+                bot.last_report_week = week;
+                Some((
+                    bot.focus_skus
+                        .iter()
+                        .take(3)
+                        .cloned()
+                        .collect::<Vec<String>>(),
+                    bot.archetype.replace('_', " "),
+                ))
+            });
+            if let Some((top_positions, strategy)) = report {
                 let _ = self.submit_firm_report(
                     crate::world_events::FirmReportInput {
-                        firm_id: firm.id.clone(),
+                        firm_id: bot_record_id,
                         title: String::new(),
                         body: String::new(),
-                        net_worth_change_cents: net_worth
-                            .saturating_sub(firm.initial_capital_cents),
+                        net_worth_change_cents: net_worth.saturating_sub(initial_capital_cents),
                         realized_pnl_cents: realized,
                         unrealized_pnl_cents: unrealized,
                         top_positions,
                         largest_trades: Vec::new(),
-                        strategy: firm.archetype.replace('_', " "),
+                        strategy,
                         outlook: format!("Regime {}", self.sim_regime_label_ref()),
                     },
                     tick_end_ms,
                 );
             }
-            let threshold = mul_div_sat(firm.initial_capital_cents.max(1), 1_000, 10_000);
+            let threshold = mul_div_sat(initial_capital_cents.max(1), 1_000, 10_000);
             let distress = net_worth < threshold;
             let mut trigger = net_worth <= 0;
             if let Some(bot) = self.bots.bots.get_mut(&firm_id) {

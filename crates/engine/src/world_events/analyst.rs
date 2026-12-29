@@ -17,6 +17,16 @@ use crate::world::World;
 pub const ANALYST_NOISE_BPS: i64 = 550;
 /// Maximum expected 7-day return in bps.
 pub const ANALYST_TARGET_BOUND_BPS: i64 = 2_000;
+/// Upper bound on worker threads for the full-catalog day-boundary consensus
+/// batch. Work is split into small category slices and merged deterministically,
+/// so the output is independent of this cap and of the chunk partition.
+const MAX_ANALYST_CONSENSUS_THREADS: usize = 4;
+
+#[derive(Clone, Copy)]
+struct AnalystCategorySlice<'a> {
+    category: &'a str,
+    skus: &'a [String],
+}
 
 fn fnv1a(bytes: &[u8]) -> u64 {
     let mut hash = 0xCBF2_9CE4_8422_2325u64;
@@ -333,6 +343,10 @@ impl World {
         };
         let mut bullish = 0usize;
         let mut bearish = 0usize;
+        let day_salt = day.wrapping_mul(0x9E37_79B9_7F4A_7C15);
+        let reference_i128 = i128::from(reference);
+        let half_reference = reference_i128 / 2;
+        let directional_threshold = 50 * reference_i128;
         for (index, prepared) in analysts.iter().enumerate() {
             let analyst = prepared.analyst;
             let home_bias = home_biases.map_or_else(
@@ -352,8 +366,7 @@ impl World {
                 AnalystStyle::Momentum => lagged_momentum / 2 + home_bias,
                 AnalystStyle::Other => lagged_momentum / 12 + reversion_bps / 8,
             };
-            let salt =
-                splitmix64(day.wrapping_mul(0x9E37_79B9_7F4A_7C15) ^ prepared.id_hash ^ sku_hash);
+            let salt = splitmix64(day_salt ^ prepared.id_hash ^ sku_hash);
             let noise = signed_noise_hashed(
                 self.seed,
                 prepared.estimate_label_hash,
@@ -374,13 +387,12 @@ impl World {
             // 10_000, reference)` with +/-50 bps, without a per-analyst
             // runtime division.
             let diff = i128::from(target.saturating_sub(reference));
-            let half = i128::from(reference) / 2;
             let scaled = diff * 10_000;
             if target >= reference {
-                if scaled + half >= 50 * i128::from(reference) {
+                if scaled + half_reference >= directional_threshold {
                     bullish += 1;
                 }
-            } else if scaled - half <= -50 * i128::from(reference) {
+            } else if scaled - half_reference <= -directional_threshold {
                 bearish += 1;
             }
             if include_estimates {
@@ -529,16 +541,17 @@ impl World {
         }
     }
 
-    fn compute_analyst_consensus_batch(
+    fn compute_analyst_consensus_chunk(
         &self,
         day: u64,
         now_ms: i64,
         prepared: &[PreparedAnalyst<'_>],
-        categories: &[&str],
+        chunk: &[AnalystCategorySlice<'_>],
     ) -> AnalystConsensusBatch {
         let mut entries = Vec::new();
         let mut movers: Vec<(i64, String)> = Vec::with_capacity(5);
-        for category in categories {
+        for slice in chunk {
+            let category = slice.category;
             let home_biases: Vec<i64> = prepared
                 .iter()
                 .map(|analyst| {
@@ -554,7 +567,7 @@ impl World {
                     }
                 })
                 .collect();
-            for sku in self.catalog.tradable_skus_in_category(category) {
+            for sku in slice.skus {
                 let Some(meta) = self.catalog.sku(sku) else {
                     continue;
                 };
@@ -633,39 +646,57 @@ impl World {
         let threads = if self.catalog.skus.len() >= 6_000 {
             std::thread::available_parallelism()
                 .map_or(1, std::num::NonZero::get)
-                .clamp(1, 4)
+                .clamp(1, MAX_ANALYST_CONSENSUS_THREADS)
                 .min(categories.len().max(1))
         } else {
             1
         };
+        let mut full_slices: Vec<AnalystCategorySlice<'_>> = Vec::new();
+        let mut total_tradable = 0usize;
+        for category in &categories {
+            let skus = self.catalog.tradable_skus_in_category(category);
+            if !skus.is_empty() {
+                full_slices.push(AnalystCategorySlice { category, skus });
+                total_tradable = total_tradable.saturating_add(skus.len());
+            }
+        }
         let mut consensus = BTreeMap::new();
         let mut all_movers: Vec<(i64, String)> = Vec::new();
-        if threads <= 1 {
+        if threads <= 1 || full_slices.len() <= 1 {
             let (entries, movers) =
-                self.compute_analyst_consensus_batch(day, now_ms, &prepared, &categories);
+                self.compute_analyst_consensus_chunk(day, now_ms, &prepared, &full_slices);
             consensus.extend(entries);
             all_movers = movers;
         } else {
-            // Partition category groups by tradable SKU count so each worker
-            // gets a similar share of the deterministic per-SKU consensus math.
-            let mut weights: Vec<(usize, &str)> = categories
-                .iter()
-                .map(|category| {
-                    (
-                        self.catalog.tradable_skus_in_category(category).len(),
-                        *category,
-                    )
-                })
-                .collect();
-            weights.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(b.1)));
-            let mut chunks: Vec<Vec<&str>> = vec![Vec::new(); threads];
+            // Split each category's tradable SKU list into smaller pieces and
+            // greedily balance them across workers so a single large category
+            // (for example stickers) does not dominate the critical path.
+            let target_piece = total_tradable.div_ceil(threads.saturating_mul(4)).max(1);
+            let mut pieces: Vec<AnalystCategorySlice<'_>> = Vec::new();
+            for slice in &full_slices {
+                for part in slice.skus.chunks(target_piece) {
+                    pieces.push(AnalystCategorySlice {
+                        category: slice.category,
+                        skus: part,
+                    });
+                }
+            }
+            pieces.sort_by(|a, b| {
+                b.skus
+                    .len()
+                    .cmp(&a.skus.len())
+                    .then_with(|| a.category.cmp(b.category))
+                    .then_with(|| a.skus[0].cmp(&b.skus[0]))
+            });
+            let mut chunks: Vec<Vec<AnalystCategorySlice<'_>>> = vec![Vec::new(); threads];
             let mut loads: Vec<usize> = vec![0; threads];
-            for (weight, category) in weights {
+            for piece in pieces {
+                let weight = piece.skus.len();
                 let target = (0..threads)
                     .min_by_key(|index| (loads[*index], *index))
                     .unwrap_or(0);
                 loads[target] = loads[target].saturating_add(weight);
-                chunks[target].push(category);
+                chunks[target].push(piece);
             }
             let batches: Vec<AnalystConsensusBatch> = std::thread::scope(|scope| {
                 let handles: Vec<_> = chunks
@@ -673,7 +704,7 @@ impl World {
                     .filter(|chunk| !chunk.is_empty())
                     .map(|chunk| {
                         scope.spawn(|| {
-                            self.compute_analyst_consensus_batch(day, now_ms, &prepared, chunk)
+                            self.compute_analyst_consensus_chunk(day, now_ms, &prepared, chunk)
                         })
                     })
                     .collect();
@@ -911,5 +942,57 @@ impl World {
                 poll.sample_size
             ),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::world::initialize_new_world;
+
+    const T0: i64 = 1_700_006_400_000;
+
+    #[test]
+    fn analyst_consensus_chunk_partition_preserves_entries_and_movers() {
+        let (catalog, content) = crate::test_support::load_curated_catalog_and_content();
+        let config = content.config.clone();
+        let world = initialize_new_world(&catalog, &content, &config, 730, T0).expect("world");
+        let now = T0 + 86_400_000;
+        let day = day_index(now);
+        let analysts = world.active_analyst_personas();
+        let prepared = prepare_analysts(&analysts);
+        let full: Vec<AnalystCategorySlice<'_>> = world
+            .catalog
+            .category_skus
+            .keys()
+            .filter_map(|category| {
+                let skus = world.catalog.tradable_skus_in_category(category);
+                (!skus.is_empty()).then_some(AnalystCategorySlice { category, skus })
+            })
+            .collect();
+        assert!(full.len() > 1);
+        let (entries, movers) = world.compute_analyst_consensus_chunk(day, now, &prepared, &full);
+        let expected_consensus: BTreeMap<String, ConsensusSnapshot> = entries.into_iter().collect();
+        let mut chunks: Vec<Vec<AnalystCategorySlice<'_>>> = Vec::new();
+        for slice in &full {
+            for part in slice.skus.chunks(7) {
+                chunks.push(vec![AnalystCategorySlice {
+                    category: slice.category,
+                    skus: part,
+                }]);
+            }
+        }
+        let mut merged_consensus = BTreeMap::new();
+        let mut merged_movers = Vec::new();
+        for chunk in &chunks {
+            let (entries, movers) =
+                world.compute_analyst_consensus_chunk(day, now, &prepared, chunk);
+            merged_consensus.extend(entries);
+            merged_movers.extend(movers);
+        }
+        merged_movers.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
+        merged_movers.truncate(5);
+        assert_eq!(expected_consensus, merged_consensus);
+        assert_eq!(movers, merged_movers);
     }
 }
