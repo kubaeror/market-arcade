@@ -677,6 +677,19 @@ fn containers_and_tradeups_have_finite_ev_and_consume_inputs() {
         10_000
     );
     assert_eq!(preview.ev_total_cents, preview.ev_per_open_cents);
+    let edge_bps = world.rules.crafting.containers.ev_house_edge_bps;
+    let container = world
+        .catalog
+        .container_by_sku(CASE_SKU)
+        .expect("case container");
+    let reference_of = |sku: &str| world.market_reference_price(sku).unwrap_or(1).max(1);
+    let container_ev =
+        engine::items::container_ev_per_open_with_price(&world, container, |sku| reference_of(sku));
+    let acquisition = reference_of(CASE_SKU) + container.key_sku.as_deref().map_or(0, reference_of);
+    assert!(
+        engine::items::container_ev_within_ceiling(container_ev, acquisition, edge_bps),
+        "container EV {container_ev} must not exceed acquisition {acquisition} × (1 - {edge_bps} bps)"
+    );
     let max_outcome = preview
         .odds
         .iter()

@@ -807,7 +807,8 @@
   "crafting": {
     "containers": {
       "max_bulk_open": 500,
-      "big_pull_threshold_cents": 50000
+      "big_pull_threshold_cents": 50000,
+      "ev_house_edge_bps": 1000
     },
     "trade_up": {
       "standard_inputs": 10,
@@ -1041,7 +1042,7 @@
     "booms": "Deterministic category/collection boom scheduler: cadence, duration window, active cap, cooldown and correction/bust chance; booms drive meta, reference/FVM, bots and promo campaigns.",
     "bots": "Active bot counts per archetype and difficulty; capital tiers bound initial funding (scaled by difficulty multipliers).",
     "clock": "One tick equals 5 game minutes; speed presets multiply real elapsed time; offline catch-up always runs at x1.",
-    "crafting": "Container bulk-open limits and BIG PULL threshold, trade-up input counts, sticker craft slots/uplift rates and unique instance attribute premium caps.",
+    "crafting": "Container bulk-open limits, BIG PULL threshold and EV house-edge ceiling, trade-up input counts, sticker craft slots/uplift rates and unique instance attribute premium caps.",
     "credit": "Credit/Lombard LTV ladder, grace period, daily interest and per-category haircuts per design §22.2; credit.interbank configures the opt-in agent-to-agent deposit/lending market and credit.insurance configures the opt-in premium/claim guarantee pool and default-auction rules (both disabled by default).",
     "difficulty": "Seller fee tiers apply to the gross sale value and are ordered: the first tier whose below_gross_cents exceeds the gross wins.",
     "leagues": "Season length, cohort sizes, promotion/demotion ratios and tiebreak order per design §12.6.",

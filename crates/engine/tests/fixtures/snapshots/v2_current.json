@@ -1707,6 +1707,7 @@
     "crafting": {
       "containers": {
         "big_pull_threshold_cents": 50000,
+        "ev_house_edge_bps": 1000,
         "max_bulk_open": 50
       },
       "stickers": {
@@ -2585,11 +2586,11 @@
   "seed": 730,
   "session_ended_at_ms": null,
   "snapshot_meta": {
-    "catalog_fingerprint": "3488e1e5372a2d40",
+    "catalog_fingerprint": "04d946c0e6642fc2",
     "catalog_structure_fingerprint": "d7e32dcc165fc709",
     "catalog_version": "1.0.0",
-    "config_fingerprint": "61e7953266d45045",
-    "content_fingerprint": "e54452c06021d169",
+    "config_fingerprint": "d92f1d4a2eb1445c",
+    "content_fingerprint": "0e1ccaf96dec75bc",
     "content_version": "1.0.0"
   },
   "speed": 1,

@@ -674,6 +674,15 @@ impl World {
             .unwrap_or(base_qty)
             .clamp(1, max_qty);
             let discount = roll_range(&mut rng, disc_lo, disc_hi).min(9_000);
+            let discount = if self.catalog.container_by_sku(sku).is_some() {
+                let max_discount = self.container_promo_max_discount_bps(sku);
+                if max_discount == 0 {
+                    continue;
+                }
+                discount.min(max_discount)
+            } else {
+                discount
+            };
             let promo_serial = self.vault.next_promo_serial;
             let promo_id = format!("promo_{promo_serial:08}");
             self.vault.next_promo_serial = promo_serial.saturating_add(1);

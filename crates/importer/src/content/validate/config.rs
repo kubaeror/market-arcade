@@ -610,6 +610,9 @@ fn check_crafting(config: &Config) -> Result<()> {
     if crafting.containers.max_bulk_open == 0 || crafting.containers.big_pull_threshold_cents <= 0 {
         bail!("crafting.containers anchors must be positive");
     }
+    if !(1_000..=5_000).contains(&crafting.containers.ev_house_edge_bps) {
+        bail!("crafting.containers.ev_house_edge_bps must be between 1000 and 5000 bps");
+    }
     if crafting.trade_up.standard_inputs != 10 || crafting.trade_up.covert_inputs != 5 {
         bail!("trade-up inputs must be 10 standard and 5 covert");
     }

@@ -8,7 +8,9 @@ pub mod tradeup;
 
 pub use containers::{
     ContainerOddsEntry, ContainerOpenRequest, ContainerOpenResult, ContainerOutcome,
-    ContainerPreview,
+    ContainerPreview, container_ev_per_open_for_catalog, container_ev_per_open_with_price,
+    container_ev_within_ceiling, container_open_required_acquisition_cents,
+    container_row_expected_value_cents,
 };
 pub use provenance::{
     Certificate, CertificateTier, CertificationPreview, CertificationResult, InstanceProvenance,

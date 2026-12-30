@@ -801,6 +801,92 @@ fn prediction_duration_range_must_be_within_one_to_seven_days() {
 }
 
 #[test]
+fn container_ev_house_edge_bounds_are_validated() {
+    let (catalog, mut bundle) = committed();
+    bundle.config.payload.crafting.containers.ev_house_edge_bps = 999;
+    assert_invalid(
+        &catalog,
+        &bundle,
+        "crafting.containers.ev_house_edge_bps must be between 1000 and 5000 bps",
+    );
+
+    let (catalog, mut bundle) = committed();
+    bundle.config.payload.crafting.containers.ev_house_edge_bps = 5_001;
+    assert_invalid(
+        &catalog,
+        &bundle,
+        "crafting.containers.ev_house_edge_bps must be between 1000 and 5000 bps",
+    );
+}
+
+#[test]
+fn committed_full_catalog_containers_meet_ev_ceiling_at_references_and_fallback() {
+    let dir = data_dir();
+    let catalog = load_catalog(&dir).expect("full catalog");
+    let bundle = load_content(&dir.join("content")).expect("content");
+    let pricebook =
+        importer::validate::load_pricebook_file(&dir.join("pricebook.json")).expect("pricebook");
+    assert_eq!(catalog.containers.len(), 473);
+    importer::content::validate::validate_container_ev_ceilings(
+        &catalog,
+        &bundle.config.payload,
+        Some(&pricebook),
+    )
+    .expect("all 473 containers respect the EV house-edge ceiling");
+
+    // Conservative seed fallback must also enforce the ceiling (no PriceBook).
+    importer::content::validate::validate_container_ev_ceilings(
+        &catalog,
+        &bundle.config.payload,
+        None,
+    )
+    .expect("all containers respect the seed-fallback EV ceiling");
+
+    // Lowering a fallback-priced container below its floor must fail loudly.
+    let mut broken = catalog.clone();
+    let container = broken
+        .containers
+        .iter()
+        .find(|container| container.sku == "crate-4469_stack")
+        .expect("repriced container");
+    let container_sku = container.sku.clone();
+    let sku = broken
+        .skus
+        .iter_mut()
+        .find(|sku| sku.id == container_sku)
+        .expect("container sku");
+    sku.seed_price_cents = 1;
+    let err = importer::content::validate::validate_container_ev_ceilings(
+        &broken,
+        &bundle.config.payload,
+        Some(&pricebook),
+    )
+    .expect_err("underpriced fallback container must fail validation");
+    assert!(format!("{err:#}").contains("crate-4469_stack"), "{err:#}");
+
+    // Lowering a committed PriceBook median below its floor must fail loudly.
+    let mut broken_book = pricebook.clone();
+    let entry = broken_book
+        .entries
+        .iter_mut()
+        .find(|entry| {
+            entry.market_hash_name == "Sealed Dead Hand Terminal" && entry.version.is_none()
+        })
+        .expect("dead hand pricebook entry");
+    entry.median_price_cents = Some(98);
+    entry.min_price_cents = Some(1);
+    entry.max_price_cents = Some(4451);
+    entry.mean_price_cents = Some(187);
+    let err = importer::content::validate::validate_container_ev_ceilings(
+        &catalog,
+        &bundle.config.payload,
+        Some(&broken_book),
+    )
+    .expect_err("underpriced committed container must fail validation");
+    assert!(format!("{err:#}").contains("crate-5181_stack"), "{err:#}");
+}
+
+#[test]
 fn generation_is_deterministic_and_matches_committed_files() {
     let dir = data_dir();
     let temp = tempfile::tempdir().unwrap();

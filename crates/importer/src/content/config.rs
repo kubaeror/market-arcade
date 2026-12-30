@@ -573,6 +573,7 @@ pub struct CraftingRules {
 pub struct ContainerCraftRules {
     pub max_bulk_open: u64,
     pub big_pull_threshold_cents: i64,
+    pub ev_house_edge_bps: u64,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

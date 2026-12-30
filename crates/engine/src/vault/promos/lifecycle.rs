@@ -10,6 +10,65 @@ use crate::vault::state::Promo;
 use super::types::MAX_PROMO_RECORDS;
 
 impl crate::world::World {
+    /// Maximum safe promo discount in bps for `sku`. Non-containers return the
+    /// generic cap; containers are bounded so a promo sale price cannot fall
+    /// below the EV house-edge acquisition floor (no promo opening loophole).
+    pub(crate) fn container_promo_max_discount_bps(&self, sku: &str) -> u64 {
+        const MAX_DISCOUNT_BPS: u64 = 9_000;
+        let Some(container) = self
+            .catalog
+            .container_by_sku(sku)
+            .or_else(|| self.catalog.container_by_id(sku))
+        else {
+            return MAX_DISCOUNT_BPS;
+        };
+        let mut price_of = |other: &str| {
+            self.market_reference_price(other)
+                .unwrap_or_else(|_| {
+                    self.catalog
+                        .sku(other)
+                        .map_or(1, |meta| meta.seed_price_cents.max(1))
+                })
+                .max(1)
+        };
+        let ev = crate::items::containers::container_ev_per_open_with_price(
+            self,
+            container,
+            &mut price_of,
+        );
+        let required_acquisition =
+            crate::items::containers::container_open_required_acquisition_cents(
+                ev,
+                self.rules.crafting.containers.ev_house_edge_bps,
+            );
+        let key_reference = container.key_sku.as_deref().map_or(0, |key| {
+            self.market_reference_price(key).unwrap_or(1).max(1)
+        });
+        let floor_cents = required_acquisition.saturating_sub(key_reference).max(1);
+        let reference = self.market_reference_price(sku).unwrap_or(1).max(1);
+        if floor_cents > reference {
+            return 0;
+        }
+        let sale_for_discount = |discount_bps: u64| {
+            let scale = 10_000i64.saturating_sub(i64::try_from(discount_bps).unwrap_or(0));
+            crate::vault::pricing::round_bps(reference, scale.max(1))
+        };
+        let mut low = 0_u64;
+        let mut high = MAX_DISCOUNT_BPS;
+        while low < high {
+            let mid = low.saturating_add(high).saturating_add(1) / 2;
+            if sale_for_discount(mid) >= floor_cents {
+                low = mid;
+            } else {
+                high = mid.saturating_sub(1);
+            }
+        }
+        if low == 0 || sale_for_discount(low) >= reference {
+            return 0;
+        }
+        low
+    }
+
     /// Creates a promo (scheduled/config/clearance) after validation.
     ///
     /// # Errors
@@ -46,6 +105,17 @@ impl crate::world::World {
                 "promo discount must be 1..9999 bps".to_string(),
             ));
         }
+        let max_discount_bps = self.container_promo_max_discount_bps(sku);
+        let discount_bps = if discount_bps > max_discount_bps {
+            if max_discount_bps == 0 {
+                return Err(WorldError::InvalidAmount(
+                    "container promo discount would breach the EV house-edge ceiling".to_string(),
+                ));
+            }
+            max_discount_bps
+        } else {
+            discount_bps
+        };
         if qty_limit == 0 || end_at_ms <= start_at_ms {
             return Err(WorldError::InvalidAmount(
                 "promo quantity and time window must be positive".to_string(),
@@ -216,14 +286,24 @@ impl crate::world::World {
             return None;
         }
         qty_limit = qty_limit.min(purchasable).max(1);
+        let requested_discount = u64::try_from(regime_discount)
+            .unwrap_or(self.rules.promos.min_discount_bps)
+            .max(self.rules.promos.min_discount_bps)
+            .min(9_000);
+        let discount_bps = if self.catalog.container_by_sku(&candidate.sku).is_some() {
+            let max_discount = self.container_promo_max_discount_bps(&candidate.sku);
+            if max_discount == 0 {
+                return None;
+            }
+            requested_discount.min(max_discount)
+        } else {
+            requested_discount
+        };
         let promo = Promo {
             id: format!("promo_{serial:08}"),
             kind: "clearance".to_string(),
             sku: candidate.sku.clone(),
-            discount_bps: u64::try_from(regime_discount)
-                .unwrap_or(self.rules.promos.min_discount_bps)
-                .max(self.rules.promos.min_discount_bps)
-                .min(9_000),
+            discount_bps,
             qty_limit,
             qty_sold: 0,
             start_at_ms: now,

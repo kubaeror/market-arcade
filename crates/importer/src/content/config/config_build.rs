@@ -475,6 +475,7 @@ pub fn build() -> ContentEnvelope<Config> {
                 containers: ContainerCraftRules {
                     max_bulk_open: 500,
                     big_pull_threshold_cents: 50_000,
+                    ev_house_edge_bps: 1_000,
                 },
                 trade_up: TradeUpRules {
                     standard_inputs: 10,
@@ -698,7 +699,7 @@ pub fn build() -> ContentEnvelope<Config> {
                 ("predictions".to_owned(), "CPMM fee, market size windows, void payout and per-profile exposure caps per design §22.1.".to_owned()),
                 ("leagues".to_owned(), "Season length, cohort sizes, promotion/demotion ratios and tiebreak order per design §12.6.".to_owned()),
                 ("provenance".to_owned(), "Provenance is limited to rare/expensive items: eligible rarities plus an FVM threshold; premium caps bound pedigree valuation.".to_owned()),
-                ("crafting".to_owned(), "Container bulk-open limits and BIG PULL threshold, trade-up input counts, sticker craft slots/uplift rates and unique instance attribute premium caps.".to_owned()),
+                ("crafting".to_owned(), "Container bulk-open limits, BIG PULL threshold and EV house-edge ceiling, trade-up input counts, sticker craft slots/uplift rates and unique instance attribute premium caps.".to_owned()),
                 ("lockers".to_owned(), "Default lockers are created with each profile; auto-file rules are player-defined and capped.".to_owned()),
                 ("bots".to_owned(), "Active bot counts per archetype and difficulty; capital tiers bound initial funding (scaled by difficulty multipliers).".to_owned()),
                 ("market".to_owned(), "Order-book anchors: big-print threshold, bounded candle/trade/tape history, ladder step bounds and iceberg tip defaults.".to_owned()),

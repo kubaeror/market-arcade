@@ -8,6 +8,7 @@ mod agent_identities;
 mod common;
 mod config;
 mod contacts;
+mod containers;
 mod events;
 mod firms;
 mod office;
@@ -17,6 +18,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 use anyhow::{Context, Result, bail};
+
+pub use containers::validate_container_ev_ceilings;
 
 use crate::content::generate::ContentBundle;
 use crate::model::Catalog;
@@ -135,7 +138,17 @@ pub fn validate_content_dir(data_dir: &Path) -> Result<ContentSummary> {
     let catalog = crate::validate::load_catalog(data_dir)?;
     let content_dir = data_dir.join("content");
     let bundle = load_content(&content_dir)?;
-    validate_bundle(&catalog, &bundle)
+    let summary = validate_bundle(&catalog, &bundle)?;
+    let pricebook_path = data_dir.join("pricebook.json");
+    if pricebook_path.is_file() {
+        let pricebook = crate::validate::load_pricebook_file(&pricebook_path)?;
+        containers::validate_container_ev_ceilings(
+            &catalog,
+            &bundle.config.payload,
+            Some(&pricebook),
+        )?;
+    }
+    Ok(summary)
 }
 
 /// Validates a typed content bundle against the catalog.
@@ -147,6 +160,7 @@ pub fn validate_bundle(catalog: &Catalog, bundle: &ContentBundle) -> Result<Cont
     crate::validate::ensure_catalog_quality(catalog)?;
     agent_identities::validate(&bundle.agent_identities)?;
     config::validate(catalog, &bundle.config)?;
+    containers::validate_container_ev_ceilings(catalog, &bundle.config.payload, None)?;
     let contact_ids = contacts::validate(&bundle.contacts)?;
     let events_ctx = events::validate(
         catalog,
