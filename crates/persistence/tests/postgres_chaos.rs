@@ -9,8 +9,9 @@
 use std::collections::BTreeMap;
 use std::time::Duration;
 
-use engine::world::{WORLD_SCHEMA_VERSION, WorldDelta};
+use engine::world::WORLD_SCHEMA_VERSION;
 use persistence::{PgWorldStore, StoredDelta, StoredWorld, WorldStore, run_migrations};
+use snapshot_codec::{RawDelta, encode_delta_envelope};
 
 fn snapshot_value(revision: u64, marker: &str) -> serde_json::Value {
     serde_json::json!({
@@ -24,15 +25,17 @@ fn delta(base: u64, revision: u64, marker: &str) -> StoredDelta {
     let mut sets = BTreeMap::new();
     sets.insert("revision".to_string(), serde_json::json!(revision));
     sets.insert("marker".to_string(), serde_json::json!(marker));
-    StoredDelta::from_world_delta(
-        &WorldDelta {
-            base_revision: base,
-            revision,
-            sets,
-            removes: Vec::new(),
-        },
-        WORLD_SCHEMA_VERSION,
+    let raw = RawDelta {
+        base_revision: base,
+        revision,
+        sets,
+        removes: Vec::new(),
+    };
+    let (state, _) = encode_delta_envelope(&raw, WORLD_SCHEMA_VERSION).expect("encode delta");
+    StoredDelta::from_encoded(
+        state,
         5_000 + i64::try_from(revision).unwrap_or(0),
+        Some(WORLD_SCHEMA_VERSION),
     )
     .expect("delta")
 }

@@ -11,16 +11,23 @@
 use std::collections::BTreeMap;
 use std::path::Path;
 
+use engine::snapshot::{
+    canonical_world_bytes, canonical_world_snapshot, decode_world_delta, decode_world_snapshot,
+    encode_world_snapshot,
+};
 use engine::world::{WORLD_SCHEMA_VERSION, World, WorldDelta};
 use persistence::StoredWorld;
 use persistence::codec::{
     SNAPSHOT_CODEC_ZSTD, SNAPSHOT_FORMAT_VERSION, SNAPSHOT_HEADER_LEN, SnapshotEnvelopeMeta,
-    decode_snapshot_value, decode_world_snapshot, encode_snapshot_value, encode_world_snapshot,
-    inspect_snapshot, snapshot_within_size_target,
+    decode_snapshot_value, encode_snapshot_value, inspect_snapshot, snapshot_within_size_target,
 };
 use persistence::delta::{
     DELTA_FORMAT_VERSION, DELTA_HEADER_LEN, DELTA_MAGIC, DeltaEnvelopeMeta, StoredDelta,
-    apply_delta_to_value, decode_delta_envelope, inspect_delta,
+    inspect_delta,
+};
+use runtime::snapshot::{
+    apply_delta_to_value, decoded_delta, decoded_world, stored_delta_from_world_delta,
+    stored_world_from_world,
 };
 use serde_json::{Value, json};
 
@@ -145,11 +152,11 @@ fn golden_current_snapshot_envelope_and_uncompressed_bytes_are_pinned() {
     assert_eq!(encoded_value, stored.state);
     assert_eq!(stored.saved_at_ms, T0);
 
-    // `encode_world_snapshot` and `StoredWorld::from_world` must produce the
+    // `encode_world_snapshot` and `stored_world_from_world` must produce the
     // exact same pinned bytes as the value path.
     let world = World::from_snapshot_value(value.clone()).expect("fixture world");
     let encoded_world = encode_world_snapshot(&world).expect("encode_world_snapshot golden");
-    let stored_world = StoredWorld::from_world(&world, T0).expect("StoredWorld::from_world golden");
+    let stored_world = stored_world_from_world(&world, T0).expect("stored_world_from_world golden");
     assert_eq!(encoded_world, stored.state);
     assert_eq!(stored_world.state, stored.state);
     assert_eq!(stored_world, stored);
@@ -220,11 +227,11 @@ fn golden_current_snapshot_envelope_and_uncompressed_bytes_are_pinned() {
         String::from_utf8_lossy(&uncompressed[uncompressed.len() - 64..]),
         SNAPSHOT_UNCOMPRESSED_SUFFIX
     );
-    let canonical = persistence::canonical_world_snapshot(&world).expect("canonical snapshot");
+    let canonical = canonical_world_snapshot(&world).expect("canonical snapshot");
     assert_eq!(canonical.bytes, uncompressed);
     assert_eq!(canonical.fingerprint, SNAPSHOT_FINGERPRINT);
     assert_eq!(
-        persistence::canonical_world_bytes(&world).expect("canonical bytes"),
+        canonical_world_bytes(&world).expect("canonical bytes"),
         uncompressed
     );
 
@@ -234,8 +241,12 @@ fn golden_current_snapshot_envelope_and_uncompressed_bytes_are_pinned() {
         decode_snapshot_value(&stored.state).expect("decode golden value"),
         value
     );
-    let decoded_world = decode_world_snapshot(&stored.state).expect("decode golden world");
+    let decoded_world = decoded_world(&stored).expect("decode golden world");
     assert_eq!(decoded_world, world);
+    assert_eq!(
+        decode_world_snapshot(&stored.state).expect("decode golden world via engine"),
+        world
+    );
     assert_eq!(
         encode_snapshot_value(
             &decode_snapshot_value(&stored.state).expect("decode golden value again")
@@ -253,9 +264,9 @@ fn golden_current_snapshot_envelope_and_uncompressed_bytes_are_pinned() {
 #[allow(clippy::too_many_lines)]
 fn golden_sample_delta_envelope_and_applied_snapshot_are_pinned() {
     let delta = sample_delta(DELTA_BASE_REVISION, DELTA_REVISION);
-    let stored = StoredDelta::from_world_delta(&delta, WORLD_SCHEMA_VERSION, DELTA_SAVED_AT_MS)
+    let stored = stored_delta_from_world_delta(&delta, WORLD_SCHEMA_VERSION, DELTA_SAVED_AT_MS)
         .expect("stored golden delta");
-    let stored_again = StoredDelta::from_world_delta(&delta, WORLD_SCHEMA_VERSION, 9_999)
+    let stored_again = stored_delta_from_world_delta(&delta, WORLD_SCHEMA_VERSION, 9_999)
         .expect("stored golden delta again");
     assert_eq!(
         stored.state, stored_again.state,
@@ -327,9 +338,9 @@ fn golden_sample_delta_envelope_and_applied_snapshot_are_pinned() {
     );
     assert_eq!(uncompressed.len() as u64, DELTA_UNCOMPRESSED_BYTES);
     assert_eq!(fnv1a(&uncompressed), DELTA_FINGERPRINT);
-    assert_eq!(stored.decoded_delta().expect("decoded golden delta"), delta);
+    assert_eq!(decoded_delta(&stored).expect("decoded golden delta"), delta);
     assert_eq!(
-        decode_delta_envelope(&stored.state).expect("decode golden delta"),
+        decode_world_delta(&stored.state).expect("decode golden delta"),
         delta
     );
 

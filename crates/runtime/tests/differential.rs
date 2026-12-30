@@ -7,14 +7,15 @@
 use std::collections::BTreeMap;
 use std::path::Path;
 
+use engine::snapshot::decode_world_delta;
 use engine::world::{OLDEST_SUPPORTED_SCHEMA_VERSION, WORLD_SCHEMA_VERSION, World, WorldDelta};
-use persistence::delta::{
-    DELTA_FORMAT_VERSION, DELTA_HEADER_LEN, StoredDelta, apply_delta_to_value,
-    decode_delta_envelope, inspect_delta,
-};
+use persistence::delta::{DELTA_FORMAT_VERSION, DELTA_HEADER_LEN, StoredDelta, inspect_delta};
 use persistence::{
     CodecError, StoreError, StoredWorld, decode_snapshot_value, encode_snapshot_value,
     inspect_snapshot, inspect_snapshot_header,
+};
+use runtime::snapshot::{
+    apply_delta_to_value, decoded_delta as decoded_stored_delta, stored_delta_from_world_delta,
 };
 use serde_json::{Value, json};
 
@@ -163,7 +164,7 @@ fn journal_replay_equivalent_fixture_matches_pinned_b4_1_results() {
 
     let delta = sample_delta(1, 2);
     let stored_delta =
-        StoredDelta::from_world_delta(&delta, WORLD_SCHEMA_VERSION, 1_000).expect("stored delta");
+        stored_delta_from_world_delta(&delta, WORLD_SCHEMA_VERSION, 1_000).expect("stored delta");
     assert_eq!(stored_delta.uncompressed_bytes, 178);
     assert_eq!(stored_delta.fingerprint, 9_642_861_253_763_772_193);
     let delta_meta = inspect_delta(&stored_delta.state).expect("inspect delta meta");
@@ -173,9 +174,12 @@ fn journal_replay_equivalent_fixture_matches_pinned_b4_1_results() {
         DELTA_HEADER_LEN + delta_meta.compressed_len as usize
     );
 
-    let decoded_delta = decode_delta_envelope(&stored_delta.state).expect("decode delta");
+    let decoded_delta = decode_world_delta(&stored_delta.state).expect("decode delta");
     assert_eq!(decoded_delta, delta);
-    assert_eq!(stored_delta.decoded_delta().expect("stored decode"), delta);
+    assert_eq!(
+        decoded_stored_delta(&stored_delta).expect("stored decode"),
+        delta
+    );
     let mut applied = decoded_snapshot;
     apply_delta_to_value(&mut applied, &decoded_delta).expect("apply persisted delta");
     let applied_bytes = serde_json::to_vec(&applied).expect("applied json");
@@ -228,7 +232,7 @@ fn schema_bounds_and_schema_mismatch_parity_match_existing_expectations() {
     // different schema is rejected as CodecError::SchemaMismatch.
     let other_schema = OLDEST_SUPPORTED_SCHEMA_VERSION;
     if other_schema != WORLD_SCHEMA_VERSION {
-        let mismatched = StoredDelta::from_world_delta(&sample_delta(1, 2), other_schema, 1_000)
+        let mismatched = stored_delta_from_world_delta(&sample_delta(1, 2), other_schema, 1_000)
             .expect("mixed-schema envelope encodes");
         let err =
             StoredDelta::from_encoded(mismatched.state.clone(), 1_000, Some(WORLD_SCHEMA_VERSION))
@@ -258,7 +262,7 @@ fn schema_bounds_and_schema_mismatch_parity_match_existing_expectations() {
     }
 
     // Future delta header schema is reported with engine bounds by persistence.
-    let delta = StoredDelta::from_world_delta(&sample_delta(1, 2), WORLD_SCHEMA_VERSION, 1_000)
+    let delta = stored_delta_from_world_delta(&sample_delta(1, 2), WORLD_SCHEMA_VERSION, 1_000)
         .expect("delta");
     let mut future_delta = delta.state.clone();
     future_delta[12..16].copy_from_slice(&99_u32.to_be_bytes());

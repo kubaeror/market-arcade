@@ -4,6 +4,7 @@
 use engine::event_log::{CommandLogMeta, ReplayLog, world_fingerprint};
 use engine::world::World;
 use persistence::StoredWorld;
+use runtime::snapshot::{decoded_world, stored_world_from_world};
 use serde_json::Value;
 
 #[test]
@@ -35,8 +36,8 @@ fn replay_log_and_snapshot_codec_agree_and_reject_corrupt_logs() {
         world.to_snapshot_value().expect("snapshot")
     );
 
-    let stored = StoredWorld::from_world(&world, 1_000).expect("stored snapshot");
-    let decoded = stored.decoded_world().expect("decoded snapshot");
+    let stored: StoredWorld = stored_world_from_world(&world, 1_000).expect("stored snapshot");
+    let decoded = decoded_world(&stored).expect("decoded snapshot");
     assert_eq!(
         decoded.to_snapshot_value().expect("snapshot"),
         world.to_snapshot_value().expect("snapshot")
