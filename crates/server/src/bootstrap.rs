@@ -15,10 +15,6 @@ use engine::world::{
     WORLD_SCHEMA_VERSION, World, initialize_new_world_with_pricebook, snapshot_metadata_for,
     validate_runtime_data,
 };
-use persistence::{
-    MemoryWorldStore, PgWorldStore, StoreError, StoredWorld, WorldStore, WriterGuard,
-};
-use sqlx::PgPool;
 use tokio::sync::{Mutex, broadcast};
 use tracing::{info, warn};
 
@@ -26,6 +22,10 @@ use crate::hardening::{HardeningConfig, HardeningState};
 use crate::observability::Observability;
 use crate::runtime::read_models::ProjectionCacheCore;
 use crate::runtime::state::RuntimeState;
+use crate::runtime::{
+    Database, MemoryWorldStore, StoreError, StoredWorld, WorldStore, WriterGuard, connect_database,
+    decode_snapshot_value, open_store, run_migrations,
+};
 use crate::snapshot::PersistenceStats;
 use crate::sse::{SseHub, replay_events_from_env};
 use crate::state::{
@@ -221,8 +221,8 @@ pub async fn bootstrap(config: ServerConfig) -> Result<AppState, BootstrapError>
                 attempt_number = attempt_number.saturating_add(1);
                 let attempt = attempt_number;
                 async move {
-                    match persistence::db::connect(&url).await {
-                        Ok(pool) => Ok(pool),
+                    match connect_database(&url).await {
+                        Ok(database) => Ok(database),
                         Err(err) => {
                             if attempt < attempts {
                                 let delay_ms = DB_CONNECT_BASE_DELAY_MS
@@ -243,7 +243,7 @@ pub async fn bootstrap(config: ServerConfig) -> Result<AppState, BootstrapError>
         )
         .await;
         match connected {
-            Ok(pool) => Some(pool),
+            Ok(database) => Some(Arc::new(database)),
             Err(err) => {
                 tracing::error!(
                     %err,
@@ -263,12 +263,12 @@ pub async fn bootstrap(config: ServerConfig) -> Result<AppState, BootstrapError>
         None
     };
     let (store, writer_guard): (Arc<dyn WorldStore>, Option<Arc<dyn WriterGuard>>) = match &db {
-        Some(pool) => {
-            let pg_store = PgWorldStore::new(pool.clone());
-            let guard = pg_store.acquire_writer_guard().await?;
-            persistence::run_migrations(pool).await?;
+        Some(database) => {
+            let store = open_store(database);
+            let guard = store.acquire_writer_guard().await?;
+            run_migrations(database).await?;
             info!("connected to PostgreSQL, acquired writer advisory lock and ran migrations");
-            (Arc::new(pg_store), guard.map(Arc::from))
+            (store, guard.map(Arc::from))
         }
         None => (Arc::new(MemoryWorldStore::new()), None),
     };
@@ -302,7 +302,7 @@ async fn probe_writer_guard(
 async fn bootstrap_inner(
     config: ServerConfig,
     store: Arc<dyn WorldStore>,
-    db: Option<PgPool>,
+    db: Option<Arc<Database>>,
     writer_guard: Option<Arc<dyn WriterGuard>>,
 ) -> Result<AppState, BootstrapError> {
     let catalog = Arc::new(load_catalog_data(&config.data_dir)?);
@@ -342,7 +342,7 @@ async fn bootstrap_inner(
     let (world, last_saved_revision, journal_schema_ready) = if let Some(stored) = loaded {
         let row_revision = stored.revision;
         let mut baseline_schema_ready = stored.schema_version == WORLD_SCHEMA_VERSION;
-        let value = persistence::decode_snapshot_value(&stored.state)?;
+        let value = decode_snapshot_value(&stored.state)?;
         let mut world = World::from_snapshot_value(value)?;
         world.hydrate_loaded_snapshot(&catalog, &content)?;
         if let Some(loaded) = &loaded_games {
@@ -509,6 +509,7 @@ async fn bootstrap_inner(
     let runtime = RuntimeState {
         store,
         writer_guard,
+        database: Arc::new(std::sync::Mutex::new(db)),
         world: Arc::new(Mutex::new(world)),
         events,
         event_hub,
@@ -559,7 +560,6 @@ async fn bootstrap_inner(
         games_catalog: loaded_games
             .as_ref()
             .map(|loaded| Arc::clone(&loaded.catalog)),
-        db,
         data_dir: config.data_dir,
         allowed_images,
         operator_key: Arc::new(config.operator_key),

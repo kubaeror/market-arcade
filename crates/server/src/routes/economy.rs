@@ -36,6 +36,7 @@ use crate::extract::ApiJson;
 use crate::idempotency::{idempotency_key, into_http_response, request_hash, response_value};
 use crate::routes::market::{mutation_claims, verified_read_owner};
 use crate::routes::pagination::{MAX_FILTER_QUERY_BYTES, paginate_query, parse_filter_query};
+use crate::runtime::{SNAPSHOT_FORMAT_VERSION, SNAPSHOT_HEADER_LEN, SNAPSHOT_SIZE_TARGET_BYTES};
 use crate::state::{AppState, EconomyMetricsCache, now_ms};
 
 /// Maximum ticks accepted by one operator step control request.
@@ -45,7 +46,7 @@ const METRICS_CACHE_MAX_ENTRIES: usize = EconomyMetricsCache::MAX_ENTRIES;
 
 // Alert thresholds (documented in docs/API.md).
 const ALERT_GINI_BPS_WARN: i64 = 6_500;
-const ALERT_SNAPSHOT_STORED_BYTES_WARN: u64 = persistence::SNAPSHOT_SIZE_TARGET_BYTES;
+const ALERT_SNAPSHOT_STORED_BYTES_WARN: u64 = SNAPSHOT_SIZE_TARGET_BYTES;
 const ALERT_SCHEDULER_STARVATION_BPS_WARN: i64 = 1_000;
 const ALERT_SCHEDULER_MIN_ACTIONS: u64 = 100;
 const ALERT_AVG_SPREAD_BPS_WARN: i64 = 1_500;
@@ -487,10 +488,10 @@ fn build_metrics(state: &AppState, world: &World) -> OperatorEconomyMetricsSnaps
     };
     let snapshot = EconomySnapshotMetrics {
         schema_version: world.schema_version,
-        codec_format_version: persistence::SNAPSHOT_FORMAT_VERSION,
+        codec_format_version: SNAPSHOT_FORMAT_VERSION,
         codec: "zstd",
-        header_bytes: persistence::SNAPSHOT_HEADER_LEN,
-        size_target_bytes: persistence::SNAPSHOT_SIZE_TARGET_BYTES,
+        header_bytes: SNAPSHOT_HEADER_LEN,
+        size_target_bytes: SNAPSHOT_SIZE_TARGET_BYTES,
         last_serialized_bytes: persist.last_serialized_bytes,
         last_stored_bytes: persist.last_stored_bytes,
         compression_ratio_bps,

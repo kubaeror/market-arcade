@@ -18,9 +18,15 @@ pub mod types;
 
 pub use error::RuntimeError;
 pub use persist::TickPersistControl;
+pub use persistence::{
+    Database, DatabaseUrlError, MemoryWorldStore, SNAPSHOT_FORMAT_VERSION, SNAPSHOT_HEADER_LEN,
+    SNAPSHOT_SIZE_TARGET_BYTES, StoreError, StoredWorld, WRITER_HEALTH_TIMEOUT, WorldStore,
+    WriterGuard, decode_snapshot_value,
+};
 pub use read_models::ProjectionSnapshot;
 pub use state::RuntimeState;
 pub use types::{
-    CancelToken, CatchupTaskSlot, DEFAULT_TICK_PERSIST_INTERVAL_MS, IdempotentCommit,
-    MAX_TICK_PERSIST_RETRY_BACKOFF_MS, PersistOutcome, now_ms,
+    CancelToken, CatchupTaskSlot, DEFAULT_TICK_PERSIST_INTERVAL_MS, DatabaseHealth,
+    IdempotentCommit, MAX_TICK_PERSIST_RETRY_BACKOFF_MS, PersistOutcome, StoreMode,
+    WriterLockStatus, connect_database, now_ms, open_store, run_migrations,
 };

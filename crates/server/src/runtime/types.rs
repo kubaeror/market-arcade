@@ -3,7 +3,7 @@
 use std::sync::Arc;
 
 use engine::world::World;
-use persistence::StoredWorld;
+use persistence::{Database, StoreError, StoredWorld, WorldStore};
 use serde::Serialize;
 use serde_json::Value;
 use tokio::sync::{Mutex, watch};
@@ -11,6 +11,61 @@ use tokio::task::JoinHandle;
 
 use crate::runtime::error::RuntimeError;
 use crate::snapshot::PreparedSnapshot;
+
+/// Active persistence backend mode.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StoreMode {
+    /// PostgreSQL-backed snapshot store.
+    Postgres,
+    /// Ephemeral in-memory store (tests/local development).
+    Memory,
+}
+
+/// Database reachability state reported by the runtime facade.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DatabaseHealth {
+    /// Configured database answered the bounded probe.
+    Ok,
+    /// Configured database failed the bounded probe.
+    Unavailable,
+    /// No database is configured for this runtime state.
+    NotConfigured,
+}
+
+/// Exclusive writer-lock state reported by the runtime facade.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WriterLockStatus {
+    /// The active store has no cross-process writer guard.
+    NotApplicable,
+    /// The writer guard answered the bounded probe.
+    Ok,
+    /// The writer guard was lost or failed its bounded probe.
+    Lost,
+}
+
+/// Connects a database handle using the shared bootstrap pool settings.
+///
+/// # Errors
+///
+/// Propagates [`StoreError::Database`] from the connection attempt.
+pub async fn connect_database(url: &str) -> Result<Database, StoreError> {
+    Database::connect(url).await
+}
+
+/// Runs the embedded migrations against `database`.
+///
+/// # Errors
+///
+/// Propagates [`StoreError::Migration`] from the migration runner.
+pub async fn run_migrations(database: &Database) -> Result<(), StoreError> {
+    database.run_migrations().await
+}
+
+/// Opens the world snapshot store for `database` as an opaque trait object.
+#[must_use]
+pub fn open_store(database: &Database) -> Arc<dyn WorldStore> {
+    database.open_store()
+}
 
 /// Public summary of the single active session.
 #[derive(Debug, Clone, Serialize)]

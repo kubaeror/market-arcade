@@ -6,7 +6,7 @@ use std::sync::{Arc, Mutex as StdMutex, PoisonError};
 
 use engine::event_log::ReplayLog;
 use engine::world::{World, WorldMarker};
-use persistence::{WorldStore, WriterGuard};
+use persistence::{Database, WorldStore, WriterGuard};
 use serde_json::Value;
 use tokio::sync::{Mutex, broadcast};
 
@@ -17,8 +17,8 @@ use crate::runtime::persist::TickPersistControl;
 use crate::runtime::read_models::{MarketListCoreCache, ProjectionCacheCore, ProjectionSnapshot};
 use crate::runtime::sse::SseHub;
 use crate::runtime::types::{
-    CancelToken, CatchupTaskSlot, MAX_TICK_PERSIST_RETRY_BACKOFF_MS, RuntimeHeartbeat,
-    writer_lock_lost_error,
+    CancelToken, CatchupTaskSlot, DatabaseHealth, MAX_TICK_PERSIST_RETRY_BACKOFF_MS,
+    RuntimeHeartbeat, StoreMode, WriterLockStatus, writer_lock_lost_error,
 };
 use crate::snapshot::{PersistenceStats, PersistenceStatsSnapshot};
 
@@ -31,6 +31,10 @@ pub struct RuntimeState {
     /// for the single-process in-memory store). Held until shutdown's final
     /// snapshot save completes.
     pub writer_guard: Option<Arc<dyn WriterGuard>>,
+    /// Configured PostgreSQL handle (`Some` when a database URL is in use,
+    /// `None` for the explicit in-memory path). Exposed only through the
+    /// database facade methods below.
+    pub(crate) database: Arc<StdMutex<Option<Arc<Database>>>>,
     /// The single world behind an async mutex.
     pub world: Arc<Mutex<World>>,
     /// Legacy raw SSE broadcast channel of JSON event payloads.
@@ -312,6 +316,63 @@ impl RuntimeState {
     #[must_use]
     pub fn persistence_metrics(&self) -> PersistenceStatsSnapshot {
         self.persistence_stats.snapshot()
+    }
+
+    fn database_handle(&self) -> Option<Arc<Database>> {
+        self.database
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
+
+    /// Whether a PostgreSQL database is configured for this runtime state.
+    #[must_use]
+    pub fn database_configured(&self) -> bool {
+        self.database_handle().is_some()
+    }
+
+    /// Active persistence backend mode (PostgreSQL iff a database handle is
+    /// configured, regardless of which store implementation serves the world).
+    #[must_use]
+    pub fn store_mode(&self) -> StoreMode {
+        if self.database_handle().is_some() {
+            StoreMode::Postgres
+        } else {
+            StoreMode::Memory
+        }
+    }
+
+    /// Bounded database reachability probe.
+    pub async fn database_health(&self) -> DatabaseHealth {
+        let Some(database) = self.database_handle() else {
+            return DatabaseHealth::NotConfigured;
+        };
+        if database.is_healthy().await {
+            DatabaseHealth::Ok
+        } else {
+            DatabaseHealth::Unavailable
+        }
+    }
+
+    /// Bounded writer-lock readiness probe.
+    pub async fn writer_lock_status(&self) -> WriterLockStatus {
+        let Some(guard) = &self.writer_guard else {
+            return WriterLockStatus::NotApplicable;
+        };
+        let probe =
+            tokio::time::timeout(persistence::WRITER_HEALTH_TIMEOUT, guard.check_health()).await;
+        if matches!(probe, Ok(Ok(()))) {
+            WriterLockStatus::Ok
+        } else {
+            WriterLockStatus::Lost
+        }
+    }
+
+    /// Replaces the configured database handle for tests without touching the
+    /// world store or writer guard.
+    #[cfg(feature = "test-helpers")]
+    pub fn set_database_for_tests(&self, database: Option<Arc<Database>>) {
+        *self.database.lock().unwrap_or_else(PoisonError::into_inner) = database;
     }
 
     /// Whether this process currently owns a healthy writer guard, or whether

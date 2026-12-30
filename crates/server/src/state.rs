@@ -18,7 +18,6 @@ use engine::event_log::{CommandLogMeta, ReplayLog};
 use engine::games::GamesCatalog;
 use engine::world::World;
 use serde_json::Value;
-use sqlx::PgPool;
 
 use crate::catalog_index::CatalogIndex;
 use crate::dto::SessionInfo;
@@ -192,8 +191,6 @@ pub struct AppState {
     pub pricebook: Option<Arc<crate::pricebook::LoadedPriceBook>>,
     /// Optional validated games runtime catalog loaded once at bootstrap.
     pub games_catalog: Option<Arc<GamesCatalog>>,
-    /// Optional PostgreSQL pool for `/api/health` and `/api/ready`.
-    pub db: Option<PgPool>,
     /// Root data directory (`DATA_DIR`).
     pub data_dir: PathBuf,
     /// Allowlisted image filenames served from `DATA_DIR/images`.

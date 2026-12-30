@@ -6,6 +6,7 @@ use axum::Json;
 use axum::extract::State;
 
 use crate::dto::{MetricsResponse, PersistenceMetrics, ProjectionMetrics, WorldMetrics};
+use crate::runtime::StoreMode;
 use crate::state::{AppState, now_ms};
 
 /// Bounded public metrics snapshot: process uptime/build version, world
@@ -36,10 +37,9 @@ pub async fn metrics(State(state): State<AppState>) -> Json<MetricsResponse> {
             bots: world.bots.bots.len(),
         }
     };
-    let store = if state.db.is_some() {
-        "postgres"
-    } else {
-        "memory"
+    let store = match state.store_mode() {
+        StoreMode::Postgres => "postgres",
+        StoreMode::Memory => "memory",
     };
     let observability = &state.observability;
     let metrics = observability.metrics();
