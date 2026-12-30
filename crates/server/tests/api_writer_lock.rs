@@ -15,6 +15,7 @@ use persistence::{
 use serde_json::json;
 use server::app::build_router;
 use server::bootstrap::{BootstrapError, bootstrap_with_store};
+use server::error::ApiError;
 use server::state::now_ms;
 
 #[derive(Default)]
@@ -334,7 +335,10 @@ async fn shutdown_releases_writer_lock_even_when_final_save_fails() {
         .finalize_shutdown(Vec::new())
         .await
         .expect_err("injected final save failure must surface");
-    assert_eq!(err.status(), StatusCode::INTERNAL_SERVER_ERROR);
+    assert_eq!(
+        ApiError::from(err).status(),
+        StatusCode::INTERNAL_SERVER_ERROR
+    );
     assert_eq!(guard.events(), vec!["save", "release"]);
     assert!(guard.released.load(Ordering::SeqCst));
 }

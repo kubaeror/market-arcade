@@ -5,13 +5,12 @@ use std::future::Future;
 use std::sync::atomic::Ordering;
 use std::time::Instant;
 
-use axum::http::StatusCode;
 use engine::event_log::CommandLogMeta;
 use engine::idempotency::{IdempotencyEntry, IdempotencyState};
 use engine::world::{WORLD_SCHEMA_VERSION, World};
 use serde_json::Value;
 
-use crate::error::ApiError;
+use crate::runtime::error::RuntimeError;
 use crate::runtime::state::RuntimeState;
 use crate::runtime::types::{IdempotentCommit, PreparedWorld, now_ms, persistence_error};
 use crate::snapshot::{
@@ -39,9 +38,10 @@ impl RuntimeState {
     ///
     /// Propagates `apply` errors (no save attempted) and returns generic `500`
     /// errors on serialization or store failure.
-    pub async fn commit_mutation<T, F>(&self, apply: F) -> Result<(T, u64, i64), ApiError>
+    pub async fn commit_mutation<T, E, F>(&self, apply: F) -> Result<(T, u64, i64), E>
     where
-        F: FnOnce(&mut World) -> Result<T, ApiError>,
+        F: FnOnce(&mut World) -> Result<T, E>,
+        E: From<RuntimeError> + Send,
     {
         self.commit_mutation_logged(None, |world| Ok((apply(world)?, true)))
             .await
@@ -54,13 +54,14 @@ impl RuntimeState {
     ///
     /// Propagates `apply` errors (no save attempted) and returns generic `500`
     /// errors on serialization or store failure.
-    pub async fn commit_mutation_command<T, F>(
+    pub async fn commit_mutation_command<T, E, F>(
         &self,
         command: &str,
         apply: F,
-    ) -> Result<(T, u64, i64), ApiError>
+    ) -> Result<(T, u64, i64), E>
     where
-        F: FnOnce(&mut World) -> Result<T, ApiError>,
+        F: FnOnce(&mut World) -> Result<T, E>,
+        E: From<RuntimeError> + Send,
     {
         self.commit_mutation_logged(Some(command), |world| Ok((apply(world)?, true)))
             .await
@@ -73,13 +74,14 @@ impl RuntimeState {
     ///
     /// Propagates `apply` errors (no save attempted) and returns generic `500`
     /// errors on serialization or store failure.
-    pub fn commit_mutation_command_if<'a, T, F>(
+    pub fn commit_mutation_command_if<'a, T, E, F>(
         &'a self,
         command: &'a str,
         apply: F,
-    ) -> impl Future<Output = Result<(T, u64, i64), ApiError>> + 'a
+    ) -> impl Future<Output = Result<(T, u64, i64), E>> + 'a
     where
-        F: FnOnce(&mut World) -> Result<(T, bool), ApiError> + 'a,
+        F: FnOnce(&mut World) -> Result<(T, bool), E> + 'a,
+        E: From<RuntimeError> + Send + 'a,
     {
         self.commit_mutation_logged(Some(command), apply)
     }
@@ -94,24 +96,26 @@ impl RuntimeState {
     ///
     /// Propagates `apply` errors (no save attempted) and returns generic `500`
     /// errors on serialization or store failure.
-    pub fn commit_mutation_if<'a, T, F>(
+    pub fn commit_mutation_if<'a, T, E, F>(
         &'a self,
         apply: F,
-    ) -> impl Future<Output = Result<(T, u64, i64), ApiError>> + 'a
+    ) -> impl Future<Output = Result<(T, u64, i64), E>> + 'a
     where
-        F: FnOnce(&mut World) -> Result<(T, bool), ApiError> + 'a,
+        F: FnOnce(&mut World) -> Result<(T, bool), E> + 'a,
+        E: From<RuntimeError> + Send + 'a,
     {
         self.commit_mutation_logged(None, apply)
     }
 
     #[allow(clippy::too_many_lines)]
-    fn commit_mutation_logged<'a, T, F>(
+    fn commit_mutation_logged<'a, T, E, F>(
         &'a self,
         command: Option<&'a str>,
         apply: F,
-    ) -> impl Future<Output = Result<(T, u64, i64), ApiError>> + 'a
+    ) -> impl Future<Output = Result<(T, u64, i64), E>> + 'a
     where
-        F: FnOnce(&mut World) -> Result<(T, bool), ApiError> + 'a,
+        F: FnOnce(&mut World) -> Result<(T, bool), E> + 'a,
+        E: From<RuntimeError> + Send + 'a,
     {
         Box::pin(async move {
             self.ensure_writer_lock_healthy()?;
@@ -169,7 +173,7 @@ impl RuntimeState {
                         self.mark_persistence_failed();
                         self.persistence_stats
                             .record_journal_failure(attempt_start.elapsed());
-                        return Err(persistence_error(message));
+                        return Err(persistence_error(message).into());
                     }
                 };
                 let Some(prepared) = prepared else {
@@ -204,7 +208,7 @@ impl RuntimeState {
                     self.mark_persistence_failed();
                     self.persistence_stats
                         .record_journal_failure(attempt_start.elapsed());
-                    return Err(persistence_error(err.to_string()));
+                    return Err(persistence_error(err.to_string()).into());
                 }
                 let saved_marker = Some(trial.persistence_marker());
                 self.last_saved_revision
@@ -249,7 +253,7 @@ impl RuntimeState {
                     self.mark_persistence_failed();
                     self.persistence_stats
                         .record_failed_attempt(attempt_start.elapsed(), now_ms());
-                    return Err(persistence_error(message));
+                    return Err(persistence_error(message).into());
                 }
             };
             let Some(prepared) = prepared else {
@@ -279,7 +283,7 @@ impl RuntimeState {
                 self.mark_persistence_failed();
                 self.persistence_stats
                     .record_failure(attempt_start.elapsed(), now_ms());
-                return Err(persistence_error(err.to_string()));
+                return Err(persistence_error(err.to_string()).into());
             }
             // Bookkeeping and readiness reflect the committed store write
             // before awaiting the world lock for the trial swap. If this task
@@ -345,21 +349,22 @@ impl RuntimeState {
     /// Propagates validation/command errors and returns generic `500` errors
     /// on serialization or store failure (with no in-memory mutation).
     #[allow(clippy::too_many_arguments)]
-    pub fn commit_idempotent_mutation<'a, T, V, F, B>(
+    pub fn commit_idempotent_mutation<'a, T, E, V, F, B>(
         &'a self,
         profile_id: &'a str,
         scope: &'a str,
         key: Option<&'a str>,
         request_hash: u64,
-        status: StatusCode,
+        status: u16,
         validate: V,
         apply: F,
         build: B,
-    ) -> impl Future<Output = Result<IdempotentCommit, ApiError>> + 'a
+    ) -> impl Future<Output = Result<IdempotentCommit, E>> + 'a
     where
-        V: FnOnce(&World) -> Result<(), ApiError> + 'a,
-        F: FnOnce(&mut World) -> Result<T, ApiError> + 'a,
-        B: FnOnce(T, u64, i64) -> Result<Value, ApiError> + 'a,
+        V: FnOnce(&World) -> Result<(), E> + 'a,
+        F: FnOnce(&mut World) -> Result<T, E> + 'a,
+        B: FnOnce(T, u64, i64) -> Result<Value, E> + 'a,
+        E: From<RuntimeError> + Send + 'a,
     {
         self.commit_idempotent_mutation_inner(
             profile_id,
@@ -382,22 +387,23 @@ impl RuntimeState {
     /// Propagates validation/command errors and returns generic `500` errors
     /// on serialization or store failure (with no in-memory mutation).
     #[allow(clippy::too_many_arguments)]
-    pub fn commit_idempotent_mutation_with_metadata<'a, T, V, F, B>(
+    pub fn commit_idempotent_mutation_with_metadata<'a, T, E, V, F, B>(
         &'a self,
         profile_id: &'a str,
         scope: &'a str,
         key: Option<&'a str>,
         request_hash: u64,
-        status: StatusCode,
+        status: u16,
         validate: V,
         apply: F,
         build: B,
         metadata: CommandLogMeta,
-    ) -> impl Future<Output = Result<IdempotentCommit, ApiError>> + 'a
+    ) -> impl Future<Output = Result<IdempotentCommit, E>> + 'a
     where
-        V: FnOnce(&World) -> Result<(), ApiError> + 'a,
-        F: FnOnce(&mut World) -> Result<T, ApiError> + 'a,
-        B: FnOnce(T, u64, i64) -> Result<Value, ApiError> + 'a,
+        V: FnOnce(&World) -> Result<(), E> + 'a,
+        F: FnOnce(&mut World) -> Result<T, E> + 'a,
+        B: FnOnce(T, u64, i64) -> Result<Value, E> + 'a,
+        E: From<RuntimeError> + Send + 'a,
     {
         self.commit_idempotent_mutation_inner(
             profile_id,
@@ -413,22 +419,23 @@ impl RuntimeState {
     }
 
     #[allow(clippy::too_many_arguments, clippy::too_many_lines)]
-    fn commit_idempotent_mutation_inner<'a, T, V, F, B>(
+    fn commit_idempotent_mutation_inner<'a, T, E, V, F, B>(
         &'a self,
         profile_id: &'a str,
         scope: &'a str,
         key: Option<&'a str>,
         request_hash: u64,
-        status: StatusCode,
+        status: u16,
         validate: V,
         apply: F,
         build: B,
         metadata: Option<CommandLogMeta>,
-    ) -> impl Future<Output = Result<IdempotentCommit, ApiError>> + 'a
+    ) -> impl Future<Output = Result<IdempotentCommit, E>> + 'a
     where
-        V: FnOnce(&World) -> Result<(), ApiError> + 'a,
-        F: FnOnce(&mut World) -> Result<T, ApiError> + 'a,
-        B: FnOnce(T, u64, i64) -> Result<Value, ApiError> + 'a,
+        V: FnOnce(&World) -> Result<(), E> + 'a,
+        F: FnOnce(&mut World) -> Result<T, E> + 'a,
+        B: FnOnce(T, u64, i64) -> Result<Value, E> + 'a,
+        E: From<RuntimeError> + Send + 'a,
     {
         Box::pin(async move {
             self.ensure_writer_lock_healthy()?;
@@ -451,14 +458,15 @@ impl RuntimeState {
                 && let Some(entry) = world_guard.idempotency.lookup(profile_id, scope, key)
             {
                 if entry.request_hash != request_hash {
-                    return Err(ApiError::new(
-                        StatusCode::CONFLICT,
-                        "idempotency_key_reused",
-                        "X-Idempotency-Key was already used with a different request body",
-                    ));
+                    return Err(RuntimeError::idempotency_key_reused().into());
                 }
+                let replay_status = if (100..=999).contains(&entry.status) {
+                    entry.status
+                } else {
+                    status
+                };
                 return Ok(IdempotentCommit {
-                    status: StatusCode::from_u16(entry.status).unwrap_or(status),
+                    status: replay_status,
                     body: entry.response.clone(),
                     replayed: true,
                     revision: entry.revision,
@@ -507,7 +515,7 @@ impl RuntimeState {
                             self.mark_persistence_failed();
                             self.persistence_stats
                                 .record_journal_failure(attempt_start.elapsed());
-                            return Err(persistence_error(message));
+                            return Err(persistence_error(message).into());
                         }
                     };
                     trial = returned_world;
@@ -534,7 +542,7 @@ impl RuntimeState {
                             profile_id: profile_id.to_string(),
                             scope: scope.to_string(),
                             request_hash,
-                            status: status.as_u16(),
+                            status,
                             response: body.clone(),
                             revision,
                             world_time_ms,
@@ -554,7 +562,7 @@ impl RuntimeState {
                         self.mark_persistence_failed();
                         self.persistence_stats
                             .record_journal_failure(attempt_start.elapsed());
-                        return Err(persistence_error(message));
+                        return Err(persistence_error(message).into());
                     }
                 };
                 let Some(prepared) = prepared else {
@@ -593,7 +601,7 @@ impl RuntimeState {
                     self.mark_persistence_failed();
                     self.persistence_stats
                         .record_journal_failure(attempt_start.elapsed());
-                    return Err(persistence_error(err.to_string()));
+                    return Err(persistence_error(err.to_string()).into());
                 }
                 let saved_marker = Some(trial.persistence_marker());
                 self.last_saved_revision
@@ -663,7 +671,7 @@ impl RuntimeState {
                         self.mark_persistence_failed();
                         self.persistence_stats
                             .record_failed_attempt(attempt_start.elapsed(), now_ms());
-                        return Err(persistence_error(message));
+                        return Err(persistence_error(message).into());
                     }
                 }
             }
@@ -678,7 +686,7 @@ impl RuntimeState {
                         profile_id: profile_id.to_string(),
                         scope: scope.to_string(),
                         request_hash,
-                        status: status.as_u16(),
+                        status,
                         response: body.clone(),
                         revision,
                         world_time_ms,
@@ -697,7 +705,7 @@ impl RuntimeState {
                     self.mark_persistence_failed();
                     self.persistence_stats
                         .record_failed_attempt(attempt_start.elapsed(), now_ms());
-                    return Err(persistence_error(message));
+                    return Err(persistence_error(message).into());
                 }
                 Some(prepared)
             } else {
@@ -713,7 +721,7 @@ impl RuntimeState {
                         self.mark_persistence_failed();
                         self.persistence_stats
                             .record_failed_attempt(attempt_start.elapsed(), now_ms());
-                        return Err(persistence_error(message));
+                        return Err(persistence_error(message).into());
                     }
                 };
                 trial = returned_world;
@@ -751,7 +759,7 @@ impl RuntimeState {
                 self.mark_persistence_failed();
                 self.persistence_stats
                     .record_failure(attempt_start.elapsed(), now_ms());
-                return Err(persistence_error(err.to_string()));
+                return Err(persistence_error(err.to_string()).into());
             }
             self.last_saved_revision
                 .store(prepared.revision, Ordering::SeqCst);

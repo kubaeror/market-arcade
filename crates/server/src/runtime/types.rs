@@ -2,13 +2,12 @@
 
 use std::sync::Arc;
 
-use axum::http::StatusCode;
 use persistence::StoredWorld;
 use serde_json::Value;
 use tokio::sync::{Mutex, watch};
 use tokio::task::JoinHandle;
 
-use crate::error::ApiError;
+use crate::runtime::error::RuntimeError;
 use crate::snapshot::PreparedSnapshot;
 
 /// Stored chunked catch-up task handle keyed by owning session token.
@@ -92,8 +91,8 @@ pub fn now_ms() -> i64 {
         .unwrap_or(0)
 }
 
-pub(crate) fn persistence_error(message: impl std::fmt::Display) -> ApiError {
-    ApiError::internal(format!("persistence failed: {message}"))
+pub(crate) fn persistence_error(message: impl std::fmt::Display) -> RuntimeError {
+    RuntimeError::persistence(message.to_string())
 }
 
 /// Result of a persistence attempt under the save/commit lock.
@@ -131,12 +130,8 @@ pub(crate) enum ConflictPolicy {
     CoalescedTick,
 }
 
-pub(crate) fn writer_lock_lost_error() -> ApiError {
-    ApiError::new(
-        StatusCode::SERVICE_UNAVAILABLE,
-        "writer_lock_lost",
-        "This API instance no longer holds the PostgreSQL writer lock; restart it after confirming no other API writer is running",
-    )
+pub(crate) const fn writer_lock_lost_error() -> RuntimeError {
+    RuntimeError::writer_lock_lost()
 }
 
 /// A snapshot prepared for persistence along with its bookkeeping markers.
@@ -168,8 +163,8 @@ impl From<PreparedSnapshot> for PreparedWorld {
 /// Result of a committed idempotent mutation request.
 #[derive(Debug)]
 pub struct IdempotentCommit {
-    /// HTTP status of the original response.
-    pub status: StatusCode,
+    /// Transport-neutral HTTP status code (numeric) of the original response.
+    pub status: u16,
     /// Original JSON response body (including its original `revision`).
     pub body: Value,
     /// `true` when the response was replayed from the idempotency cache.

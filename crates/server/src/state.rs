@@ -14,14 +14,16 @@ use axum::http::StatusCode;
 use domain::catalog::Catalog;
 use domain::content::ContentBundle;
 use domain::content::config::GameConfig;
-use engine::event_log::ReplayLog;
+use engine::event_log::{CommandLogMeta, ReplayLog};
 use engine::games::GamesCatalog;
 use engine::world::World;
+use serde_json::Value;
 use sqlx::PgPool;
 
 use crate::catalog_index::CatalogIndex;
 use crate::dto::SessionInfo;
 use crate::error::ApiError;
+pub use crate::runtime::error::RuntimeError;
 use crate::runtime::types::{PreparedWorld, persistence_error};
 use crate::session::{SessionClaims, verify_session};
 use crate::snapshot::prepare_unconditional_snapshot_off_executor;
@@ -267,6 +269,152 @@ impl AppState {
         Box::pin(async move { self.replace_world_inner(new_world).await })
     }
 
+    /// Atomically applies a mutating command and persists the resulting
+    /// snapshot through the runtime core.
+    ///
+    /// # Errors
+    ///
+    /// Propagates `apply` errors (no save attempted) and returns generic `500`
+    /// errors on serialization or store failure.
+    pub async fn commit_mutation<T, F>(&self, apply: F) -> Result<(T, u64, i64), ApiError>
+    where
+        F: FnOnce(&mut World) -> Result<T, ApiError>,
+    {
+        self.runtime.commit_mutation::<T, ApiError, F>(apply).await
+    }
+
+    /// Like [`AppState::commit_mutation`] but records an explicit command name
+    /// in the bounded event/trace log.
+    ///
+    /// # Errors
+    ///
+    /// Propagates `apply` errors (no save attempted) and returns generic `500`
+    /// errors on serialization or store failure.
+    pub async fn commit_mutation_command<T, F>(
+        &self,
+        command: &str,
+        apply: F,
+    ) -> Result<(T, u64, i64), ApiError>
+    where
+        F: FnOnce(&mut World) -> Result<T, ApiError>,
+    {
+        self.runtime
+            .commit_mutation_command::<T, ApiError, F>(command, apply)
+            .await
+    }
+
+    /// Named variant of [`AppState::commit_mutation_if`] for the event/trace
+    /// log command name.
+    ///
+    /// # Errors
+    ///
+    /// Propagates `apply` errors (no save attempted) and returns generic `500`
+    /// errors on serialization or store failure.
+    pub fn commit_mutation_command_if<'a, T, F>(
+        &'a self,
+        command: &'a str,
+        apply: F,
+    ) -> impl Future<Output = Result<(T, u64, i64), ApiError>> + 'a
+    where
+        F: FnOnce(&mut World) -> Result<(T, bool), ApiError> + 'a,
+    {
+        self.runtime
+            .commit_mutation_command_if::<T, ApiError, F>(command, apply)
+    }
+
+    /// Like [`AppState::commit_mutation`] but the closure reports whether it
+    /// actually changed the world.
+    ///
+    /// # Errors
+    ///
+    /// Propagates `apply` errors (no save attempted) and returns generic `500`
+    /// errors on serialization or store failure.
+    pub fn commit_mutation_if<'a, T, F>(
+        &'a self,
+        apply: F,
+    ) -> impl Future<Output = Result<(T, u64, i64), ApiError>> + 'a
+    where
+        F: FnOnce(&mut World) -> Result<(T, bool), ApiError> + 'a,
+    {
+        self.runtime.commit_mutation_if::<T, ApiError, F>(apply)
+    }
+
+    /// Applies a mutating command with optional client idempotency-key
+    /// caching, committing the mutation and its cached response atomically.
+    ///
+    /// # Errors
+    ///
+    /// Propagates validation/command errors and returns generic `500` errors
+    /// on serialization or store failure (with no in-memory mutation).
+    #[allow(clippy::too_many_arguments)]
+    pub fn commit_idempotent_mutation<'a, T, V, F, B>(
+        &'a self,
+        profile_id: &'a str,
+        scope: &'a str,
+        key: Option<&'a str>,
+        request_hash: u64,
+        status: StatusCode,
+        validate: V,
+        apply: F,
+        build: B,
+    ) -> impl Future<Output = Result<IdempotentCommit, ApiError>> + 'a
+    where
+        V: FnOnce(&World) -> Result<(), ApiError> + 'a,
+        F: FnOnce(&mut World) -> Result<T, ApiError> + 'a,
+        B: FnOnce(T, u64, i64) -> Result<Value, ApiError> + 'a,
+    {
+        self.runtime
+            .commit_idempotent_mutation::<T, ApiError, V, F, B>(
+                profile_id,
+                scope,
+                key,
+                request_hash,
+                status.as_u16(),
+                validate,
+                apply,
+                build,
+            )
+    }
+
+    /// Like [`AppState::commit_idempotent_mutation`] with explicit sanitized
+    /// structured command metadata (venue/refs/amount) for the event trace log.
+    ///
+    /// # Errors
+    ///
+    /// Propagates validation/command errors and returns generic `500` errors
+    /// on serialization or store failure (with no in-memory mutation).
+    #[allow(clippy::too_many_arguments)]
+    pub fn commit_idempotent_mutation_with_metadata<'a, T, V, F, B>(
+        &'a self,
+        profile_id: &'a str,
+        scope: &'a str,
+        key: Option<&'a str>,
+        request_hash: u64,
+        status: StatusCode,
+        validate: V,
+        apply: F,
+        build: B,
+        metadata: CommandLogMeta,
+    ) -> impl Future<Output = Result<IdempotentCommit, ApiError>> + 'a
+    where
+        V: FnOnce(&World) -> Result<(), ApiError> + 'a,
+        F: FnOnce(&mut World) -> Result<T, ApiError> + 'a,
+        B: FnOnce(T, u64, i64) -> Result<Value, ApiError> + 'a,
+    {
+        self.runtime
+            .commit_idempotent_mutation_with_metadata::<T, ApiError, V, F, B>(
+                profile_id,
+                scope,
+                key,
+                request_hash,
+                status.as_u16(),
+                validate,
+                apply,
+                build,
+                metadata,
+            )
+    }
+
     fn replace_world_inner(
         &self,
         new_world: World,
@@ -288,11 +436,12 @@ impl AppState {
                         self.mark_persistence_failed();
                         self.persistence_stats
                             .record_failed_attempt(attempt_start.elapsed(), now_ms());
-                        return Err(persistence_error(message));
+                        return Err(persistence_error(message).into());
                     }
                 };
-            let new_event_log = ReplayLog::new(&new_world)
-                .map_err(|err| persistence_error(format!("event log reset failed: {err}")))?;
+            let new_event_log = ReplayLog::new(&new_world).map_err(|err| {
+                ApiError::from(persistence_error(format!("event log reset failed: {err}")))
+            })?;
             self.ensure_writer_lock_healthy()?;
             self.probe_writer_lock_writable().await?;
             let prepared = PreparedWorld::from(prepared);
@@ -310,7 +459,7 @@ impl AppState {
                 self.mark_persistence_failed();
                 self.persistence_stats
                     .record_failure(attempt_start.elapsed(), now_ms());
-                return Err(persistence_error(err.to_string()));
+                return Err(persistence_error(err.to_string()).into());
             }
             // Readiness and bookkeeping are updated while `save_lock` is still
             // held, so a concurrent mutation/tick/reset cannot invert the

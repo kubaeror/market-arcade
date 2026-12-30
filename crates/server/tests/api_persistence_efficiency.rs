@@ -25,6 +25,7 @@ use serde_json::{Value, json};
 use server::app::build_router;
 use server::bootstrap::bootstrap_with_store;
 use server::clock::tick_once;
+use server::error::ApiError;
 use server::state::{AppState, PersistOutcome, now_ms};
 use tokio::sync::Semaphore;
 
@@ -586,7 +587,10 @@ async fn failed_coalesced_tick_save_degrades_readiness_and_retries_with_bounded_
         .await
         .expect("attempt made")
         .expect_err("injected failure surfaces internally");
-    assert_eq!(failed.status(), StatusCode::INTERNAL_SERVER_ERROR);
+    assert_eq!(
+        ApiError::from(failed).status(),
+        StatusCode::INTERNAL_SERVER_ERROR
+    );
     assert!(state.tick_persist_pending(), "failed tick save must re-arm");
     let stats = state.persistence_metrics();
     assert_eq!(stats.save_failed, 1, "{stats:?}");
@@ -608,7 +612,10 @@ async fn failed_coalesced_tick_save_degrades_readiness_and_retries_with_bounded_
         .await
         .expect("first retry due")
         .expect_err("injected second failure");
-    assert_eq!(second_failure.status(), StatusCode::INTERNAL_SERVER_ERROR);
+    assert_eq!(
+        ApiError::from(second_failure).status(),
+        StatusCode::INTERNAL_SERVER_ERROR
+    );
     assert!(state.tick_persist_pending());
     assert!(
         state.flush_tick_persist_if_due(1_004_499).await.is_none(),
@@ -1419,7 +1426,10 @@ async fn reset_and_newer_save_attempts_keep_readiness_ordered() {
         .expect("queued save completes")
         .expect("queued save task")
         .expect_err("injected queued save failure");
-    assert_eq!(failed.status(), StatusCode::INTERNAL_SERVER_ERROR);
+    assert_eq!(
+        ApiError::from(failed).status(),
+        StatusCode::INTERNAL_SERVER_ERROR
+    );
     let ready = send_json(&app, Method::GET, "/api/ready", &[], None).await;
     assert_eq!(
         ready.status,

@@ -12,7 +12,7 @@ use tokio::sync::Notify;
 use tokio::task::JoinHandle;
 use tracing::{debug, warn};
 
-use crate::error::ApiError;
+use crate::runtime::error::RuntimeError;
 use crate::runtime::state::RuntimeState;
 use crate::runtime::types::{
     ConflictPolicy, PersistOutcome, PreparedWorld, now_ms, persistence_error,
@@ -122,7 +122,7 @@ impl RuntimeState {
     pub fn flush_tick_persist_if_due(
         &self,
         now_ms: i64,
-    ) -> impl Future<Output = Option<Result<PersistOutcome, ApiError>>> + '_ {
+    ) -> impl Future<Output = Option<Result<PersistOutcome, RuntimeError>>> + '_ {
         Box::pin(async move {
             if !self.tick_persist_due(now_ms) {
                 return None;
@@ -137,7 +137,7 @@ impl RuntimeState {
     /// wait.
     pub fn flush_tick_persist_due_now(
         &self,
-    ) -> impl Future<Output = Option<Result<PersistOutcome, ApiError>>> + '_ {
+    ) -> impl Future<Output = Option<Result<PersistOutcome, RuntimeError>>> + '_ {
         Box::pin(async move {
             let now = now_ms();
             if !self.tick_persist_due(now) {
@@ -147,7 +147,10 @@ impl RuntimeState {
         })
     }
 
-    async fn flush_tick_persist(&self, now_ms: i64) -> Option<Result<PersistOutcome, ApiError>> {
+    async fn flush_tick_persist(
+        &self,
+        now_ms: i64,
+    ) -> Option<Result<PersistOutcome, RuntimeError>> {
         if !self.tick_persist.pending.swap(false, Ordering::SeqCst) {
             return None;
         }
@@ -337,7 +340,10 @@ impl RuntimeState {
     /// # Errors
     ///
     /// Returns the final snapshot persistence error, if any.
-    pub async fn finalize_shutdown(&self, workers: Vec<JoinHandle<()>>) -> Result<u64, ApiError> {
+    pub async fn finalize_shutdown(
+        &self,
+        workers: Vec<JoinHandle<()>>,
+    ) -> Result<u64, RuntimeError> {
         crate::clock::shutdown_background_tasks(self, workers).await;
         let catchup_pending = self.world.lock().await.catchup_in_progress();
         let result = if catchup_pending {
@@ -369,7 +375,7 @@ impl RuntimeState {
     ///
     /// Returns a generic `500 internal_error` error when the snapshot cannot
     /// be serialized or written (detail logged server-side).
-    pub fn persist_world(&self) -> impl Future<Output = Result<u64, ApiError>> + '_ {
+    pub fn persist_world(&self) -> impl Future<Output = Result<u64, RuntimeError>> + '_ {
         Box::pin(async move {
             self.ensure_writer_lock_healthy()?;
             let save_wait = Instant::now();
@@ -396,7 +402,7 @@ impl RuntimeState {
     /// Returns a generic `500 internal_error` error when serialization or the
     /// store fails (detail logged server-side).
     #[allow(clippy::too_many_lines)]
-    pub fn persist_checkpoint(&self) -> impl Future<Output = Result<u64, ApiError>> + '_ {
+    pub fn persist_checkpoint(&self) -> impl Future<Output = Result<u64, RuntimeError>> + '_ {
         Box::pin(async move {
             self.ensure_writer_lock_healthy()?;
             let attempt_start = Instant::now();
@@ -488,9 +494,9 @@ impl RuntimeState {
     pub(crate) fn commit_catchup_finish<'a, T, F>(
         &'a self,
         apply: F,
-    ) -> impl Future<Output = Result<(T, u64, i64), ApiError>> + 'a
+    ) -> impl Future<Output = Result<(T, u64, i64), RuntimeError>> + 'a
     where
-        F: FnOnce(&mut World) -> Result<T, ApiError> + 'a,
+        F: FnOnce(&mut World) -> Result<T, RuntimeError> + 'a,
     {
         Box::pin(async move {
             self.ensure_writer_lock_healthy()?;
@@ -608,7 +614,7 @@ impl RuntimeState {
     #[allow(clippy::too_many_lines)]
     fn persist_coalesced_tick(
         &self,
-    ) -> impl Future<Output = Result<PersistOutcome, ApiError>> + '_ {
+    ) -> impl Future<Output = Result<PersistOutcome, RuntimeError>> + '_ {
         Box::pin(async move {
             self.ensure_writer_lock_healthy()?;
             let attempt_start = Instant::now();
@@ -797,7 +803,7 @@ impl RuntimeState {
     fn persist_world_locked(
         &self,
         conflict_policy: ConflictPolicy,
-    ) -> impl Future<Output = Result<PersistOutcome, ApiError>> + '_ {
+    ) -> impl Future<Output = Result<PersistOutcome, RuntimeError>> + '_ {
         Box::pin(async move {
             self.ensure_writer_lock_healthy()?;
             let attempt_start = Instant::now();

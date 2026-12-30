@@ -10,9 +10,9 @@ use persistence::{WorldStore, WriterGuard};
 use serde_json::Value;
 use tokio::sync::{Mutex, broadcast};
 
-use crate::error::ApiError;
 use crate::hardening::HardeningState;
 use crate::observability::Observability;
+use crate::runtime::error::RuntimeError;
 use crate::runtime::persist::TickPersistControl;
 use crate::runtime::read_models::{MarketListCoreCache, ProjectionCacheCore, ProjectionSnapshot};
 use crate::runtime::types::{
@@ -296,10 +296,10 @@ impl RuntimeState {
         revision: u64,
         world_time_ms: i64,
         value: &T,
-    ) -> Result<Arc<[u8]>, ApiError> {
+    ) -> Result<Arc<[u8]>, RuntimeError> {
         self.projections
             .put(key, revision, world_time_ms, value)
-            .map_err(ApiError::internal)
+            .map_err(|err| RuntimeError::internal(err.to_string()))
     }
 
     /// Snapshot of projection cache/read counters.
@@ -330,7 +330,7 @@ impl RuntimeState {
     ///
     /// Returns HTTP 503 `writer_lock_lost` when the guard exists and is
     /// unhealthy.
-    pub(crate) fn ensure_writer_lock_healthy(&self) -> Result<(), ApiError> {
+    pub(crate) fn ensure_writer_lock_healthy(&self) -> Result<(), RuntimeError> {
         if self.writer_lock_healthy() {
             Ok(())
         } else {
@@ -340,7 +340,7 @@ impl RuntimeState {
 
     /// Actively probes the writer guard immediately before a store write so a
     /// lost advisory-lock connection cannot slip through the keepalive window.
-    pub(crate) async fn probe_writer_lock_writable(&self) -> Result<(), ApiError> {
+    pub(crate) async fn probe_writer_lock_writable(&self) -> Result<(), RuntimeError> {
         if let Some(guard) = &self.writer_guard {
             let was_healthy = guard.is_healthy();
             if let Err(err) = guard.check_health().await {
