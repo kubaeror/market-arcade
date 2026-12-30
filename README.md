@@ -116,7 +116,7 @@ controller performs the external GitHub push and Coolify deployment at
   (`serve`, `migrate`, `reset`), `/api/health` liveness + `/api/ready`
   readiness (including writer-lock health) and `/api/bootstrap` data
   version/count reporting, and non-production `/api/test/*` helpers gated by
-  `TEST_HELPERS=1`.
+  the `test-helpers` Cargo feature + `TEST_HELPERS=1`.
 - Frontend (`web/`): React 19 + TypeScript + Vite + Tailwind v4 storefront and
   trading terminal (dense dark CS2 skin-market styling, route-level code
   splitting, accessible dialogs/forms, responsive 360–1680 px layouts),
@@ -391,7 +391,7 @@ production values (secrets) live in Coolify, never in git.
 | `SESSION_SECRET` | api     | HMAC key for the signed `vault_session` cookie     |
 | `DATA_DIR`       | api     | Catalog/content/images root (`/data` in compose, `data` for `make dev-api`) |
 | `WORLD_SEED`     | api     | Optional u64 seed for a brand-new world (random when unset; ignored when a snapshot exists) |
-| `TEST_HELPERS`   | api     | Non-production: exactly `1` registers `/api/test/*` helpers (default disabled) |
+| `TEST_HELPERS`   | api     | Non-production: build with `--features test-helpers` and set exactly `1` to register `/api/test/*` helpers (default build excludes them) |
 | `ALLOW_MEMORY_STORE` | api | Explicit local-dev/E2E opt-in (`1`) for the ephemeral in-memory store when `DATABASE_URL` is unset; startup refuses to boot otherwise |
 | `DB_PORT`        | db      | Host port for `make dev-db` (loopback, default 5432) |
 | `PORT`           | api     | API listen port (default 8080)                     |

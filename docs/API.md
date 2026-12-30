@@ -6129,12 +6129,15 @@ symlinks before opening.
 
 ## Test helpers (non-production, `TEST_HELPERS=1`)
 
-When the server binary starts with env `TEST_HELPERS=1` (never in production,
-compose/Coolify leave it unset), a small `/api/test/*` route set is registered
-so the E2E/frontend test suites (Task 17) can seed deterministic worlds without
-waiting for normal gameplay. When `TEST_HELPERS` is unset or not exactly `1`,
-every `/api/test/*` path returns the standard `404 not_found` envelope and the
-router does not contain those handlers. Helpers bypass normal UI flows but
+When the server binary is built with `--features test-helpers` and starts with
+env `TEST_HELPERS=1` (never in production, compose/Coolify leave it unset), a
+small `/api/test/*` route set is registered so the E2E/frontend test suites
+(Task 17) can seed deterministic worlds without waiting for normal gameplay.
+The default build compiles no helper handlers; when the feature is enabled but
+`TEST_HELPERS` is unset or not exactly `1`, every `/api/test/*` path returns
+the standard `404 not_found` envelope and the router does not contain those
+handlers (feature-off requests also fall through to the standard `404
+not_found`). Helpers bypass normal UI flows but
 still mutate through the engine/server state and persist snapshots; they never
 expose secrets, cookies or raw world snapshots. Errors use the standard
 envelope (`400 invalid_*`, `404 profile_not_found`/`sku_not_found`, `409

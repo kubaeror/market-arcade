@@ -302,9 +302,9 @@ rather than `latest` for rollback clarity.
   snapshot), drops the state, re-bootstraps from the same database and asserts
   the profile/revision survive, then creates another profile and checks the
   revision advances before clearing the row. Both tests remain ignored by
-  default in the test commands (`cargo test -p server --features test-helpers`
-  and `cargo test --workspace --exclude server`). The job has a 45-minute
-  timeout, Rust
+  default in `cargo test -p server --features test-helpers` (and are not run
+  by `cargo test --workspace --exclude server`, which excludes the server
+  crate). The job has a 45-minute timeout, Rust
   cache and no secrets beyond the throwaway service credentials.
 - **Rust dependency audit (`audit` in `ci.yml`):** installs current
   `cargo-audit` via `taiki-e/install-action` and runs `cargo audit`, which

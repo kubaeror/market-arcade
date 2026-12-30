@@ -143,7 +143,7 @@ Local defaults (public, localhost-only; from `.env.example` / `compose.yaml` /
 | `DATABASE_URL` | `postgres://vault:vault@db:5432/vault` in compose; `postgres://vault:vault@localhost:5432/vault` for host `make dev-api` | Change hostname/port if `DB_PORT` is overridden |
 | `OPERATOR_KEY` | `dev-operator-key-change-me` | Bearer token for `/api/operator/*` (Control Room, codes, retire, reset) |
 | `SESSION_SECRET` | `dev-session-secret-change-me` | Signs `vault_session`; changing it invalidates cookies |
-| `TEST_HELPERS` | `0` | Do not use with the compose stack: `compose.yaml` does not forward it and `/api/test/*` stays disabled (404). Host `make dev-api` inherits an exported `TEST_HELPERS=1` (disposable local debugging only); E2E's isolated API sets it internally. Never enable on shared/public deployments. |
+| `TEST_HELPERS` | `0` | Helpers are compiled only with `--features test-helpers`; run `TEST_HELPERS=1 cargo run -p server --features test-helpers` on a disposable local API to exercise them. Do not use with the compose stack: `compose.yaml` does not forward it and `/api/test/*` stays disabled (404); `make dev-api` builds without the feature. E2E's isolated API builds with the feature and sets it internally. Never enable on shared/public deployments. |
 
 Override by creating a gitignored `.env` from `.env.example` with new
 local-only values. To generate secret values (prints hex, never commit them):
@@ -237,8 +237,9 @@ make check && make e2e
 What runs when:
 
 - **Every PR check locally:** `make check` matches CI fast gates except E2E
-  (CI runs the same fmt/clippy/workspace tests/validators/gen-content and
-  gen-games determinism/short harness, web install/typecheck/test/lint/build
+  (CI runs the same fmt/clippy/workspace tests (server with `test-helpers`,
+  rest of workspace)/validators/gen-content and gen-games
+  determinism/short harness, web install/typecheck/test/lint/build
   and both compose config validations). `make check` is the **fast CI parity
   (excludes E2E)** target.
 - **UI/E2E changes and before merge when Playwright may be affected:** run
@@ -296,5 +297,5 @@ What runs when:
 | `node`/`npm` version mismatch | Install Node `26` with npm 11 (e.g. `nvm install 26`) and re-run `npm --prefix web ci`. Restart the devcontainer if its Node feature is stale. |
 | `docker: Cannot connect to the Docker daemon` in devcontainer | Docker-in-Docker needs a privileged/nested-capable devcontainer host; check Docker feature status/rebuild the container. Host-Docker socket workaround and caveats are in `.devcontainer/README.md`. |
 | `jq`/`curl` missing | Install them (devcontainer `postCreateCommand` does this; on host use your package manager). |
-| `/api/test/*` returns 404 | Expected on the compose stack (`make dev-up`): `compose.yaml` does not forward `TEST_HELPERS`, so helpers stay disabled. To exercise them on a disposable local API, run `make dev-db` and `TEST_HELPERS=1 make dev-api` (or use `make e2e`'s isolated API, which sets `TEST_HELPERS=1` internally). Never enable on shared/public deployments. |
+| `/api/test/*` returns 404 | Expected on default builds and the compose stack (`make dev-up`): helpers are compiled only with `--features test-helpers`, `compose.yaml` does not forward `TEST_HELPERS`, and `make dev-api` builds without the feature. To exercise them on a disposable local API, run `TEST_HELPERS=1 cargo run -p server --features test-helpers` (or use `make e2e`'s isolated API, which builds with the feature and sets `TEST_HELPERS=1` internally). Never enable on shared/public deployments. |
 | Playwright E2E missing browser | `cd web && npx playwright install chromium` (add `--with-deps` on Linux/CI). Ensure port `8080`/`5173` are free of the dev stack (E2E overrides via `E2E_API_PORT`/`E2E_WEB_URL` exist but defaults expect those ports free). |
