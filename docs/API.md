@@ -2444,7 +2444,7 @@ active_agents_before, active_agents_after, active_delta, by_archetype, warning
 
 Operator-auth bounded event/command trace and time-travel replay debugger
 (T51). The engine records every committed mutation/operator command into a
-bounded structured log (`crates/engine/src/event_log.rs`): monotonic `seq`,
+bounded structured log (`crates/engine/src/event_log/`): monotonic `seq`,
 `revision`, `tick`, `world_time_ms`, sanitized `command`, optional
 `agent_id`/`account_id`/`venue`/`amount_cents`, sanitized `refs` (sensitive
 keys such as tokens, cookies, sessions, secrets, passwords and keys are stored
