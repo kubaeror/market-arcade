@@ -1,0 +1,18 @@
+//! Server runtime core: world state, persistence, mutations, events and
+//! read-model caches. Kept transport-neutral so later refactor batches can
+//! extract it into its own crate.
+
+pub mod events;
+pub mod mutations;
+pub mod persist;
+pub mod read_models;
+pub mod state;
+pub mod types;
+
+pub use persist::TickPersistControl;
+pub use read_models::ProjectionSnapshot;
+pub use state::RuntimeState;
+pub use types::{
+    CancelToken, CatchupTaskSlot, DEFAULT_TICK_PERSIST_INTERVAL_MS, IdempotentCommit,
+    MAX_TICK_PERSIST_RETRY_BACKOFF_MS, PersistOutcome, now_ms,
+};

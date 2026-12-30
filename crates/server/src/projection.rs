@@ -4,118 +4,46 @@
 //! revision, world_time_ms)` and served from bounded cached JSON bytes.
 //! Serialization happens outside the world lock and read projections never
 //! clone or serialize the full [`engine::world::World`].
+//!
+//! The cache core lives in [`crate::runtime::read_models`] with a neutral
+//! error type; this module keeps the public server API wrapper that maps
+//! serialization failures to [`ApiError::internal`].
 
-use std::collections::HashMap;
-use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::Arc;
 
 use serde::Serialize;
 
 use crate::error::ApiError;
+use crate::runtime::read_models::ProjectionCacheCore;
 
-/// Hard cap on cached projection bodies for the current revision.
-pub const MAX_PROJECTION_CACHE_ENTRIES: usize = 128;
-/// Hard cap on total cached projection bytes for the current revision.
-pub const MAX_PROJECTION_CACHE_BYTES: usize = 4 * 1024 * 1024;
-
-struct CacheEntry {
-    bytes: Arc<[u8]>,
-    last_used: u64,
-}
-
-#[derive(Default)]
-struct CacheInner {
-    revision: Option<(u64, i64)>,
-    entries: HashMap<String, CacheEntry>,
-    bytes: usize,
-    clock: u64,
-}
-
-/// Snapshot of projection cache / read-model counters.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub struct ProjectionSnapshot {
-    /// Cache hits served from stored bytes.
-    pub hits: u64,
-    /// Cache misses requiring a projection build.
-    pub misses: u64,
-    /// Projection builds serialized.
-    pub builds: u64,
-    /// Entries evicted by the bounded cache.
-    pub evictions: u64,
-    /// Whole-cache invalidations after a revision/time change.
-    pub invalidations: u64,
-    /// JSON serializations performed for projection bodies.
-    pub serializations: u64,
-    /// Total serialized projection bytes.
-    pub bytes_serialized: u64,
-    /// Cached entries for the current revision.
-    pub entries: usize,
-    /// Cached bytes for the current revision.
-    pub cached_bytes: usize,
-}
+pub use crate::runtime::read_models::{
+    MAX_PROJECTION_CACHE_BYTES, MAX_PROJECTION_CACHE_ENTRIES, ProjectionSnapshot,
+};
 
 /// Bounded LRU-ish revision-keyed projection cache with counters.
 #[derive(Default)]
 pub struct ProjectionCache {
-    inner: Mutex<CacheInner>,
-    hits: AtomicU64,
-    misses: AtomicU64,
-    builds: AtomicU64,
-    evictions: AtomicU64,
-    invalidations: AtomicU64,
-    serializations: AtomicU64,
-    bytes_serialized: AtomicU64,
+    inner: ProjectionCacheCore,
 }
 
 impl ProjectionCache {
     /// Creates an empty bounded projection cache.
     #[must_use]
     pub fn new() -> Self {
-        Self::default()
-    }
-
-    fn sync_epoch(inner: &mut CacheInner, revision: u64, world_time_ms: i64) -> bool {
-        if inner.revision == Some((revision, world_time_ms)) {
-            return false;
+        Self {
+            inner: ProjectionCacheCore::new(),
         }
-        let cleared = !inner.entries.is_empty();
-        inner.entries.clear();
-        inner.bytes = 0;
-        inner.revision = Some((revision, world_time_ms));
-        cleared
     }
 
     /// Clears cached projections (e.g. after an operator world reset).
     pub fn clear(&self) {
-        let mut inner = self.inner.lock().unwrap_or_else(PoisonError::into_inner);
-        let had_entries = !inner.entries.is_empty();
-        inner.entries.clear();
-        inner.bytes = 0;
-        inner.revision = None;
-        if had_entries {
-            self.invalidations.fetch_add(1, Ordering::Relaxed);
-        }
+        self.inner.clear();
     }
 
     /// Looks up a cached projection body for the exact key/revision/time.
     #[must_use]
     pub fn get(&self, key: &str, revision: u64, world_time_ms: i64) -> Option<Arc<[u8]>> {
-        let mut inner = self.inner.lock().unwrap_or_else(PoisonError::into_inner);
-        if Self::sync_epoch(&mut inner, revision, world_time_ms) {
-            self.invalidations.fetch_add(1, Ordering::Relaxed);
-        }
-        inner.clock = inner.clock.wrapping_add(1);
-        let now = inner.clock;
-        let result = inner.entries.get_mut(key).map(|entry| {
-            entry.last_used = now;
-            Arc::clone(&entry.bytes)
-        });
-        if result.is_some() {
-            self.hits.fetch_add(1, Ordering::Relaxed);
-        } else {
-            self.misses.fetch_add(1, Ordering::Relaxed);
-        }
-        result
+        self.inner.get(key, revision, world_time_ms)
     }
 
     /// Serializes `value` and stores it in the bounded cache for the current
@@ -131,70 +59,15 @@ impl ProjectionCache {
         world_time_ms: i64,
         value: &T,
     ) -> Result<Arc<[u8]>, ApiError> {
-        let bytes = serde_json::to_vec(value).map_err(ApiError::internal)?;
-        let bytes: Arc<[u8]> = Arc::from(bytes);
-        self.serializations.fetch_add(1, Ordering::Relaxed);
-        self.builds.fetch_add(1, Ordering::Relaxed);
-        self.bytes_serialized.fetch_add(
-            u64::try_from(bytes.len()).unwrap_or(u64::MAX),
-            Ordering::Relaxed,
-        );
-        let mut inner = self.inner.lock().unwrap_or_else(PoisonError::into_inner);
-        if Self::sync_epoch(&mut inner, revision, world_time_ms) {
-            self.invalidations.fetch_add(1, Ordering::Relaxed);
-        }
-        inner.clock = inner.clock.wrapping_add(1);
-        let now = inner.clock;
-        if let Some(previous) = inner.entries.remove(key) {
-            inner.bytes = inner.bytes.saturating_sub(previous.bytes.len());
-        }
-        inner.bytes = inner.bytes.saturating_add(bytes.len());
-        inner.entries.insert(
-            key.to_string(),
-            CacheEntry {
-                bytes: Arc::clone(&bytes),
-                last_used: now,
-            },
-        );
-        while inner.entries.len() > MAX_PROJECTION_CACHE_ENTRIES
-            || inner.bytes > MAX_PROJECTION_CACHE_BYTES
-        {
-            let Some(oldest_key) = inner
-                .entries
-                .iter()
-                .min_by(|(left_key, left), (right_key, right)| {
-                    left.last_used
-                        .cmp(&right.last_used)
-                        .then_with(|| left_key.cmp(right_key))
-                })
-                .map(|(key, _)| key.clone())
-            else {
-                break;
-            };
-            if let Some(evicted) = inner.entries.remove(&oldest_key) {
-                inner.bytes = inner.bytes.saturating_sub(evicted.bytes.len());
-            }
-            self.evictions.fetch_add(1, Ordering::Relaxed);
-        }
-        Ok(bytes)
+        self.inner
+            .put(key, revision, world_time_ms, value)
+            .map_err(ApiError::internal)
     }
 
     /// Current cache/read-model counters and bounded size.
     #[must_use]
     pub fn snapshot(&self) -> ProjectionSnapshot {
-        let inner = self.inner.lock().unwrap_or_else(PoisonError::into_inner);
-        let cached_bytes = inner.bytes;
-        ProjectionSnapshot {
-            hits: self.hits.load(Ordering::Relaxed),
-            misses: self.misses.load(Ordering::Relaxed),
-            builds: self.builds.load(Ordering::Relaxed),
-            evictions: self.evictions.load(Ordering::Relaxed),
-            invalidations: self.invalidations.load(Ordering::Relaxed),
-            serializations: self.serializations.load(Ordering::Relaxed),
-            bytes_serialized: self.bytes_serialized.load(Ordering::Relaxed),
-            entries: inner.entries.len(),
-            cached_bytes,
-        }
+        self.inner.snapshot()
     }
 }
 

@@ -24,6 +24,8 @@ use tracing::{info, warn};
 
 use crate::hardening::{HardeningConfig, HardeningState};
 use crate::observability::Observability;
+use crate::runtime::read_models::ProjectionCacheCore;
+use crate::runtime::state::RuntimeState;
 use crate::snapshot::PersistenceStats;
 use crate::sse::{SseHub, replay_events_from_env};
 use crate::state::{
@@ -504,27 +506,12 @@ async fn bootstrap_inner(
     info!(sse_replay_events, "configured SSE replay buffer");
     let event_hub = Arc::new(SseHub::new(sse_replay_events));
     let observability = Arc::new(Observability::new(now));
-    let state = AppState {
+    let runtime = RuntimeState {
         store,
         writer_guard,
-        catalog,
-        catalog_index,
-        content: Arc::new(content),
-        config: Arc::new(game_config),
-        pricebook: loaded_pricebook.map(Arc::new),
-        games_catalog: loaded_games
-            .as_ref()
-            .map(|loaded| Arc::clone(&loaded.catalog)),
         world: Arc::new(Mutex::new(world)),
         events,
         event_hub,
-        db,
-        data_dir: config.data_dir,
-        allowed_images,
-        operator_key: Arc::new(config.operator_key),
-        session_secret: Arc::new(config.session_secret.into_bytes()),
-        version: config.version,
-        test_helpers: config.test_helpers,
         save_lock: Arc::new(Mutex::new(())),
         tick_commit_lock: Arc::new(Mutex::new(())),
         last_saved_revision: Arc::new(AtomicU64::new(last_saved_revision)),
@@ -548,22 +535,40 @@ async fn bootstrap_inner(
             .max(1),
         tick_persist: Arc::new(TickPersistControl::default()),
         catchup_failed: Arc::new(std::sync::atomic::AtomicBool::new(false)),
+        runtime_heartbeat: Arc::new(std::sync::Mutex::new(None)),
         shutdown: CancelToken::new(),
         catchup_task: Arc::new(Mutex::new(None)),
-        runtime_heartbeat: Arc::new(std::sync::Mutex::new(None)),
         read_model_builds: Arc::new(AtomicU64::new(0)),
-        projections: Arc::new(crate::projection::ProjectionCache::new()),
-        event_log: Arc::new(std::sync::Mutex::new(event_log)),
-        event_log_marker: Arc::new(std::sync::Mutex::new(event_log_marker)),
-        screener_cache: Arc::new(std::sync::Mutex::new(crate::state::ScreenerCache::default())),
         market_list_core_cache: Arc::new(std::sync::Mutex::new(
             crate::state::MarketListCoreCache::default(),
         )),
+        projections: Arc::new(ProjectionCacheCore::new()),
+        event_log: Arc::new(std::sync::Mutex::new(event_log)),
+        event_log_marker: Arc::new(std::sync::Mutex::new(event_log_marker)),
+        hardening: Arc::new(HardeningState::new(config.hardening.clone())),
+        observability,
+    };
+    let state = AppState {
+        runtime: Arc::new(runtime),
+        catalog,
+        catalog_index,
+        content: Arc::new(content),
+        config: Arc::new(game_config),
+        pricebook: loaded_pricebook.map(Arc::new),
+        games_catalog: loaded_games
+            .as_ref()
+            .map(|loaded| Arc::clone(&loaded.catalog)),
+        db,
+        data_dir: config.data_dir,
+        allowed_images,
+        operator_key: Arc::new(config.operator_key),
+        session_secret: Arc::new(config.session_secret.into_bytes()),
+        version: config.version,
+        test_helpers: config.test_helpers,
+        screener_cache: Arc::new(std::sync::Mutex::new(crate::state::ScreenerCache::default())),
         economy_metrics_cache: Arc::new(std::sync::Mutex::new(
             crate::state::EconomyMetricsCache::default(),
         )),
-        hardening: Arc::new(HardeningState::new(config.hardening.clone())),
-        observability,
     };
     if restart_pending {
         let handle = crate::clock::spawn_recovery_catchup_task(state.clone());

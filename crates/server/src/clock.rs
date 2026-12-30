@@ -102,7 +102,10 @@ pub async fn writer_keepalive_once(state: &AppState) {
 /// Cancels and drains background tasks and catches up workers cooperatively,
 /// then stops/drains the coalesced tick persistence worker. The caller may
 /// persist the final snapshot and release the writer guard afterwards.
-pub async fn shutdown_background_tasks(state: &AppState, tasks: Vec<JoinHandle<()>>) {
+pub async fn shutdown_background_tasks(
+    state: &crate::runtime::state::RuntimeState,
+    tasks: Vec<JoinHandle<()>>,
+) {
     state.shutdown.cancel();
     for task in tasks {
         if let Err(err) = task.await
