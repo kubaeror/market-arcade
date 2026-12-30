@@ -246,7 +246,14 @@ impl World {
             } else {
                 entry.state
             };
-            if state == IntakeState::Full {
+            let current_stock = stock_override.unwrap_or(entry.base_stock);
+            if state == IntakeState::Full
+                || current_stock == 0
+                || crate::vault::supply::is_finite_or_scarce_supply(
+                    entry.supply_tier,
+                    entry.base_stock,
+                )
+            {
                 continue;
             }
             if has_price_filter {
@@ -375,6 +382,8 @@ impl World {
         let eligible = |sku: &str| -> bool {
             !excluded_skus.contains(sku)
                 && !active_promo_skus.contains(sku)
+                && !self.vault_finite_or_scarce_supply(sku)
+                && self.vault_stock_units(sku) > 0
                 && self.vault_effective_intake_state_with_baseline(sku, None)
                     != crate::vault::state::IntakeState::Full
         };
@@ -649,7 +658,13 @@ impl World {
         let mut featured_skus = Vec::new();
         for sku in &featured {
             let _ = self.ensure_campaign_stock(sku, now_ms);
-            let stock = self.vault_stock_units(sku).max(1);
+            if self.vault_finite_or_scarce_supply(sku) {
+                continue;
+            }
+            let stock = self.vault_purchasable_stock_units(sku);
+            if stock == 0 {
+                continue;
+            }
             let base_qty = stock.min(max_qty).max(1);
             let qty_limit = u64::try_from(crate::valuation::mul_div_sat(
                 i64::try_from(base_qty).unwrap_or(1),
@@ -851,6 +866,7 @@ mod tests {
 
     use super::PromoCampaignTemplate;
     use crate::vault::IntakeState;
+    use crate::vault::supply::SupplyTier;
     use crate::vault::virtual_stock::VIRTUAL_STOCK_SKU_THRESHOLD;
     use crate::world::initialize_new_world;
 
@@ -963,6 +979,70 @@ mod tests {
             candidates.contains(&keep_open),
             "open virtual SKU should remain a candidate"
         );
+    }
+
+    #[test]
+    fn template_candidates_skip_scarce_and_finite_and_campaign_restock_is_noop() {
+        let mut world = load_virtual_world();
+        assert!(world.vault_virtual_stock_enabled());
+        let category = "stickers".to_string();
+        let active: BTreeSet<String> = world
+            .vault
+            .promos
+            .iter()
+            .filter(|promo| promo.is_active(world.world_time_ms))
+            .map(|promo| promo.sku.clone())
+            .collect();
+        let mut open_skus: VecDeque<String> = world
+            .catalog
+            .skus
+            .iter()
+            .filter(|(sku, meta)| {
+                meta.category == category
+                    && !active.contains(*sku)
+                    && !world.vault_finite_or_scarce_supply(sku)
+                    && world.vault_stock_units(sku) > 0
+            })
+            .map(|(sku, _)| sku.clone())
+            .collect();
+        let scarce_sku = open_skus.pop_front().expect("open sticker SKU");
+        let finite_sku = open_skus.pop_front().expect("second open sticker SKU");
+        let keep_open = open_skus.pop_front().expect("third open sticker SKU");
+        world
+            .market
+            .supply_tiers
+            .insert(scarce_sku.clone(), SupplyTier::Scarce);
+        world
+            .market
+            .supply_tiers
+            .insert(finite_sku.clone(), SupplyTier::Finite);
+        assert!(world.vault_finite_supply(&finite_sku));
+        assert!(world.vault_finite_or_scarce_supply(&scarce_sku));
+        assert_eq!(world.vault_stock_units(&finite_sku), 0);
+
+        let template = PromoCampaignTemplate {
+            categories: vec![category],
+            ..PromoCampaignTemplate::default()
+        };
+        let candidates =
+            world.template_candidates(&template, None, &BTreeSet::new(), world.world_time_ms);
+        assert!(
+            !candidates.contains(&scarce_sku),
+            "scarce tier must be excluded from campaign candidates"
+        );
+        assert!(
+            !candidates.contains(&finite_sku),
+            "tier-0 finite SKU must be excluded from campaign candidates"
+        );
+        assert!(candidates.contains(&keep_open));
+
+        let now = world.world_time_ms;
+        let scarce_before = world.vault_stock_units(&scarce_sku);
+        let finite_before = world.vault_stock_units(&finite_sku);
+        assert_eq!(world.ensure_campaign_stock(&scarce_sku, now), 0);
+        assert_eq!(world.ensure_campaign_stock(&finite_sku, now), 0);
+        assert_eq!(world.vault_stock_units(&scarce_sku), scarce_before);
+        assert_eq!(world.vault_stock_units(&finite_sku), finite_before);
     }
 
     #[test]

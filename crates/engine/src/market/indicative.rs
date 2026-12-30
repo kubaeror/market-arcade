@@ -343,6 +343,9 @@ fn build_indicative_book(world: &World, sku: &str) -> Result<Option<IndicativeBo
     );
     let weights = &config.level_qty_weights_bps;
     let meta = world.catalog.sku(sku);
+    // Displayed depth follows the shared price/rarity-aware effective baseline
+    // (including limited-container single-unit supply); persisted `SupplyTier`
+    // remains listing-depth metadata for spread/skew/label semantics.
     let base_units = meta.map_or_else(
         || {
             world

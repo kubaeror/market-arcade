@@ -293,15 +293,19 @@ impl World {
                 ];
                 for sku in self.pick_skus(rng, &cats, usize::try_from(count).unwrap_or(3), None) {
                     if targets.len() >= capacity
-                        || self.vault_stock_units(&sku) == 0
+                        || self.vault_finite_or_scarce_supply(&sku)
                         || !self.is_sku_promo_eligible(&sku)
                     {
+                        continue;
+                    }
+                    let purchasable = self.vault_purchasable_stock_units(&sku);
+                    if purchasable == 0 {
                         continue;
                     }
                     let discount = rng
                         .range_i64(range.0, range.1.saturating_add(1))
                         .clamp(500, 6_500);
-                    let qty = self.vault_stock_units(&sku).clamp(1, 120);
+                    let qty = purchasable.clamp(1, 120);
                     if let Ok(promo) = self.create_vault_promo(
                         &sku,
                         "clearance",
@@ -385,17 +389,22 @@ impl World {
                 let sku = self.pick_skus(rng, &cats, 1, None).into_iter().next();
                 let capacity =
                     super::effects_market::event_promo_capacity(self, event.start_at_ms, false);
-                if let Some(sku) = sku.filter(|sku| capacity > 0 && self.is_sku_promo_eligible(sku))
-                {
+                if let Some(sku) = sku.filter(|sku| {
+                    capacity > 0
+                        && self.is_sku_promo_eligible(sku)
+                        && !self.vault_finite_or_scarce_supply(sku)
+                        && self.vault_purchasable_stock_units(sku) > 0
+                }) {
                     let duration = event
                         .end_at_ms
                         .saturating_sub(event.start_at_ms)
                         .max(3_600_000);
+                    let qty = self.vault_purchasable_stock_units(&sku).clamp(1, 50);
                     if let Ok(promo) = self.create_vault_promo(
                         &sku,
                         "scheduled",
                         u64::try_from(depth.clamp(500, 5_000)).unwrap_or(1_000),
-                        50,
+                        qty,
                         event.start_at_ms,
                         event.start_at_ms.saturating_add(duration),
                     ) {

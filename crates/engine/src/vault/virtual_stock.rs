@@ -3,13 +3,14 @@
 //! Full-catalog worlds must not materialize per-SKU house instances/stacks or
 //! per-SKU vault state maps upfront. Instead deterministic virtual stock is
 //! derived on demand from `(world.seed, sku)`: mapped `PriceBook` supply tiers
-//! use fixed per-tier baselines (with category-aware sticker stackable tiers
-//! and deeper sticker fallback `200..=800` whose target is fallback baseline
-//! `+ 1`), while other unmapped SKUs keep the curated eager seeder's config
-//! ranges and targets. Curated worlds below the virtual threshold stay on the
-//! eager concrete seeder. Only SKUs whose ownership or intake state changes
-//! receive sparse persisted entries, and concrete inventory is minted
-//! atomically when ownership actually changes.
+//! use fixed price/rarity-aware per-tier baselines (with category-aware sticker
+//! stackable tiers and capped unmapped fallback ranges whose target is always
+//! `max(1, effective + 1)`), limited containers use a deterministic single
+//! finite unit, and other unmapped SKUs keep deterministic seed-derived
+//! fallback ranges with the same caps applied. Curated worlds below the
+//! virtual threshold stay on the eager concrete seeder. Only SKUs whose
+//! ownership or intake state changes receive sparse persisted entries, and
+//! concrete inventory is minted atomically when ownership actually changes.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -24,8 +25,9 @@ use crate::util::fnv1a;
 use crate::vault::floats::draw_unique_float_attributes;
 use crate::vault::state::{HOUSE_RETAIL_ACTOR, IntakeState, SkuVaultState};
 use crate::vault::supply::{
-    STICKER_CATEGORY, STICKER_STACKABLE_FALLBACK_RANGE, SupplyTier, effective_base_units,
-    effective_target_units, fallback_effective_units,
+    LIMITED_CONTAINER_STOCK_UNITS, STICKER_CATEGORY, STICKER_STACKABLE_FALLBACK_RANGE, SupplyTier,
+    effective_base_units, effective_target_units, fallback_effective_units,
+    is_finite_or_scarce_supply, is_limited_container_sku,
 };
 use crate::vault::unique::sku_is_floatless_unique;
 use crate::world::World;
@@ -147,7 +149,8 @@ pub fn virtual_base_stock_with_tier(
 ///
 /// Mapped `PriceBook` supply tiers use the price/rarity-capped per-tier
 /// baseline; `None` uses the deterministic seed/config fallback range with the
-/// same price/rarity caps applied.
+/// same price/rarity caps applied. Limited containers bypass tier/fallback and
+/// RNG with the deterministic single finite unit baseline.
 #[allow(clippy::too_many_arguments)]
 #[must_use]
 pub fn virtual_base_stock_with_profile(
@@ -160,6 +163,9 @@ pub fn virtual_base_stock_with_profile(
     rarity_tier: i64,
     supply_tier: Option<SupplyTier>,
 ) -> u64 {
+    if is_limited_container_sku(sku, stackable, category) {
+        return LIMITED_CONTAINER_STOCK_UNITS;
+    }
     if let Some(tier) = supply_tier {
         return effective_base_units(tier, stackable, category, price_cents, rarity_tier);
     }
@@ -481,33 +487,45 @@ impl World {
         self.market.supply_tiers.get(sku).copied()
     }
 
-    /// Whether virtual supply for `sku` is a finite tier-0 floor that must not
-    /// be restocked by campaigns or events. Always `false` outside virtual
-    /// mode.
+    /// Whether `sku` is one of the catalog's limited/unmapped containers
+    /// (finite single-unit supply, never restocked or promoted).
     #[must_use]
-    pub fn vault_finite_supply(&self, sku: &str) -> bool {
-        self.vault_supply_tier(sku)
-            .is_some_and(SupplyTier::is_finite)
+    pub fn vault_limited_supply(&self, sku: &str) -> bool {
+        let Some(meta) = self.catalog.sku(sku) else {
+            return false;
+        };
+        is_limited_container_sku(sku, meta.stackable, &meta.category)
     }
 
-    /// Whether virtual supply for `sku` is finite or scarce: tier 0, a
+    /// Whether supply for `sku` is finite: tier 0 (`Finite`), a limited
+    /// container, or an effective baseline of zero. Finite SKUs must not be
+    /// restocked by campaigns/events or receive promo offers. Tier-0 metadata
+    /// is only consulted in virtual mode (curated worlds keep their eager
+    /// stock rules); limited-container classification is catalog metadata.
+    #[must_use]
+    pub fn vault_finite_supply(&self, sku: &str) -> bool {
+        self.vault_limited_supply(sku)
+            || self
+                .vault_supply_tier(sku)
+                .is_some_and(SupplyTier::is_finite)
+    }
+
+    /// Whether supply for `sku` is finite or scarce: finite supply, a
     /// `Scarce` tier, or an effective baseline of at most one unit (for
-    /// example a price-capped `>= $1,000` item). Always `false` outside
-    /// virtual mode.
+    /// example a price-capped `>= $1,000` item or a limited container).
+    /// Curated worlds without persisted tier metadata and no limited SKUs
+    /// always return `false`.
     #[must_use]
     pub fn vault_finite_or_scarce_supply(&self, sku: &str) -> bool {
+        if self.vault_limited_supply(sku) {
+            return true;
+        }
         if !self.vault_virtual_stock_enabled() {
             return false;
         }
         let tier = self.vault_supply_tier(sku);
-        if tier.is_some_and(SupplyTier::is_finite) {
-            return true;
-        }
-        if tier == Some(SupplyTier::Scarce) {
-            return true;
-        }
-        self.vault_virtual_base_stock_for(sku)
-            .is_some_and(|base| base <= 1)
+        let base = self.vault_virtual_base_stock_for(sku).unwrap_or(u64::MAX);
+        is_finite_or_scarce_supply(tier, base)
     }
 
     /// Whether `instance` is an unmaterialized-plan Vault house offer still in

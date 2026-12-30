@@ -59,17 +59,25 @@ pub(super) fn vault_clearance_sale(
         candidates = world
             .pick_skus(rng, &cats, 5, None)
             .into_iter()
-            .filter(|sku| world.is_sku_promo_eligible(sku))
+            .filter(|sku| {
+                world.is_sku_promo_eligible(sku)
+                    && !world.vault_finite_or_scarce_supply(sku)
+                    && world.vault_purchasable_stock_units(sku) > 0
+            })
             .collect();
     }
     for sku in candidates.into_iter().take(capacity) {
-        if world.vault_stock_units(&sku) == 0 {
+        if world.vault_finite_or_scarce_supply(&sku) {
+            continue;
+        }
+        let purchasable = world.vault_purchasable_stock_units(&sku);
+        if purchasable == 0 {
             continue;
         }
         let discount = rng
             .range_i64(range.0, range.1.saturating_add(1))
             .clamp(100, 9_000);
-        let qty = world.vault_stock_units(&sku).clamp(1, 200);
+        let qty = purchasable.clamp(1, 200);
         if let Ok(promo) = world.create_vault_promo(
             &sku,
             "clearance",
@@ -112,14 +120,33 @@ pub(super) fn capsule_flood(
     let base_qty = (multiplier / 1_000_000).clamp(1, 6).saturating_mul(30);
     let now = event.start_at_ms;
     for sku in picked {
-        if world.vault_finite_supply(&sku) {
-            // Finite tier-0 virtual supply must not be restocked by events.
+        if world.vault_finite_or_scarce_supply(&sku) {
+            // Finite/scarce/price-capped and limited supplies must not be
+            // restocked by events.
             continue;
         }
         let Some(meta) = world.catalog.sku(&sku).cloned() else {
             continue;
         };
-        let qty = u64::try_from(base_qty).unwrap_or(30).clamp(1, 120);
+        let current_stock = world.vault_stock_units(&sku);
+        let hard_cap = world.vault_hard_cap_units(&sku);
+        let sku_room = hard_cap.saturating_sub(current_stock).saturating_sub(1);
+        if sku_room == 0 {
+            continue;
+        }
+        let unit_value = world.sku_fvm_cents(&sku).max(1);
+        let category_room = world.vault_category_supply_headroom_units(&meta.category, unit_value);
+        if category_room == 0 {
+            continue;
+        }
+        let qty = u64::try_from(base_qty)
+            .unwrap_or(30)
+            .clamp(1, 120)
+            .min(sku_room)
+            .min(category_room);
+        if qty == 0 {
+            continue;
+        }
         let basis = meta
             .seed_price_cents
             .max(1)

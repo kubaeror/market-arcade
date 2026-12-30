@@ -28,8 +28,12 @@
 //!
 //! Unmapped/missing `PriceBook` rows keep deterministic seed-derived fallback
 //! ranges (unique `1..=6`, stackable/sticker `10..=60`), apply the same price
-//! and rarity caps, and use `effective + 1` as their target (`>= 1`). Curated
-//! (<6,000 SKUs) worlds use the same eager fallback/cap/target rules even when
+//! and rarity caps, and use `effective + 1` as their target (`>= 1`). The ten
+//! limited/unmapped `cases_capsules` containers (listed in
+//! [`LIMITED_CONTAINER_SKUS`]) are a finite single-unit exception: they always
+//! receive baseline `LIMITED_CONTAINER_STOCK_UNITS` (`1`) with no fallback RNG
+//! and are excluded from restock/event/campaign/promo paths. Curated (<6,000
+//! SKUs) worlds use the same eager fallback/cap/target rules even when
 //! `PriceBook` tier metadata is persisted.
 
 use std::fmt;
@@ -57,6 +61,29 @@ pub const STICKER_CATEGORY: &str = "stickers";
 /// Deterministic fallback stock range `[min, max]` for unmapped sticker SKUs.
 pub const STICKER_STACKABLE_FALLBACK_RANGE: (u64, u64) = (10, 60);
 
+/// Deterministic finite baseline stock for the limited/unmapped containers
+/// (single copy, no fallback RNG, never restocked by events/campaigns/promos).
+pub const LIMITED_CONTAINER_STOCK_UNITS: u64 = 1;
+
+/// The ten limited/unmapped `cases_capsules` containers in the full catalog:
+/// five sticker collections, two Rio 2022 storage units, two patch
+/// collections and the Austin 2025 Ancient Souvenir Highlight Package (nine
+/// have `market_hash_name: null`; the highlight package is absent from the
+/// committed `PriceBook`). They stay tradable and listed in Vault with a
+/// single finite copy.
+pub const LIMITED_CONTAINER_SKUS: [&str; 10] = [
+    "crate-4600_stack",           // Shattered Web Sticker Collection
+    "crate-4614_stack",           // Metal Skill Group Patch Collection
+    "crate-4719_stack",           // Recoil Sticker Collection
+    "crate-4729_stack",           // Broken Fang Sticker Collection
+    "crate-4779_stack",           // Riptide Surf Shop Sticker Collection
+    "crate-4783_stack",           // Operation Riptide Sticker Collection
+    "crate-4795_stack",           // Operation Riptide Patch Collection
+    "crate-4871_stack",           // Rio 2022 Storage Unit with Paper Stickers
+    "crate-4872_stack",           // Rio 2022 Storage Unit with Glitter Stickers
+    "crate-5124_highlight_stack", // Austin 2025 Ancient Souvenir Highlight Package
+];
+
 /// Price cap thresholds in cents and their maximum effective baseline units.
 /// Tiers `>= 1` are capped by the effective reference price; `< $1` has no
 /// price cap.
@@ -82,6 +109,70 @@ const fn category_is_stickers(category: &str) -> bool {
         index += 1;
     }
     true
+}
+
+fn bytes_eq(left: &[u8], right: &[u8]) -> bool {
+    if left.len() != right.len() {
+        return false;
+    }
+    let mut index = 0;
+    while index < left.len() {
+        if left[index] != right[index] {
+            return false;
+        }
+        index += 1;
+    }
+    true
+}
+
+fn category_is_cases_capsules(category: &str) -> bool {
+    bytes_eq(category.as_bytes(), b"cases_capsules")
+}
+
+/// Whether `sku` is one of the catalog's limited/unmapped containers
+/// ([`LIMITED_CONTAINER_SKUS`]). Classification is deterministic catalog
+/// metadata (`cases_capsules` stackable SKU ids) and never uses RNG.
+#[must_use]
+pub fn is_limited_container_sku(sku: &str, stackable: bool, category: &str) -> bool {
+    if !stackable || !category_is_cases_capsules(category) {
+        return false;
+    }
+    let bytes = sku.as_bytes();
+    let mut index = 0;
+    while index < LIMITED_CONTAINER_SKUS.len() {
+        if bytes_eq(bytes, LIMITED_CONTAINER_SKUS[index].as_bytes()) {
+            return true;
+        }
+        index += 1;
+    }
+    false
+}
+
+/// Shared finite-supply predicate: tier 0 (`Finite`), effective baseline `0`,
+/// or a limited container. Finite SKUs must not receive event/campaign/promo
+/// supply or offers in virtual mode.
+#[must_use]
+pub const fn is_finite_supply(
+    tier: Option<SupplyTier>,
+    effective_base_units: u64,
+    limited_container: bool,
+) -> bool {
+    limited_container || matches!(tier, Some(SupplyTier::Finite)) || effective_base_units == 0
+}
+
+/// Shared finite-or-scarce predicate: finite supply, a `Scarce` listing tier,
+/// or an effective baseline of at most one unit (price/rarity-capped expensive
+/// SKUs, tier-0 zero floor, limited containers). Events, campaigns and other
+/// restock/MM paths use this single predicate so they never inject supply into
+/// scarce or price-capped SKUs.
+#[must_use]
+pub const fn is_finite_or_scarce_supply(
+    tier: Option<SupplyTier>,
+    effective_base_units: u64,
+) -> bool {
+    is_finite_supply(tier, effective_base_units, false)
+        || matches!(tier, Some(SupplyTier::Scarce))
+        || effective_base_units <= 1
 }
 
 /// Supply tier derived from a `PriceBook` row's active listing quantity.
@@ -385,10 +476,11 @@ impl<'de> Deserialize<'de> for SupplyTier {
 #[cfg(test)]
 mod tests {
     use super::{
-        STACKABLE_BASE_UNITS, STICKER_STACKABLE_BASE_UNITS, STICKER_STACKABLE_FALLBACK_RANGE,
-        SUPPLY_TIER_COUNT, SupplyTier, UNIQUE_BASE_UNITS, capped_effective_units,
-        effective_base_units, effective_target_units, fallback_effective_units, price_cap_units,
-        rarity_cap_units,
+        LIMITED_CONTAINER_SKUS, STACKABLE_BASE_UNITS, STICKER_STACKABLE_BASE_UNITS,
+        STICKER_STACKABLE_FALLBACK_RANGE, SUPPLY_TIER_COUNT, SupplyTier, UNIQUE_BASE_UNITS,
+        capped_effective_units, effective_base_units, effective_target_units,
+        fallback_effective_units, is_finite_or_scarce_supply, is_finite_supply,
+        is_limited_container_sku, price_cap_units, rarity_cap_units,
     };
 
     #[test]
@@ -728,6 +820,50 @@ mod tests {
         assert_eq!(effective_target_units(1), 2);
         assert_eq!(effective_target_units(8), 9);
         assert_eq!(effective_target_units(u64::MAX), u64::MAX);
+    }
+
+    #[test]
+    fn limited_container_classification_lists_exactly_the_ten_full_catalog_skus() {
+        assert_eq!(LIMITED_CONTAINER_SKUS.len(), 10);
+        let mut unique = LIMITED_CONTAINER_SKUS.to_vec();
+        unique.sort_unstable();
+        unique.dedup();
+        assert_eq!(unique.len(), LIMITED_CONTAINER_SKUS.len());
+        for sku in LIMITED_CONTAINER_SKUS {
+            assert!(
+                is_limited_container_sku(sku, true, "cases_capsules"),
+                "{sku} must classify as a limited container"
+            );
+            assert!(!is_limited_container_sku(sku, false, "cases_capsules"));
+            assert!(!is_limited_container_sku(sku, true, "stickers"));
+        }
+        assert!(!is_limited_container_sku(
+            "crate-4273_stack",
+            true,
+            "cases_capsules"
+        ));
+        assert!(!is_limited_container_sku(
+            "sticker-34_stack",
+            true,
+            "stickers"
+        ));
+    }
+
+    #[test]
+    fn finite_and_scarce_predicates_cover_tier0_price_caps_and_limited() {
+        assert!(is_finite_supply(Some(SupplyTier::Finite), 0, false));
+        assert!(is_finite_supply(None, 0, false));
+        assert!(is_finite_supply(None, 1, true));
+        assert!(!is_finite_supply(None, 1, false));
+        assert!(!is_finite_supply(Some(SupplyTier::Abundant), 1, false));
+
+        assert!(is_finite_or_scarce_supply(Some(SupplyTier::Finite), 0));
+        assert!(is_finite_or_scarce_supply(Some(SupplyTier::Scarce), 8));
+        assert!(is_finite_or_scarce_supply(None, 1));
+        assert!(is_finite_or_scarce_supply(Some(SupplyTier::Abundant), 1));
+        assert!(!is_finite_or_scarce_supply(Some(SupplyTier::Abundant), 8));
+        assert!(!is_finite_or_scarce_supply(Some(SupplyTier::Thin), 3));
+        assert!(!is_finite_or_scarce_supply(None, 10));
     }
 
     #[test]

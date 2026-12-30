@@ -36,6 +36,11 @@ impl crate::world::World {
                 sku: sku.to_string(),
             });
         }
+        if self.vault_finite_supply(sku) || self.vault_stock_units(sku) == 0 {
+            return Err(WorldError::InvalidAmount(
+                "promo requires non-finite SKU with positive stock".to_string(),
+            ));
+        }
         if discount_bps == 0 || discount_bps >= 10_000 {
             return Err(WorldError::InvalidAmount(
                 "promo discount must be 1..9999 bps".to_string(),
@@ -172,6 +177,9 @@ impl crate::world::World {
                 let wb = self.vault_promo_regime_weight_bps(b, &sim_regime);
                 wa.cmp(&wb).then_with(|| b.sku.cmp(&a.sku))
             })?;
+        if self.vault_finite_or_scarce_supply(&candidate.sku) {
+            return None;
+        }
         let regime_discount = self.vault_promo_regime_discount_bps(
             i64::try_from(candidate.suggested_discount_bps).unwrap_or(9_000),
             &sim_regime,
@@ -203,6 +211,11 @@ impl crate::world::World {
         ))
         .unwrap_or(qty_limit)
         .clamp(min_qty, max_qty);
+        let purchasable = self.vault_purchasable_stock_units(&candidate.sku);
+        if purchasable == 0 {
+            return None;
+        }
+        qty_limit = qty_limit.min(purchasable).max(1);
         let promo = Promo {
             id: format!("promo_{serial:08}"),
             kind: "clearance".to_string(),

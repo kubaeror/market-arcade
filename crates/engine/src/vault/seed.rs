@@ -14,7 +14,8 @@ use crate::util::fnv1a;
 use crate::vault::floats::draw_unique_float_attributes;
 use crate::vault::state::{HOUSE_RETAIL_ACTOR, IntakeState, SkuVaultState};
 use crate::vault::supply::{
-    STICKER_CATEGORY, STICKER_STACKABLE_FALLBACK_RANGE, fallback_effective_units,
+    LIMITED_CONTAINER_STOCK_UNITS, STICKER_CATEGORY, STICKER_STACKABLE_FALLBACK_RANGE,
+    fallback_effective_units, is_limited_container_sku,
 };
 use crate::vault::unique::sku_is_floatless_unique;
 use crate::vault::virtual_stock::target_units_micro_for_sku;
@@ -139,7 +140,20 @@ pub fn seed_initial_vault(
         let price_cents = meta.seed_price_cents.max(1);
         let rarity_tier = world.catalog.sku_rarity_tier(&meta);
         let mut stock = 0u64;
-        if meta.stackable {
+        if is_limited_container_sku(sku, meta.stackable, &meta.category) {
+            let qty = LIMITED_CONTAINER_STOCK_UNITS;
+            let basis = i64::try_from(qty).unwrap_or(1).saturating_mul(price_cents);
+            world.mint_stack(
+                HOUSE_RETAIL_ACTOR,
+                sku,
+                qty,
+                basis,
+                "vault_initial",
+                None,
+                None,
+            )?;
+            stock = qty;
+        } else if meta.stackable {
             let (low, high) = if meta.category == STICKER_CATEGORY {
                 STICKER_STACKABLE_FALLBACK_RANGE
             } else {

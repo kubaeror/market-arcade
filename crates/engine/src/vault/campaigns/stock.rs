@@ -21,11 +21,16 @@ impl World {
         if !self.is_sku_tradable(sku) || !self.is_sku_promo_eligible(sku) {
             return 0;
         }
+        if self.vault_finite_or_scarce_supply(sku) {
+            // Finite, scarce/price-capped and limited-container supplies are
+            // never restocked by promo campaigns.
+            return 0;
+        }
         if self.vault_virtual_stock_enabled() {
             // Virtual supply already exposes deterministic baseline stock for
-            // every SKU (including finite tier-0 floor supply) and must not be
-            // restocked by promo campaigns; do not materialize per-campaign
-            // concrete restock.
+            // every SKU and must not be restocked by promo campaigns; do not
+            // materialize per-campaign concrete restock (including scarce
+            // SKUs that passed the guard above).
             return 0;
         }
         let current = self.vault_stock_units(sku);

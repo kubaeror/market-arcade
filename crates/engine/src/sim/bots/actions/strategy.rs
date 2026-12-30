@@ -323,10 +323,24 @@ impl World {
         self.market.supply_tiers.get(sku).copied()
     }
 
-    /// Whether the SKU is a tier-0 finite/no-restock supply floor.
+    /// Whether the SKU is a finite/no-restock supply floor (tier 0 or a
+    /// limited container).
     #[must_use]
     pub(crate) fn bot_finite_supply(&self, sku: &str) -> bool {
-        self.bot_supply_tier(sku).is_some_and(SupplyTier::is_finite)
+        self.vault_limited_supply(sku)
+            || self.bot_supply_tier(sku).is_some_and(SupplyTier::is_finite)
+    }
+
+    /// Whether virtual effective supply is scarce/finite (price-capped or
+    /// limited baseline <= 1, or a scarce/finite listing tier).
+    #[must_use]
+    fn bot_effective_scarce_supply(&self, sku: &str) -> bool {
+        if !self.vault_virtual_stock_enabled() {
+            return false;
+        }
+        let tier = self.bot_supply_tier(sku);
+        let base = self.vault_virtual_base_stock_for(sku).unwrap_or(u64::MAX);
+        crate::vault::supply::is_finite_or_scarce_supply(tier, base)
     }
 
     /// Extra edge guard in bps demanded when `PriceBook` confidence is lower.
@@ -342,14 +356,19 @@ impl World {
         }
     }
 
-    /// Scarcity-aware premium used for funded demand on finite supply tiers.
+    /// Scarcity-aware premium used for funded demand on finite supply tiers
+    /// and price/rarity-capped scarce virtual supply.
     #[must_use]
     pub(crate) fn bot_scarcity_premium_bps(&self, sku: &str) -> i64 {
-        match self.bot_supply_tier(sku) {
-            Some(SupplyTier::Finite) => 300,
-            Some(SupplyTier::Scarce) => 150,
-            _ => 0,
+        if self.bot_finite_supply(sku) {
+            return 300;
         }
+        if matches!(self.bot_supply_tier(sku), Some(SupplyTier::Scarce))
+            || self.bot_effective_scarce_supply(sku)
+        {
+            return 150;
+        }
+        0
     }
 
     /// Fundamental blend of current FVM and the T42 fundamental anchor
@@ -391,6 +410,8 @@ impl World {
             Some(SupplyTier::Finite) => 400,
             Some(SupplyTier::Scarce) => 250,
             Some(SupplyTier::Thin) => 150,
+            _ if self.bot_finite_supply(sku) => 400,
+            _ if self.bot_effective_scarce_supply(sku) => 250,
             _ => 0,
         }
     }
