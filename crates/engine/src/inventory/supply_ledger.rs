@@ -1205,6 +1205,8 @@ impl SupplyLedger {
                 "SKU id must not be empty".to_string(),
             ));
         }
+        // Preserve the effective baseline exactly, including zero-unit tier-0 /
+        // finite plans, so the lazy capacity record matches virtual supply.
         let baseline = virtual_base_stock_with_profile(
             seed,
             rules,
@@ -1214,8 +1216,7 @@ impl SupplyLedger {
             price_cents,
             rarity_tier,
             supply_tier,
-        )
-        .max(1);
+        );
         let existing = self.skus.get(sku).cloned();
         let next_issuance = LazyHouseIssuance {
             seed,

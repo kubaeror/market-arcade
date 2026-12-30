@@ -650,6 +650,10 @@ impl World {
         old_effective_references: &BTreeMap<String, i64>,
     ) -> Result<(), WorldError> {
         if !self.vault_virtual_stock_enabled() {
+            // Curated worlds seed eagerly from catalog heuristics before an
+            // optional boot PriceBook apply; their concrete stock is intentionally
+            // not reconciled here (production/full-catalog worlds are virtual and
+            // use the effective applied references through this reconciliation).
             return Ok(());
         }
         let concrete = self.vault_concrete_house_stock();
@@ -683,7 +687,8 @@ impl World {
                 let old_price = old_effective_references
                     .get(sku)
                     .copied()
-                    .unwrap_or_else(|| meta.seed_price_cents.max(1));
+                    .unwrap_or_else(|| meta.seed_price_cents.max(1))
+                    .max(1);
                 let new_price = effective_reference_price_cents(market, sku, meta);
                 let old_supply_tier = old_supply_tiers.get(sku).copied();
                 let new_supply_tier = new_supply_tiers.get(sku).copied();

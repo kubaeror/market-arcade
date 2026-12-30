@@ -462,13 +462,22 @@ fn spread_clamps_and_level_configuration_are_respected() {
         .market
         .supply_tiers
         .insert(ACES.to_string(), SupplyTier::Abundant);
+    let aces_meta = world.catalog.sku(ACES).expect("aces meta").clone();
+    let aces_price = world.market.seed(ACES).expect("aces seed").seed_price_cents;
+    let aces_rarity = world.catalog.sku_rarity_tier(&aces_meta);
+    let expected_qty = SupplyTier::Abundant
+        .effective_base_units(
+            aces_meta.stackable,
+            &aces_meta.category,
+            aces_price,
+            aces_rarity,
+        )
+        .max(1);
+    assert_eq!(expected_qty, 400);
     let clamped_min = world.indicative_book(ACES).expect("book").expect("enabled");
     assert_eq!(clamped_min.spread_bps, 100);
     assert_balanced(&clamped_min.levels, 5);
-    assert_eq!(
-        clamped_min.levels[0].qty,
-        SupplyTier::Abundant.base_units_for_category(true, "stickers")
-    );
+    assert_eq!(clamped_min.levels[0].qty, expected_qty);
     assert_eq!(clamped_min.levels[4].qty, 1, "min qty is 1");
 
     world

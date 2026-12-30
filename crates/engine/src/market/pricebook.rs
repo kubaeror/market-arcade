@@ -329,7 +329,7 @@ impl crate::world::World {
             .market
             .seeds
             .iter()
-            .map(|(sku, seed)| (sku.clone(), seed.seed_price_cents))
+            .map(|(sku, seed)| (sku.clone(), seed.seed_price_cents.max(1)))
             .collect();
 
         // Reset derived seeds to catalog heuristics, then overlay applied

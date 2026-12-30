@@ -310,13 +310,17 @@ for non-stickers, rarity `R`:
   `Open`. A rotated artifact that drops rows reverts those SKUs to the same
   deterministic fallback.
 - **Curated:** worlds below the 6,000-SKU threshold do not use lazy virtual
-  stock, but their eager seeding uses the same fallback ranges, price/rarity
-  caps and `effective + 1` targets; tier metadata may still be persisted for
-  diagnostics. Category caps in config/domain/importer defaults were
-  recalibrated with the smaller sticker scale: stickers use `5000` units,
-  `800,000` cents ($8,000) FVM and `4000` bps house-share caps (virtual scaling
-  raises these to a ~727k-unit cap, ~$2.24M reference-FVM cap and the active
-  80% share ceiling).
+  stock, but their eager seeding uses the same heuristic fallback ranges,
+  price/rarity caps and `effective + 1` targets; tier metadata may still be
+  persisted for diagnostics. Because curated worlds seed before an optional
+  boot `PriceBook` apply and reconciliation only runs for virtual worlds,
+  curated worlds with a boot `PriceBook` keep heuristic-seeded concrete stock
+  while derived helper reads use the applied live reference; production
+  full-catalog worlds are virtual and reconciled. Category caps in
+  config/domain/importer defaults were recalibrated with the smaller sticker
+  scale: stickers use `5000` units, `800,000` cents ($8,000) FVM and `4000` bps
+  house-share caps (virtual scaling raises these to a ~727k-unit cap, ~$2.24M
+  reference-FVM cap and the active 80% share ceiling).
 - **Safety:** virtual supply is never cash; existing category caps,
   buyback guards/reserve margins and hard caps remain enforced. Tiered stock
   is deterministic per `(seed, sku, tier, stackable, category, price, rarity)`,

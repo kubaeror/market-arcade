@@ -480,6 +480,35 @@ fn lazy_house_baseline_is_deterministic_idempotent_and_recorded() {
         "lazy unique plan must not create live registry entries"
     );
 
+    let zero_plan = ledger
+        .ensure_lazy_house_baseline(
+            &rules,
+            730,
+            "lazy_finite_sku",
+            true,
+            "stickers",
+            0,
+            0,
+            Some(SupplyTier::Finite),
+        )
+        .expect("zero-unit finite lazy plan");
+    assert_eq!(zero_plan, 0, "tier-0 finite baseline stays zero");
+    let finite_plan = ledger
+        .sku_supply("lazy_finite_sku")
+        .expect("finite plan recorded");
+    assert_eq!(finite_plan.lazy_house_issued_units, 0);
+    assert_eq!(
+        finite_plan
+            .lazy_issuance
+            .as_ref()
+            .expect("finite plan metadata")
+            .baseline_units,
+        0
+    );
+    assert_eq!(finite_plan.minted_units, 0);
+    assert_eq!(finite_plan.house_units, 0);
+    assert_eq!(finite_plan.live_units(), 0);
+
     ledger.validate().expect("lazy ledger valid");
 }
 

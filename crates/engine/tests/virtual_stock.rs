@@ -3967,6 +3967,117 @@ fn shop_trade_ledger_failure_rolls_back_materialization_and_trade() {
 }
 
 #[test]
+#[allow(clippy::too_many_lines)]
+fn pricebook_price_only_rotation_uses_old_effective_reference_for_legacy_sold_units() {
+    let mut fixture = synthetic_virtual_fixture_relaxed_caps(781);
+    let stack_sku = fixture.stack_sku.clone();
+    let stack_name = sku_market_hash_name(&fixture.catalog, &stack_sku);
+    let low_price_book = pb_book(vec![pb_live(&stack_name, 501, 50)]);
+    let high_price_book = pb_book(vec![pb_live(&stack_name, 501, 1_000)]);
+    fixture
+        .world
+        .apply_pricebook(&low_price_book, &"1".repeat(64))
+        .expect("apply low-price abundant tier");
+    let world = &mut fixture.world;
+    assert_eq!(
+        world.applied_supply_tier(&stack_sku),
+        Some(SupplyTier::Abundant)
+    );
+    assert_eq!(world.vault_stock_units(&stack_sku), 400);
+    let profile = funded_profile(world, "Price Only Trader");
+    let _ = checkout_stack(world, &profile, &stack_sku, 3);
+    assert_eq!(world.vault_stock_units(&stack_sku), 397);
+    assert_eq!(world.vault.skus[&stack_sku].virtual_sold_units, Some(3));
+    // Simulate a legacy snapshot with a stock override but no persisted counter.
+    world
+        .vault
+        .skus
+        .get_mut(&stack_sku)
+        .expect("materialized state")
+        .virtual_sold_units = None;
+
+    world
+        .apply_pricebook(&high_price_book, &"2".repeat(64))
+        .expect("apply high-price same tier");
+    assert_eq!(
+        world.applied_supply_tier(&stack_sku),
+        Some(SupplyTier::Abundant),
+        "price-only rotation keeps the same supply tier"
+    );
+    assert_eq!(
+        world.vault.skus[&stack_sku].virtual_sold_units,
+        Some(3),
+        "sold units derive from the old effective reference/baseline, not the new price cap"
+    );
+    assert_eq!(
+        world.vault_stock_units(&stack_sku),
+        5,
+        "new price-capped baseline 8 minus sold 3"
+    );
+    assert_eq!(world.vault_target_units_micro(&stack_sku), 9_000_000);
+}
+
+#[test]
+fn nonpositive_and_missing_effective_references_use_clamped_uncapped_semantics() {
+    let mut fixture = synthetic_virtual_fixture(783);
+    let stack_sku = fixture.stack_sku.clone();
+    let unique_sku = fixture.unique_sku.clone();
+    let world = &mut fixture.world;
+    world
+        .market
+        .supply_tiers
+        .insert(stack_sku.clone(), SupplyTier::Abundant);
+    world
+        .market
+        .supply_tiers
+        .insert(unique_sku.clone(), SupplyTier::Abundant);
+
+    for price in [0_i64, -500] {
+        world
+            .market
+            .seeds
+            .get_mut(&stack_sku)
+            .expect("stack seed")
+            .seed_price_cents = price;
+        world
+            .market
+            .seeds
+            .get_mut(&unique_sku)
+            .expect("unique seed")
+            .seed_price_cents = price;
+        assert_eq!(
+            world.vault_stock_units(&stack_sku),
+            400,
+            "non-positive price clamps to $0.01 (< $1 uncapped band)"
+        );
+        assert_eq!(world.vault_target_units_micro(&stack_sku), 401_000_000);
+        assert_eq!(world.vault_stock_units(&unique_sku), 10);
+        assert_eq!(world.vault_target_units_micro(&unique_sku), 11_000_000);
+    }
+
+    world.market.seeds.remove(stack_sku.as_str());
+    world.market.seeds.remove(unique_sku.as_str());
+    let stack_meta = world.catalog.sku(&stack_sku).expect("stack meta").clone();
+    let stack_expected = SupplyTier::Abundant.effective_base_units(
+        true,
+        &stack_meta.category,
+        stack_meta.seed_price_cents.max(1),
+        world.catalog.sku_rarity_tier(&stack_meta),
+    );
+    assert_eq!(stack_expected, 400);
+    assert_eq!(world.vault_stock_units(&stack_sku), stack_expected);
+    let unique_meta = world.catalog.sku(&unique_sku).expect("unique meta").clone();
+    let unique_expected = SupplyTier::Abundant.effective_base_units(
+        false,
+        &unique_meta.category,
+        unique_meta.seed_price_cents.max(1),
+        world.catalog.sku_rarity_tier(&unique_meta),
+    );
+    assert_eq!(unique_expected, 10);
+    assert_eq!(world.vault_stock_units(&unique_sku), unique_expected);
+}
+
+#[test]
 fn finite_or_scarce_predicate_covers_tier0_scarce_and_price_capped_supply() {
     let mut fixture = synthetic_virtual_fixture_relaxed_caps(780);
     let stack_sku = fixture.stack_sku.clone();

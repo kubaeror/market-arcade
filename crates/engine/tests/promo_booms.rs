@@ -50,6 +50,63 @@ fn clear_booms_for_test(world: &mut World) {
     world.sync_active_event_kinds(world.world_time_ms);
 }
 
+fn campaign_tie_in_test_world(seed: u64, with_boomer: bool) -> (World, Option<String>) {
+    let mut world = new_world_at(seed, T0);
+    clear_booms_for_test(&mut world);
+    world.vault.promo_campaigns.clear();
+    world.vault.promos.clear();
+    world.vault.promo_overhangs.clear();
+    world.vault.next_campaign_serial = 1;
+    world.vault.next_promo_serial = 1;
+    world.rules.promos.upcoming_campaigns = 0;
+    world.rules.promos.hero_min_active = 1;
+    world.rules.promos.hero_target_active = 1;
+    world.rules.promos.max_hero_campaigns = 6;
+    world.rules.promos.max_concurrent = 32;
+    world.rules.booms.max_active = 4;
+    let nonboom_id = if with_boomer {
+        let templates = world.world_events.content.promo_campaigns.clone();
+        world
+            .world_events
+            .content
+            .promo_campaigns
+            .retain(|template| template.kind == "boomer");
+        world.ensure_vault_campaigns();
+        world.world_events.content.promo_campaigns = templates;
+        Some(
+            world
+                .vault
+                .promo_campaigns
+                .iter()
+                .find(|campaign| campaign.kind == "boomer")
+                .expect("boomer campaign created")
+                .id
+                .clone(),
+        )
+    } else {
+        None
+    };
+    world
+        .trigger_boom_template("boom_sticker_boom", "test", world.world_time_ms)
+        .expect("sticker boom");
+    world
+        .trigger_boom_template("boom_capsule_container", "test", world.world_time_ms)
+        .expect("capsule boom");
+    (world, nonboom_id)
+}
+
+fn promo_end_times_for_campaign(world: &World, campaign_id: &str) -> Vec<(String, i64)> {
+    let mut ends: Vec<(String, i64)> = world
+        .vault
+        .promos
+        .iter()
+        .filter(|promo| promo.campaign_id.as_deref() == Some(campaign_id))
+        .map(|promo| (promo.id.clone(), promo.end_at_ms))
+        .collect();
+    ends.sort();
+    ends
+}
+
 fn average_reference(world: &World, targets: &[String]) -> i64 {
     if targets.is_empty() {
         return 0;
@@ -1623,6 +1680,134 @@ fn upcoming_campaign_activation_cancels_overpriced_bot_wanted_ads() {
         "activation must cancel bot wanted ads priced above the promo sale"
     );
     assert_eq!(stored.escrow_remaining_cents, 0);
+}
+
+#[test]
+#[allow(clippy::too_many_lines)]
+fn boom_tie_in_capacity_eviction_is_atomic_and_preserves_other_boom_tie_ins() {
+    // Success: capacity pressure evicts only the non-boom campaign and leaves
+    // both active boom tie-ins untouched.
+    let (mut world, nonboom_id) = campaign_tie_in_test_world(730, true);
+    let nonboom_id = nonboom_id.expect("boomer campaign id");
+    let now = world.world_time_ms;
+    let sticker_id = world
+        .vault
+        .promo_campaigns
+        .iter()
+        .find(|campaign| campaign.kind == "sticker_boom")
+        .expect("sticker boom campaign")
+        .id
+        .clone();
+    let capsule_id = world
+        .vault
+        .promo_campaigns
+        .iter()
+        .find(|campaign| campaign.kind == "capsule_case_sale")
+        .expect("capsule boom campaign")
+        .id
+        .clone();
+    let sticker_ends_before = promo_end_times_for_campaign(&world, &sticker_id);
+    let capsule_ends_before = promo_end_times_for_campaign(&world, &capsule_id);
+    let nonboom_live = world
+        .vault
+        .promos
+        .iter()
+        .filter(|promo| {
+            promo.campaign_id.as_deref() == Some(nonboom_id.as_str())
+                && promo.end_at_ms > now
+                && promo.remaining() > 0
+        })
+        .count();
+    let live_before = world.vault_live_promo_count(now);
+    let min_featured = 4usize;
+    let max_after_evict = live_before
+        .saturating_sub(nonboom_live)
+        .saturating_add(min_featured);
+    assert!(live_before.saturating_add(min_featured) > max_after_evict);
+    world.rules.promos.max_concurrent =
+        u8::try_from(max_after_evict).expect("max_concurrent fits u8");
+    world
+        .trigger_boom_template("boom_knife_glove_fever", "test", now)
+        .expect("knife boom");
+    let state_of = |world: &World, campaign_id: &str| -> Option<&'static str> {
+        world
+            .vault
+            .promo_campaigns
+            .iter()
+            .find(|campaign| campaign.id == campaign_id)
+            .map(|campaign| world.vault_campaign_state(campaign, world.world_time_ms))
+    };
+    assert_eq!(state_of(&world, &sticker_id), Some("active"));
+    assert_eq!(state_of(&world, &capsule_id), Some("active"));
+    assert_eq!(state_of(&world, &nonboom_id), Some("ended"));
+    assert_eq!(
+        promo_end_times_for_campaign(&world, &sticker_id),
+        sticker_ends_before,
+        "other active boom tie-in promo windows must not be shortened"
+    );
+    assert_eq!(
+        promo_end_times_for_campaign(&world, &capsule_id),
+        capsule_ends_before,
+        "other active boom tie-in promo windows must not be shortened"
+    );
+    let knife_id = world
+        .vault
+        .promo_campaigns
+        .iter()
+        .find(|campaign| campaign.kind == "knife_glove_deals")
+        .expect("new knife boom campaign")
+        .id
+        .clone();
+    assert_eq!(state_of(&world, &knife_id), Some("active"));
+    assert!(
+        world.vault_live_promo_count(world.world_time_ms)
+            <= usize::from(world.rules.promos.max_concurrent)
+    );
+
+    // Failure: non-active-boom campaigns exist but even evicting them all cannot
+    // make room; the call must return None without ending campaigns/promos.
+    let (mut world, nonboom_id) = campaign_tie_in_test_world(731, true);
+    let nonboom_id = nonboom_id.expect("boomer campaign id");
+    let live_before = world.vault_live_promo_count(world.world_time_ms);
+    world.rules.promos.max_concurrent =
+        u8::try_from(live_before.saturating_sub(4)).expect("max_concurrent fits u8");
+    let before = world.clone();
+    assert_eq!(
+        world.ensure_campaign_for_boom("knife_glove_fever", world.world_time_ms),
+        None,
+        "insufficient capacity must fail without creating a tie-in"
+    );
+    assert_eq!(
+        world, before,
+        "insufficient capacity must not partially evict campaigns/promos"
+    );
+    assert!(
+        world
+            .vault
+            .promo_campaigns
+            .iter()
+            .find(|campaign| campaign.id == nonboom_id)
+            .is_some_and(|campaign| campaign.ended_early_ms.is_none()),
+        "non-boom campaign must stay active on failed creation"
+    );
+
+    // Failure: only active-boom tie-ins exist; capacity pressure must not evict
+    // another active boom's campaign.
+    let (mut world, nonboom_id) = campaign_tie_in_test_world(732, false);
+    assert!(nonboom_id.is_none());
+    let live_before = world.vault_live_promo_count(world.world_time_ms);
+    world.rules.promos.max_concurrent =
+        u8::try_from(live_before.saturating_sub(1)).expect("max_concurrent fits u8");
+    let before = world.clone();
+    assert_eq!(
+        world.ensure_campaign_for_boom("knife_glove_fever", world.world_time_ms),
+        None,
+        "no evictable non-boom campaign means no boom tie-in is created"
+    );
+    assert_eq!(
+        world, before,
+        "active boom tie-in campaigns must not be evicted or shortened"
+    );
 }
 
 #[test]

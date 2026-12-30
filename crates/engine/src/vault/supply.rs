@@ -720,10 +720,14 @@ mod tests {
         );
         assert_eq!(fallback_effective_units(6, false, "rifles", 50, 6), 4);
         assert_eq!(fallback_effective_units(6, false, "rifles", 50, 5), 6);
-        // Fallback target is always effective + 1 (at least 1).
+        // Fallback raw 0 is clamped to the one-unit minimum.
+        assert_eq!(fallback_effective_units(0, true, "stickers", 0, 0), 1);
+        assert_eq!(fallback_effective_units(0, false, "rifles", -100, 7), 1);
+        // Fallback target is always effective + 1 (at least 1) and saturates.
         assert_eq!(effective_target_units(0), 1);
         assert_eq!(effective_target_units(1), 2);
         assert_eq!(effective_target_units(8), 9);
+        assert_eq!(effective_target_units(u64::MAX), u64::MAX);
     }
 
     #[test]

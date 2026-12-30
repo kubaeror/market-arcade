@@ -314,7 +314,7 @@ impl World {
         )
         .unwrap_or(4)
         .max(1);
-        let mut active: Vec<(String, i64, Vec<String>)> = self
+        let active: Vec<(String, i64, Vec<String>)> = self
             .vault
             .promo_campaigns
             .iter()
@@ -329,29 +329,57 @@ impl World {
                 )
             })
             .collect();
-        while active.len() >= max_hero
-            || self
-                .vault_live_promo_count(now_ms)
-                .saturating_add(min_featured)
-                > max_concurrent
+        let live_promos_by_campaign = {
+            let mut counts: BTreeMap<String, usize> = BTreeMap::new();
+            for promo in &self.vault.promos {
+                if promo.end_at_ms <= now_ms
+                    || promo.remaining() == 0
+                    || !self.is_sku_promo_eligible(&promo.sku)
+                {
+                    continue;
+                }
+                if let Some(campaign_id) = promo.campaign_id.as_deref() {
+                    *counts.entry(campaign_id.to_string()).or_default() += 1;
+                }
+            }
+            counts
+        };
+        let mut evictable: Vec<(String, i64)> = active
+            .iter()
+            .filter(|(_, _, boom_kinds)| {
+                !boom_kinds
+                    .iter()
+                    .any(|kind| active_boom_kinds.contains(kind))
+            })
+            .map(|(id, ends, _)| (id.clone(), *ends))
+            .collect();
+        evictable.sort_by(|a, b| a.1.cmp(&b.1).then_with(|| a.0.cmp(&b.0)));
+        let mut projected_active = active.len();
+        let mut projected_live_promos = self.vault_live_promo_count(now_ms);
+        let mut victims: Vec<String> = Vec::new();
+        for (campaign_id, _) in evictable {
+            if projected_active < max_hero
+                && projected_live_promos.saturating_add(min_featured) <= max_concurrent
+            {
+                break;
+            }
+            projected_active = projected_active.saturating_sub(1);
+            projected_live_promos = projected_live_promos.saturating_sub(
+                live_promos_by_campaign
+                    .get(&campaign_id)
+                    .copied()
+                    .unwrap_or(0),
+            );
+            victims.push(campaign_id);
+        }
+        if projected_active >= max_hero
+            || projected_live_promos.saturating_add(min_featured) > max_concurrent
         {
-            let victim = active
-                .iter()
-                .filter(|(_, _, boom_kinds)| {
-                    !boom_kinds
-                        .iter()
-                        .any(|kind| active_boom_kinds.contains(kind))
-                })
-                .min_by_key(|(id, ends, _)| (*ends, id.clone()))
-                .or_else(|| {
-                    active
-                        .iter()
-                        .min_by_key(|(id, ends, _)| (*ends, id.clone()))
-                })
-                .map(|(id, _, _)| id.clone());
-            let victim = victim?;
-            self.end_campaign_early(&victim, now_ms);
-            active.retain(|(id, _, _)| id != &victim);
+            return None;
+        }
+        let backup = (!victims.is_empty()).then(|| self.clone());
+        for victim in &victims {
+            self.end_campaign_early(victim, now_ms);
         }
         let mut excluded_skus = BTreeSet::new();
         for campaign in &self.vault.promo_campaigns {
@@ -361,14 +389,20 @@ impl World {
                 }
             }
         }
-        self.create_campaign_from_template(
+        let created = self.create_campaign_from_template(
             &template,
             now_ms,
             now_ms,
             &excluded_skus,
             usize::MAX,
             index,
-        )
+        );
+        if created.is_none()
+            && let Some(backup) = backup
+        {
+            *self = backup;
+        }
+        created
     }
 
     /// Deterministic campaign maintenance: marks exhausted campaigns ended,

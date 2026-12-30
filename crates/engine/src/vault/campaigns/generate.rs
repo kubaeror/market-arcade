@@ -15,6 +15,21 @@ use crate::world_events::content::PromoCampaignTemplate;
 use super::MAX_CAMPAIGN_RECORDS;
 use super::rotate::{CampaignLeftIndex, campaign_state_with_left};
 
+fn template_is_collection_scoped(template: &PromoCampaignTemplate) -> bool {
+    template.kind.contains("collection") || !template.collections.is_empty()
+}
+
+/// Collection-scoped templates must resolve to a collection that can supply
+/// the minimum featured count. Category-wide templates may fall back to mixed
+/// candidates when no single collection reaches that minimum.
+fn missing_required_valid_collection(
+    template: &PromoCampaignTemplate,
+    has_candidate_collections: bool,
+    valid_collections_empty: bool,
+) -> bool {
+    template_is_collection_scoped(template) && has_candidate_collections && valid_collections_empty
+}
+
 impl World {
     pub(super) fn vault_promo_templates(&self) -> Vec<PromoCampaignTemplate> {
         self.world_events.content.promo_campaigns.clone()
@@ -501,6 +516,7 @@ impl World {
         let (mut probe, collection) = if let Some(baseline) = baseline {
             let (mut probe, collections) =
                 self.template_candidates_virtual(template, None, excluded_skus, now_ms, baseline);
+            let has_candidate_collections = !collections.is_empty();
             let valid_collections: BTreeSet<&str> = collections
                 .into_iter()
                 .filter(|collection| {
@@ -516,6 +532,13 @@ impl World {
                         >= lo_usize
                 })
                 .collect();
+            if missing_required_valid_collection(
+                template,
+                has_candidate_collections,
+                valid_collections.is_empty(),
+            ) {
+                return None;
+            }
             let collection =
                 Self::resolve_campaign_collection(template, &mut rng, &valid_collections);
             if let Some(collection) = collection.as_deref() {
@@ -534,6 +557,7 @@ impl World {
                 excluded_skus,
                 now_ms,
             );
+            let has_candidate_collections = !collections.is_empty();
             let valid_collections: BTreeSet<&str> = collections
                 .into_iter()
                 .filter(|collection| {
@@ -549,6 +573,13 @@ impl World {
                         >= lo_usize
                 })
                 .collect();
+            if missing_required_valid_collection(
+                template,
+                has_candidate_collections,
+                valid_collections.is_empty(),
+            ) {
+                return None;
+            }
             let collection =
                 Self::resolve_campaign_collection(template, &mut rng, &valid_collections);
             let probe = if let Some(collection) = collection.as_deref() {
@@ -1048,5 +1079,46 @@ mod tests {
             .0;
         assert!(!expected.is_empty());
         assert_eq!(filtered, expected);
+    }
+
+    #[test]
+    fn collection_scoped_templates_require_a_valid_collection() {
+        let spotlight = PromoCampaignTemplate {
+            kind: "collection_spotlight".to_string(),
+            ..PromoCampaignTemplate::default()
+        };
+        assert!(super::missing_required_valid_collection(
+            &spotlight, true, true
+        ));
+        assert!(!super::missing_required_valid_collection(
+            &spotlight, false, true
+        ));
+        assert!(!super::missing_required_valid_collection(
+            &spotlight, true, false
+        ));
+
+        let explicit_collection = PromoCampaignTemplate {
+            kind: "flash_sale".to_string(),
+            collections: vec!["collection-a".to_string()],
+            ..PromoCampaignTemplate::default()
+        };
+        assert!(super::missing_required_valid_collection(
+            &explicit_collection,
+            true,
+            true
+        ));
+
+        // Category-wide templates may fall back to mixed candidates when no
+        // single collection reaches the minimum featured count.
+        let category_wide = PromoCampaignTemplate {
+            kind: "sticker_boom".to_string(),
+            categories: vec!["stickers".to_string()],
+            ..PromoCampaignTemplate::default()
+        };
+        assert!(!super::missing_required_valid_collection(
+            &category_wide,
+            true,
+            true
+        ));
     }
 }

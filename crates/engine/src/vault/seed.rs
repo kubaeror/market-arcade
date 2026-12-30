@@ -1,5 +1,10 @@
 //! Deterministic initial VAULT730 Retail Book stock, Trade Desk Book stock and
 //! House Treasury account initialization from config.
+//!
+//! Curated eager seeding uses catalog heuristic prices. An optional boot
+//! `PriceBook` applies after this seeding and does not re-seed concrete curated
+//! stock; full-catalog production worlds are virtual and derive stock from the
+//! applied effective references.
 
 use domain::catalog::Catalog;
 use domain::rng::StreamRng;
@@ -127,6 +132,10 @@ pub fn seed_initial_vault(
             continue;
         }
         let mut rng = StreamRng::derive(world.seed, "vault_seed", fnv1a(sku.as_bytes()));
+        // Curated eager seeding uses the catalog heuristic price: an optional
+        // boot PriceBook applies after seeding and does not re-seed concrete
+        // curated stock. Full-catalog production worlds are virtual and derive
+        // stock from the applied effective references instead.
         let price_cents = meta.seed_price_cents.max(1);
         let rarity_tier = world.catalog.sku_rarity_tier(&meta);
         let mut stock = 0u64;
