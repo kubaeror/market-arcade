@@ -65,6 +65,9 @@ pub struct WorldRawSnapshot {
 pub struct WorldMarker {
     cow_identities: Vec<CowSlotIdentity>,
     raw: WorldRawSnapshot,
+    realism_enabled: bool,
+    market_events_enabled: bool,
+    narratives_enabled: bool,
 }
 
 /// Deterministic top-level JSON patch between two committed world revisions.
@@ -227,8 +230,18 @@ macro_rules! collect_cow_patches {
         let mut index = 0_usize;
         $(
             {
-                if $marker.cow_identities.get(index) != Some(&$world.$field.identity()) {
-                    let field_name = stringify!($field);
+                let field_name = stringify!($field);
+                let filter_changed = match field_name {
+                    "realism" => $marker.realism_enabled != $world.realism_enabled(),
+                    "market_events" => {
+                        $marker.market_events_enabled != $world.market_events_enabled()
+                    }
+                    "leagues" => $marker.narratives_enabled != $world.narratives_enabled(),
+                    _ => false,
+                };
+                if $marker.cow_identities.get(index) != Some(&$world.$field.identity())
+                    || filter_changed
+                {
                     let skipped = match field_name {
                         "realism" => !$world.realism_enabled() || $skip(&*$world.$field),
                         "market_events" => {
@@ -339,6 +352,9 @@ impl World {
         WorldMarker {
             cow_identities: with_persisted_cow_partitions!(collect_cow_identities, self),
             raw: self.raw_snapshot(),
+            realism_enabled: self.realism_enabled(),
+            market_events_enabled: self.market_events_enabled(),
+            narratives_enabled: self.narratives_enabled(),
         }
     }
 
@@ -392,7 +408,10 @@ impl World {
     ) -> Result<Option<WorldDelta>, WorldError> {
         let cow_changed = with_persisted_cow_partitions!(count_changed_cow, self, marker);
         let raw_changed = self.raw_snapshot() != marker.raw;
-        if cow_changed == 0 && !raw_changed {
+        let filter_changed = self.realism_enabled() != marker.realism_enabled
+            || self.market_events_enabled() != marker.market_events_enabled
+            || self.narratives_enabled() != marker.narratives_enabled;
+        if cow_changed == 0 && !raw_changed && !filter_changed {
             return Ok(None);
         }
         if self.revision <= last_saved_revision {
