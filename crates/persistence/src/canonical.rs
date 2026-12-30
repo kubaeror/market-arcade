@@ -1653,6 +1653,205 @@ mod tests {
         initialize_new_world(&catalog, &content, &content.config, 730, 1_000).expect("world")
     }
 
+    /// Persisted top-level fields whose inclusion is conditional on default
+    /// emptiness or snapshot filter flags. Pinned so adding a new conditional
+    /// field on one serialization path without updating the parity/drift tests
+    /// fails immediately.
+    const EXPECTED_OPTIONAL_FIELDS: &[&str] = &[
+        "applied_pricebook",
+        "armory_offer_cache",
+        "auto_buy",
+        "deadlines",
+        "economy",
+        "forecasts",
+        "fundamentals",
+        "games",
+        "instruments",
+        "liquidity",
+        "market_events",
+        "market_maker",
+        "operator_paused",
+        "realism",
+        "rfq",
+        "snapshot_meta",
+        "speed_epoch",
+        "supply_ledger",
+    ];
+
+    fn sample_applied_pricebook() -> engine::market::AppliedPriceBook {
+        serde_json::from_value(serde_json::json!({
+            "schema_version": 1,
+            "pricebook_version": "1.0.0",
+            "sha256": "",
+            "fetched_at": "",
+            "source": {
+                "name": "",
+                "base_url": "",
+                "items": {"url": "", "sha256": "", "row_count": 0},
+                "history": {"url": "", "sha256": "", "row_count": 0},
+                "snapshot_sha256": "",
+                "attribution": "",
+                "caveats": ""
+            },
+            "coverage": {
+                "total_entries": 0,
+                "live_listing": 0,
+                "suggested_only": 0,
+                "unavailable": 0,
+                "illiquid_entries": 0,
+                "with_history": 0,
+                "with_24h_history": 0,
+                "with_7d_history": 0,
+                "with_30d_history": 0,
+                "with_90d_history": 0
+            },
+            "catalog_skus": 0,
+            "mapped_skus": 0,
+            "resolved_entries": 0,
+            "applied_live": 0,
+            "fallback_counts": {
+                "missing_market_hash_name": 0,
+                "missing_entry": 0,
+                "suggested_only": 0,
+                "unavailable": 0,
+                "invalid_reference": 0
+            },
+            "supply_tier_format": 0,
+            "supply_tier_mapped": 0,
+            "supply_tier_counts": [0, 0, 0, 0, 0, 0]
+        }))
+        .expect("applied pricebook")
+    }
+
+    fn sample_auto_buy_rule() -> engine::auto_buy::AutoBuyRule {
+        serde_json::from_value(serde_json::json!({
+            "id": "rule",
+            "label": "",
+            "max_unit_price_cents": 1,
+            "budget_cents": 1
+        }))
+        .expect("auto buy rule")
+    }
+
+    fn sample_rfq_request(now_ms: i64) -> engine::market::rfq::RfqRequest {
+        engine::market::rfq::RfqRequest {
+            id: "rfq_000001".to_string(),
+            requester_id: "profile".to_string(),
+            sku: "sku".to_string(),
+            side: engine::market::OrderSide::Buy,
+            qty: 1,
+            price_cents: 1,
+            client_request_id: None,
+            created_at_ms: now_ms,
+            expires_at_ms: now_ms.saturating_add(60_000),
+            status: "open".to_string(),
+            accepted_quote_id: None,
+            executed_trade_id: None,
+        }
+    }
+
+    fn reset_optional_fields(world: &mut World) {
+        world.snapshot_meta = None;
+        world.speed_epoch = 0;
+        world.operator_paused = false;
+        world.deadlines.replace(Default::default());
+        world.market_maker.replace(Default::default());
+        world.liquidity.replace(Default::default());
+        world.applied_pricebook.replace(None);
+        world.supply_ledger.replace(Default::default());
+        world.fundamentals.replace(Default::default());
+        world.forecasts.replace(Default::default());
+        world.instruments.replace(Default::default());
+        world.realism.replace(Default::default());
+        world.market_events.replace(Default::default());
+        world.economy.replace(Default::default());
+        world.auto_buy.replace(Default::default());
+        world.rfq.replace(Default::default());
+        world.games.replace(Default::default());
+        world.armory_offer_cache.replace(Default::default());
+        world.leagues.narratives = Default::default();
+    }
+
+    fn minimal_optional_world() -> World {
+        let mut world = curated_world();
+        world.rules.simulation.realism.enabled = true;
+        world.rules.simulation.market_events.enabled = true;
+        world.rules.simulation.narratives_enabled = true;
+        reset_optional_fields(&mut world);
+        world
+    }
+
+    fn populate_optional_fields(world: &mut World) {
+        world.snapshot_meta = Some(engine::world::SnapshotMetadata::default());
+        world.speed_epoch = 1;
+        world.operator_paused = true;
+        world.deadlines.make_mut().ticks = 1;
+        world.market_maker.make_mut().seeded = true;
+        world.liquidity.make_mut().enabled = true;
+        world
+            .applied_pricebook
+            .replace(Some(sample_applied_pricebook()));
+        world.supply_ledger.make_mut().skus.insert(
+            "optional-sku".to_string(),
+            engine::inventory::SkuSupply::default(),
+        );
+        world.fundamentals.make_mut().supply_shocks_recorded = 1;
+        world.forecasts.make_mut().total_issued = 1;
+        world.instruments.make_mut().settled_count = 1;
+        world.realism.make_mut().sponsorships.next_contract_serial = 1;
+        world.market_events.make_mut().next_serial = 1;
+        world.economy.make_mut().external_issuance_cents = 1;
+        world
+            .auto_buy
+            .make_mut()
+            .profiles
+            .entry("profile".to_string())
+            .or_default()
+            .insert("rule".to_string(), sample_auto_buy_rule());
+        let now_ms = world.world_time_ms;
+        world
+            .rfq
+            .make_mut()
+            .requests
+            .insert("rfq_000001".to_string(), sample_rfq_request(now_ms));
+        world.games.make_mut().next_serial = 2;
+        world
+            .armory_offer_cache
+            .make_mut()
+            .cost_credits_by_sku
+            .insert("offer-sku".to_string(), 5);
+        world.leagues.narratives.initialized = true;
+    }
+
+    fn included_descriptor_keys(world: &World) -> Vec<&'static str> {
+        let filters = WorldEncodingFilters {
+            realism: world.realism_enabled(),
+            market_events: world.market_events_enabled(),
+            narratives: world.narratives_enabled(),
+        };
+        let mut keys: Vec<&'static str> = WORLD_FIELDS
+            .iter()
+            .filter(|field| (field.include)(world, filters))
+            .map(|field| field.key)
+            .collect();
+        keys.sort_unstable();
+        keys
+    }
+
+    fn assert_toggled_field(
+        world: &World,
+        key: &'static str,
+        toggled_fields: &mut Vec<&'static str>,
+    ) {
+        assert_descriptor_keys_match_serialization(world, key);
+        let value = world.to_snapshot_value().expect("toggled snapshot");
+        assert!(
+            value.get(key).is_some(),
+            "toggled field `{key}` missing from snapshot"
+        );
+        toggled_fields.push(key);
+    }
+
     #[test]
     fn canonical_json_matches_value_shape_but_formats_f32_directly() {
         let value = serde_json::json!({"z": [1, true, null], "a": {"b": "x"}});
@@ -1905,77 +2104,44 @@ mod tests {
     #[test]
     #[allow(clippy::too_many_lines)]
     fn optional_field_skip_predicates_match_serialization_when_toggled() {
-        let mut world = curated_world();
-        world.rules.simulation.realism.enabled = true;
-        world.rules.simulation.market_events.enabled = true;
-        world.rules.simulation.narratives_enabled = true;
-        world.snapshot_meta = None;
-        world.speed_epoch = 0;
-        world.operator_paused = false;
-        world
-            .deadlines
-            .replace(engine::sim::deadlines::DeadlineState::default());
-        world
-            .market_maker
-            .replace(engine::market::MarketMakerVenueState::default());
-        world
-            .liquidity
-            .replace(engine::market::LiquidityState::default());
-        world.applied_pricebook.replace(None);
-        world
-            .supply_ledger
-            .replace(engine::inventory::SupplyLedger::default());
-        world
-            .fundamentals
-            .replace(engine::valuation::FundamentalFlowState::default());
-        world
-            .forecasts
-            .replace(engine::sim::forecast::ForecastState::default());
-        world
-            .instruments
-            .replace(engine::instruments::InstrumentsState::default());
-        world
-            .realism
-            .replace(engine::realism::RealismState::default());
-        world
-            .market_events
-            .replace(engine::market_events::MarketEventsState::default());
-        world
-            .economy
-            .replace(engine::economy::EconomyState::default());
-        world
-            .auto_buy
-            .replace(engine::auto_buy::AutoBuyState::default());
-        world.rfq.replace(engine::market::rfq::RfqState::default());
-        world.games.replace(engine::games::GamesState::default());
-        world
-            .armory_offer_cache
-            .replace(engine::progression::armory::offers::ArmoryOfferMembership::default());
+        let world = minimal_optional_world();
+        let base_value = world.to_snapshot_value().expect("minimal snapshot");
+        let mut omitted: Vec<&str> = WORLD_FIELDS
+            .iter()
+            .map(|field| field.key)
+            .filter(|key| base_value.get(*key).is_none())
+            .collect();
+        omitted.sort_unstable();
+        assert_eq!(
+            omitted, EXPECTED_OPTIONAL_FIELDS,
+            "optional descriptor inventory drifted; update EXPECTED_OPTIONAL_FIELDS and parity cases"
+        );
+        let mut toggled_fields: Vec<&'static str> = Vec::new();
         assert_descriptor_keys_match_serialization(&world, "all optional empty");
 
         let mut toggled = world.clone();
         toggled.snapshot_meta = Some(engine::world::SnapshotMetadata::default());
-        assert_descriptor_keys_match_serialization(&toggled, "snapshot_meta");
+        assert_toggled_field(&toggled, "snapshot_meta", &mut toggled_fields);
 
         let mut toggled = world.clone();
         toggled.speed_epoch = 1;
-        assert_descriptor_keys_match_serialization(&toggled, "speed_epoch");
+        assert_toggled_field(&toggled, "speed_epoch", &mut toggled_fields);
 
         let mut toggled = world.clone();
         toggled.operator_paused = true;
-        assert_descriptor_keys_match_serialization(&toggled, "operator_paused");
+        assert_toggled_field(&toggled, "operator_paused", &mut toggled_fields);
 
         let mut toggled = world.clone();
         toggled.deadlines.make_mut().ticks = 1;
-        assert_descriptor_keys_match_serialization(&toggled, "deadlines");
+        assert_toggled_field(&toggled, "deadlines", &mut toggled_fields);
 
         let mut toggled = world.clone();
         toggled.market_maker.make_mut().seeded = true;
-        assert_descriptor_keys_match_serialization(&toggled, "market_maker");
+        assert_toggled_field(&toggled, "market_maker", &mut toggled_fields);
 
         let mut toggled = world.clone();
         toggled.liquidity.make_mut().enabled = true;
-        assert_descriptor_keys_match_serialization(&toggled, "liquidity");
+        assert_toggled_field(&toggled, "liquidity", &mut toggled_fields);
 
         let mut toggled = world.clone();
         let pricebook: engine::market::AppliedPriceBook =
@@ -2022,38 +2188,38 @@ mod tests {
             }))
             .expect("applied pricebook");
         toggled.applied_pricebook.replace(Some(pricebook));
-        assert_descriptor_keys_match_serialization(&toggled, "applied_pricebook");
+        assert_toggled_field(&toggled, "applied_pricebook", &mut toggled_fields);
 
         let mut toggled = world.clone();
         toggled.supply_ledger.make_mut().skus.insert(
             "optional-sku".to_string(),
             engine::inventory::SkuSupply::default(),
         );
-        assert_descriptor_keys_match_serialization(&toggled, "supply_ledger");
+        assert_toggled_field(&toggled, "supply_ledger", &mut toggled_fields);
 
         let mut toggled = world.clone();
         toggled.fundamentals.make_mut().supply_shocks_recorded = 1;
-        assert_descriptor_keys_match_serialization(&toggled, "fundamentals");
+        assert_toggled_field(&toggled, "fundamentals", &mut toggled_fields);
 
         let mut toggled = world.clone();
         toggled.forecasts.make_mut().total_issued = 1;
-        assert_descriptor_keys_match_serialization(&toggled, "forecasts");
+        assert_toggled_field(&toggled, "forecasts", &mut toggled_fields);
 
         let mut toggled = world.clone();
         toggled.instruments.make_mut().settled_count = 1;
-        assert_descriptor_keys_match_serialization(&toggled, "instruments");
+        assert_toggled_field(&toggled, "instruments", &mut toggled_fields);
 
         let mut toggled = world.clone();
         toggled.realism.make_mut().sponsorships.next_contract_serial = 1;
-        assert_descriptor_keys_match_serialization(&toggled, "realism");
+        assert_toggled_field(&toggled, "realism", &mut toggled_fields);
 
         let mut toggled = world.clone();
         toggled.market_events.make_mut().next_serial = 1;
-        assert_descriptor_keys_match_serialization(&toggled, "market_events");
+        assert_toggled_field(&toggled, "market_events", &mut toggled_fields);
 
         let mut toggled = world.clone();
         toggled.economy.make_mut().external_issuance_cents = 1;
-        assert_descriptor_keys_match_serialization(&toggled, "economy");
+        assert_toggled_field(&toggled, "economy", &mut toggled_fields);
 
         let mut toggled = world.clone();
         toggled
@@ -2072,7 +2238,7 @@ mod tests {
                 }))
                 .expect("auto buy rule"),
             );
-        assert_descriptor_keys_match_serialization(&toggled, "auto_buy");
+        assert_toggled_field(&toggled, "auto_buy", &mut toggled_fields);
 
         let mut toggled = world.clone();
         toggled.rfq.make_mut().requests.insert(
@@ -2092,11 +2258,11 @@ mod tests {
                 executed_trade_id: None,
             },
         );
-        assert_descriptor_keys_match_serialization(&toggled, "rfq");
+        assert_toggled_field(&toggled, "rfq", &mut toggled_fields);
 
         let mut toggled = world.clone();
         toggled.games.make_mut().next_serial = 2;
-        assert_descriptor_keys_match_serialization(&toggled, "games");
+        assert_toggled_field(&toggled, "games", &mut toggled_fields);
 
         let mut toggled = world.clone();
         toggled
@@ -2104,6 +2270,152 @@ mod tests {
             .make_mut()
             .cost_credits_by_sku
             .insert("offer-sku".to_string(), 5);
-        assert_descriptor_keys_match_serialization(&toggled, "armory_offer_cache");
+        assert_toggled_field(&toggled, "armory_offer_cache", &mut toggled_fields);
+
+        toggled_fields.sort_unstable();
+        assert_eq!(
+            toggled_fields, EXPECTED_OPTIONAL_FIELDS,
+            "optional field toggle coverage drifted; every expected optional field needs a toggle case"
+        );
+    }
+
+    #[test]
+    #[allow(clippy::too_many_lines)]
+    fn descriptor_filters_match_full_and_delta_outputs_across_all_toggles() {
+        let template = minimal_optional_world();
+        for realism_enabled in [false, true] {
+            for market_events_enabled in [false, true] {
+                for narratives_enabled in [false, true] {
+                    let combo = format!(
+                        "realism={realism_enabled} market_events={market_events_enabled} narratives={narratives_enabled}"
+                    );
+                    let apply_flags = |world: &mut World| {
+                        world.rules.simulation.realism.enabled = realism_enabled;
+                        world.rules.simulation.market_events.enabled = market_events_enabled;
+                        world.rules.simulation.narratives_enabled = narratives_enabled;
+                    };
+
+                    // Populated direction: descriptor table, full snapshot and
+                    // canonical bytes must agree, and a delta that populates
+                    // every optional field from the minimal base must apply to
+                    // the exact same full snapshot.
+                    let mut minimal = template.clone();
+                    apply_flags(&mut minimal);
+                    let minimal_value = minimal.to_snapshot_value().expect("minimal snapshot");
+                    let minimal_bytes = serde_json::to_vec(&minimal_value).expect("minimal bytes");
+                    let minimal_canonical =
+                        canonical_world_snapshot(&minimal).expect("minimal canonical");
+                    assert_eq!(minimal_canonical.bytes, minimal_bytes, "{combo}");
+                    assert_eq!(
+                        minimal_canonical.fingerprint,
+                        fnv1a(&minimal_bytes),
+                        "{combo}"
+                    );
+                    assert_eq!(
+                        included_descriptor_keys(&minimal),
+                        sorted_value_keys(&minimal_value),
+                        "minimal descriptor mismatch {combo}"
+                    );
+
+                    let marker = minimal.persistence_marker();
+                    let saved_revision = minimal.revision;
+                    let mut grown = minimal.clone();
+                    populate_optional_fields(&mut grown);
+                    grown.revision = grown.revision.saturating_add(1);
+                    let grow_delta = grown
+                        .delta_since(&marker, saved_revision)
+                        .expect("grow delta builds")
+                        .expect("populating optional fields must produce a delta");
+                    let mut applied_grow = minimal_value.clone();
+                    crate::delta::apply_delta_to_value(&mut applied_grow, &grow_delta)
+                        .expect("apply grow delta");
+                    let grown_value = grown.to_snapshot_value().expect("grown snapshot");
+                    assert_eq!(
+                        applied_grow, grown_value,
+                        "grow delta application diverged from full snapshot {combo}"
+                    );
+                    let grown_descriptor = included_descriptor_keys(&grown);
+                    assert_eq!(
+                        grown_descriptor,
+                        sorted_value_keys(&grown_value),
+                        "populated descriptor mismatch {combo}"
+                    );
+                    assert_eq!(
+                        grown_descriptor,
+                        sorted_value_keys(&applied_grow),
+                        "populated descriptor/delta mismatch {combo}"
+                    );
+                    for key in EXPECTED_OPTIONAL_FIELDS {
+                        let included = grown_descriptor.contains(key);
+                        assert_eq!(
+                            grown_value.get(*key).is_some(),
+                            included,
+                            "optional field `{key}` full inclusion mismatch {combo}"
+                        );
+                        assert_eq!(
+                            applied_grow.get(*key).is_some(),
+                            included,
+                            "optional field `{key}` delta inclusion mismatch {combo}"
+                        );
+                    }
+
+                    // Reset direction: delta removing/clearing every optional
+                    // field must apply to the exact full snapshot and still
+                    // match the descriptor table inventory.
+                    let marker = grown.persistence_marker();
+                    let saved_revision = grown.revision;
+                    let mut reset = grown.clone();
+                    reset_optional_fields(&mut reset);
+                    reset.revision = reset.revision.saturating_add(1);
+                    let reset_delta = reset
+                        .delta_since(&marker, saved_revision)
+                        .expect("reset delta builds")
+                        .expect("clearing optional fields must produce a delta");
+                    let mut applied_reset = grown_value.clone();
+                    crate::delta::apply_delta_to_value(&mut applied_reset, &reset_delta)
+                        .expect("apply reset delta");
+                    let reset_value = reset.to_snapshot_value().expect("reset snapshot");
+                    assert_eq!(
+                        applied_reset, reset_value,
+                        "reset delta application diverged from full snapshot {combo}"
+                    );
+                    let reset_descriptor = included_descriptor_keys(&reset);
+                    assert_eq!(
+                        reset_descriptor,
+                        sorted_value_keys(&reset_value),
+                        "reset descriptor mismatch {combo}"
+                    );
+                    assert_eq!(
+                        reset_descriptor,
+                        sorted_value_keys(&applied_reset),
+                        "reset descriptor/delta mismatch {combo}"
+                    );
+                    for key in EXPECTED_OPTIONAL_FIELDS {
+                        let included = reset_descriptor.contains(key);
+                        assert_eq!(
+                            reset_value.get(*key).is_some(),
+                            included,
+                            "reset optional field `{key}` full inclusion mismatch {combo}"
+                        );
+                        assert_eq!(
+                            applied_reset.get(*key).is_some(),
+                            included,
+                            "reset optional field `{key}` delta inclusion mismatch {combo}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    fn sorted_value_keys(value: &serde_json::Value) -> Vec<&str> {
+        let mut keys: Vec<&str> = value
+            .as_object()
+            .expect("snapshot object")
+            .keys()
+            .map(String::as_str)
+            .collect();
+        keys.sort_unstable();
+        keys
     }
 }
