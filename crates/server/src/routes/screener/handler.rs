@@ -1,18 +1,17 @@
-use std::collections::BTreeMap;
-
 use axum::Json;
-use axum::extract::{Query, State};
+use axum::extract::State;
 use axum::http::HeaderMap;
 use axum::response::{IntoResponse, Response};
 
 use crate::dto::screener::{ScreenerResponse, ScreenerRow, ScreenerScreenResult};
 use crate::error::ApiError;
+use crate::extract::ApiQuery;
 use crate::http_cache::{CacheMeta, not_modified, with_cache_headers};
 use crate::routes::market::optional_viewer;
 use crate::state::AppState;
 
 use super::evaluate::{compare_rows, conditions_match, row_matches_search};
-use super::query::parse_query;
+use super::query::{ScreenerQuery, parse_query};
 use super::snapshot::{cached_snapshot, screener_etag};
 use super::{MAX_RETURNED_SCREEN_SKUS, TOP_VOLUME};
 
@@ -32,7 +31,7 @@ use super::{MAX_RETURNED_SCREEN_SKUS, TOP_VOLUME};
 pub async fn query(
     State(state): State<AppState>,
     headers: HeaderMap,
-    Query(raw_query): Query<BTreeMap<String, String>>,
+    ApiQuery(raw_query): ApiQuery<ScreenerQuery>,
 ) -> Result<Response, ApiError> {
     let parsed = parse_query(&raw_query)?;
     let (rows, consensus_count, revision, world_time_ms, cache) = {

@@ -1,10 +1,9 @@
-use std::collections::BTreeMap;
-
 use serde::Deserialize;
 use serde_json::json;
 
 use crate::error::ApiError;
 use crate::routes::market::query_u64;
+use crate::routes::pagination::QueryParamSource;
 
 use super::{
     DEFAULT_PER_PAGE, MAX_CONDITION_VALUE_CHARS, MAX_CONDITIONS, MAX_CONDITIONS_QUERY_BYTES,
@@ -200,6 +199,39 @@ pub(super) struct ParsedQuery {
 }
 
 #[derive(Debug, Deserialize)]
+pub struct ScreenerQuery {
+    #[serde(default)]
+    logic: Option<String>,
+    #[serde(default)]
+    conditions: Option<String>,
+    #[serde(default)]
+    screens: Option<String>,
+    #[serde(default)]
+    search: Option<String>,
+    #[serde(default)]
+    page: Option<String>,
+    #[serde(default)]
+    per_page: Option<String>,
+    #[serde(default)]
+    sort: Option<String>,
+}
+
+impl QueryParamSource for ScreenerQuery {
+    fn query_param(&self, key: &str) -> Option<&str> {
+        match key {
+            "logic" => self.logic.as_deref(),
+            "conditions" => self.conditions.as_deref(),
+            "screens" => self.screens.as_deref(),
+            "search" => self.search.as_deref(),
+            "page" => self.page.as_deref(),
+            "per_page" => self.per_page.as_deref(),
+            "sort" => self.sort.as_deref(),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Debug, Deserialize)]
 struct RawCondition {
     field: String,
     op: String,
@@ -247,9 +279,9 @@ fn parse_conditions(
     Ok(out)
 }
 
-fn parse_sort(query: &BTreeMap<String, String>) -> Result<String, ApiError> {
+fn parse_sort<Q: QueryParamSource + ?Sized>(query: &Q) -> Result<String, ApiError> {
     let sort = query
-        .get("sort")
+        .query_param("sort")
         .map(|value| value.trim().to_ascii_lowercase())
         .filter(|value| !value.is_empty())
         .unwrap_or_else(|| TOP_VOLUME.to_string());
@@ -274,9 +306,11 @@ fn parse_sort(query: &BTreeMap<String, String>) -> Result<String, ApiError> {
     Ok(sort)
 }
 
-pub(super) fn parse_query(query: &BTreeMap<String, String>) -> Result<ParsedQuery, ApiError> {
-    let logic = Logic::parse(query.get("logic").map_or("", String::as_str), Logic::And)?;
-    let conditions = match query.get("conditions") {
+pub(super) fn parse_query<Q: QueryParamSource + ?Sized>(
+    query: &Q,
+) -> Result<ParsedQuery, ApiError> {
+    let logic = Logic::parse(query.query_param("logic").unwrap_or(""), Logic::And)?;
+    let conditions = match query.query_param("conditions") {
         Some(raw) if !raw.trim().is_empty() => {
             if raw.len() > MAX_CONDITIONS_QUERY_BYTES {
                 return Err(ApiError::bad_request(
@@ -291,7 +325,7 @@ pub(super) fn parse_query(query: &BTreeMap<String, String>) -> Result<ParsedQuer
         }
         _ => Vec::new(),
     };
-    let screens = match query.get("screens") {
+    let screens = match query.query_param("screens") {
         Some(raw) if !raw.trim().is_empty() => {
             if raw.len() > MAX_SCREENS_QUERY_BYTES {
                 return Err(ApiError::bad_request(
@@ -338,7 +372,7 @@ pub(super) fn parse_query(query: &BTreeMap<String, String>) -> Result<ParsedQuer
         _ => Vec::new(),
     };
     let search = query
-        .get("search")
+        .query_param("search")
         .map(|value| value.trim().to_lowercase())
         .filter(|value| !value.is_empty());
     let page = usize::try_from(query_u64(query, "page")?.unwrap_or(1).max(1)).unwrap_or(1);

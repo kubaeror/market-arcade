@@ -1,22 +1,20 @@
 //! Profile-scoped trade journal annotation routes: tags, notes and thesis
 //! persisted per profile. Purely cosmetic annotations — no economic rules.
 
-use std::collections::BTreeMap;
-
 use axum::Json;
 use axum::Router;
-use axum::extract::{Path, Query, State};
+use axum::extract::{Path, State};
 use axum::http::HeaderMap;
 use axum::routing::{get, put};
 use engine::trade_journal::TradeJournalNoteRequest;
 use serde_json::{Value, json};
 
 use crate::error::ApiError;
-use crate::extract::ApiJson;
+use crate::extract::{ApiJson, ApiQuery};
 use crate::routes::market::{
     broadcast_market_revision, mutation_claims, verified_owner, verified_read_owner,
 };
-use crate::routes::pagination::paginate_query;
+use crate::routes::pagination::{PaginationQuery, paginate_query};
 use crate::state::{AppState, now_ms};
 
 pub fn router() -> Router<AppState> {
@@ -31,7 +29,7 @@ pub fn router() -> Router<AppState> {
 async fn list_notes(
     State(state): State<AppState>,
     headers: HeaderMap,
-    Query(query): Query<BTreeMap<String, String>>,
+    ApiQuery(query): ApiQuery<PaginationQuery>,
 ) -> Result<Json<Value>, ApiError> {
     let claims = mutation_claims(&state, &headers)?;
     let world = state.world.lock().await;

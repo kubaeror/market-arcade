@@ -596,13 +596,9 @@ fn load_crate_sources(crate_name: &str) -> BTreeMap<String, String> {
 
 const ROUTE_QUERY_BTREEMAP_ALLOWLIST: &[(&str, usize)] = &[
     ("hall_of_fame/query.rs", 1),
-    ("inventory/list.rs", 2),
     ("league.rs", 1),
-    ("lots.rs", 1),
     ("quests.rs", 1),
     ("rivals.rs", 2),
-    ("screener/handler.rs", 1),
-    ("trade_journal.rs", 1),
     ("vault/campaigns.rs", 3),
     ("vault/read/intake.rs", 1),
     ("vault/read/list.rs", 1),
