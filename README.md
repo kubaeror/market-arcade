@@ -299,6 +299,7 @@ make lint
 cargo fmt --all -- --check
 cargo clippy --workspace --all-targets -- -D warnings
 cargo clippy -p server --all-features --all-targets -- -D warnings
+cargo clippy -p runtime --all-features --all-targets -- -D warnings
 cargo test -p server --features test-helpers
 cargo test --workspace --exclude server
 
@@ -413,7 +414,8 @@ values in Coolify, never in git.
 crates/domain        Pure types, JSON parsing, catalog/content/pricebook schemas (zero I/O)
 crates/engine        Deterministic game systems (no HTTP/DB/file I/O)
 crates/persistence   Postgres snapshot store, migrations, in-memory store
-crates/server        Axum REST + SSE transport, sessions, clock/SSE, operator CLI, test helpers
+crates/runtime       Transport-neutral runtime core: state, persistence facade, clock/SSE/mutations, snapshot prep
+crates/server        Axum REST + SSE transport, sessions, clock/SSE facades, operator CLI, test helpers
 crates/importer      Catalog/content/games/PriceBook CLI: import-catalog, import-pricebook, gen-content, gen-games, validators, docs, balance harness
 web/                 React 19 + TypeScript + Vite + Tailwind v4 SPA (incl. Games Arcade pages); Vitest tests in src/, Playwright specs in e2e/
 data/                Committed catalog.json + images/ + content/ JSON + games.json (pricebook.json generated offline)

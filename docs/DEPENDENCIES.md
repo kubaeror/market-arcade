@@ -339,6 +339,7 @@ cargo update
 cargo fmt --all -- --check
 cargo clippy --workspace --all-targets -- -D warnings
 cargo clippy -p server --all-features --all-targets -- -D warnings
+cargo clippy -p runtime --all-features --all-targets -- -D warnings
 cargo test -p server --features test-helpers --quiet
 cargo test --workspace --exclude server --quiet
 cargo run --locked -p importer -- validate --data-dir data

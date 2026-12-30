@@ -9,7 +9,7 @@ and how to run/update them locally. For dependency/action pins see
 
 | Gate | Where | Trigger | Notes |
 | --- | --- | --- | --- |
-| Rust fmt, clippy (workspace + server all-features), tests (server with `test-helpers`, rest of workspace), catalog/content/games validators, content/games determinism, short balance harness (release), full-sim invariant matrix (release) | `ci.yml` → `rust` | PR, push `main`/`feat/*`, dispatch | Required PR gate; full-sim release step timeout 10m |
+| Rust fmt, clippy (workspace + server/runtime all-features), tests (server with `test-helpers`, rest of workspace), catalog/content/games validators, content/games determinism, short balance harness (release), full-sim invariant matrix (release) | `ci.yml` → `rust` | PR, push `main`/`feat/*`, dispatch | Required PR gate; full-sim release step timeout 10m |
 | PostgreSQL integration (`postgres_store`, `postgres_bootstrap`) | `ci.yml` → `postgres` | same | Pinned Postgres 18 service, throwaway creds |
 | `cargo audit` + `npm audit --omit=dev --audit-level=high` | `ci.yml` → `audit`, `web` | same | See `DEPENDENCIES.md` for audit ignores |
 | Web typecheck, Vitest, **coverage thresholds**, lint, build, **bundle budget** | `ci.yml` → `web` | same | Coverage artifact `web-coverage` + job summary |
@@ -25,7 +25,8 @@ All workflows use `permissions: contents: read` (images adds
 ### Server test helpers feature gate
 
 `crates/server` has a non-default `test-helpers` Cargo feature that compiles
-the `/api/test/*` route handlers; runtime `TEST_HELPERS=1` is still required.
+the `/api/test/*` route handlers and forwards to `runtime/test-helpers`; runtime
+`TEST_HELPERS=1` is still required.
 The default build excludes them entirely (requests fall through to the
 unknown-route `404`), and feature-on with `TEST_HELPERS=0` returns the same
 `404`. Run the server suite, or any test that uses `/api/test/*`
