@@ -181,6 +181,11 @@ pub(super) fn plan_buyback(
                     instance.sku
                 )));
             }
+            if world.vault_discontinued_supply(&instance.sku) {
+                return Err(WorldError::VaultBuybackSuspended {
+                    sku: instance.sku.clone(),
+                });
+            }
             let quote = instance_quote(world, instance, Some(profile_id))?;
             let intake_state = world.vault_effective_intake_state(&instance.sku);
             let category_state = category_statuses
@@ -274,6 +279,9 @@ pub(super) fn plan_buyback(
                 return Err(WorldError::InvalidQty(format!(
                     "`{sku}` is a unique variant; use instance_id"
                 )));
+            }
+            if world.vault_discontinued_supply(&sku) {
+                return Err(WorldError::VaultBuybackSuspended { sku });
             }
             let qty = item.qty.unwrap_or(1);
             if qty == 0 {

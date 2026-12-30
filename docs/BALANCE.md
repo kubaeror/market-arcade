@@ -393,6 +393,32 @@ and no guaranteed buyback profit after the promo purchase.
 | `bot_orders_above_promo` / `bot_wanted_above_promo` / `bot_quotes_above_cooling` | 0 / 0 / 0 |
 | `promo_active_after_lock` / `promo_expired_in_cooling_probe` | true / true |
 
+## Quest, loot and event balance hardening (BL10)
+
+- **Legacy contracts:** all live-state Legacy contracts (`legacy_3`, `legacy_6`,
+  `legacy_8`, `legacy_9`, `legacy_10`) are now one-time (`repeatable: false`);
+  event-accumulated Legacy contracts (`legacy_1`, `legacy_2`, `legacy_4`,
+  `legacy_5`, `legacy_7`) remain repeatable and require fresh progress after
+  re-accept. Content validation rejects any repeatable quest carrying a
+  live-state objective. `legacy_4` Armory-sourced profit threshold is lowered
+  from `$200` to `$50` (5,000¢), achievable within the `$100` per-profile
+  Armory redeemable cap and covered by the real capped Armory sale test.
+- **Generic quest loot:** generic pools are bounded to unit FVM `10..=500¢`
+  (`GENERIC_LOOT_*` domain constants) before deterministic sampling, with
+  content validation enforcing expected total ≤ 500¢ and worst-case
+  `quantity × max unit` ≤ 1,000¢ against catalog seed and committed PriceBook
+  references. The prior rare-sticker uniform lottery (~3.2k tradable SKUs,
+  mean ~$7.92/unit, max $3,442.94, `camp_3_4` qty 2 EV ~$15.84) becomes a
+  bounded band (~$1.48/unit mean, max $5/unit, `camp_3_4` EV ~$2.95 and
+  worst-case $10) while staying deterministic per salt.
+- **Events:** `case_discontinued` now withdraws remaining Vault stock and
+  marks the selected active stackable case/capsule discontinued/finite: no
+  restock, event/boom supply, campaign restock, promos or Vault buyback, while
+  held copies remain tradable and openable. `weapon_balance_patch` applies
+  signed buff(+)/nerf(-) category, target popularity and reference deltas with
+  signed metadata; `pick_skus`/`collect_skus` sample the full filtered catalog
+  pool deterministically instead of the first 64 lexicographic SKUs.
+
 ## Balance findings and calibration notes (Task 12 + Batch P)
 
 - **Batch P config changes (`data/content/config.json`).** Promos: old

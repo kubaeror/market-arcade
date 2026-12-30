@@ -20,6 +20,7 @@ use std::path::Path;
 use anyhow::{Context, Result, bail};
 
 pub use containers::validate_container_ev_ceilings;
+pub use quests::validate_loot_value_bounds;
 
 use crate::content::generate::ContentBundle;
 use crate::model::Catalog;
@@ -147,6 +148,7 @@ pub fn validate_content_dir(data_dir: &Path) -> Result<ContentSummary> {
             &bundle.config.payload,
             Some(&pricebook),
         )?;
+        quests::validate_loot_value_bounds(&catalog, &bundle.quests.payload, Some(&pricebook))?;
     }
     Ok(summary)
 }
@@ -169,6 +171,7 @@ pub fn validate_bundle(catalog: &Catalog, bundle: &ContentBundle) -> Result<Cont
         &bundle.config.payload,
     )?;
     let quest_ctx = quests::validate(catalog, &bundle.quests, &contact_ids, &events_ctx)?;
+    quests::validate_loot_value_bounds(catalog, &bundle.quests.payload, None)?;
     office::validate(&bundle.office, &contact_ids, &events_ctx)?;
     firms::validate(catalog, &bundle.firms, &bundle.config)?;
     check_placeholder_coverage(bundle)?;

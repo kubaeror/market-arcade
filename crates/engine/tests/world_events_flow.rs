@@ -145,6 +145,246 @@ fn event_channels_apply_real_effects() {
 }
 
 #[test]
+fn case_discontinued_stops_supply_and_preserves_held_openings() {
+    let mut world = new_world();
+    let alice = profile(&mut world, "Alice");
+    let event = world
+        .trigger_event_template("evt_case_discontinued", "test", T0)
+        .expect("case discontinued");
+    assert_eq!(event.kind, "case_discontinued");
+    assert_eq!(event.targets.len(), 1, "one active case/capsule selected");
+    let sku = event.targets[0].clone();
+    let meta = world.catalog.sku(&sku).cloned().expect("catalog meta");
+    assert_eq!(meta.category, "cases_capsules");
+    assert!(meta.stackable);
+    assert!(world.world_events.discontinued_containers.contains(&sku));
+    assert!(world.vault_discontinued_supply(&sku));
+    assert!(world.vault_finite_supply(&sku));
+    assert!(world.vault_finite_or_scarce_supply(&sku));
+    assert_eq!(world.vault_stock_units(&sku), 0);
+    assert_eq!(world.vault_purchasable_stock_units(&sku), 0);
+    assert!(!world.is_sku_promo_eligible(&sku));
+    assert!(world.is_sku_tradable(&sku));
+    assert!(
+        world
+            .create_vault_promo(&sku, "clearance", 1_000, 1, T0, T0 + 3_600_000)
+            .is_err(),
+        "discontinued SKU cannot be promoted"
+    );
+
+    let second = world
+        .trigger_event_template("evt_case_discontinued", "test", T0 + 1_000)
+        .expect("second discontinued");
+    assert_eq!(second.targets.len(), 1);
+    assert_ne!(second.targets[0], sku, "already discontinued SKU skipped");
+
+    let _ = world
+        .trigger_event_template("evt_capsule_flood", "test", T0 + 2_000)
+        .expect("capsule flood");
+    assert_eq!(
+        world.vault_stock_units(&sku),
+        0,
+        "event supply injection must not restock a discontinued container"
+    );
+
+    world
+        .mint_stack(&alice, &sku, 1, 100, "test", None, None)
+        .expect("mint held discontinued container");
+    let request = engine::vault::BuybackRequest {
+        items: vec![engine::vault::BuybackLineRequest {
+            instance_id: None,
+            sku: Some(sku.clone()),
+            qty: Some(1),
+            stack_id: None,
+        }],
+    };
+    match world.preview_buyback(&alice, &request) {
+        Err(engine::WorldError::VaultBuybackSuspended { .. }) => {}
+        other => panic!("expected discontinued buyback rejection, got {other:?}"),
+    }
+    assert!(world.execute_buyback(&alice, &request, T0).is_err());
+    assert_eq!(world.vault_stock_units(&sku), 0);
+
+    let container = world
+        .catalog
+        .container_by_sku(&sku)
+        .cloned()
+        .expect("container metadata");
+    if container.requires_key {
+        let key = container.key_sku.expect("container key sku");
+        world
+            .mint_stack(&alice, &key, 1, 100, "test", None, None)
+            .expect("mint key");
+    }
+    let opened = world
+        .open_containers(
+            &alice,
+            &engine::items::ContainerOpenRequest {
+                sku: sku.clone(),
+                qty: Some(1),
+                all_possible: None,
+            },
+            T0,
+        )
+        .expect("held discontinued container remains openable");
+    assert_eq!(opened.opened_qty, 1);
+    assert!(!opened.results.is_empty());
+}
+
+#[test]
+fn weapon_balance_patch_applies_signed_metadata_and_meta_deltas() {
+    let mut world = new_world();
+    let before = world.clone();
+    let event = world
+        .trigger_event_template("evt_balance_patch", "test", T0)
+        .expect("balance patch");
+    assert_eq!(event.kind, "weapon_balance_patch");
+    assert_eq!(event.categories.len(), 2);
+    let buff_category = event.categories[0].clone();
+    let nerf_category = event.categories[1].clone();
+    assert_ne!(buff_category, nerf_category);
+    let shift = event
+        .effects
+        .extra_ints
+        .get("buff_demand_shift_bps")
+        .copied()
+        .expect("buff shift metadata");
+    let nerf_shift = event
+        .effects
+        .extra_ints
+        .get("nerf_demand_shift_bps")
+        .copied()
+        .expect("nerf shift metadata");
+    assert!(shift > 0);
+    assert_eq!(nerf_shift, -shift);
+    assert_eq!(event.effects.extra_ints.get("buff_category"), Some(&0));
+    assert_eq!(event.effects.extra_ints.get("nerf_category"), Some(&1));
+    let buff_count = usize::try_from(
+        event
+            .effects
+            .extra_ints
+            .get("buff_target_count")
+            .copied()
+            .expect("buff target count"),
+    )
+    .expect("usize");
+    let nerf_count = usize::try_from(
+        event
+            .effects
+            .extra_ints
+            .get("nerf_target_count")
+            .copied()
+            .expect("nerf target count"),
+    )
+    .expect("usize");
+    assert!(buff_count > 0 && nerf_count > 0);
+    assert_eq!(buff_count + nerf_count, event.targets.len());
+    let (buff_targets, nerf_targets) = event.targets.split_at(buff_count);
+    for sku in buff_targets {
+        assert_eq!(
+            world.catalog.sku(sku).expect("sku meta").category,
+            buff_category,
+            "buff target {sku} must belong to buff category"
+        );
+        for key in world.vault_meta_keys_for_sku(sku) {
+            assert!(
+                world.vault_popularity_bps(&key) >= before.vault_popularity_bps(&key),
+                "buff target key {key} must not be lowered"
+            );
+        }
+        assert!(
+            world.market_reference_price(sku).expect("buff reference")
+                >= before
+                    .market_reference_price(sku)
+                    .expect("before buff reference")
+        );
+    }
+    for sku in nerf_targets {
+        assert_eq!(
+            world.catalog.sku(sku).expect("sku meta").category,
+            nerf_category,
+            "nerf target {sku} must belong to nerf category"
+        );
+        for key in world.vault_meta_keys_for_sku(sku) {
+            assert!(
+                world.vault_popularity_bps(&key) <= before.vault_popularity_bps(&key),
+                "nerf target key {key} must not be raised"
+            );
+        }
+        assert!(
+            world.market_reference_price(sku).expect("nerf reference")
+                <= before
+                    .market_reference_price(sku)
+                    .expect("before nerf reference")
+        );
+    }
+    assert!(
+        world.vault_popularity_bps(&format!("category:{buff_category}"))
+            > before.vault_popularity_bps(&format!("category:{buff_category}"))
+    );
+    assert!(
+        world.vault_popularity_bps(&format!("category:{nerf_category}"))
+            < before.vault_popularity_bps(&format!("category:{nerf_category}"))
+    );
+    assert!(
+        world.vault_popularity_bps(&format!("category:{buff_category}"))
+            > world.vault_popularity_bps(&format!("category:{nerf_category}")),
+        "buff category demand must sit above nerf category demand"
+    );
+}
+
+#[test]
+fn pick_skus_samples_full_catalog_without_first_64_bias_and_is_deterministic() {
+    let mut world = new_world();
+    let first_64: std::collections::BTreeSet<String> = world
+        .catalog
+        .skus
+        .iter()
+        .filter(|(sku, _)| world.is_sku_tradable(sku))
+        .take(64)
+        .map(|(sku, _)| sku.clone())
+        .collect();
+    let mut seen = std::collections::BTreeSet::new();
+    let mut outside_first_64 = 0usize;
+    let mut sample = Vec::new();
+    for step in 0..120_i64 {
+        let event = world
+            .trigger_event_template("evt_streamer_hype", "test", T0 + step * 1_000)
+            .expect("streamer hype");
+        for sku in event.targets {
+            if step < 12 {
+                sample.push(sku.clone());
+            }
+            if !first_64.contains(&sku) {
+                outside_first_64 += 1;
+            }
+            seen.insert(sku);
+        }
+    }
+    assert!(
+        outside_first_64 > 0,
+        "event targets must sample beyond the first 64 lexicographic SKUs"
+    );
+    assert!(
+        seen.len() > 64,
+        "repeated events should cover more than 64 distinct SKUs"
+    );
+
+    let mut replay = new_world();
+    let mut replayed = Vec::new();
+    for step in 0..12_i64 {
+        let event = replay
+            .trigger_event_template("evt_streamer_hype", "test", T0 + step * 1_000)
+            .expect("replay streamer hype");
+        replayed.extend(event.targets);
+    }
+    assert_eq!(
+        replayed, sample,
+        "same seed and trigger sequence must match"
+    );
+}
+
+#[test]
 fn event_lifecycle_active_kinds_quest_filter_and_schedule() {
     let mut world = new_world();
     let alice = profile(&mut world, "Alice");

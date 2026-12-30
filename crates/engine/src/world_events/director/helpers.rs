@@ -5,10 +5,11 @@ use domain::rng::StreamRng;
 use crate::world::World;
 
 impl World {
+    /// Collects every tradable SKU matching the category/liquidity filters in
+    /// canonical sorted order (no lexicographic prefix truncation).
     pub(super) fn collect_skus(
         &self,
         categories: &[String],
-        limit: usize,
         liquidity: Option<&str>,
     ) -> Vec<String> {
         self.catalog
@@ -19,11 +20,12 @@ impl World {
                     && (categories.is_empty() || categories.iter().any(|c| c == &meta.category))
             })
             .filter(|(_, meta)| liquidity.is_none_or(|tier| meta.liquidity_tier == tier))
-            .take(limit)
             .map(|(id, _)| id.clone())
             .collect()
     }
 
+    /// Deterministically samples up to `count` distinct SKUs from the full
+    /// filtered category pool.
     pub(super) fn pick_skus(
         &self,
         rng: &mut StreamRng,
@@ -31,9 +33,9 @@ impl World {
         count: usize,
         liquidity: Option<&str>,
     ) -> Vec<String> {
-        let mut candidates = self.collect_skus(categories, 64, liquidity);
-        if candidates.is_empty() {
-            candidates = self.collect_skus(&[], 64, liquidity);
+        let mut candidates = self.collect_skus(categories, liquidity);
+        if candidates.is_empty() && !categories.is_empty() {
+            candidates = self.collect_skus(&[], liquidity);
         }
         rng.shuffle(&mut candidates);
         candidates.truncate(count);

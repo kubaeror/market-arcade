@@ -2,7 +2,7 @@
 
 use std::collections::BTreeSet;
 
-use domain::content::LootSpec;
+use domain::content::{GENERIC_LOOT_MAX_UNIT_FVM_CENTS, GENERIC_LOOT_MIN_UNIT_FVM_CENTS, LootSpec};
 use domain::enums::{LockKind, TradePlatform};
 use domain::rng::StreamRng;
 
@@ -34,6 +34,12 @@ pub(super) fn cash_multiplier(world: &World, profile_id: &str) -> i64 {
         })
 }
 
+/// Whether a catalog SKU is inside the bounded generic loot value band.
+fn generic_loot_value_in_band(world: &World, sku: &str) -> bool {
+    let fvm = world.sku_fvm_cents(sku);
+    (GENERIC_LOOT_MIN_UNIT_FVM_CENTS..=GENERIC_LOOT_MAX_UNIT_FVM_CENTS).contains(&fvm)
+}
+
 /// Resolves a loot spec to a concrete SKU deterministically.
 fn resolve_loot_sku(world: &World, spec: &LootSpec, rng: &mut StreamRng) -> Option<(String, bool)> {
     if let Some(sku) = spec.sku.as_deref() {
@@ -48,7 +54,11 @@ fn resolve_loot_sku(world: &World, spec: &LootSpec, rng: &mut StreamRng) -> Opti
             .catalog
             .skus
             .iter()
-            .filter(|(sku, meta)| meta.base_id == base_id && world.is_sku_tradable(sku))
+            .filter(|(sku, meta)| {
+                meta.base_id == base_id
+                    && world.is_sku_tradable(sku)
+                    && generic_loot_value_in_band(world, sku)
+            })
             .map(|(sku, meta)| (sku, meta.stackable))
             .collect();
         candidates.sort_by(|a, b| a.0.cmp(b.0));
@@ -65,6 +75,7 @@ fn resolve_loot_sku(world: &World, spec: &LootSpec, rng: &mut StreamRng) -> Opti
         .iter()
         .filter(|(sku, meta)| {
             world.is_sku_tradable(sku)
+                && generic_loot_value_in_band(world, sku)
                 && spec
                     .category
                     .as_deref()

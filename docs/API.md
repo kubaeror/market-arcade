@@ -7167,8 +7167,11 @@ must be accepted. Daily contracts have a limit of 3 active slots and path jobs
 3 active slots; the tracker pins at most 5 quests. Reset groups expire
 unclaimed completed missions at cycle boundaries: daily at game-day start,
 weekly/jobs at week start, Armory challenges at each 4-week rotation (re-armed
-for the new rotation). Legacy contracts (repeatable) unlock after any path
-chapter-16 capstone is claimed. Path declaration/switching is free, unlocks
+for the new rotation). Legacy contracts unlock after any path chapter-16
+capstone is claimed; event-accumulated Legacy contracts stay repeatable, while
+live-state Legacy contracts (net worth, float share, owned items, league join)
+are one-time (`repeatable: false`) so they cannot be re-claimed without new
+progress. Path declaration/switching is free, unlocks
 once campaign chapter 8 is reached, filters path chapters/jobs and never
 resets trust/quests/flags/contacts.
 
@@ -7195,7 +7198,7 @@ and league membership. Difficulty scaling multiplies `count` and
 `min_value_cents` via `difficulty_scale_micro`; cash rewards multiply by
 `quest_cash_reward_multiplier_micro` (half-up) and are recorded as external
 inflows (`LedgerKind::QuestCashReward`). Claims mint loot deterministically
-with a Market-scoped reward lock (6h × multiplier) and cost basis = FVM at receipt; XP grants
+with a Market-scoped reward lock (6h × multiplier) and cost basis = FVM at receipt; generic loot pools are filtered to unit FVM 10..=500¢ with validated expected total ≤ 500¢ and worst-case `quantity × max unit` ≤ 1,000¢ (explicit `sku` loot stays fixed); XP grants
 also progress active Armory passes. Quest claim and choice mutations are
 atomic transactional clones (failed reward/effect application leaves world
 state unchanged, and retries cannot duplicate rewards).
@@ -7507,9 +7510,17 @@ Real channels (all integer cents/bps/micros):
 - Bots/bankruptcy: `bankruptcy_wave` and `whale_liquidation` queue structured
   `BotTrigger` records (`drain_bot_triggers`) for Task 11; `record_firm_bankruptcy`
   archives obituaries and Liquidation Wire items.
-- Case supply stop: `case_discontinued` records the SKU in
-  `discontinued_containers` and applies a positive reference repricing shock;
-  announcement window semantics follow `docs/CONTENT.md`.
+- Case supply stop: `case_discontinued` selects one active non-scarce stackable
+  case/capsule, records it in `discontinued_containers`, withdraws remaining
+  Vault retail stock and blocks restock/event/campaign/promo supply and Vault
+  buyback while keeping held copies tradable/openable; it applies a positive
+  reference repricing shock; announcement window semantics follow
+  `docs/CONTENT.md`.
+- Balance patch: `weapon_balance_patch` applies signed buff(+) / nerf(-)
+  category and target demand/popularity and reference shocks, recording signed
+  `buff_demand_shift_bps`, `nerf_demand_shift_bps`, `buff_reference_shock_bps`,
+  `nerf_reference_shock_bps`, `buff_category`, `nerf_category`,
+  `buff_target_count` and `nerf_target_count` in `effects.extra_ints`.
 - Active event kinds (R10): `current_active_event_kinds(now)` unions active
   scheduled world events (`weekly_reset`, `armory_rotation`, `content_update`,
   `major`, `day_cycle`) with active flash/macro/boom instance kinds, sorted and

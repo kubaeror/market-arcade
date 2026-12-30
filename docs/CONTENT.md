@@ -608,6 +608,13 @@ to a single completion per cycle. Weekly missions and path jobs reset
 `armory_rotation` (the 4-week rotation, same cadence as the
 `armory_rotation` world event). `repeatable: true` (Legacy contracts only)
 means the quest can be completed again without waiting for a reset cycle.
+Repeatable quests must use only event-accumulated objectives
+(`realized_profit`, `quiet_trade`, `witness_event`, …); live-state kinds
+(`net_worth`, `hold_float_percent`, `contact_trust`, `acquire_item`,
+`league_join`) re-evaluate current state and are rejected by content validation
+on repeatable quests, so live-state Legacy contracts are one-time
+(`repeatable: false`). `legacy_4` Armory profit threshold is `$50` (5,000¢),
+achievable within the `$100` per-profile Armory redeemable value cap.
 
 ### Objective vocabulary (plan §0.2 + five documented extensions)
 
@@ -640,10 +647,13 @@ implement them — see "Engine requirements").
 ### Reward vocabulary
 
 `cash` (wallet `market`/`vault`, `amount_cents` — scaled by difficulty),
-`loot` (`{ category, rarity }` generic spec or explicit `base_id`/`sku` +
+`loot` (`{ category, rarity }` / `base_id` generic pool or explicit `sku` +
 `quantity`; engine mints deterministically), `xp`, `trust` (contact +
 `trust_amount`), `armory_credits`, `title` (`title_id` from events.json),
-`unlock_contact` (contact id).
+`unlock_contact` (contact id). Explicit `sku` loot is fixed; generic loot
+pools are filtered to unit FVM in `10..=500¢` and sampled deterministically
+from the sorted eligible pool. Content validation checks generic loot bounds:
+expected total ≤ 500¢ and `quantity × max unit FVM` ≤ 1,000¢.
 
 ### Content families and counts
 
@@ -694,7 +704,18 @@ duration inside that inclusive range each time the event fires. There is no
 zero-length flash event: `case_discontinued` is a permanent removal of a case
 or capsule from the drop pool, so its event window is the announcement and
 initial repricing period (30 minutes to 6 hours) during which the removal
-takes effect, and the supply stop itself persists afterwards. Each flash template carries a positive
+takes effect, and the supply stop itself persists afterwards. On apply it
+selects one active, non-finite/non-scarce stackable `cases_capsules` SKU with
+positive Vault stock, records it in `discontinued_containers`, and withdraws
+its remaining Vault retail stock to zero. The SKU is then treated as
+discontinued/finite: no restock, event/boom supply, campaign restock or promos,
+and Vault buyback rejects it; existing held copies remain tradable and
+openable (their drop tables are unchanged). `weapon_balance_patch` applies
+signed channels: the buff category/targets receive positive demand/popularity
+and reference shocks while the distinct nerf category/targets receive matching
+negative deltas, with signed `buff_*`/`nerf_*` metadata in
+`effects.extra_ints`. Flash/macro target SKUs are sampled deterministically
+from the full filtered category pool (no first-64 lexicographic prefix). Each flash template carries a positive
 `cooldown_ms` (minimum per-kind reuse cadence in game ms); the director never
 re-fires the same flash event kind inside that window.
 
@@ -1004,9 +1025,10 @@ compares them byte-for-byte with the committed JSON.
    bulk_pass_desk, terminal_overflow, armory_futures, craft_studio,
    craft_commissions, capsule_circle, showcase_brokerage, masterpiece.
    Perks never change container/trade-up probabilities (design §12.4).
-3. **Generic loot rewards**: `loot` with a category/rarity spec mints a
-   deterministic eligible item at claim time; explicit `sku`/`base_id`
-   references are fixed.
+3. **Generic loot rewards**: `loot` with a category/rarity or `base_id` pool
+   mints a deterministic eligible item at claim time, filtered to unit FVM
+   `10..=500¢` with validated expected/worst-case total bounds (≤ 500¢ expected,
+   ≤ 1,000¢ worst case); explicit `sku` references are fixed.
 4. **Event kind mapping**: Task 9's director consumes the fixed world/flash/
    macro kind vocabulary above; wire-template triggers and prediction
    resolvers reference it directly.

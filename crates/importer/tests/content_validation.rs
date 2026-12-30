@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use importer::content::generate::{CONTENT_FILES, generate_content};
 use importer::content::validate::{
     MIN_CAMPAIGN_QUESTS, MIN_CONTACT_QUESTS, MIN_DAILY, MIN_LEGACY, MIN_TOTAL_QUESTS, MIN_WEEKLY,
-    load_content, validate_bundle,
+    load_content, validate_bundle, validate_loot_value_bounds,
 };
 use importer::model::Catalog;
 use importer::validate::load_catalog;
@@ -1038,6 +1038,70 @@ fn promo_config_requires_achievable_hero_capacity_and_cooling() {
     bundle.config.payload.promos.hero_min_active = 3;
     bundle.config.payload.promos.featured_skus_range = vec![4, 5];
     assert_invalid(&catalog, &bundle, "promos.max_concurrent must cover");
+}
+
+#[test]
+fn repeatable_quest_with_live_state_objective_is_rejected() {
+    let (catalog, mut bundle) = committed();
+    let quest = bundle
+        .quests
+        .payload
+        .quests
+        .iter_mut()
+        .find(|quest| quest.id == "legacy_3")
+        .expect("legacy_3");
+    assert!(!quest.repeatable, "live-state legacy contract is one-time");
+    quest.repeatable = true;
+    assert_invalid(&catalog, &bundle, "live-state objective");
+}
+
+#[test]
+fn generic_loot_value_bounds_are_validated() {
+    let (catalog, mut bundle) = committed();
+    {
+        let quest = bundle
+            .quests
+            .payload
+            .quests
+            .iter_mut()
+            .find(|quest| quest.id == "camp_3_4")
+            .expect("camp_3_4");
+        let loot = quest
+            .rewards
+            .iter_mut()
+            .find_map(|reward| reward.loot.as_mut())
+            .expect("generic loot");
+        loot.quantity = 100;
+    }
+    assert_invalid(&catalog, &bundle, "generic loot");
+
+    let dir = data_dir();
+    let catalog = load_catalog(&dir).expect("full catalog");
+    let bundle = load_content(&dir.join("content")).expect("content");
+    let pricebook_text =
+        std::fs::read_to_string(dir.join("pricebook.json")).expect("read pricebook");
+    let pricebook = domain::pricebook::parse_pricebook(&pricebook_text).expect("parse pricebook");
+    validate_loot_value_bounds(&catalog, &bundle.quests.payload, Some(&pricebook))
+        .expect("committed generic loot stays inside value bounds");
+    let mut over_cap = bundle.clone();
+    {
+        let quest = over_cap
+            .quests
+            .payload
+            .quests
+            .iter_mut()
+            .find(|quest| quest.id == "camp_3_4")
+            .expect("camp_3_4");
+        quest
+            .rewards
+            .iter_mut()
+            .find_map(|reward| reward.loot.as_mut())
+            .expect("generic loot")
+            .quantity = 100;
+    }
+    let err = validate_loot_value_bounds(&catalog, &over_cap.quests.payload, Some(&pricebook))
+        .unwrap_err();
+    assert!(format!("{err:#}").contains("generic loot"), "{err:#}");
 }
 
 #[test]

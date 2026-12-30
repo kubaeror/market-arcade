@@ -497,14 +497,26 @@ impl World {
         is_limited_container_sku(sku, meta.stackable, &meta.category)
     }
 
+    /// Whether `sku` was permanently removed from Vault supply by a
+    /// `case_discontinued` world event. Discontinued SKUs receive no new
+    /// Vault stock (restock/events/campaigns/booms/promos/buyback) and are no
+    /// longer sold from Vault retail; existing held copies stay tradable and
+    /// openable.
+    #[must_use]
+    pub fn vault_discontinued_supply(&self, sku: &str) -> bool {
+        self.world_events.discontinued_containers.contains(sku)
+    }
+
     /// Whether supply for `sku` is finite: tier 0 (`Finite`), a limited
-    /// container, or an effective baseline of zero. Finite SKUs must not be
-    /// restocked by campaigns/events or receive promo offers. Tier-0 metadata
-    /// is only consulted in virtual mode (curated worlds keep their eager
-    /// stock rules); limited-container classification is catalog metadata.
+    /// container, a discontinued container, or an effective baseline of zero.
+    /// Finite SKUs must not be restocked by campaigns/events or receive promo
+    /// offers. Tier-0 metadata is only consulted in virtual mode (curated
+    /// worlds keep their eager stock rules); limited-container and
+    /// discontinued classification are metadata/event state.
     #[must_use]
     pub fn vault_finite_supply(&self, sku: &str) -> bool {
         self.vault_limited_supply(sku)
+            || self.vault_discontinued_supply(sku)
             || self
                 .vault_supply_tier(sku)
                 .is_some_and(SupplyTier::is_finite)
@@ -514,10 +526,10 @@ impl World {
     /// `Scarce` tier, or an effective baseline of at most one unit (for
     /// example a price-capped `>= $1,000` item or a limited container).
     /// Curated worlds without persisted tier metadata and no limited SKUs
-    /// always return `false`.
+    /// always return `false` unless the SKU was discontinued by an event.
     #[must_use]
     pub fn vault_finite_or_scarce_supply(&self, sku: &str) -> bool {
-        if self.vault_limited_supply(sku) {
+        if self.vault_limited_supply(sku) || self.vault_discontinued_supply(sku) {
             return true;
         }
         if !self.vault_virtual_stock_enabled() {

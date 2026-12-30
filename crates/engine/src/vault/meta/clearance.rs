@@ -62,7 +62,7 @@ impl crate::world::World {
                     continue;
                 }
                 let sku = entry.sku.as_str();
-                if active_skus.contains(sku) {
+                if active_skus.contains(sku) || self.vault_discontinued_supply(sku) {
                     continue;
                 }
                 let stock = self
