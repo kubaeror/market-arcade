@@ -6,6 +6,7 @@ pub mod clock;
 pub mod error;
 pub mod events;
 pub mod mutations;
+pub mod observability;
 pub mod perf;
 pub mod persist;
 pub mod read_models;

@@ -6,6 +6,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::perf::PerfHistogramSnapshot;
 
+pub use crate::runtime::observability::types::EconomyTickLatencyMetrics;
+
 /// Response for `GET /api/operator/economy/summary` (operator-auth read-only).
 #[derive(Debug, Clone, Serialize)]
 pub struct OperatorEconomySummaryResponse {
@@ -445,21 +447,6 @@ pub struct EconomySnapshotMetrics {
     pub last_save_success_ms: Option<i64>,
     /// Last save failure timestamp.
     pub last_save_failure_ms: Option<i64>,
-}
-
-/// Tick latency counters.
-#[derive(Debug, Clone, Copy, Default, Serialize)]
-pub struct EconomyTickLatencyMetrics {
-    /// Tick batches processed.
-    pub batches_total: u64,
-    /// Ticks processed across whole ticker passes.
-    pub ticks_total: u64,
-    /// Last whole-pass duration in ms.
-    pub last_ms: u64,
-    /// Maximum whole-pass duration in ms.
-    pub max_ms: u64,
-    /// Sum of whole-pass durations in ms.
-    pub latency_ms_sum: u64,
 }
 
 /// Tick and persistence phase latency histogram snapshots (`count/sum/min/max/p50/p95/p99`).
