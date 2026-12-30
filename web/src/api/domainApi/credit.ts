@@ -3,47 +3,26 @@
 import { api } from '../client'
 import type {
   CreditActionRequest,
-  CreditBorrowResult,
-  CreditCollateralResult,
+  CreditBorrowRequest,
+  CreditBorrowResponse,
+  CreditCollateralRequest,
+  CreditCollateralResponse,
   CreditHistoryResponse,
   CreditPreviewResponse,
   CreditRatesResponse,
-  CreditRepayResult,
+  CreditRepayRequest,
+  CreditRepayResponse,
   CreditSummaryResponse,
-} from '../types'
+} from '../types/credit'
 
-export interface CreditBorrowRequest {
-  principal_cents: number
-  instance_ids?: string[]
-  stacks?: Array<{ sku: string; qty: number }>
-}
-
-export interface CreditCollateralRequest {
-  instance_ids?: string[]
-  stacks?: Array<{ sku: string; qty: number }>
-}
-
-export interface CreditRepayRequest {
-  amount_cents: number | null
-}
-
-export interface CreditBorrowResponse {
-  revision: number
-  world_time_ms: number
-  borrowed: CreditBorrowResult
-}
-
-export interface CreditRepayResponse {
-  revision: number
-  world_time_ms: number
-  repaid: CreditRepayResult
-}
-
-export interface CreditCollateralResponse {
-  revision: number
-  world_time_ms: number
-  collateral: CreditCollateralResult
-}
+export type {
+  CreditBorrowRequest,
+  CreditBorrowResponse,
+  CreditCollateralRequest,
+  CreditCollateralResponse,
+  CreditRepayRequest,
+  CreditRepayResponse,
+} from '../types/credit'
 
 export const creditApi = {
   summary: () => api.get<CreditSummaryResponse>('/credit'),

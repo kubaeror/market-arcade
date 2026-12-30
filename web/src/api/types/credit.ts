@@ -177,3 +177,36 @@ export interface CreditActionRequest {
   instance_ids?: string[]
   stacks?: StackLine[]
 }
+
+export interface CreditBorrowRequest {
+  principal_cents: number
+  instance_ids?: string[]
+  stacks?: Array<{ sku: string; qty: number }>
+}
+
+export interface CreditCollateralRequest {
+  instance_ids?: string[]
+  stacks?: Array<{ sku: string; qty: number }>
+}
+
+export interface CreditRepayRequest {
+  amount_cents: number | null
+}
+
+export interface CreditBorrowResponse {
+  revision: number
+  world_time_ms: number
+  borrowed: CreditBorrowResult
+}
+
+export interface CreditRepayResponse {
+  revision: number
+  world_time_ms: number
+  repaid: CreditRepayResult
+}
+
+export interface CreditCollateralResponse {
+  revision: number
+  world_time_ms: number
+  collateral: CreditCollateralResult
+}
