@@ -22,9 +22,10 @@ pub use persist::TickPersistControl;
 pub use persistence::{
     Database, DatabaseUrlError, MemoryWorldStore, SNAPSHOT_FORMAT_VERSION, SNAPSHOT_HEADER_LEN,
     SNAPSHOT_SIZE_TARGET_BYTES, StoreError, StoredWorld, WRITER_HEALTH_TIMEOUT, WorldStore,
-    WriterGuard, decode_snapshot_value,
+    WriterGuard,
 };
 pub use read_models::ProjectionSnapshot;
+pub use snapshot::decode_snapshot_value;
 pub use state::RuntimeState;
 pub use types::{
     CancelToken, CatchupTaskSlot, DEFAULT_TICK_PERSIST_INTERVAL_MS, DatabaseHealth,

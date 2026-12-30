@@ -8,7 +8,7 @@ use serde_json::json;
 
 use super::{
     PersistenceStats, PreparedSnapshot, patch_idempotency_snapshot, snapshot_fingerprint,
-    snapshot_fingerprint_with_len, stored_world_from_world,
+    snapshot_fingerprint_with_len, stored_world_from_value, stored_world_from_world,
 };
 
 fn load_catalog_for_test(data_dir: &Path) -> Catalog {
@@ -47,6 +47,35 @@ fn streaming_fingerprint_matches_vec_fnv_and_byte_len() {
 }
 
 #[test]
+fn stored_world_from_value_preserves_revision_guard_and_default_schema() {
+    for invalid in [
+        json!({}),
+        json!({ "revision": 0 }),
+        json!({ "revision": "x" }),
+    ] {
+        let err = stored_world_from_value(invalid, 0).expect_err("revision must be positive");
+        assert!(
+            matches!(
+                err,
+                persistence::StoreError::InvalidSnapshot(ref message)
+                    if message == "snapshot has no positive integer revision"
+            ),
+            "unexpected error: {err:?}"
+        );
+    }
+
+    let stored = stored_world_from_value(json!({ "revision": 3, "payload": "x" }), 42)
+        .expect("missing schema defaults to engine max");
+    assert_eq!(stored.schema_version, engine::world::WORLD_SCHEMA_VERSION);
+    assert_eq!(stored.revision, 3);
+    assert_eq!(stored.saved_at_ms, 42);
+    assert_eq!(
+        stored.decoded_value().expect("decode stored"),
+        json!({ "revision": 3, "payload": "x" })
+    );
+}
+
+#[test]
 fn patching_idempotency_snapshot_matches_full_value_fingerprint() {
     let mut idempotency = engine::idempotency::IdempotencyState::default();
     idempotency.insert(
@@ -72,7 +101,7 @@ fn patching_idempotency_snapshot_matches_full_value_fingerprint() {
         "revision": 5,
         "idempotency": serde_json::to_value(&idempotency).expect("idempotency value"),
     });
-    let snapshot = persistence::StoredWorld::from_world_value(base, 1000).expect("snapshot");
+    let snapshot = stored_world_from_value(base, 1000).expect("snapshot");
     let mut prepared = PreparedSnapshot {
         revision: 5,
         fingerprint: snapshot.fingerprint,
@@ -119,9 +148,8 @@ async fn newer_revision_prepare_matches_direct_encode_bytes_and_fingerprint() {
     assert_eq!(outcome.world.revision, revision);
     let prepared = outcome.prepared.expect("newer revision must prepare");
     let direct_value = world.to_snapshot_value().expect("direct value");
-    let direct =
-        persistence::StoredWorld::from_world_value(direct_value, prepared.snapshot.saved_at_ms)
-            .expect("direct encode");
+    let direct = stored_world_from_value(direct_value, prepared.snapshot.saved_at_ms)
+        .expect("direct encode");
     assert_eq!(prepared.revision, revision);
     assert_eq!(prepared.snapshot.revision, revision);
     assert!(!prepared.bumped_revision);

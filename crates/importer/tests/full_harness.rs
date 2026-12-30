@@ -170,11 +170,12 @@ fn population_1k_2k_compressed_snapshot_budgets_release() {
         let encode_start = Instant::now();
         let encoded = engine::snapshot::encode_world_snapshot(&world).expect("encode");
         let encode_ms = encode_start.elapsed().as_millis();
-        let meta = persistence::inspect_snapshot(&encoded).expect("inspect");
+        let meta = engine::snapshot::inspect_snapshot(&encoded).expect("inspect");
         let encoded_again = engine::snapshot::encode_world_snapshot(&world).expect("re-encode");
         assert_eq!(encoded, encoded_again, "{label}: deterministic envelope");
         assert!(
-            encoded.len() < usize::try_from(persistence::SNAPSHOT_SIZE_TARGET_BYTES).unwrap_or(0),
+            encoded.len()
+                < usize::try_from(engine::snapshot::SNAPSHOT_SIZE_TARGET_BYTES).unwrap_or(0),
             "{label}: compressed {} bytes must stay < 32 MiB",
             encoded.len()
         );

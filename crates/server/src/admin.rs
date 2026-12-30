@@ -283,12 +283,13 @@ mod tests {
 
     use async_trait::async_trait;
     use persistence::{MemoryWorldStore, StoreError, StoredWorld, WorldStore, WriterGuard};
+    use runtime::snapshot::stored_world_from_value;
     use serde_json::json;
 
     use super::{ResetContext, initialize_reset_world, write_reset_snapshot};
 
     fn snapshot(revision: u64) -> StoredWorld {
-        StoredWorld::from_world_value(
+        stored_world_from_value(
             json!({ "schema_version": engine::world::WORLD_SCHEMA_VERSION, "revision": revision }),
             1_000,
         )

@@ -19,15 +19,15 @@ use engine::world::{WORLD_SCHEMA_VERSION, World, WorldDelta};
 use persistence::StoredWorld;
 use persistence::codec::{
     SNAPSHOT_CODEC_ZSTD, SNAPSHOT_FORMAT_VERSION, SNAPSHOT_HEADER_LEN, SnapshotEnvelopeMeta,
-    decode_snapshot_value, encode_snapshot_value, inspect_snapshot, snapshot_within_size_target,
+    snapshot_within_size_target,
 };
 use persistence::delta::{
     DELTA_FORMAT_VERSION, DELTA_HEADER_LEN, DELTA_MAGIC, DeltaEnvelopeMeta, StoredDelta,
-    inspect_delta,
 };
 use runtime::snapshot::{
-    apply_delta_to_value, decoded_delta, decoded_world, stored_delta_from_world_delta,
-    stored_world_from_world,
+    apply_delta_to_value, decode_snapshot_value, decoded_delta, decoded_world,
+    encode_snapshot_value, inspect_delta, inspect_snapshot, stored_delta_from_world_delta,
+    stored_world_from_value, stored_world_from_world,
 };
 use serde_json::{Value, json};
 
@@ -144,10 +144,10 @@ fn golden_current_snapshot_envelope_and_uncompressed_bytes_are_pinned() {
     assert_eq!(value["schema_version"], json!(SNAPSHOT_SCHEMA_VERSION));
     assert_eq!(value["revision"], json!(SNAPSHOT_REVISION));
 
-    let stored = StoredWorld::from_world_value(value.clone(), T0).expect("stored golden");
+    let stored = stored_world_from_value(value.clone(), T0).expect("stored golden");
     let encoded_value = encode_snapshot_value(&value).expect("encode_snapshot_value golden");
 
-    // `encode_snapshot_value` and `StoredWorld::from_world_value` share the
+    // `encode_snapshot_value` and `stored_world_from_value` share the
     // same envelope bytes and metadata.
     assert_eq!(encoded_value, stored.state);
     assert_eq!(stored.saved_at_ms, T0);

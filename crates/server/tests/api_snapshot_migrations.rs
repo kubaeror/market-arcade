@@ -9,7 +9,8 @@ use std::sync::Arc;
 use domain::DomainError;
 use engine::WorldError;
 use engine::world::{SnapshotMetadata, snapshot_metadata_for};
-use persistence::{MemoryWorldStore, StoredWorld, WorldStore};
+use persistence::{MemoryWorldStore, WorldStore};
+use runtime::snapshot::stored_world_from_value;
 use serde_json::Value;
 use server::bootstrap::{BootstrapError, bootstrap_with_store, load_content_data};
 use server::state::now_ms;
@@ -28,7 +29,7 @@ fn load_fixture(name: &str) -> Value {
 
 fn store_with_fixture(name: &str) -> Arc<MemoryWorldStore> {
     let value = load_fixture(name);
-    let stored = StoredWorld::from_world_value(value, now_ms()).expect("stored fixture");
+    let stored = stored_world_from_value(value, now_ms()).expect("stored fixture");
     Arc::new(MemoryWorldStore::with_snapshot(stored))
 }
 
@@ -91,7 +92,7 @@ async fn drifted_snapshot_metadata_is_accepted_and_attached_in_memory() {
         "content_fingerprint".to_string(),
         Value::from("deadbeefdeadbeef"),
     );
-    let stored = StoredWorld::from_world_value(value, now_ms()).expect("stored fixture");
+    let stored = stored_world_from_value(value, now_ms()).expect("stored fixture");
     let store = Arc::new(MemoryWorldStore::with_snapshot(stored));
     let state = bootstrap_with_store(common::test_config(999), store)
         .await

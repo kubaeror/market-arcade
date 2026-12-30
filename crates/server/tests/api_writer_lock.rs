@@ -13,6 +13,7 @@ use common::{create_profile, select_profile, send_json, test_config};
 use persistence::{
     MemoryWorldStore, StoreError, StoredWorld, WRITER_ADVISORY_LOCK_KEY, WorldStore, WriterGuard,
 };
+use runtime::snapshot::stored_world_from_value;
 use serde_json::json;
 use server::app::build_router;
 use server::bootstrap::{BootstrapError, bootstrap_with_store};
@@ -350,7 +351,7 @@ async fn snapshot_without_active_session() -> StoredWorld {
         .expect("base memory state");
     let world = state.world.lock().await.clone();
     let value = world.to_snapshot_value().expect("snapshot value");
-    StoredWorld::from_world_value(value, now_ms()).expect("stored snapshot")
+    stored_world_from_value(value, now_ms()).expect("stored snapshot")
 }
 
 async fn snapshot_with_active_session() -> StoredWorld {
@@ -365,7 +366,7 @@ async fn snapshot_with_active_session() -> StoredWorld {
         .select_session(&profile.id, false, now_ms())
         .expect("active session");
     let value = world.to_snapshot_value().expect("snapshot value");
-    StoredWorld::from_world_value(value, now_ms()).expect("stored snapshot")
+    stored_world_from_value(value, now_ms()).expect("stored snapshot")
 }
 
 fn assert_bootstrap_lock_lost(err: &BootstrapError, message_part: &str) {

@@ -9,13 +9,12 @@ use std::path::Path;
 
 use engine::snapshot::decode_world_delta;
 use engine::world::{OLDEST_SUPPORTED_SCHEMA_VERSION, WORLD_SCHEMA_VERSION, World, WorldDelta};
-use persistence::delta::{DELTA_FORMAT_VERSION, DELTA_HEADER_LEN, StoredDelta, inspect_delta};
-use persistence::{
-    CodecError, StoreError, StoredWorld, decode_snapshot_value, encode_snapshot_value,
-    inspect_snapshot, inspect_snapshot_header,
-};
+use persistence::delta::{DELTA_FORMAT_VERSION, DELTA_HEADER_LEN, StoredDelta};
+use persistence::{CodecError, StoreError};
 use runtime::snapshot::{
-    apply_delta_to_value, decoded_delta as decoded_stored_delta, stored_delta_from_world_delta,
+    apply_delta_to_value, decode_snapshot_value, decoded_delta as decoded_stored_delta,
+    encode_snapshot_value, inspect_delta, inspect_snapshot, inspect_snapshot_header,
+    stored_delta_from_world_delta, stored_world_from_value,
 };
 use serde_json::{Value, json};
 
@@ -139,8 +138,8 @@ fn persistence_apply_matches_engine_legacy_apply_and_journal_errors() {
 #[test]
 fn journal_replay_equivalent_fixture_matches_pinned_b4_1_results() {
     let value = fixture_value("v2_current.json");
-    let stored_world = StoredWorld::from_world_value(value.clone(), 1_700_000_000_000)
-        .expect("stored golden snapshot");
+    let stored_world =
+        stored_world_from_value(value.clone(), 1_700_000_000_000).expect("stored golden snapshot");
     let decoded_snapshot =
         decode_snapshot_value(&stored_world.state).expect("decode through persistence");
     assert_eq!(decoded_snapshot, value);

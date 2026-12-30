@@ -12,7 +12,8 @@ use axum::http::{Method, StatusCode};
 use common::{
     TestResponse, create_profile, select_profile, send_json, test_app, test_app_with_store,
 };
-use persistence::{MemoryWorldStore, StoredWorld};
+use persistence::MemoryWorldStore;
+use runtime::snapshot::stored_world_from_value;
 use serde_json::{Value, json};
 
 async fn get(app: &Router, uri: &str) -> TestResponse {
@@ -291,7 +292,7 @@ async fn legacy_snapshot_bootstraps_campaigns_and_boom_without_reset() {
     ] {
         world_events.remove(key);
     }
-    let snapshot = StoredWorld::from_world_value(value, now).expect("stored snapshot");
+    let snapshot = stored_world_from_value(value, now).expect("stored snapshot");
     assert_eq!(snapshot.revision, revision);
     let store = Arc::new(MemoryWorldStore::with_snapshot(snapshot));
     let (app, state) = test_app_with_store(703, store.clone()).await;

@@ -5,7 +5,9 @@ use engine::world::World;
 use persistence::StoredWorld;
 use serde_json::Value;
 
-use super::bridge::{stored_world_from_canonical, stored_world_from_canonical_json};
+use super::bridge::{
+    stored_world_from_canonical, stored_world_from_canonical_json, stored_world_from_value,
+};
 use super::fingerprint::snapshot_fingerprint_with_len;
 use crate::types::now_ms;
 
@@ -115,8 +117,7 @@ where
     if let Value::Object(map) = &mut value {
         map.insert("revision".to_string(), Value::from(world.revision));
     }
-    let snapshot =
-        StoredWorld::from_world_value(value, saved_at_ms).map_err(|err| err.to_string())?;
+    let snapshot = stored_world_from_value(value, saved_at_ms).map_err(|err| err.to_string())?;
     Ok(SnapshotPrepOutcome {
         world,
         prepared: Some(prepared_from_snapshot(snapshot, serialize_start, true)),
@@ -219,7 +220,7 @@ pub fn patch_idempotency_snapshot(
         return Err("prepared snapshot payload is not a JSON object".to_string());
     };
     map.insert("idempotency".to_string(), cache);
-    let snapshot = StoredWorld::from_world_value(value, prepared.snapshot.saved_at_ms)
+    let snapshot = stored_world_from_value(value, prepared.snapshot.saved_at_ms)
         .map_err(|err| err.to_string())?;
     prepared.revision = snapshot.revision;
     prepared.fingerprint = snapshot.fingerprint;

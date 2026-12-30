@@ -4,13 +4,15 @@
 //! Persistence no longer knows about [`World`] or [`WorldDelta`]; callers that
 //! convert between hydrated engine state and persisted envelopes use these
 //! functions while preserving the legacy `StoreError` variants/messages.
+//! Engine-bounded envelope codec wrappers also live here so opaque persistence
+//! never enforces the engine schema range itself.
 
 use engine::snapshot::{
     CanonicalJson, SnapshotError, apply_world_delta_to_value, canonical_world_bytes,
-    decode_world_delta, decode_world_snapshot, encode_world_delta,
+    decode_world_delta, decode_world_snapshot, encode_world_delta, engine_schema_bounds,
 };
 use engine::world::{World, WorldDelta};
-use persistence::{StoreError, StoredDelta, StoredWorld};
+use persistence::{DeltaEnvelopeMeta, SnapshotEnvelopeMeta, StoreError, StoredDelta, StoredWorld};
 use serde_json::Value;
 
 fn map_snapshot_error(err: SnapshotError) -> StoreError {
@@ -37,6 +39,89 @@ fn stored_world_from_encoded(
         fingerprint: meta.fingerprint,
         checksum: meta.checksum,
     }
+}
+
+/// Parses and validates a snapshot envelope header against the engine schema
+/// bounds without decompressing the payload.
+///
+/// # Errors
+///
+/// Returns a structured [`StoreError::SnapshotCodec`] error for corrupt,
+/// truncated or unsupported envelopes.
+pub fn inspect_snapshot(bytes: &[u8]) -> Result<SnapshotEnvelopeMeta, StoreError> {
+    engine::snapshot::inspect_snapshot(bytes).map_err(StoreError::SnapshotCodec)
+}
+
+/// Parses and validates only the fixed 52-byte snapshot header prefix against
+/// the engine schema bounds (used by PostgreSQL journal append).
+///
+/// # Errors
+///
+/// Returns a structured [`StoreError::SnapshotCodec`] error for a truncated or
+/// invalid header prefix.
+pub fn inspect_snapshot_header(bytes: &[u8]) -> Result<SnapshotEnvelopeMeta, StoreError> {
+    engine::snapshot::inspect_snapshot_header(bytes).map_err(StoreError::SnapshotCodec)
+}
+
+/// Encodes a snapshot JSON value into the deterministic compressed envelope
+/// using the engine schema bounds (defaulting a missing `schema_version` to the
+/// newest supported schema).
+///
+/// # Errors
+///
+/// Returns a structured [`StoreError::SnapshotCodec`] error when the value is
+/// not a JSON object with a positive `revision`, exceeds size bounds, or fails
+/// serialization/compression.
+pub fn encode_snapshot_value(value: &Value) -> Result<Vec<u8>, StoreError> {
+    engine::snapshot::encode_snapshot_value(value).map_err(StoreError::SnapshotCodec)
+}
+
+/// Decodes an envelope into its raw snapshot JSON value without applying
+/// engine schema migrations, enforcing the engine schema range during header
+/// validation.
+///
+/// # Errors
+///
+/// Returns a structured [`StoreError::SnapshotCodec`] error for corrupted,
+/// truncated, unknown or inconsistent envelopes or a schema version outside the
+/// engine bounds.
+pub fn decode_snapshot_value(bytes: &[u8]) -> Result<Value, StoreError> {
+    engine::snapshot::decode_snapshot_value(bytes).map_err(StoreError::SnapshotCodec)
+}
+
+/// Parses and validates a delta envelope header against the engine schema
+/// bounds without decompressing.
+///
+/// # Errors
+///
+/// Returns a structured [`StoreError::SnapshotCodec`] error for corrupt,
+/// truncated or unsupported headers.
+pub fn inspect_delta(bytes: &[u8]) -> Result<DeltaEnvelopeMeta, StoreError> {
+    engine::snapshot::inspect_delta(bytes).map_err(StoreError::SnapshotCodec)
+}
+
+/// Builds a stored snapshot from a serialized raw world value, reading the
+/// optimistic revision from the snapshot itself and encoding the compact
+/// deterministic envelope with the engine schema bounds (a missing
+/// `schema_version` defaults to the newest supported schema).
+///
+/// # Errors
+///
+/// Returns [`StoreError::InvalidSnapshot`] when `state` has no positive
+/// integer `revision`, or a structured [`StoreError::SnapshotCodec`] error when
+/// the value cannot be encoded.
+#[allow(clippy::needless_pass_by_value)]
+pub fn stored_world_from_value(state: Value, saved_at_ms: i64) -> Result<StoredWorld, StoreError> {
+    let revision = state
+        .get("revision")
+        .and_then(Value::as_u64)
+        .filter(|revision| *revision >= 1)
+        .ok_or_else(|| {
+            StoreError::InvalidSnapshot("snapshot has no positive integer revision".into())
+        })?;
+    let encoded = snapshot_codec::encode_snapshot_envelope(&state, engine_schema_bounds())
+        .map_err(StoreError::SnapshotCodec)?;
+    Ok(stored_world_from_encoded(revision, saved_at_ms, encoded))
 }
 
 /// Builds a stored snapshot from an engine [`World`] using the direct canonical

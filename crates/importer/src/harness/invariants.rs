@@ -394,7 +394,7 @@ fn check_deep_invariants_inner(
         .map_err(|err| format!("{context}: snapshot_encode: {err}"))?;
     let encoded_again = engine::snapshot::encode_world_snapshot(world)
         .map_err(|err| format!("{context}: snapshot_encode_repeat: {err}"))?;
-    let meta = persistence::inspect_snapshot(&encoded)
+    let meta = engine::snapshot::inspect_snapshot(&encoded)
         .map_err(|err| format!("{context}: snapshot_inspect: {err}"))?;
     let reloaded = engine::snapshot::decode_world_snapshot(&encoded)
         .map_err(|err| format!("{context}: snapshot_decode: {err}"))?;
@@ -453,7 +453,7 @@ fn check_deep_invariants_inner(
         return fail(format!("snapshot_roundtrip equality mismatch: {detail}"));
     }
     if encoded.len()
-        >= usize::try_from(persistence::SNAPSHOT_SIZE_TARGET_BYTES).unwrap_or(usize::MAX)
+        >= usize::try_from(engine::snapshot::SNAPSHOT_SIZE_TARGET_BYTES).unwrap_or(usize::MAX)
     {
         return fail(format!(
             "snapshot_size compressed {} bytes exceeds <32 MiB target",
