@@ -503,8 +503,7 @@ fn query_btreemap_allowlist_is_frozen() {
     );
 }
 
-const SERVER_DIRECT_SQLX_ALLOWLIST: &[(&str, usize)] =
-    &[("bootstrap.rs", 1), ("config.rs", 1), ("state.rs", 1)];
+const SERVER_DIRECT_SQLX_ALLOWLIST: &[(&str, usize)] = &[];
 
 #[test]
 fn server_direct_sqlx_and_persistence_sqlx_allowlist_is_frozen() {

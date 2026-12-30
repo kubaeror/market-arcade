@@ -4,7 +4,6 @@ mod common;
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::Duration;
 
 use async_trait::async_trait;
 use axum::http::{Method, StatusCode};
@@ -31,7 +30,7 @@ async fn bootstrap_without_database_requires_explicit_memory_opt_in() {
 
     config.allow_memory_store = true;
     let state = bootstrap(config).await.expect("explicit memory opt-in");
-    assert!(state.db.is_none());
+    assert!(!state.database_configured());
 }
 
 #[tokio::test]
@@ -87,17 +86,15 @@ async fn health_is_liveness_and_ready_is_readiness_in_memory_mode() {
     assert!(ready.json.get("reason").is_none());
 }
 
+#[cfg(feature = "test-helpers")]
 #[tokio::test]
 async fn ready_returns_503_when_configured_database_probe_fails_but_health_stays_200() {
     let state = bootstrap_with_store(test_config(10), Arc::new(MemoryWorldStore::new()))
         .await
         .expect("bootstrap");
-    let mut state = state;
-    let pool = sqlx::postgres::PgPoolOptions::new()
-        .acquire_timeout(Duration::from_millis(150))
-        .connect_lazy("postgres://vault:vault@127.0.0.1:1/vault")
-        .expect("lazy pool");
-    state.db = Some(pool);
+    let database = persistence::Database::connect_lazy("postgres://vault:vault@127.0.0.1:1/vault")
+        .expect("lazy database");
+    state.set_database_for_tests(Some(Arc::new(database)));
     let app = build_router(state);
 
     let ready = send_json(&app, Method::GET, "/api/ready", &[], None).await;

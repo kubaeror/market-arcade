@@ -4,6 +4,7 @@ mod common;
 
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
+#[cfg(feature = "test-helpers")]
 use std::time::Duration;
 
 use async_trait::async_trait;
@@ -500,8 +501,10 @@ async fn keepalive_probe_failure_latches_lost_and_stops_background_workers() {
     assert_eq!(ready.json["reason"], "writer_lock_lost");
 }
 
+#[cfg(feature = "test-helpers")]
 struct SlowGuard;
 
+#[cfg(feature = "test-helpers")]
 #[async_trait]
 impl WriterGuard for SlowGuard {
     fn is_healthy(&self) -> bool {
@@ -518,10 +521,12 @@ impl WriterGuard for SlowGuard {
     }
 }
 
+#[cfg(feature = "test-helpers")]
 struct SlowGuardStore {
     inner: MemoryWorldStore,
 }
 
+#[cfg(feature = "test-helpers")]
 #[async_trait]
 impl WorldStore for SlowGuardStore {
     async fn acquire_writer_guard(&self) -> Result<Option<Box<dyn WriterGuard>>, StoreError> {
@@ -545,12 +550,13 @@ impl WorldStore for SlowGuardStore {
     }
 }
 
+#[cfg(feature = "test-helpers")]
 #[tokio::test]
 async fn ready_probes_are_concurrent_and_bounded_under_healthcheck_timeout() {
     let store = Arc::new(SlowGuardStore {
         inner: MemoryWorldStore::new(),
     });
-    let mut state = bootstrap_with_store(test_config(347), store)
+    let state = bootstrap_with_store(test_config(347), store)
         .await
         .expect("bootstrap slow guard store");
 
@@ -564,11 +570,10 @@ async fn ready_probes_are_concurrent_and_bounded_under_healthcheck_timeout() {
             sockets.push(socket);
         }
     });
-    let pool = sqlx::postgres::PgPoolOptions::new()
-        .acquire_timeout(Duration::from_secs(5))
-        .connect_lazy(&format!("postgres://vault:vault@{addr}/vault"))
-        .expect("lazy hanging pool");
-    state.db = Some(pool);
+    let database =
+        persistence::Database::connect_lazy(&format!("postgres://vault:vault@{addr}/vault"))
+            .expect("lazy hanging database");
+    state.set_database_for_tests(Some(Arc::new(database)));
     let app = build_router(state);
 
     let started = std::time::Instant::now();

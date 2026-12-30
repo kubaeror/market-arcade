@@ -4,7 +4,7 @@
 
 use axum::http::Method;
 use common::send_json;
-use persistence::{PgWorldStore, StoreError, WRITER_ADVISORY_LOCK_KEY, WorldStore, run_migrations};
+use persistence::{Database, StoreError, WRITER_ADVISORY_LOCK_KEY};
 use server::admin::{ResetOptions, reset_database};
 use server::app::build_router;
 use server::bootstrap::{BootstrapError, ServerConfig, bootstrap};
@@ -85,9 +85,9 @@ async fn second_server_bootstrap_is_refused_until_first_shuts_down() {
 async fn cli_reset_refuses_while_writer_lock_held_and_succeeds_after_release() {
     let _serial = PG_TESTS.lock().await;
     let url = test_database_url();
-    let pool = persistence::db::connect(&url).await.expect("connect");
-    run_migrations(&pool).await.expect("migrate");
-    let store = PgWorldStore::new(pool);
+    let database = Database::connect(&url).await.expect("connect");
+    database.run_migrations().await.expect("migrate");
+    let store = database.open_store();
 
     let server = bootstrap(server_config(&url, 711))
         .await
