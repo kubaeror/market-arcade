@@ -177,7 +177,7 @@ pub struct UniqueInstanceRecord {
     pub status: UniqueInstanceStatus,
 }
 
-/// Persisted supply ledger stored sparsely on [`World`].
+/// Persisted supply ledger stored sparsely on [`crate::world::World`].
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SupplyLedger {
     /// Persisted counter format version.

@@ -4,6 +4,17 @@ use serde::{Deserialize, Serialize};
 
 use crate::world::World;
 
+use super::state::SupplyLedgerError;
+use super::world_scan::SupplyStorageEntry;
+
+fn storage_flag_units(entry: &SupplyStorageEntry<'_>) -> (u64, u64, u64) {
+    (
+        if entry.flags.escrow { entry.qty } else { 0 },
+        if entry.flags.locked { entry.qty } else { 0 },
+        if entry.flags.collateral { entry.qty } else { 0 },
+    )
+}
+
 /// Per-SKU real supply/float read model derived from the supply ledger plus
 /// storage location flags (escrow/lock/collateral subsets).
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -75,122 +86,18 @@ impl World {
     /// iceberg escrow lots, live Lot House positions and Quiet deal escrow
     /// lots. Unique instances in venue escrow remain in inventory with an
     /// escrow marker so they are counted once.
-    #[allow(clippy::too_many_lines)]
     fn supply_storage_unit_flags(&self, sku: &str) -> (u64, u64, u64) {
-        let now = self.world_time_ms;
         let mut escrowed = 0u64;
         let mut locked = 0u64;
         let mut collateral = 0u64;
-        for instance in self.inventory.instances.values() {
-            if instance.sku != sku {
-                continue;
+        self.scan_storage_flags(|entry_sku, escrow, lock, coll| {
+            if entry_sku != sku {
+                return;
             }
-            if instance.escrow_order_id.is_some() {
-                escrowed = escrowed.saturating_add(1);
-            }
-            if instance.collateral_id.is_some() {
-                collateral = collateral.saturating_add(1);
-            }
-            if instance.is_locked_for_optional(now, None) {
-                locked = locked.saturating_add(1);
-            }
-        }
-        for stack in self.inventory.stacks.values() {
-            if stack.sku != sku || stack.qty == 0 {
-                continue;
-            }
-            if stack.collateral_id.is_some() {
-                collateral = collateral.saturating_add(stack.qty);
-            }
-            if stack.is_locked_for_optional(now, None) {
-                locked = locked.saturating_add(stack.qty);
-            }
-        }
-        for order in self.market.orders.values() {
-            for lot in &order.escrow.stack_lots {
-                if lot.sku != sku || lot.qty == 0 {
-                    continue;
-                }
-                escrowed = escrowed.saturating_add(lot.qty);
-                if lot.unlock_at_ms.is_some_and(|until| until > now) {
-                    locked = locked.saturating_add(lot.qty);
-                }
-            }
-        }
-        for iceberg in self.market.icebergs.values() {
-            for lot in &iceberg.hidden_escrow.stack_lots {
-                if lot.sku != sku || lot.qty == 0 {
-                    continue;
-                }
-                escrowed = escrowed.saturating_add(lot.qty);
-                if lot.unlock_at_ms.is_some_and(|until| until > now) {
-                    locked = locked.saturating_add(lot.qty);
-                }
-            }
-        }
-        let lots_lower = self
-            .venue_expiry_cursors
-            .lots_live
-            .as_deref()
-            .map_or(std::ops::Bound::Unbounded, std::ops::Bound::Included);
-        for (_, lot) in self
-            .lots
-            .lots
-            .range::<str, _>((lots_lower, std::ops::Bound::Unbounded))
-        {
-            if !lot.is_live() {
-                continue;
-            }
-            for item in &lot.items {
-                if item.kind != "stack" || item.sku != sku || item.qty == 0 {
-                    continue;
-                }
-                escrowed = escrowed.saturating_add(item.qty);
-                if item.collateral_id.is_some() {
-                    collateral = collateral.saturating_add(item.qty);
-                }
-                if item.unlock_at_ms.is_some_and(|until| until > now) {
-                    locked = locked.saturating_add(item.qty);
-                }
-            }
-        }
-        let quiet_lower = self
-            .venue_expiry_cursors
-            .quiet_deals
-            .as_deref()
-            .map_or(std::ops::Bound::Unbounded, std::ops::Bound::Included);
-        for (_, deal) in self
-            .quiet
-            .deals
-            .range::<str, _>((quiet_lower, std::ops::Bound::Unbounded))
-        {
-            let Some(escrow) = &deal.escrow else {
-                continue;
-            };
-            for lot in &escrow.stack_lots {
-                if lot.sku != sku || lot.qty == 0 {
-                    continue;
-                }
-                escrowed = escrowed.saturating_add(lot.qty);
-                if lot.collateral_id.is_some() {
-                    collateral = collateral.saturating_add(lot.qty);
-                }
-                if lot.unlock_at_ms.is_some_and(|until| until > now) {
-                    locked = locked.saturating_add(lot.qty);
-                }
-            }
-        }
-        for quote in self.rfq.quotes.values() {
-            for lot in &quote.escrow.stack_lots {
-                if lot.sku != sku || lot.qty == 0 {
-                    continue;
-                }
-                escrowed = escrowed.saturating_add(lot.qty);
-                if lot.unlock_at_ms.is_some_and(|until| until > now) {
-                    locked = locked.saturating_add(lot.qty);
-                }
-            }
-        }
+            escrowed = escrowed.saturating_add(escrow);
+            locked = locked.saturating_add(lock);
+            collateral = collateral.saturating_add(coll);
+        });
         (escrowed, locked, collateral)
     }
 
@@ -215,107 +122,15 @@ impl World {
         out
     }
 
-    #[allow(clippy::too_many_lines)]
     fn scan_storage_flags(&self, mut add: impl FnMut(&str, u64, u64, u64)) {
-        let now = self.world_time_ms;
-        for instance in self.inventory.instances.values() {
-            let escrow = u64::from(instance.escrow_order_id.is_some());
-            let coll = u64::from(instance.collateral_id.is_some());
-            let lock = u64::from(instance.unlock_at_ms.is_some_and(|until| until > now));
+        self.visit_supply_storage(|entry| {
+            let (escrow, lock, coll) = storage_flag_units(&entry);
             if escrow > 0 || coll > 0 || lock > 0 {
-                add(&instance.sku, escrow, lock, coll);
+                add(entry.sku, escrow, lock, coll);
             }
-        }
-        for stack in self.inventory.stacks.values() {
-            if stack.qty == 0 {
-                continue;
-            }
-            let coll = u64::from(stack.collateral_id.is_some()).saturating_mul(stack.qty);
-            let lock = u64::from(stack.unlock_at_ms.is_some_and(|until| until > now))
-                .saturating_mul(stack.qty);
-            if coll > 0 || lock > 0 {
-                add(&stack.sku, 0, lock, coll);
-            }
-        }
-        for order in self.market.orders.values() {
-            if order.escrow.stack_lots.is_empty() {
-                continue;
-            }
-            for lot in &order.escrow.stack_lots {
-                if lot.qty == 0 {
-                    continue;
-                }
-                let lock = u64::from(lot.unlock_at_ms.is_some_and(|until| until > now))
-                    .saturating_mul(lot.qty);
-                add(&lot.sku, lot.qty, lock, 0);
-            }
-        }
-        for iceberg in self.market.icebergs.values() {
-            for lot in &iceberg.hidden_escrow.stack_lots {
-                if lot.qty == 0 {
-                    continue;
-                }
-                let lock = u64::from(lot.unlock_at_ms.is_some_and(|until| until > now))
-                    .saturating_mul(lot.qty);
-                add(&lot.sku, lot.qty, lock, 0);
-            }
-        }
-        let lots_lower = self
-            .venue_expiry_cursors
-            .lots_live
-            .as_deref()
-            .map_or(std::ops::Bound::Unbounded, std::ops::Bound::Included);
-        for (_, lot) in self
-            .lots
-            .lots
-            .range::<str, _>((lots_lower, std::ops::Bound::Unbounded))
-        {
-            if !lot.is_live() {
-                continue;
-            }
-            for item in &lot.items {
-                if item.kind != "stack" || item.qty == 0 {
-                    continue;
-                }
-                let coll = u64::from(item.collateral_id.is_some()).saturating_mul(item.qty);
-                let lock = u64::from(item.unlock_at_ms.is_some_and(|until| until > now))
-                    .saturating_mul(item.qty);
-                add(&item.sku, item.qty, lock, coll);
-            }
-        }
-        let quiet_lower = self
-            .venue_expiry_cursors
-            .quiet_deals
-            .as_deref()
-            .map_or(std::ops::Bound::Unbounded, std::ops::Bound::Included);
-        for (_, deal) in self
-            .quiet
-            .deals
-            .range::<str, _>((quiet_lower, std::ops::Bound::Unbounded))
-        {
-            let Some(escrow) = &deal.escrow else {
-                continue;
-            };
-            for lot in &escrow.stack_lots {
-                if lot.qty == 0 {
-                    continue;
-                }
-                let coll = u64::from(lot.collateral_id.is_some()).saturating_mul(lot.qty);
-                let lock = u64::from(lot.unlock_at_ms.is_some_and(|until| until > now))
-                    .saturating_mul(lot.qty);
-                add(&lot.sku, lot.qty, lock, coll);
-            }
-        }
-        for quote in self.rfq.quotes.values() {
-            for lot in &quote.escrow.stack_lots {
-                if lot.qty == 0 {
-                    continue;
-                }
-                let lock = u64::from(lot.unlock_at_ms.is_some_and(|until| until > now))
-                    .saturating_mul(lot.qty);
-                add(&lot.sku, lot.qty, lock, 0);
-            }
-        }
+            Ok::<(), SupplyLedgerError>(())
+        })
+        .expect("supply storage flag callbacks are infallible");
     }
 
     /// Real ledger-derived supply/float view for one SKU using explicit

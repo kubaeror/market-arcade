@@ -1,10 +1,70 @@
 use std::collections::{BTreeMap, BTreeSet};
+use std::ops::Bound;
 
 use crate::error::WorldError;
 use crate::vault::state::{HOUSE_RETAIL_ACTOR, HOUSE_TRADE_DESK_ACTOR, HOUSE_TREASURY_ACTOR};
 use crate::world::World;
 
 use super::state::{SupplyLedgerError, SupplyOwnerBucket};
+
+/// Storage collection a [`SupplyStorageEntry`] was reached through.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub(super) enum SupplyStorageSource {
+    InventoryInstance,
+    InventoryStack,
+    MarketOrderEscrow,
+    MarketIcebergEscrow,
+    LiveLotHouseStack,
+    QuietDealEscrow,
+    RfqQuoteEscrow,
+}
+
+/// Effective per-unit storage markers at `world_time_ms`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub(super) struct SupplyStorageFlags {
+    pub(super) escrow: bool,
+    pub(super) collateral: bool,
+    pub(super) locked: bool,
+}
+
+/// One storage item/lot yielded by [`World::visit_supply_storage`].
+#[derive(Debug, Clone, Copy)]
+pub(super) struct SupplyStorageEntry<'a> {
+    #[allow(dead_code)]
+    pub(super) source: SupplyStorageSource,
+    pub(super) sku: &'a str,
+    pub(super) owner_id: &'a str,
+    /// `Some` for concrete unique inventory instances; `None` for stack lots.
+    pub(super) unique_instance_id: Option<&'a str>,
+    pub(super) qty: u64,
+    pub(super) flags: SupplyStorageFlags,
+}
+
+/// Owner classifier with the registered-agent set built once per traversal.
+pub(super) struct SupplyStorageOwnerClassifier<'a> {
+    world: &'a World,
+    registered_agents: BTreeSet<&'a str>,
+}
+
+impl<'a> SupplyStorageOwnerClassifier<'a> {
+    pub(super) fn new(world: &'a World) -> Self {
+        let registered_agents: BTreeSet<&str> = world
+            .bots
+            .bots
+            .values()
+            .map(|bot| bot.actor_id.as_str())
+            .collect();
+        Self {
+            world,
+            registered_agents,
+        }
+    }
+
+    pub(super) fn bucket_for(&self, owner_id: &str) -> SupplyOwnerBucket {
+        self.world
+            .classify_supply_owner(owner_id, &self.registered_agents)
+    }
+}
 
 #[derive(Debug, Clone, Default)]
 #[allow(clippy::struct_field_names)]
@@ -204,131 +264,200 @@ impl World {
             .map_err(WorldError::from)
     }
 
+    /// Walks every supply-bearing storage source exactly once in deterministic
+    /// key order, yielding typed entries with effective escrow/collateral/lock
+    /// flags at [`World::world_time_ms`].
+    ///
+    /// # Errors
+    ///
+    /// Propagates the first error returned by `visit`.
     #[allow(clippy::too_many_lines)]
-    pub(super) fn derive_supply_from_storage(
+    pub(super) fn visit_supply_storage(
         &self,
-    ) -> Result<ActualWorldSupply, SupplyLedgerError> {
-        let mut actual = ActualWorldSupply::default();
-        let registered_agents: BTreeSet<&str> = self
-            .bots
-            .bots
-            .values()
-            .map(|bot| bot.actor_id.as_str())
-            .collect();
+        mut visit: impl FnMut(SupplyStorageEntry<'_>) -> Result<(), SupplyLedgerError>,
+    ) -> Result<(), SupplyLedgerError> {
+        let now = self.world_time_ms;
         for (id, instance) in &self.inventory.instances {
-            let bucket = self.classify_supply_owner(&instance.owner_id, &registered_agents);
-            actual
-                .skus
-                .entry(instance.sku.clone())
-                .or_default()
-                .add_unique_instance(bucket)?;
-            actual
-                .unique_live
-                .insert(id.clone(), (instance.sku.clone(), bucket));
+            visit(SupplyStorageEntry {
+                source: SupplyStorageSource::InventoryInstance,
+                sku: &instance.sku,
+                owner_id: &instance.owner_id,
+                unique_instance_id: Some(id.as_str()),
+                qty: 1,
+                flags: SupplyStorageFlags {
+                    escrow: instance.escrow_order_id.is_some(),
+                    collateral: instance.collateral_id.is_some(),
+                    locked: instance.unlock_at_ms.is_some_and(|until| until > now),
+                },
+            })?;
         }
         for stack in self.inventory.stacks.values() {
             if stack.qty == 0 {
                 continue;
             }
-            let bucket = self.classify_supply_owner(&stack.owner_id, &registered_agents);
-            actual
-                .skus
-                .entry(stack.sku.clone())
-                .or_default()
-                .add_stack(bucket, stack.qty)?;
+            visit(SupplyStorageEntry {
+                source: SupplyStorageSource::InventoryStack,
+                sku: &stack.sku,
+                owner_id: &stack.owner_id,
+                unique_instance_id: None,
+                qty: stack.qty,
+                flags: SupplyStorageFlags {
+                    escrow: false,
+                    collateral: stack.collateral_id.is_some(),
+                    locked: stack.unlock_at_ms.is_some_and(|until| until > now),
+                },
+            })?;
         }
         // Detached stack lots that remain owned by an actor while in open
         // venue escrow. Unique instances stay in `inventory.instances` with an
         // escrow marker, so their ids are already counted above.
         for order in self.market.orders.values() {
-            let bucket = self.classify_supply_owner(&order.owner_id, &registered_agents);
             for lot in &order.escrow.stack_lots {
                 if lot.qty == 0 {
                     continue;
                 }
-                actual
-                    .skus
-                    .entry(lot.sku.clone())
-                    .or_default()
-                    .add_stack(bucket, lot.qty)?;
+                visit(SupplyStorageEntry {
+                    source: SupplyStorageSource::MarketOrderEscrow,
+                    sku: &lot.sku,
+                    owner_id: &order.owner_id,
+                    unique_instance_id: None,
+                    qty: lot.qty,
+                    flags: SupplyStorageFlags {
+                        escrow: true,
+                        collateral: false,
+                        locked: lot.unlock_at_ms.is_some_and(|until| until > now),
+                    },
+                })?;
             }
         }
         for iceberg in self.market.icebergs.values() {
-            let bucket = self.classify_supply_owner(&iceberg.owner_id, &registered_agents);
             for lot in &iceberg.hidden_escrow.stack_lots {
                 if lot.qty == 0 {
                     continue;
                 }
-                actual
-                    .skus
-                    .entry(lot.sku.clone())
-                    .or_default()
-                    .add_stack(bucket, lot.qty)?;
+                visit(SupplyStorageEntry {
+                    source: SupplyStorageSource::MarketIcebergEscrow,
+                    sku: &lot.sku,
+                    owner_id: &iceberg.owner_id,
+                    unique_instance_id: None,
+                    qty: lot.qty,
+                    flags: SupplyStorageFlags {
+                        escrow: true,
+                        collateral: false,
+                        locked: lot.unlock_at_ms.is_some_and(|until| until > now),
+                    },
+                })?;
             }
         }
         let lots_lower = self
             .venue_expiry_cursors
             .lots_live
             .as_deref()
-            .map_or(std::ops::Bound::Unbounded, std::ops::Bound::Included);
+            .map_or(Bound::Unbounded, Bound::Included);
         for (_, lot) in self
             .lots
             .lots
-            .range::<str, _>((lots_lower, std::ops::Bound::Unbounded))
+            .range::<str, _>((lots_lower, Bound::Unbounded))
         {
             if !lot.is_live() {
                 continue;
             }
-            let bucket = self.classify_supply_owner(&lot.owner_id, &registered_agents);
             for item in &lot.items {
                 if item.kind != "stack" || item.qty == 0 {
                     continue;
                 }
-                actual
-                    .skus
-                    .entry(item.sku.clone())
-                    .or_default()
-                    .add_stack(bucket, item.qty)?;
+                visit(SupplyStorageEntry {
+                    source: SupplyStorageSource::LiveLotHouseStack,
+                    sku: &item.sku,
+                    owner_id: &lot.owner_id,
+                    unique_instance_id: None,
+                    qty: item.qty,
+                    flags: SupplyStorageFlags {
+                        escrow: true,
+                        collateral: item.collateral_id.is_some(),
+                        locked: item.unlock_at_ms.is_some_and(|until| until > now),
+                    },
+                })?;
             }
         }
         let quiet_lower = self
             .venue_expiry_cursors
             .quiet_deals
             .as_deref()
-            .map_or(std::ops::Bound::Unbounded, std::ops::Bound::Included);
+            .map_or(Bound::Unbounded, Bound::Included);
         for (_, deal) in self
             .quiet
             .deals
-            .range::<str, _>((quiet_lower, std::ops::Bound::Unbounded))
+            .range::<str, _>((quiet_lower, Bound::Unbounded))
         {
             let Some(escrow) = &deal.escrow else {
                 continue;
             };
-            let bucket = self.classify_supply_owner(&deal.profile_id, &registered_agents);
             for lot in &escrow.stack_lots {
                 if lot.qty == 0 {
                     continue;
                 }
-                actual
-                    .skus
-                    .entry(lot.sku.clone())
-                    .or_default()
-                    .add_stack(bucket, lot.qty)?;
+                visit(SupplyStorageEntry {
+                    source: SupplyStorageSource::QuietDealEscrow,
+                    sku: &lot.sku,
+                    owner_id: &deal.profile_id,
+                    unique_instance_id: None,
+                    qty: lot.qty,
+                    flags: SupplyStorageFlags {
+                        escrow: true,
+                        collateral: lot.collateral_id.is_some(),
+                        locked: lot.unlock_at_ms.is_some_and(|until| until > now),
+                    },
+                })?;
             }
         }
         for quote in self.rfq.quotes.values() {
-            let bucket = self.classify_supply_owner(&quote.provider_id, &registered_agents);
             for lot in &quote.escrow.stack_lots {
                 if lot.qty == 0 {
                     continue;
                 }
-                actual
-                    .skus
-                    .entry(lot.sku.clone())
-                    .or_default()
-                    .add_stack(bucket, lot.qty)?;
+                visit(SupplyStorageEntry {
+                    source: SupplyStorageSource::RfqQuoteEscrow,
+                    sku: &lot.sku,
+                    owner_id: &quote.provider_id,
+                    unique_instance_id: None,
+                    qty: lot.qty,
+                    flags: SupplyStorageFlags {
+                        escrow: true,
+                        collateral: false,
+                        locked: lot.unlock_at_ms.is_some_and(|until| until > now),
+                    },
+                })?;
             }
         }
+        Ok(())
+    }
+
+    pub(super) fn derive_supply_from_storage(
+        &self,
+    ) -> Result<ActualWorldSupply, SupplyLedgerError> {
+        let mut actual = ActualWorldSupply::default();
+        let classifier = SupplyStorageOwnerClassifier::new(self);
+        self.visit_supply_storage(|entry| {
+            let bucket = classifier.bucket_for(entry.owner_id);
+            if let Some(instance_id) = entry.unique_instance_id {
+                actual
+                    .skus
+                    .entry(entry.sku.to_string())
+                    .or_default()
+                    .add_unique_instance(bucket)?;
+                actual
+                    .unique_live
+                    .insert(instance_id.to_string(), (entry.sku.to_string(), bucket));
+            } else {
+                actual
+                    .skus
+                    .entry(entry.sku.to_string())
+                    .or_default()
+                    .add_stack(bucket, entry.qty)?;
+            }
+            Ok(())
+        })?;
         Ok(actual)
     }
 }
