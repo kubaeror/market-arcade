@@ -1,20 +1,21 @@
 //! Public catalog batch lookup: resolves multiple SKUs in one request so list
 //! and news views do not issue one detail request per SKU.
 
-use std::collections::BTreeMap;
-
 use axum::Json;
 use axum::Router;
-use axum::extract::{Query, State};
+use axum::extract::State;
 use axum::http::HeaderMap;
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
+use serde::Deserialize;
 
 use crate::dto::market::CatalogLookupResponse;
 use crate::error::ApiError;
+use crate::extract::ApiQuery;
 use crate::http_cache::{CacheMeta, EtagBuilder, not_modified, with_cache_headers};
 use crate::routes::market::optional_viewer;
 use crate::routes::market::read_list::summary_for;
+use crate::routes::pagination::QueryParamSource;
 use crate::state::AppState;
 
 /// Maximum number of SKUs accepted by one `/api/catalog/lookup` request.
@@ -25,6 +26,21 @@ const MAX_SKUS_QUERY_BYTES: usize = 8_192;
 /// Public catalog sub-router (paths relative to `/api`).
 pub fn router() -> Router<AppState> {
     Router::new().route("/catalog/lookup", get(lookup))
+}
+
+#[derive(Debug, Deserialize)]
+pub struct CatalogLookupQuery {
+    #[serde(default)]
+    skus: Option<String>,
+}
+
+impl QueryParamSource for CatalogLookupQuery {
+    fn query_param(&self, key: &str) -> Option<&str> {
+        match key {
+            "skus" => self.skus.as_deref(),
+            _ => None,
+        }
+    }
 }
 
 /// Parses a comma-separated SKU list: trims tokens, rejects empty/blank tokens
@@ -82,9 +98,9 @@ pub(crate) fn parse_sku_list(raw: &str) -> Result<Vec<String>, ApiError> {
 pub async fn lookup(
     State(state): State<AppState>,
     headers: HeaderMap,
-    Query(query): Query<BTreeMap<String, String>>,
+    ApiQuery(query): ApiQuery<CatalogLookupQuery>,
 ) -> Result<Response, ApiError> {
-    let raw = query.get("skus").ok_or_else(|| {
+    let raw = query.skus.as_deref().ok_or_else(|| {
         ApiError::bad_request("invalid_request", "missing required `skus` query parameter")
     })?;
     let requested = parse_sku_list(raw)?;

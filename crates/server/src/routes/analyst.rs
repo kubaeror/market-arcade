@@ -1,14 +1,14 @@
 //! Analyst Desk routes: per-SKU consensus and daily sentiment poll (Task 9).
 
-use std::collections::BTreeMap;
-
 use axum::Json;
-use axum::extract::{Query, State};
-use serde::Serialize;
+use axum::extract::State;
+use serde::{Deserialize, Serialize};
 
 use crate::dto::vault::RevisionEnvelope;
 use crate::error::ApiError;
+use crate::extract::ApiQuery;
 use crate::routes::market::{query_u64, sku_not_found};
+use crate::routes::pagination::QueryParamSource;
 use crate::state::AppState;
 
 pub fn router() -> axum::Router<AppState> {
@@ -18,16 +18,46 @@ pub fn router() -> axum::Router<AppState> {
         .route("/analyst/sentiment", get(sentiment))
 }
 
-fn query_string(query: &BTreeMap<String, String>, key: &str) -> Option<String> {
+#[derive(Debug, Deserialize)]
+struct AnalystConsensusQuery {
+    #[serde(default)]
+    sku: Option<String>,
+    #[serde(default)]
+    category: Option<String>,
+    #[serde(default)]
+    page: Option<String>,
+    #[serde(default)]
+    per_page: Option<String>,
+    #[serde(default)]
+    limit: Option<String>,
+    #[serde(default)]
+    sort: Option<String>,
+}
+
+impl QueryParamSource for AnalystConsensusQuery {
+    fn query_param(&self, key: &str) -> Option<&str> {
+        match key {
+            "sku" => self.sku.as_deref(),
+            "category" => self.category.as_deref(),
+            "page" => self.page.as_deref(),
+            "per_page" => self.per_page.as_deref(),
+            "limit" => self.limit.as_deref(),
+            "sort" => self.sort.as_deref(),
+            _ => None,
+        }
+    }
+}
+
+fn query_string<Q: QueryParamSource + ?Sized>(query: &Q, key: &str) -> Option<String> {
     query
-        .get(key)
+        .query_param(key)
         .map(|value| value.trim().to_string())
         .filter(|value| !value.is_empty())
 }
 
 async fn consensus(
     State(state): State<AppState>,
-    Query(query): Query<BTreeMap<String, String>>,
+    ApiQuery(query): ApiQuery<AnalystConsensusQuery>,
 ) -> Result<Json<serde_json::Value>, ApiError> {
     let sku = query_string(&query, "sku");
     let category = query_string(&query, "category").map(|value| value.to_ascii_lowercase());

@@ -9,7 +9,7 @@ use std::collections::BTreeMap;
 
 use axum::Router;
 use axum::body::Body;
-use axum::extract::{Query, State};
+use axum::extract::State;
 use axum::http::{HeaderMap, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
@@ -17,12 +17,14 @@ use engine::credit::HOUSE_LIQUIDATION_ACTOR;
 use engine::vault::{HOUSE_RETAIL_ACTOR, HOUSE_TRADE_DESK_ACTOR, HOUSE_TREASURY_ACTOR};
 use engine::venues::{TRADE_DESK_PARTNER_ID, contact_actor};
 use engine::world::World;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use crate::error::ApiError;
+use crate::extract::ApiQuery;
 use crate::http_cache::{CacheMeta, body_etag, not_modified, with_cache_headers};
 use crate::routes::pagination::{
-    MAX_CURSOR_BYTES, MAX_FILTER_QUERY_BYTES, parse_cursor, parse_filter_query, parse_limit,
+    MAX_CURSOR_BYTES, MAX_FILTER_QUERY_BYTES, QueryParamSource, parse_cursor, parse_filter_query,
+    parse_limit,
 };
 use crate::state::AppState;
 
@@ -69,6 +71,30 @@ pub struct ActorDirectoryResponse {
 /// Actor directory sub-router (paths relative to `/api`).
 pub fn router() -> Router<AppState> {
     Router::new().route("/actors", get(list_actors))
+}
+
+#[derive(Debug, Deserialize)]
+struct ActorsQuery {
+    #[serde(default)]
+    limit: Option<String>,
+    #[serde(default)]
+    query: Option<String>,
+    #[serde(default)]
+    kind: Option<String>,
+    #[serde(default)]
+    cursor: Option<String>,
+}
+
+impl QueryParamSource for ActorsQuery {
+    fn query_param(&self, key: &str) -> Option<&str> {
+        match key {
+            "limit" => self.limit.as_deref(),
+            "query" => self.query.as_deref(),
+            "kind" => self.kind.as_deref(),
+            "cursor" => self.cursor.as_deref(),
+            _ => None,
+        }
+    }
 }
 
 fn insert_actor(
@@ -156,13 +182,14 @@ fn public_actor_directory(world: &World) -> Vec<ActorDirectoryEntry> {
 async fn list_actors(
     State(state): State<AppState>,
     headers: HeaderMap,
-    Query(query): Query<BTreeMap<String, String>>,
+    ApiQuery(query): ApiQuery<ActorsQuery>,
 ) -> Result<Response, ApiError> {
     let limit = parse_limit(&query, "limit", ACTORS_DEFAULT_LIMIT, ACTORS_MAX_LIMIT)?;
     let search = parse_filter_query(&query, "query", MAX_FILTER_QUERY_BYTES)?
         .map(|value| value.to_ascii_lowercase());
     let kind = query
-        .get("kind")
+        .kind
+        .as_deref()
         .map(|value| value.trim().to_ascii_lowercase())
         .filter(|value| !value.is_empty());
     if let Some(kind) = &kind
