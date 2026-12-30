@@ -8383,7 +8383,7 @@ invalid_instrument`, `404 instrument_not_found`, `409 instrument_disabled`,
 `409 instrument_cap_exceeded`) and exposes the additive money-supply field
 above.
 
-- **T44 deep fundamentals** (`crates/engine/src/valuation/fundamental.rs`,
+- **T44 deep fundamentals** (`crates/engine/src/valuation/fundamental/`,
   `crates/engine/src/sim/{forecast,hedge}.rs`): `simulation.fundamentals`
   gains optional booleans `demand_cycles_enabled` and
   `forecast_tracking_enabled` (both default false and omitted from serialized
