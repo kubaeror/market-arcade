@@ -15,12 +15,12 @@ use crate::observability::Observability;
 use crate::runtime::error::RuntimeError;
 use crate::runtime::persist::TickPersistControl;
 use crate::runtime::read_models::{MarketListCoreCache, ProjectionCacheCore, ProjectionSnapshot};
+use crate::runtime::sse::SseHub;
 use crate::runtime::types::{
     CancelToken, CatchupTaskSlot, MAX_TICK_PERSIST_RETRY_BACKOFF_MS, RuntimeHeartbeat,
     writer_lock_lost_error,
 };
 use crate::snapshot::{PersistenceStats, PersistenceStatsSnapshot};
-use crate::sse::SseHub;
 
 /// Core runtime state shared by every request and background task.
 #[derive(Clone)]

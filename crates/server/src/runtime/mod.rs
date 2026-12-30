@@ -8,6 +8,7 @@ pub mod events;
 pub mod mutations;
 pub mod persist;
 pub mod read_models;
+pub mod sse;
 pub mod state;
 pub mod types;
 
