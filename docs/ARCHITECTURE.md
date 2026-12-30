@@ -231,7 +231,7 @@ derived catalog/seeds and legacy market anchors/content definitions.
 
 ### Conserved supply ledger (T41a/T41b)
 
-`World.supply_ledger` (`inventory/supply_ledger.rs`, sparse
+`World.supply_ledger` (`inventory/supply_ledger/`, sparse
 `BTreeMap<String, SkuSupply>` + global unique-instance registry) records
 `minted - burned = live` and
 `player + agent + house + venue = live` per SKU. Escrow/lock/collateral states
