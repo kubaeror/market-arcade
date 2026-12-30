@@ -67,7 +67,8 @@ test:
 
 # Fast local checks (subset of CI, excludes E2E): lint + test + content
 # determinism + both compose configs. Playwright E2E stays in `make e2e`;
-# full CI parity (actionlint, audits, Playwright) is `make ci-full`.
+# `make ci-full` is a broader local pass but still excludes audits, engine
+# fuzz/invariants, replay matrix and image builds (see docs/DEVELOPMENT.md).
 check: lint test gen-content-check
 	docker compose config -q
 	DATABASE_URL=postgres://u:p@db:5432/u OPERATOR_KEY=x SESSION_SECRET=x \
@@ -78,14 +79,17 @@ check: lint test gen-content-check
 e2e:
 	npm --prefix web run e2e
 
-# Local CI parity targets mirroring the path-aware GitHub Actions jobs.
-# Meta: classifier/pin/docs tests, pin check, docs checks, actionlint when
-# installed locally, and workflow/dependabot YAML parse when PyYAML exists.
+# Local CI helper targets approximating the path-aware GitHub Actions jobs;
+# see docs/DEVELOPMENT.md for exact scope/exclusions.
+# Meta: classifier/pin/docs/helper-script tests, pin check, docs checks,
+# actionlint when installed locally, and workflow/dependabot YAML parse when
+# PyYAML exists.
 ci-meta:
 	node scripts/tests/test-ci-changed-suites.mjs
 	node scripts/tests/test-workflow-pins.mjs
 	node scripts/tests/test-docs-links.mjs
 	node scripts/tests/test-doc-targets.mjs
+	node scripts/tests/test-server-has-test-helpers.mjs
 	node scripts/ci/check-workflow-pins.mjs
 	node scripts/ci/check-docs-links.mjs
 	node scripts/ci/check-doc-targets.mjs
@@ -105,9 +109,13 @@ ci-docs:
 	node scripts/ci/check-docs-links.mjs
 	node scripts/ci/check-doc-targets.mjs
 
-# Long backend parity (rust-lint, rust-tests, rust-engine, rust-data; no
-# Postgres/replay/E2E/long release soaks). Runtime clippy runs when the crate
-# exists on this branch; full-sim-invariants stays `make full-sim-invariants`.
+# Long backend checks for fmt/clippy/workspace+server tests/validators/
+# determinism/short harness (rust-lint + rust-tests style + rust-data, NOT
+# rust-engine fuzz_mutation/full_sim_invariants). Excludes Postgres, replay
+# matrix/compare, audits, E2E and image builds. Runtime clippy runs when the
+# crate exists; server `--features test-helpers` is added only when declared
+# in crates/server/Cargo.toml (backend B2+); full-sim-invariants stays
+# `make full-sim-invariants`.
 ci-backend:
 	cargo fmt --all -- --check
 	cargo clippy --workspace --all-targets -- -D warnings
@@ -117,7 +125,12 @@ ci-backend:
 	else \
 		echo "crates/runtime not present on this branch; skipping runtime clippy"; \
 	fi
-	cargo test -p server --features test-helpers
+	@if bash scripts/ci/server-has-test-helpers.sh; then \
+		cargo test -p server --features test-helpers; \
+	else \
+		echo "crates/server has no test-helpers feature on this branch; running server tests without it"; \
+		cargo test -p server; \
+	fi
 	cargo test --workspace --exclude server
 	cargo run --locked -p importer -- validate --data-dir data
 	cargo run --locked -p importer -- validate-content --data-dir data
@@ -126,7 +139,9 @@ ci-backend:
 	$(MAKE) gen-content-check gen-games-check
 	cargo run --locked --release -p importer -- harness --data-dir data
 
-# Web job parity: typecheck, lint, single coverage Vitest run, build, bundle budget.
+# Web job checks: typecheck, lint, single coverage Vitest run, build, bundle
+# budget (no npm audit; run `npm --prefix web audit --omit=dev --audit-level=high`
+# or `audit-web`'s lockfile-only audit manually when auditing).
 ci-web:
 	npm --prefix web run typecheck
 	npm --prefix web run lint
@@ -155,8 +170,11 @@ ci-compose:
 	DATABASE_URL=postgres://u:p@db:5432/u OPERATOR_KEY=x SESSION_SECRET=x \
 		POSTGRES_PASSWORD=x docker compose -f compose.coolify.yaml config -q
 
-# Full local PR-CI parity (long: builds Rust/web, runs E2E). Includes
-# ci-postgres only when TEST_DATABASE_URL is set.
+# Broad local CI pass (long: builds Rust/web, runs E2E): meta/docs/backend/
+# web/e2e/ops/compose, plus ci-postgres only when TEST_DATABASE_URL is set.
+# Not full CI parity: excludes rust-engine fuzz_mutation/full_sim_invariants,
+# replay-matrix/replay-compare (multi-OS), audit-rust/audit-web and image
+# builds/Trivy (run those manually; see docs/DEVELOPMENT.md).
 ci-full:
 	$(MAKE) ci-meta
 	$(MAKE) ci-docs

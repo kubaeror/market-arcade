@@ -101,6 +101,7 @@ jobs:
           node scripts/tests/test-workflow-pins.mjs
           node scripts/tests/test-docs-links.mjs
           node scripts/tests/test-doc-targets.mjs
+          node scripts/tests/test-server-has-test-helpers.mjs
       - name: Verify workflow pins and permissions
         run: node scripts/ci/check-workflow-pins.mjs
       - name: Verify documentation links and anchors
@@ -149,10 +150,18 @@ jobs:
           toolchain: 1.98.1
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - name: API docs inventory and games contract tests
-        run: >-
-          cargo test --locked -p server --features test-helpers
-          --test api_docs_inventory --test api_error_codes
-          --test api_games_battles --test api_games_upgrader --test api_games_results
+        run: |
+          set -euo pipefail
+          server_features=()
+          if bash scripts/ci/server-has-test-helpers.sh; then
+            server_features=(--features test-helpers)
+          else
+            echo "crates/server has no test-helpers feature on this branch; running without it"
+          fi
+          cargo test --locked -p server "${server_features[@]}" \
+            --test api_docs_inventory --test api_error_codes \
+            --test api_games_battles --test api_games_upgrader \
+            --test api_games_results
 
   docs-generated-guard:
     name: Docs generated guard tests
@@ -175,7 +184,15 @@ jobs:
           cargo run --locked -p importer -- gen-games --data-dir data --docs-dir docs
           git diff --exit-code -- data/games.json docs/GAMES.md
       - name: API docs inventory
-        run: cargo test --locked -p server --features test-helpers --test api_docs_inventory
+        run: |
+          set -euo pipefail
+          server_features=()
+          if bash scripts/ci/server-has-test-helpers.sh; then
+            server_features=(--features test-helpers)
+          else
+            echo "crates/server has no test-helpers feature on this branch; running without it"
+          fi
+          cargo test --locked -p server "${server_features[@]}" --test api_docs_inventory
 
   rust-lint:
     name: Rust lint (fmt, clippy)
@@ -225,12 +242,18 @@ jobs:
       - name: Targeted Rust tests
         run: |
           set -euo pipefail
+          server_features=()
+          if bash scripts/ci/server-has-test-helpers.sh; then
+            server_features=(--features test-helpers)
+          else
+            echo "crates/server has no test-helpers feature on this branch; running server tests without it"
+          fi
           args=()
           if [ -n "$(printf '%s' "$RUST_PACKAGES" | tr -d ' ')" ]; then
             read -r -a pkg_array <<< "$RUST_PACKAGES"
             for p in "${pkg_array[@]}"; do
               if [ "$p" = "server" ]; then
-                cargo test --locked -p server --features test-helpers
+                cargo test --locked -p server "${server_features[@]}"
               else
                 args+=(-p "$p")
               fi
