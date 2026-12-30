@@ -5,6 +5,7 @@
 pub mod clock;
 pub mod error;
 pub mod events;
+pub mod hardening;
 pub mod mutations;
 pub mod observability;
 pub mod perf;
