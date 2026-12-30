@@ -340,8 +340,9 @@ rather than `latest` for rollback clarity.
   `pull_request_target`), `check-docs-links.mjs`, `check-doc-targets.mjs`,
   pinned `actionlint v1.7.12` (release + SHA-256 above) and PyYAML parsing of
   `ci.yml`, `images.yml`, `nightly.yml` and `.github/dependabot.yml`. Light
-  jobs (`changes`, `meta`, `docs`, `web`, `audit-web`, image PR builds) use
-  sparse checkouts; code/Postgres/E2E jobs use full checkouts with
+  jobs (`changes`, `meta`, `docs`, `web`, `audit-web`, `replay-compare`,
+  image PR builds) use sparse checkouts (`replay-compare` sparse `scripts`);
+  code/Postgres/E2E/ops/compose jobs use full checkouts with
   `persist-credentials: false`. No repository secrets are used in PR jobs and
   `pull_request_target` is forbidden.
 - **PostgreSQL integration job (`postgres` in `ci.yml`, when `postgres` is

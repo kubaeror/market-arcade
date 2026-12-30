@@ -27,12 +27,12 @@ is the script plus `scripts/tests/test-ci-changed-suites.mjs`, which runs in
 | Job | Condition | What it runs |
 | --- | --- | --- |
 | `changes` | always | Classifies changed files; sparse checkout (`scripts`), no `data/` |
-| `meta` | always (must succeed) | Classifier/pin/docs script tests, `check-workflow-pins.mjs`, `check-docs-links.mjs`, `check-doc-targets.mjs`, pinned `actionlint v1.7.12`, PyYAML parse of all three workflows + `dependabot.yml`; sparse checkout |
+| `meta` | always (must succeed) | Classifier/pin/docs/server-feature-guard script tests, `check-workflow-pins.mjs`, `check-docs-links.mjs`, `check-doc-targets.mjs`, pinned `actionlint v1.7.12`, PyYAML parse of all three workflows + `dependabot.yml`; sparse checkout |
 | `docs` | `docs` | Link/anchor checker and documented `make` target checker |
-| `docs-api-guard` | `docs_api_guard` (`docs/API.md`) | Server API docs/error/games contract tests (`api_docs_inventory`, `api_error_codes`, `api_games_{battles,upgrader,results}`) |
-| `docs-generated-guard` | `docs_generated_guard` (`docs/GAMES.md`, `docs/CATALOG.md`, `README.md`, `docs/ARCHITECTURE.md`, `docs/DEVELOPMENT.md`) | Importer `games`/`build_catalog` tests, `gen-games` drift diff, `api_docs_inventory` |
+| `docs-api-guard` | `docs_api_guard` (`docs/API.md`) | Server API docs/error/games contract tests (`api_docs_inventory`, `api_error_codes`, `api_games_{battles,upgrader,results}`); adds `--features test-helpers` only when declared in `crates/server/Cargo.toml` (backend B2+) |
+| `docs-generated-guard` | `docs_generated_guard` (`docs/GAMES.md`, `docs/CATALOG.md`, `README.md`, `docs/ARCHITECTURE.md`, `docs/DEVELOPMENT.md`) | Importer `games`/`build_catalog` tests, `gen-games` drift diff, `api_docs_inventory` (same conditional `test-helpers` feature) |
 | `rust-lint` | `rust_lint` | `cargo fmt --all -- --check`, workspace clippy, `server --all-features` clippy, `runtime --all-features` clippy when `crates/runtime` exists |
-| `rust-tests` | `rust_packages != ''` | `cargo test --locked -p <pkg>` for selected workspace packages (`server` with `--features test-helpers` first) |
+| `rust-tests` | `rust_packages != ''` | `cargo test --locked -p <pkg>` for selected workspace packages (`server` first; adds `--features test-helpers` only when declared in `crates/server/Cargo.toml`, otherwise runs without it) |
 | `rust-engine` | `rust_engine` | Bounded `fuzz_mutation` (64 iterations) and release `full_sim_invariants` |
 | `rust-data` | `rust_data` | `validate`, `validate-content`, `validate-games`, **`validate-pricebook`**; content/games determinism diffs; release short harness |
 | `postgres` | `postgres` | Pinned Postgres 18 service, throwaway creds: `postgres_store`, `postgres_bootstrap`, **`postgres_single_writer`** (`--test-threads=1`) |
@@ -89,8 +89,10 @@ Authoritative rules live in `scripts/ci/changed-suites.mjs`:
   `docs/CATALOG.md`, `README.md`, `docs/ARCHITECTURE.md`,
   `docs/DEVELOPMENT.md` → `docs` + `docs_generated_guard`; other `docs/**`,
   `web/README.md`, root `*.md` → `docs` (light) only.
-- `web/src/**`, `web/public/**`, `web/package*.json`, web configs/scripts →
-  `web` + `e2e` + `image_web` (`web/package*.json` also `audit_web`);
+- `web/src/**`, `web/public/**`, `web/package.json`, `web/package-lock.json`,
+  web configs/scripts → `web` + `e2e` + `image_web` (`web/package.json` and
+  `web/package-lock.json` also `audit_web`; no glob — other `web/package*.json`
+  names do not match);
   `web/e2e/start-api.sh` → `web` + `e2e` + `server` package (no `image_web`);
   other `web/e2e/**` → `web` + `e2e`; `web/Dockerfile` → `image_web` +
   `compose` only.
@@ -107,14 +109,28 @@ Authoritative rules live in `scripts/ci/changed-suites.mjs`:
   `workflow_dispatch` is always full; `merge_group` classifies base..head when
   both SHAs are present, otherwise full.
 
-Local parity targets mirror the jobs: `make ci-meta`, `make ci-docs`,
-`make ci-backend` (long), `make ci-web`, `make ci-e2e`, `make ci-postgres`
-(requires `TEST_DATABASE_URL`), `make ci-ops`, `make ci-compose`,
-`make ci-full` (long; includes Postgres only with `TEST_DATABASE_URL`), and
+Local CI helper targets approximate the jobs but are **not a complete parity
+mirror**: `make ci-meta`, `make ci-docs`, `make ci-backend` (long),
+`make ci-web`, `make ci-e2e`, `make ci-postgres` (requires
+`TEST_DATABASE_URL`), `make ci-ops`, `make ci-compose`, `make ci-full` (long;
+includes Postgres only with `TEST_DATABASE_URL`), and
 `make ci-plan BASE=origin/main` to print what the local diff would trigger.
+`make ci-backend` covers fmt/clippy/workspace+server tests/validators/
+determinism/short harness but excludes `rust-engine` (`fuzz_mutation`,
+`full_sim_invariants`), replay matrix/compare, audits, Postgres, E2E and
+image builds; `make ci-web` does not run npm audits; `make ci-full` runs
+meta/docs/backend/web/e2e/ops/compose (+ `ci-postgres` when
+`TEST_DATABASE_URL` is set) and excludes `rust-engine`, `replay-matrix`/
+`replay-compare` (multi-OS), `audit-rust`/`audit-web` and image builds/Trivy.
+Run the missing gates manually when needed, e.g. `make full-sim-invariants`,
+`cargo test --locked -p engine --test fuzz_mutation -- --nocapture`,
+`cargo audit`, `npm --prefix web audit --omit=dev --audit-level=high` (see
+commands below), and the GitHub image workflow/Trivy.
 
-Meta checks are dependency-free Node scripts: `test-ci-changed-suites.mjs`,
-`test-workflow-pins.mjs`, `check-workflow-pins.mjs` (40-hex action pins,
+Meta checks are dependency-free Node scripts (plus the small
+`server-has-test-helpers.sh` guard): `test-ci-changed-suites.mjs`,
+`test-workflow-pins.mjs`, `test-server-has-test-helpers.mjs`,
+`check-workflow-pins.mjs` (40-hex action pins,
 permissions, timeouts, Postgres/Rust/Node pin consistency, documented action
 SHAs), `test-docs-links.mjs` / `check-docs-links.mjs` (local links/anchors),
 and `test-doc-targets.mjs` / `check-doc-targets.mjs` (`make` targets in docs
@@ -468,8 +484,9 @@ The exhaustive new Playwright spec matrix for every economy-depth page/flow is
 recorded as post-release backlog in [`docs/DEFERRED.md`](DEFERRED.md); the
 existing Chromium E2E suite and all web Vitest/coverage/typecheck/lint/build/
 bundle gates remain the release gates. Path-aware CI runs the full web gate
-(`web` + `e2e`) whenever a change is classified as `web`/`e2e` (source, config,
-lockfile, web README-backed web paths etc.).
+(`web` + `e2e`) whenever a change is classified as `web`/`e2e` (web source,
+config, package/lockfile, web scripts/e2e paths etc.; `web/README.md` is
+docs-only and does not select `web`/`e2e` jobs).
 Vitest `testTimeout` is 15 s (vs the 5 s default) so heavy jsdom interaction
 suites do not flake on loaded shared runners; assertions and coverage
 thresholds are unchanged.
@@ -696,7 +713,7 @@ npm --prefix web run build
 npm --prefix web run bundle:check
 make bundle-check
 
-# Local CI parity (mirrors path-aware jobs; see docs/DEVELOPMENT.md)
+# Local CI helpers (approximate path-aware jobs; see docs/DEVELOPMENT.md for exclusions)
 make ci-meta
 make ci-docs
 make ci-plan BASE=origin/main
@@ -706,7 +723,13 @@ make ci-e2e                         # Chromium installed; long
 TEST_DATABASE_URL=postgres://vault:vault@127.0.0.1:5432/vault make ci-postgres
 make ci-ops
 make ci-compose
-make ci-full                        # long; runs all of the above (Postgres only if TEST_DATABASE_URL is set)
+make ci-full                        # long: ci-meta/docs/backend/web/e2e/ops/compose (+ ci-postgres if URL set)
+
+# Gates not covered by ci-backend/ci-full (run manually when needed)
+make full-sim-invariants
+cargo test --locked -p engine --test fuzz_mutation -- --nocapture
+cargo audit
+npm --prefix web audit --omit=dev --audit-level=high
 
 # Nightly-style long checks (release, slow)
 cargo test --locked -p engine --test soak_extended -- --nocapture

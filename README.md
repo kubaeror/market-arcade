@@ -282,7 +282,8 @@ examples are in `docs/API.md`.
 
 ```sh
 # Fast local checks (subset of CI, excludes E2E): lint + test + content
-# determinism + both compose configs. Full CI parity is `make ci-full` (long).
+# determinism + both compose configs. Broader local pass is `make ci-full`
+# (long; see docs/DEVELOPMENT.md for excluded gates).
 make check
 
 # Workspace tests, validators, short harness, web typecheck/lint/Vitest/build
@@ -290,17 +291,18 @@ make check
 # DEVELOPMENT.md: make lint / make gen-content-check / make e2e / make harness-long / make perf)
 make test
 
-# Path-aware CI parity (mirror .github/workflows/ci.yml jobs; see docs/TESTING.md)
-make ci-meta                    # classifier/pin/docs tests + actionlint if installed
+# Path-aware local CI helpers (approximate .github/workflows/ci.yml jobs;
+# scope/exclusions in docs/TESTING.md and docs/DEVELOPMENT.md)
+make ci-meta                    # classifier/pin/docs/guard tests + actionlint if installed
 make ci-docs                    # link/anchor + make-target checks
 make ci-plan BASE=origin/main   # show suites selected for BASE...HEAD
-make ci-backend                 # long: lint + tests + data validators + harness
-make ci-web                     # typecheck, lint, test:coverage, build, bundle budget
+make ci-backend                 # long: lint + tests + data validators + harness (no rust-engine/replay/audits)
+make ci-web                     # typecheck, lint, test:coverage, build, bundle budget (no npm audit)
 make ci-e2e                     # Playwright Chromium (long)
 TEST_DATABASE_URL=postgres://vault:vault@localhost:5432/vault make ci-postgres
 make ci-ops                     # ops script tests
 make ci-compose                 # both compose configs (dummy env)
-make ci-full                    # long: all PR CI jobs (Postgres only if URL set)
+make ci-full                    # long: meta/docs/backend/web/e2e/ops/compose (+ci-postgres if URL); excludes engine/replay/audits/images
 
 # Format, clippy (-D warnings), web typecheck + oxlint (warnings fail)
 make lint

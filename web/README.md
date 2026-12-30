@@ -28,10 +28,12 @@ root, `make lint` runs Rust fmt/clippy plus web typecheck and lint, `make test`
 runs workspace tests, validators, harness and web typecheck/lint/Vitest/build
 (excluding Rust fmt/clippy, content determinism, E2E and long harness/perf),
 and `make check` adds content determinism plus both compose config validations
-as a fast local subset (excludes E2E). Local CI parity targets are `make
-ci-web` (typecheck, lint, single `test:coverage` run, build, bundle budget),
-`make ci-e2e` (Playwright) and `make ci-meta`/`make ci-docs`; `make ci-full`
-runs everything sequentially (long).
+as a fast local subset (excludes E2E). Local CI helper targets are `make
+ci-web` (typecheck, lint, single `test:coverage` run, build, bundle budget;
+no npm audit), `make ci-e2e` (Playwright) and `make ci-meta`/`make ci-docs`;
+`make ci-full` runs the broader local pass sequentially (long; excludes
+`rust-engine` fuzz/invariants, replay matrix, audits and image builds — see
+[`../docs/DEVELOPMENT.md`](../docs/DEVELOPMENT.md)).
 
 CI (`.github/workflows/ci.yml`) is path-aware: changes under `web/` select
 the `web` job (sparse `web` + `docs` checkout, `npm ci`, conditional

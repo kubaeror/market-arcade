@@ -209,15 +209,15 @@ From the repository root:
 | `make build` | Release Rust workspace build + web production build. |
 | `make harness` / `make harness-long` | Short CI harness (1 game day per difficulty, release) / long balance harness (2 simulated weeks per difficulty, release). |
 | `make perf` | Release performance benchmark (ignored test, snapshot/catch-up/x1000). |
-| `make ci-meta` | Mirrors CI `meta`: classifier/workflow-pin/docs script tests, `check-workflow-pins.mjs`, link/anchor + make-target checks, `actionlint` when installed (otherwise prints an instruction), YAML parse when PyYAML is available. |
+| `make ci-meta` | Mirrors CI `meta`: classifier/workflow-pin/docs/server-feature-guard script tests, `check-workflow-pins.mjs`, link/anchor + make-target checks, `actionlint` when installed (otherwise prints an instruction), YAML parse when PyYAML is available. |
 | `make ci-docs` | Mirrors CI `docs`: `check-docs-links.mjs` + `check-doc-targets.mjs`. |
-| `make ci-backend` | Mirrors `rust-lint` + `rust-tests` + `rust-engine` + `rust-data` (long): fmt, workspace/server/runtime-if-present clippy, server tests with `test-helpers`, workspace-minus-server tests, data validators including PriceBook, content/games determinism, release short harness. No Postgres/replay/E2E/long release soaks. |
-| `make ci-web` | Mirrors CI `web`: `typecheck`, `lint`, single `test:coverage` run, `build`, `bundle:check` in `web/`. |
+| `make ci-backend` | Long backend checks for `rust-lint` + `rust-tests` style + `rust-data` (not a full mirror): fmt, workspace/server/runtime-if-present clippy, server tests (`--features test-helpers` only when declared in `crates/server/Cargo.toml`, else plain), workspace-minus-server tests, data validators including PriceBook, content/games determinism, release short harness. Excludes `rust-engine` (`fuzz_mutation`, `full_sim_invariants`), replay matrix/compare, `audit-rust`/`audit-web`, Postgres, E2E and image builds. Run missing gates manually (see below). |
+| `make ci-web` | CI `web` equivalents: `typecheck`, `lint`, single `test:coverage` run, `build`, `bundle:check` in `web/`. Does not run npm audit (`audit-web`); run `npm --prefix web audit --package-lock-only --omit=dev --audit-level=high` manually. |
 | `make ci-e2e` | Mirrors CI `e2e`: `npm --prefix web run e2e` (Chromium must be installed; long). |
-| `make ci-postgres` | Requires `TEST_DATABASE_URL` (dedicated disposable DB); runs `postgres_store`, `postgres_bootstrap`, `postgres_single_writer` sequentially (`--test-threads=1` for single writer). |
+| `make ci-postgres` | Mirrors CI `postgres`: requires `TEST_DATABASE_URL` (dedicated disposable DB); runs `postgres_store`, `postgres_bootstrap`, `postgres_single_writer` sequentially (`--test-threads=1` for single writer). |
 | `make ci-ops` | Mirrors CI `ops-scripts` (same tests as `make test-scripts`). |
 | `make ci-compose` | Mirrors CI `compose`: validates `compose.yaml` and `compose.coolify.yaml` with dummy env values. |
-| `make ci-full` | Sequential full local PR-CI parity: `ci-meta`, `ci-docs`, `ci-backend`, `ci-web`, `ci-e2e`, `ci-postgres` (only when `TEST_DATABASE_URL` is set), `ci-ops`, `ci-compose`. Long; run in background/log. |
+| `make ci-full` | Broad local CI pass (long; not full parity): `ci-meta`, `ci-docs`, `ci-backend`, `ci-web`, `ci-e2e`, `ci-postgres` (only when `TEST_DATABASE_URL` is set), `ci-ops`, `ci-compose`. Excludes `rust-engine` (`fuzz_mutation`, `full_sim_invariants`), `replay-matrix`/`replay-compare` (multi-OS), `audit-rust`/`audit-web`, and image builds/Trivy; run missing gates manually (see below). |
 | `make ci-plan BASE=origin/main` | Runs the path-aware classifier on the local diff `BASE...HEAD` and prints the selected suites as JSON. |
 
 Useful targeted commands:
@@ -267,16 +267,27 @@ trigger.
 - **Backend (`crates/**`, `data/**`):** selected Rust jobs run; `make
   ci-backend` covers lint, targeted tests, validators (including
   `validate-pricebook`), determinism and the short harness (long; excludes
-  Postgres/replay/E2E). Add `TEST_DATABASE_URL=... make ci-postgres` for the
-  three PostgreSQL integration tests.
+  `rust-engine` `fuzz_mutation`/`full_sim_invariants`, replay matrix/compare,
+  audits, Postgres and E2E). Run missing gates manually when relevant: `make
+  full-sim-invariants`, `cargo test --locked -p engine --test fuzz_mutation --
+  --nocapture`, `cargo audit`. Add `TEST_DATABASE_URL=... make ci-postgres`
+  for the three PostgreSQL integration tests.
 - **Web (`web/**`):** CI runs `web` + `e2e` (+ `audit-web` and `image-web` when
   applicable); locally `make ci-web` and `make ci-e2e` (requires Chromium).
+  `make ci-web` does not run npm audit; use `npm --prefix web audit
+  --package-lock-only --omit=dev --audit-level=high` when auditing.
 - **Images/compose (`Dockerfile`, `db/**`, compose files, `.dockerignore`):**
   CI runs `compose`/related checks and path-aware `images.yml` PR builds; use
-  `make ci-compose` and inspect the `pr-build-*` jobs.
-- **Everything / full parity:** `make ci-full` mirrors all PR jobs sequentially
-  (long; run in the background with a log); it skips `ci-postgres` unless
-  `TEST_DATABASE_URL` is set. Nightly-only long checks are not in `ci-full`.
+  `make ci-compose` and inspect the `pr-build-*` jobs (image builds/Trivy are
+  not run locally by `ci-*`).
+- **Everything / broad local pass:** `make ci-full` runs meta/docs/backend/
+  web/e2e/ops/compose sequentially (+ `ci-postgres` only when
+  `TEST_DATABASE_URL` is set; long, run in the background with a log). It is
+  not full CI parity: it excludes `rust-engine` (`fuzz_mutation`,
+  `full_sim_invariants`), `replay-matrix`/`replay-compare` (multi-OS),
+  `audit-rust`/`audit-web`, and image builds/Trivy; run those manually (see
+  commands above/below) when relevant. Nightly-only long checks are not in
+  `ci-full`.
 - **UI/E2E changes and before merge when Playwright may be affected:** run
   `make e2e` or `make ci-e2e` (CI runs it in its path-aware `e2e` job, not an
   optional/continue-on-error job).
