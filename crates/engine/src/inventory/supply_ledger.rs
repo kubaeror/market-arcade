@@ -27,7 +27,7 @@ use serde::{Deserialize, Serialize};
 use crate::error::WorldError;
 use crate::vault::state::{HOUSE_RETAIL_ACTOR, HOUSE_TRADE_DESK_ACTOR, HOUSE_TREASURY_ACTOR};
 use crate::vault::supply::SupplyTier;
-use crate::vault::virtual_stock::virtual_base_stock_with_tier_for_category;
+use crate::vault::virtual_stock::virtual_base_stock_with_profile;
 use crate::world::World;
 
 /// Format version of the persisted supply ledger counters.
@@ -1177,9 +1177,9 @@ impl SupplyLedger {
     /// (for example a `PriceBook` supply-tier rotation/growth), and is a no-op
     /// when all derived values match.
     ///
-    /// The baseline quantity reuses
-    /// [`virtual_base_stock_with_tier_for_category`] from virtual stock supply
-    /// tiers/config helpers. It is a deterministic capacity/plan record only:
+    /// The baseline quantity reuses [`virtual_base_stock_with_profile`] from
+    /// the shared price/rarity-aware virtual stock model. It is a
+    /// deterministic capacity/plan record only:
     /// it NEVER increments `minted_units`, owner buckets, live units or unique
     /// registry entries, and never materializes per-SKU inventory. T41b
     /// materializes planned units via `record_mint`/transfer when stock is
@@ -1188,6 +1188,7 @@ impl SupplyLedger {
     /// # Errors
     ///
     /// Returns [`SupplyLedgerError`] on empty SKU.
+    #[allow(clippy::too_many_arguments)]
     pub fn ensure_lazy_house_baseline(
         &mut self,
         rules: &VaultConfig,
@@ -1195,6 +1196,8 @@ impl SupplyLedger {
         sku: &str,
         stackable: bool,
         category: &str,
+        price_cents: i64,
+        rarity_tier: i64,
         supply_tier: Option<SupplyTier>,
     ) -> Result<u64, SupplyLedgerError> {
         if sku.trim().is_empty() {
@@ -1202,12 +1205,14 @@ impl SupplyLedger {
                 "SKU id must not be empty".to_string(),
             ));
         }
-        let baseline = virtual_base_stock_with_tier_for_category(
+        let baseline = virtual_base_stock_with_profile(
             seed,
             rules,
             sku,
             stackable,
             category,
+            price_cents,
+            rarity_tier,
             supply_tier,
         )
         .max(1);
@@ -1439,6 +1444,9 @@ impl World {
             return Err(WorldError::InvalidSku(sku.to_string()));
         };
         let supply_tier = self.vault_supply_tier(sku);
+        let price_cents =
+            crate::vault::virtual_stock::effective_reference_price_cents(&self.market, sku, &meta);
+        let rarity_tier = self.catalog.sku_rarity_tier(&meta);
         self.supply_ledger
             .ensure_lazy_house_baseline(
                 &self.rules.vault,
@@ -1446,6 +1454,8 @@ impl World {
                 sku,
                 meta.stackable,
                 &meta.category,
+                price_cents,
+                rarity_tier,
                 supply_tier,
             )
             .map_err(WorldError::from)

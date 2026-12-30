@@ -4197,15 +4197,21 @@ are not Upgrader stakes/targets or game favorites.
   virtual/large-catalog mode unit caps scale with category SKU growth, FVM caps
   additionally scale with the category reference-price level (including live
   `PriceBook` medians), and share caps scale with SKU growth under an 80% ceiling.
-  Virtual baseline stock is deterministic from the seed/SKU ranges, or from the
-  applied `PriceBook` supply tier when mapped (unique tiers 1/2/3/4/6/10 units
-  and stackable tiers 1/4/8/16/36/80 units; sticker stackables use the deeper
-  category-aware `200/400/800/1600/3200/6400` tiers, and unmapped sticker
-  stackables use a deterministic `200..=800` fallback with fallback target
-  baseline + 1 so their initial intake state stays `Open`; tier 0 is never
-  restocked by campaigns/events. Other unmapped SKUs keep the seed-range
-  fallback and configured catalog-tier target). Curated worlds below the
-  6,000-SKU threshold keep eager stock unchanged.
+  Virtual baseline stock is deterministic from the shared price/rarity-aware
+  effective supply model: mapped `PriceBook` tiers use sticker
+  `[0,8,24,64,160,400]`, other stackable `[0,4,8,16,36,80]` and unique
+  `[0,2,3,4,6,10]` tables, capped for tiers `>= 1` by effective reference price
+  (`>= $1,000` -> 1, `>= $100` -> 2, `>= $10` -> 8, `>= $1` -> 40, `< $1`
+  uncapped) and non-sticker rarity (`R >= 6` -> 4, `R == 5` -> 6); tier 0 is a
+  zero-stock finite floor (`target 1`, `soft 1`, `hard 2`) with no
+  campaign/event restock. Unmapped rows use deterministic fallback ranges
+  (`1..=6` unique, `10..=60` stackable/sticker), the same caps and target
+  `effective + 1`; `S* = max(1, effective + 1)` everywhere so initial derived
+  intake stays `Open`. Curated worlds below the 6,000-SKU threshold use the
+  same eager fallback/cap/target rules; sticker category caps are calibrated to
+  the new scale (`5000` units, `800,000` cents FVM, `4000` bps share defaults,
+  scaling virtually to a ~727k-unit cap, ~$2.24M reference-FVM cap and 80%
+  share ceiling). Legacy snapshots require a fresh seed-730 reset.
   Generated unique floats (seeded stock, virtual offers, container opens,
   seeded venue/partner/quiet/market-maker books, campaigns/booms and
   rewards/trade-desk items) use the shared engine deterministic generator:
@@ -4267,9 +4273,10 @@ are not Upgrader stakes/targets or game favorites.
   `AttentionSignal` `vault_overflow` on FULL. Buyback availability errors are
   typed: `409 vault_intake_full`, `409 vault_quota_exceeded`,
   `409 vault_reserve_low`, `409 vault_buyback_suspended`.
-- **Target stock `S*`:** base target by liquidity tier × smoothed
-  `demand_score_bps`, exposed as `target_units_micro`; `soft_cap_units` and
-  `hard_cap_units` derive from `k_soft_bps`/`k_hard_bps`. The meta tick
+- **Target stock `S*`:** base target `max(1, effective_baseline + 1)` ×
+  smoothed `demand_score_bps`, exposed as `target_units_micro`;
+  `soft_cap_units` and `hard_cap_units` derive from `k_soft_bps`/`k_hard_bps`.
+  The meta tick
   mean-reverts popularity maps (`category_bps`, `collection_bps`,
   `family_bps`, `weapon_bps`), folds pending MIB attention/demand signals and
   smooths per-SKU demand. Category caps include unit, FVM and house-capital

@@ -272,49 +272,62 @@ Book derives baseline supply on demand instead of materializing house stock.
 When a `PriceBook` is applied, each resolved catalog SKU gets a compact
 `SupplyTier` from its mapped row's real active listing `quantity`:
 
-| Tier | `quantity` | Name | Unique baseline (`base_units(false)`) | Stackable baseline (`base_units(true)`) |
-| --- | --- | --- | ---: | ---: |
-| 0 | `0` (suggested-only/unavailable/no live listing) | `Finite` | 1 | 1 |
-| 1 | `1..=5` | `Scarce` | 2 | 4 |
-| 2 | `6..=20` | `Thin` | 3 | 8 |
-| 3 | `21..=100` | `Moderate` | 4 | 16 |
-| 4 | `101..=500` | `Deep` | 6 | 36 |
-| 5 | `501+` | `Abundant` | 10 | 80 |
+| Tier | `quantity` | Name | Sticker stackable | Other stackable | Unique |
+| --- | --- | --- | ---: | ---: | ---: |
+| 0 | `0` (suggested-only/unavailable/no live listing) | `Finite` | 0 | 0 | 0 |
+| 1 | `1..=5` | `Scarce` | 8 | 4 | 2 |
+| 2 | `6..=20` | `Thin` | 24 | 8 | 3 |
+| 3 | `21..=100` | `Moderate` | 64 | 16 | 4 |
+| 4 | `101..=500` | `Deep` | 160 | 36 | 6 |
+| 5 | `501+` | `Abundant` | 400 | 80 | 10 |
 
-Sticker stackables use a deeper category-aware stackable table
-(`200, 400, 800, 1,600, 3,200, 6,400` units for tiers `0..=5`); unique
-tiers and every other stackable category keep the table above.
+Tiers `>= 1` are additionally capped by the effective reference price `P`
+(live `PriceBook` median when applied/live-valid, else catalog heuristic) and,
+for non-stickers, rarity `R`:
 
-- **Virtual stock/target:** mapped SKUs use the fixed tier baseline count as
-  their virtual stock and a tier target `S* = baseline + 1` units (so the
-  initial derived intake state is `Open` with a mild scarcity price signal).
-  Virtual offer pools for unique SKUs are generated with exactly the tier
-  baseline count; stack purchases/checkout, buyback, intake soft/hard caps,
-  category unit/FVM/share caps, tick target smoothing and quotes all read the
-  same tier-derived stock/target. Higher tiers provide deeper virtual supply;
-  tier 0 is a finite floor with no campaign or event restock in virtual mode
-  (promo campaign restock is a no-op; boom supply waves and capsule-flood
-  events skip finite tier-0 SKUs).
+- Price cap: `P >= $1,000` -> 1 unit; `P >= $100` -> 2; `P >= $10` -> 8;
+  `P >= $1` -> 40; `P < $1` -> uncapped (table governs).
+- Rarity cap (non-sticker only): `R >= 6` -> max 4 units; `R == 5` -> max 6;
+  stickers are excluded because all stickers are high rarity.
+- Effective baseline = `min(table[class][tier], price_cap, rarity_cap)`, with
+  tier 0 always `0` (finite zero-stock floor). Target is
+  `S* = max(1, effective_baseline + 1)`.
+
+- **Virtual stock/target:** mapped SKUs use the effective baseline above as
+  their virtual stock and target `S* = effective_baseline + 1` units (so the
+  initial derived intake state is `Open` with a mild scarcity price signal;
+  tier 0 has stock 0, target 1, soft 1, hard 2 and accepts buybacks). Virtual
+  offer pools for unique SKUs are generated with exactly the effective baseline
+  count; stack purchases/checkout, buyback, intake soft/hard caps, category
+  unit/FVM/share caps, tick target smoothing and quotes all read the same
+  shared effective model. Tier 0 is a finite floor with no campaign or event
+  restock in virtual mode (promo campaign restock is a no-op; boom supply waves
+  and capsule-flood events skip finite tier-0 SKUs).
 - **Fallback:** catalog SKUs without a `market_hash_name` or matching
-  `(market_hash_name, phase?)` row keep the existing deterministic seed-derived
-  ranges (`1..=6` unique / `10..=60` stackable) and catalog liquidity target;
-  unmapped sticker stackables use category-aware fallback stock `200..=800`
-  and target `fallback baseline + 1` (never catalog-tier `6..24`, so they stay
-  `Open`); a rotated artifact that drops rows reverts those SKUs to the same
+  `(market_hash_name, phase?)` row keep deterministic seed-derived raw ranges
+  (`1..=6` unique / `10..=60` other stackable and sticker stackables), apply
+  the same price and rarity caps, and use target `effective + 1` so they stay
+  `Open`. A rotated artifact that drops rows reverts those SKUs to the same
   deterministic fallback.
-- **Curated:** worlds below the 6,000-SKU threshold never use PriceBook virtual
-  stock; tier metadata may be persisted for diagnostics but curated eager stock
-  otherwise follows config seeding. Curated sticker stackables use the same
-  category-aware `200..=800` stock and `baseline + 1` target with the raised
-  sticker category caps (`100000` units, `80,000,000` cents FVM, `15000` bps
-  relaxed share cap).
+- **Curated:** worlds below the 6,000-SKU threshold do not use lazy virtual
+  stock, but their eager seeding uses the same fallback ranges, price/rarity
+  caps and `effective + 1` targets; tier metadata may still be persisted for
+  diagnostics. Category caps in config/domain/importer defaults were
+  recalibrated with the smaller sticker scale: stickers use `5000` units,
+  `800,000` cents ($8,000) FVM and `4000` bps house-share caps (virtual scaling
+  raises these to a ~727k-unit cap, ~$2.24M reference-FVM cap and the active
+  80% share ceiling).
 - **Safety:** virtual supply is never cash; existing category caps,
   buyback guards/reserve margins and hard caps remain enforced. Tiered stock
-  is deterministic per `(seed, sku, tier, stackable)`, persisted in the
-  snapshot, and survives restart/hydration/catch-up identically.
-- **Rotation reconciliation:** re-applying a changed artifact reconciles every
-  touched virtual SKU whose effective baseline changed instead of leaving
-  stale absolute overrides or sold-slot counts:
+  is deterministic per `(seed, sku, tier, stackable, category, price, rarity)`,
+  persisted in the snapshot, and survives restart/hydration/catch-up
+  identically. Existing legacy snapshots require a fresh seed-730 reset rather
+  than a stock migration.
+- **Rotation reconciliation:** re-applying a changed artifact captures the old
+  supply tiers and old effective reference prices/references before seeds are
+  overwritten, then reconciles every touched virtual SKU whose effective
+  baseline changed instead of leaving stale absolute overrides or sold-slot
+  counts:
   - concrete house-owned stock (buybacks / event supply) is preserved;
   - stackable virtual sales persist cumulative `SkuVaultState::virtual_sold_units`
     (updated by every virtual stack checkout and derived once from the old
@@ -339,10 +352,10 @@ tiers and every other stackable category keep the table above.
   (`tier_0`..`tier_5` plus `total` mapped SKUs), zeroed when no PriceBook was
   applied in the current world.
 - **Indicative depth:** persisted supply tiers also contribute the
-  `market_maker.supply_tier_spread_bps[tier]` spread penalty and tier baseline
-  level quantities to the display-only `indicative_book` on Market detail and
-  `/book` (unmapped SKUs fall back to catalog liquidity); no tier metadata is
-  mutated by indicative reads.
+  `market_maker.supply_tier_spread_bps[tier]` spread penalty and shared
+  effective baseline quantities to the display-only `indicative_book` on Market
+  detail and `/book` (unmapped/curated SKUs use the same price/rarity-capped
+  fallback); no tier metadata is mutated by indicative reads.
 - **Backed MM venue (MM-2):** in large virtual-stock worlds the backed
   `market_maker_core` venue uses the same indicative spread/tier/confidence/
   volatility anchor for its real resting limit quotes. Applying or rotating a

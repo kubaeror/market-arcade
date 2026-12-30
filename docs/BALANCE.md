@@ -91,6 +91,20 @@ values are integer cents/bps/micros.
   basis, edition-specific SKUs), promo-aware buy caps, budget/position limits,
   purchase locks and fee-aware relist targets; promo/cashout loops stay
   impossible because overpaying above the cash-out cap is rejected.
+- VAULT730 virtual supply is price/rarity-aware: mapped `PriceBook` listing
+  tiers use sticker `[0,8,24,64,160,400]`, other stackable
+  `[0,4,8,16,36,80]` and unique `[0,2,3,4,6,10]` tables capped by effective
+  reference price (`>= $1k` -> 1, `>= $100` -> 2, `>= $10` -> 8, `>= $1` ->
+  40, `< $1` uncapped) and non-sticker rarity (`R>=6` -> 4, `R=5` -> 6);
+  tier 0 is a zero-stock finite floor (`target 1`, `soft 1`, `hard 2`).
+  Unmapped/curated fallback ranges are `1..=6` unique and `10..=60`
+  stackable/sticker with the same caps and target `max(1, effective + 1)`.
+  Full-catalog seed-730 production scale is ~462.6k units / ~$4.81M reference
+  FVM (~321.3k sticker units / ~$1.07M), replacing the old 10.2M-unit /
+  $168M sticker-heavy stock. Sticker category caps are recalibrated to `5000`
+  units / `800,000` cents FVM / `4000` bps share defaults (virtual scaling
+  raises them to ~727k units, ~$2.24M FVM and the 80% share ceiling). Rollout
+  uses a fresh seed-730 world reset; legacy snapshots are not migrated.
 - Unboxer/alchemist specialist paths open only inside EV thresholds adjusted
   by `PriceBook` supply tier/confidence (tier-0 finite supply raises the bar,
   caps opens and demands deeper specialist discounts; Scarce/Thin tiers add

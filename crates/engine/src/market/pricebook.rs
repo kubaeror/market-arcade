@@ -8,7 +8,8 @@
 //! using the live median. `suggested_price_cents` is never treated as a live
 //! reference. Missing, illiquid or unavailable rows fall back to the
 //! existing catalog heuristic/reference. Every resolved row also records a
-//! compact deterministic virtual supply tier derived from its quantity.
+//! compact deterministic virtual supply tier derived from its quantity, whose
+//! effective baseline stock is further capped by reference price and rarity.
 
 use std::collections::BTreeMap;
 
@@ -322,6 +323,14 @@ impl crate::world::World {
         }
 
         let previous_references = self.market.pricebook_references.clone();
+        // Effective reference prices before this artifact is installed, needed
+        // to derive old price-aware virtual baselines during reconciliation.
+        let old_effective_references: BTreeMap<String, i64> = self
+            .market
+            .seeds
+            .iter()
+            .map(|(sku, seed)| (sku.clone(), seed.seed_price_cents))
+            .collect();
 
         // Reset derived seeds to catalog heuristics, then overlay applied
         // live references. This keeps hydration/bootstrap idempotent and
@@ -383,7 +392,10 @@ impl crate::world::World {
             // targets/intake states and recompute aggregate category states
             // deterministically so quotes and guards immediately reflect the
             // applied artifact.
-            self.reconcile_virtual_supply_after_pricebook_apply(&old_supply_tiers)?;
+            self.reconcile_virtual_supply_after_pricebook_apply(
+                &old_supply_tiers,
+                &old_effective_references,
+            )?;
             let statuses = self.vault_all_category_statuses();
             self.vault.category_states = statuses
                 .into_iter()

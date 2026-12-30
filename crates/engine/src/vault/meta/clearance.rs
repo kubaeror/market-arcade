@@ -162,7 +162,12 @@ impl crate::world::World {
                         sku,
                         meta.stackable,
                         &meta.category,
-                        &meta.liquidity_tier,
+                        crate::vault::virtual_stock::effective_reference_price_cents(
+                            &self.market,
+                            sku,
+                            meta,
+                        ),
+                        self.catalog.sku_rarity_tier(meta),
                         self.vault_supply_tier(sku),
                     )
                 },

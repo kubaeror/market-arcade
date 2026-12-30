@@ -353,7 +353,9 @@ fn otc_negotiated_sell_band_preserves_cooling_headroom_within_cap() {
         profile.balances.market_cents = 5_000_000;
     }
     unlock(&mut world, &alice, ContactId::MaraVoss, 3);
-    let promo = create_promo(&mut world, sku, 5_000, 60, 2);
+    // Keep the promo allocation above the available stock so bot promo buying
+    // under the lower price-aware stock scale cannot exhaust it before expiry.
+    let promo = create_promo(&mut world, sku, 5_000, 200, 2);
     let (cost, sale) = buy_stack(&mut world, &alice, sku, 40);
     assert_eq!(cost, sale.saturating_mul(40));
     // This test isolates the promo-aware cooling ramp from the permanent A-1
@@ -577,7 +579,7 @@ fn promo_market_otc_and_quiet_resale_not_profitable_active_and_after_expiry() {
             bot.focus_skus = vec![sku.to_string()];
         }
     }
-    let promo = create_promo(&mut world, sku, 5_000, 60, 2);
+    let promo = create_promo(&mut world, sku, 5_000, 200, 2);
     let (cost, sale) = buy_stack(&mut world, &alice, sku, 40);
     assert_eq!(cost, sale.saturating_mul(40));
     advance_ticks_by(&mut world, 16);

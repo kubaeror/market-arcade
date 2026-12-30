@@ -1112,6 +1112,14 @@ impl CatalogIndex {
         self.rarity_tiers.get(rarity).copied()
     }
 
+    /// Rarity tier for one SKU metadata entry (`0` when unknown).
+    #[must_use]
+    pub fn sku_rarity_tier(&self, meta: &SkuMeta) -> i64 {
+        self.rarity_tier(&meta.rarity)
+            .or_else(|| domain::catalog::rarity_tier(&meta.rarity))
+            .unwrap_or(0)
+    }
+
     /// Category display name lookup.
     #[must_use]
     pub fn category_name(&self, category: &str) -> Option<&str> {

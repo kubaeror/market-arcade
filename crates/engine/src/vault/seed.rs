@@ -8,11 +8,11 @@ use crate::error::WorldError;
 use crate::util::fnv1a;
 use crate::vault::floats::draw_unique_float_attributes;
 use crate::vault::state::{HOUSE_RETAIL_ACTOR, IntakeState, SkuVaultState};
-use crate::vault::supply::STICKER_CATEGORY;
-use crate::vault::unique::sku_is_floatless_unique;
-use crate::vault::virtual_stock::{
-    target_units_micro_for_sku, virtual_base_stock_with_tier_for_category,
+use crate::vault::supply::{
+    STICKER_CATEGORY, STICKER_STACKABLE_FALLBACK_RANGE, fallback_effective_units,
 };
+use crate::vault::unique::sku_is_floatless_unique;
+use crate::vault::virtual_stock::target_units_micro_for_sku;
 
 fn range_pick(low: u64, high: u64, rng: &mut StreamRng) -> u64 {
     let lo = low.min(high);
@@ -127,23 +127,18 @@ pub fn seed_initial_vault(
             continue;
         }
         let mut rng = StreamRng::derive(world.seed, "vault_seed", fnv1a(sku.as_bytes()));
+        let price_cents = meta.seed_price_cents.max(1);
+        let rarity_tier = world.catalog.sku_rarity_tier(&meta);
         let mut stock = 0u64;
         if meta.stackable {
-            let qty = if meta.category == STICKER_CATEGORY {
-                virtual_base_stock_with_tier_for_category(
-                    world.seed,
-                    &world.rules.vault,
-                    sku,
-                    true,
-                    &meta.category,
-                    None,
-                )
-                .max(1)
+            let (low, high) = if meta.category == STICKER_CATEGORY {
+                STICKER_STACKABLE_FALLBACK_RANGE
             } else {
-                range_pick(stack_range.0, stack_range.1, &mut rng).max(1)
+                stack_range
             };
-            let seed_price = meta.seed_price_cents.max(1);
-            let basis = i64::try_from(qty).unwrap_or(1).saturating_mul(seed_price);
+            let raw = range_pick(low, high, &mut rng).max(1);
+            let qty = fallback_effective_units(raw, true, &meta.category, price_cents, rarity_tier);
+            let basis = i64::try_from(qty).unwrap_or(1).saturating_mul(price_cents);
             world.mint_stack(
                 HOUSE_RETAIL_ACTOR,
                 sku,
@@ -155,7 +150,15 @@ pub fn seed_initial_vault(
             )?;
             stock = qty;
         } else {
-            let count = range_pick(unique_range.0, unique_range.1, &mut rng).max(1);
+            let raw_count = range_pick(unique_range.0, unique_range.1, &mut rng).max(1);
+            let count = fallback_effective_units(
+                raw_count,
+                false,
+                &meta.category,
+                price_cents,
+                rarity_tier,
+            )
+            .max(1);
             let floatless = sku_is_floatless_unique(&meta);
             let mut seen_attrs = std::collections::BTreeSet::new();
             for _ in 0..count {
@@ -172,7 +175,7 @@ pub fn seed_initial_vault(
                     seen_attrs.insert(attrs);
                     attrs
                 };
-                let cost = meta.seed_price_cents.max(1);
+                let cost = price_cents;
                 let id = world.mint_instance(
                     HOUSE_RETAIL_ACTOR,
                     sku,
@@ -200,7 +203,8 @@ pub fn seed_initial_vault(
             sku,
             meta.stackable,
             &meta.category,
-            &meta.liquidity_tier,
+            price_cents,
+            rarity_tier,
             None,
         );
         let mut state = SkuVaultState {

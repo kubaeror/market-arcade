@@ -17,7 +17,7 @@ use engine::inventory::supply_ledger::{
 };
 use engine::inventory::{MoveInventoryRequest, StackMoveRequest};
 use engine::vault::virtual_stock::{
-    parse_virtual_instance_id, virtual_base_stock_with_tier_for_category, virtual_instance_id,
+    parse_virtual_instance_id, virtual_base_stock_with_profile, virtual_instance_id,
     virtual_offer_pool,
 };
 use engine::vault::{
@@ -350,16 +350,18 @@ fn lazy_house_baseline_is_deterministic_idempotent_and_recorded() {
     let rules = world.rules.vault.clone();
     let mut ledger = SupplyLedger::default();
 
-    let expected = virtual_base_stock_with_tier_for_category(
+    let expected = virtual_base_stock_with_profile(
         730,
         &rules,
         "lazy_stack_sku",
         true,
         "stickers",
+        0,
+        0,
         None,
     );
     let issued = ledger
-        .ensure_lazy_house_baseline(&rules, 730, "lazy_stack_sku", true, "stickers", None)
+        .ensure_lazy_house_baseline(&rules, 730, "lazy_stack_sku", true, "stickers", 0, 0, None)
         .expect("lazy baseline");
     assert_eq!(issued, expected);
     assert!(issued > 0);
@@ -379,7 +381,7 @@ fn lazy_house_baseline_is_deterministic_idempotent_and_recorded() {
 
     let before = ledger.clone();
     let issued_again = ledger
-        .ensure_lazy_house_baseline(&rules, 730, "lazy_stack_sku", true, "stickers", None)
+        .ensure_lazy_house_baseline(&rules, 730, "lazy_stack_sku", true, "stickers", 0, 0, None)
         .expect("idempotent lazy baseline");
     assert_eq!(issued_again, expected);
     assert_eq!(ledger, before, "lazy baseline plan must be idempotent");
@@ -393,10 +395,12 @@ fn lazy_house_baseline_is_deterministic_idempotent_and_recorded() {
             "lazy_stack_sku",
             true,
             "stickers",
+            0,
+            0,
             Some(SupplyTier::Abundant),
         )
         .expect("changed tier updates baseline plan");
-    let expected_updated = SupplyTier::Abundant.base_units_for_category(true, "stickers");
+    let expected_updated = SupplyTier::Abundant.effective_base_units(true, "stickers", 0, 0);
     assert_eq!(updated_plan, expected_updated);
     assert_ne!(updated_plan, expected);
     let updated = ledger.sku_supply("lazy_stack_sku").expect("updated sku");
@@ -420,6 +424,8 @@ fn lazy_house_baseline_is_deterministic_idempotent_and_recorded() {
                 "lazy_stack_sku",
                 true,
                 "stickers",
+                0,
+                0,
                 Some(SupplyTier::Abundant),
             )
             .expect("same tier idempotent"),
@@ -427,7 +433,7 @@ fn lazy_house_baseline_is_deterministic_idempotent_and_recorded() {
     );
     assert_eq!(ledger, after_update);
 
-    let expected_mapped = SupplyTier::Deep.base_units_for_category(true, "stickers");
+    let expected_mapped = SupplyTier::Deep.effective_base_units(true, "stickers", 0, 0);
     let issued_mapped = ledger
         .ensure_lazy_house_baseline(
             &rules,
@@ -435,6 +441,8 @@ fn lazy_house_baseline_is_deterministic_idempotent_and_recorded() {
             "lazy_mapped_sku",
             true,
             "stickers",
+            0,
+            0,
             Some(SupplyTier::Deep),
         )
         .expect("mapped tier lazy baseline");
@@ -444,16 +452,18 @@ fn lazy_house_baseline_is_deterministic_idempotent_and_recorded() {
     assert_eq!(mapped.minted_units, 0);
     assert_eq!(mapped.lazy_house_issued_units, expected_mapped);
 
-    let expected_unique = virtual_base_stock_with_tier_for_category(
+    let expected_unique = virtual_base_stock_with_profile(
         730,
         &rules,
         "lazy_unique_sku",
         false,
         "rifles",
+        0,
+        0,
         None,
     );
     let issued_unique = ledger
-        .ensure_lazy_house_baseline(&rules, 730, "lazy_unique_sku", false, "rifles", None)
+        .ensure_lazy_house_baseline(&rules, 730, "lazy_unique_sku", false, "rifles", 0, 0, None)
         .expect("unique lazy baseline plan");
     assert_eq!(issued_unique, expected_unique.max(1));
     let unique_plan = ledger.sku_supply("lazy_unique_sku").expect("unique plan");
@@ -1249,10 +1259,19 @@ fn virtual_offer_pool_generates_slots_above_255() {
                 && world.is_sku_retail_sellable(&sku.id)
                 && meta.min_float_micro.is_some()
                 && meta.max_float_micro.is_some()
+                && world.catalog.sku_rarity_tier(meta) <= 4
         })
         .expect("unique float sku")
         .id
         .clone();
+    // Keep the unique outside the price-cap bands (< $1) so the 301-unit
+    // fallback range can materialize slots above 255.
+    world
+        .market
+        .seeds
+        .get_mut(&unique_sku)
+        .expect("unique seed")
+        .seed_price_cents = 50;
     let offers = virtual_offer_pool(&world, &unique_sku);
     assert_eq!(offers.len(), 301);
     let ids: BTreeSet<&str> = offers.iter().map(|offer| offer.id.as_str()).collect();

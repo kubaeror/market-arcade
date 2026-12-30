@@ -482,7 +482,8 @@ impl World {
         let hi = feat_hi.min(cfg_hi).max(lo);
         // Never truncate a campaign below the configured/template featured
         // minimum just to squeeze into a tight promo cap.
-        if available_slots < usize::try_from(lo).unwrap_or(usize::MAX) {
+        let lo_usize = usize::try_from(lo).unwrap_or(1).max(1);
+        if available_slots < lo_usize {
             return None;
         }
         let serial = self.vault.next_campaign_serial;
@@ -500,7 +501,23 @@ impl World {
         let (mut probe, collection) = if let Some(baseline) = baseline {
             let (mut probe, collections) =
                 self.template_candidates_virtual(template, None, excluded_skus, now_ms, baseline);
-            let collection = Self::resolve_campaign_collection(template, &mut rng, &collections);
+            let valid_collections: BTreeSet<&str> = collections
+                .into_iter()
+                .filter(|collection| {
+                    probe
+                        .iter()
+                        .filter(|sku| {
+                            baseline
+                                .sku_baseline(sku)
+                                .and_then(|entry| entry.collection.as_deref())
+                                == Some(*collection)
+                        })
+                        .count()
+                        >= lo_usize
+                })
+                .collect();
+            let collection =
+                Self::resolve_campaign_collection(template, &mut rng, &valid_collections);
             if let Some(collection) = collection.as_deref() {
                 probe.retain(|sku| {
                     baseline
@@ -517,7 +534,23 @@ impl World {
                 excluded_skus,
                 now_ms,
             );
-            let collection = Self::resolve_campaign_collection(template, &mut rng, &collections);
+            let valid_collections: BTreeSet<&str> = collections
+                .into_iter()
+                .filter(|collection| {
+                    probe
+                        .iter()
+                        .filter(|sku| {
+                            self.catalog
+                                .sku(sku)
+                                .and_then(|meta| meta.collection.as_deref())
+                                == Some(*collection)
+                        })
+                        .count()
+                        >= lo_usize
+                })
+                .collect();
+            let collection =
+                Self::resolve_campaign_collection(template, &mut rng, &valid_collections);
             let probe = if let Some(collection) = collection.as_deref() {
                 self.template_candidates_with_collections_catalog(
                     template,
@@ -537,7 +570,6 @@ impl World {
         let rolled = usize::try_from(roll_range(&mut rng, lo, hi))
             .unwrap_or(4)
             .max(1);
-        let lo_usize = usize::try_from(lo).unwrap_or(1).max(1);
         if probe.len() < lo_usize {
             return None;
         }

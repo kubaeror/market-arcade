@@ -303,6 +303,17 @@ impl World {
             .map(|boom| boom.kind.clone())
             .collect();
         let max_hero = usize::from(self.rules.promos.max_hero_campaigns.max(1));
+        let max_concurrent = usize::from(self.rules.promos.max_concurrent.max(1));
+        let min_featured = usize::try_from(
+            self.rules
+                .promos
+                .featured_skus_range
+                .first()
+                .copied()
+                .unwrap_or(4),
+        )
+        .unwrap_or(4)
+        .max(1);
         let mut active: Vec<(String, i64, Vec<String>)> = self
             .vault
             .promo_campaigns
@@ -318,7 +329,12 @@ impl World {
                 )
             })
             .collect();
-        while active.len() >= max_hero {
+        while active.len() >= max_hero
+            || self
+                .vault_live_promo_count(now_ms)
+                .saturating_add(min_featured)
+                > max_concurrent
+        {
             let victim = active
                 .iter()
                 .filter(|(_, _, boom_kinds)| {

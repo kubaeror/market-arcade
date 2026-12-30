@@ -157,7 +157,10 @@ fn hero_campaigns_exist_fresh_with_real_discounted_stock() {
             .count();
         assert!(promo_count >= campaign.featured_skus.len());
     }
-    assert!(kinds.contains("sticker_boom") || kinds.contains("capsule_case_sale"));
+    assert!(
+        kinds.contains("sticker_boom") || kinds.contains("capsule_case_sale"),
+        "active hero campaign kinds: {kinds:?}"
+    );
     // R14: every active promo quote respects the buyback guard.
     let margin = i64::try_from(world.rules.vault.min_buyback_margin_bps).unwrap_or(300);
     for promo in world.vault_active_promos() {
