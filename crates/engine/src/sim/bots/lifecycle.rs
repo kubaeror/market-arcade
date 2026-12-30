@@ -1318,11 +1318,13 @@ impl World {
             candidates.sort_by_key(|a| a.0);
             candidates.truncate(cap);
             let mut retired_any = false;
-            // Intermediate archive/retire steps do not consult or mutate the
-            // alias index, and retirements leave active-firm alias mappings
-            // unchanged while the final rebuild also re-adds former-archive
-            // aliases. Keeping `agent_alias_index` stale between retirements
-            // is therefore safe; rebuild it once after the batch loop.
+            // Intermediate archive/retire steps do not depend on changes to
+            // or mutate the alias index (any indirect lookup via display
+            // names sees unchanged active-firm mappings), and retirements
+            // leave active-firm alias mappings unchanged while the final
+            // rebuild also re-adds former-archive aliases. Keeping
+            // `agent_alias_index` stale between retirements is therefore
+            // safe; rebuild it once after the batch loop.
             for (_, firm_id) in candidates {
                 retired_any |= self.retire_agent_with_index_rebuild(&firm_id, tick_end_ms, false);
             }
