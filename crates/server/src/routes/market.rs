@@ -9,8 +9,6 @@ mod rfq;
 mod stream;
 mod tape;
 
-use std::collections::BTreeMap;
-
 use axum::Router;
 use axum::http::{HeaderMap, StatusCode};
 use axum::routing::{delete, get, post};
@@ -18,6 +16,7 @@ use engine::world::World;
 use serde_json::json;
 
 use crate::error::ApiError;
+use crate::routes::pagination::QueryParamSource;
 use crate::session::{decode_cookie, read_cookie, require_claims, verify_session};
 use crate::state::AppState;
 
@@ -146,11 +145,11 @@ pub(crate) fn verified_read_owner(
 }
 
 /// Parses an optional integer query parameter.
-pub(crate) fn query_i64(
-    query: &BTreeMap<String, String>,
+pub(crate) fn query_i64<Q: QueryParamSource + ?Sized>(
+    query: &Q,
     key: &str,
 ) -> Result<Option<i64>, ApiError> {
-    match query.get(key).map(|value| value.trim()) {
+    match query.query_param(key).map(str::trim) {
         None | Some("") => Ok(None),
         Some(raw) => raw
             .parse::<i64>()
@@ -160,11 +159,11 @@ pub(crate) fn query_i64(
 }
 
 /// Parses an optional unsigned integer query parameter.
-pub(crate) fn query_u64(
-    query: &BTreeMap<String, String>,
+pub(crate) fn query_u64<Q: QueryParamSource + ?Sized>(
+    query: &Q,
     key: &str,
 ) -> Result<Option<u64>, ApiError> {
-    match query.get(key).map(|value| value.trim()) {
+    match query.query_param(key).map(str::trim) {
         None | Some("") => Ok(None),
         Some(raw) => raw
             .parse::<u64>()
@@ -174,9 +173,12 @@ pub(crate) fn query_u64(
 }
 
 /// Parses an optional boolean query parameter (`true/false/1/0`).
-pub(crate) fn query_bool(query: &BTreeMap<String, String>, key: &str) -> Result<bool, ApiError> {
+pub(crate) fn query_bool<Q: QueryParamSource + ?Sized>(
+    query: &Q,
+    key: &str,
+) -> Result<bool, ApiError> {
     match query
-        .get(key)
+        .query_param(key)
         .map(|value| value.trim().to_ascii_lowercase())
     {
         None => Ok(false),

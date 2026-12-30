@@ -620,7 +620,6 @@ const ROUTE_QUERY_BTREEMAP_ALLOWLIST: &[(&str, usize)] = &[
     ("portfolio.rs", 1),
     ("predictions.rs", 3),
     ("quests.rs", 1),
-    ("quiet.rs", 6),
     ("rivals.rs", 2),
     ("screener/handler.rs", 1),
     ("trade_journal.rs", 1),
