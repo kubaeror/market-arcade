@@ -228,13 +228,26 @@ macro_rules! collect_cow_patches {
         $(
             {
                 if $marker.cow_identities.get(index) != Some(&$world.$field.identity()) {
-                    let name = stringify!($field).to_string();
-                    if $skip(&*$world.$field) {
-                        $removes.push(name);
+                    let field_name = stringify!($field);
+                    let skipped = match field_name {
+                        "realism" => !$world.realism_enabled() || $skip(&*$world.$field),
+                        "market_events" => {
+                            !$world.market_events_enabled() || $skip(&*$world.$field)
+                        }
+                        _ => $skip(&*$world.$field),
+                    };
+                    if skipped {
+                        $removes.push(field_name.to_string());
                     } else {
-                        let value = serde_json::to_value(&*$world.$field)
+                        let mut value = serde_json::to_value(&*$world.$field)
                             .map_err(|err| WorldError::Snapshot(err.to_string()))?;
-                        $sets.insert(name, value);
+                        if field_name == "leagues"
+                            && !$world.narratives_enabled()
+                            && let Some(leagues) = value.as_object_mut()
+                        {
+                            leagues.remove("narratives");
+                        }
+                        $sets.insert(field_name.to_string(), value);
                     }
                 }
                 index += 1;
