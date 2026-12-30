@@ -584,12 +584,18 @@ impl World {
     /// revision-free; side effects from legacy hydration defer to this tick.
     fn cancel_overpriced_bot_quotes_for_promos(&mut self, now_ms: i64) {
         let active_discounts = self.active_promo_discount_index_at(now_ms);
+        let affected = self.promo_affected_skus(now_ms);
+        if affected.is_empty() {
+            return;
+        }
+        let baseline_context = crate::valuation::dynamics::DerivedBaselineContext::for_world(self);
         let mut caps = BTreeMap::new();
-        for sku in self.promo_affected_skus(now_ms) {
-            let (reference_cents, fvm) = match self.market_reference_and_fvm(&sku) {
-                Ok((reference, fvm)) => (Some(reference.max(1)), fvm.max(1)),
-                Err(_) => (None, self.sku_fvm_cents(&sku).max(1)),
-            };
+        for sku in affected {
+            let (reference_cents, fvm) =
+                match self.campaign_reference_and_fvm_fast(&baseline_context, &sku) {
+                    Ok((reference, fvm)) => (Some(reference.max(1)), fvm.max(1)),
+                    Err(_) => (None, self.sku_fvm_cents(&sku).max(1)),
+                };
             let reference = reference_cents.unwrap_or(1);
             // Wanted collectors may bid up to ~116-120% of FVM; using the
             // highest channel desired value keeps the sweep from cancelling

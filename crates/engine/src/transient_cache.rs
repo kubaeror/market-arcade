@@ -37,7 +37,13 @@ pub(crate) struct TransientCaches {
             Arc<crate::sim::bots::BotFocusPool>,
         )>,
     >,
+    /// Cached deterministic Quiet indication stackable SKU pool keyed by the
+    /// catalog `Arc` identity (replacement invalidates; clone resets).
+    quiet_stackables: QuietStackablesCache,
 }
+
+type QuietStackablesCache =
+    Mutex<Option<(Arc<crate::catalog_index::CatalogIndex>, Arc<Vec<String>>)>>;
 
 /// Complete input fingerprint for the fast non-touched derived-market memo.
 /// Every time/config/partition input consumed by the pure formula is part of
@@ -284,6 +290,47 @@ struct DerivedHistoryCache {
 }
 
 impl World {
+    /// Deterministic sorted stackable SKU pool for Quiet indication rounds.
+    /// Cached by catalog `Arc` identity (catalog content is immutable while
+    /// the `Arc` is shared); world clones reset the cache.
+    pub(crate) fn quiet_indication_stackables(&self) -> Arc<Vec<String>> {
+        let lock = &self.transient_caches.quiet_stackables;
+        {
+            let guard = lock
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            if let Some((catalog, skus)) = guard.as_ref()
+                && Arc::ptr_eq(catalog, &self.catalog)
+            {
+                return Arc::clone(skus);
+            }
+        }
+        let mut stackables: Vec<String> = self
+            .catalog
+            .skus
+            .iter()
+            .filter(|(id, meta)| {
+                meta.stackable && self.is_sku_tradable(id) && meta.seed_price_cents <= 5_000
+            })
+            .map(|(id, _)| id.clone())
+            .collect();
+        if stackables.is_empty() {
+            stackables = self
+                .catalog
+                .skus
+                .iter()
+                .filter(|(id, meta)| meta.stackable && self.is_sku_tradable(id))
+                .map(|(id, _)| id.clone())
+                .collect();
+        }
+        let stackables = Arc::new(stackables);
+        let mut guard = lock
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        *guard = Some((Arc::clone(&self.catalog), Arc::clone(&stackables)));
+        stackables
+    }
+
     fn refresh_regime_tape_window(&self, now_ms: i64, cutoff: i64) {
         let mut cache = self
             .transient_caches
@@ -1087,6 +1134,46 @@ mod tests {
                 .is_none()
         );
         assert!(clone.transient_caches.derived_markets.lock().is_ok());
+    }
+
+    #[test]
+    fn quiet_stackables_cache_reuses_catalog_and_resets_on_clone_or_replacement() {
+        use std::sync::Arc;
+
+        let world = test_world();
+        let expected: Vec<String> = world
+            .catalog
+            .skus
+            .iter()
+            .filter(|(id, meta)| {
+                meta.stackable && world.is_sku_tradable(id) && meta.seed_price_cents <= 5_000
+            })
+            .map(|(id, _)| id.clone())
+            .collect();
+        assert!(!expected.is_empty());
+        let first = world.quiet_indication_stackables();
+        assert_eq!(first.as_ref(), &expected);
+        let second = world.quiet_indication_stackables();
+        assert!(
+            Arc::ptr_eq(&first, &second),
+            "unchanged catalog identity must reuse the cached stackable pool"
+        );
+        let clone = world.clone();
+        let clone_list = clone.quiet_indication_stackables();
+        assert!(
+            !Arc::ptr_eq(&first, &clone_list),
+            "world clone must reset the transient quiet stackable cache"
+        );
+        assert_eq!(clone_list.as_ref(), first.as_ref());
+        let mut replaced = world;
+        replaced.catalog = Arc::new((*replaced.catalog).clone());
+        let replaced_list = replaced.quiet_indication_stackables();
+        assert!(
+            !Arc::ptr_eq(&first, &replaced_list),
+            "catalog replacement must rebuild the cached stackable pool"
+        );
+        assert_eq!(replaced_list.as_ref(), first.as_ref());
+        assert_eq!(replaced, replaced.clone());
     }
 
     #[test]

@@ -1,11 +1,12 @@
 //! Deterministic meta tick: popularity smoothing, demand score updates and
 //! target-stock smoothing.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::BTreeMap;
 
-use crate::catalog_index::{CatalogIndex, SkuMeta};
+use crate::catalog_index::SkuMeta;
 use crate::market::state::SkuMarketState;
-use crate::vault::state::{MetaState, SkuVaultState};
+use crate::util::{FastHashMap, FastHashSet};
+use crate::vault::state::SkuVaultState;
 use crate::vault::supply::{STICKER_CATEGORY, SupplyTier};
 use crate::vault::virtual_stock::target_units_for_sku;
 
@@ -15,11 +16,7 @@ use super::composite::{
 };
 use super::state::NEUTRAL_BPS;
 
-struct MetaTickContext<'a, 'b> {
-    meta: &'a MetaState,
-    catalog: &'a CatalogIndex,
-    all_neutral: bool,
-    composites_by_base: &'b HashMap<&'a str, i64>,
+struct MetaTickContext<'b> {
     cutoff: i64,
     base_high: u64,
     base_medium: u64,
@@ -31,13 +28,15 @@ struct MetaTickContext<'a, 'b> {
     vault_rules: &'b domain::content::config::VaultConfig,
 }
 
+#[allow(clippy::too_many_arguments)]
 fn next_sku_meta(
     sku: &str,
     state: &SkuVaultState,
     meta_sku: &SkuMeta,
     seed_price: Option<i64>,
     market_state: Option<&SkuMarketState>,
-    ctx: &MetaTickContext<'_, '_>,
+    composite: i64,
+    ctx: &MetaTickContext<'_>,
 ) -> (i64, i64) {
     let base_units = match ctx.supply_tiers.and_then(|tiers| tiers.get(sku).copied()) {
         Some(tier) => tier.target_units_for_category(meta_sku.stackable, &meta_sku.category),
@@ -56,31 +55,6 @@ fn next_sku_meta(
             ctx.base_medium,
             ctx.base_low,
         ),
-    };
-    let composite = if ctx.all_neutral {
-        NEUTRAL_BPS
-    } else if let Some(composite) = ctx
-        .composites_by_base
-        .get(meta_sku.base_id.as_str())
-        .copied()
-    {
-        composite
-    } else if let Some(base) = ctx.catalog.base(&meta_sku.base_id) {
-        composite_popularity_bps(
-            ctx.meta,
-            &base.category,
-            base.collection.as_deref(),
-            &meta_sku.base_id,
-            base.weapon.as_deref(),
-        )
-    } else {
-        composite_popularity_bps(
-            ctx.meta,
-            &meta_sku.category,
-            meta_sku.collection.as_deref(),
-            &meta_sku.base_id,
-            None,
-        )
     };
     let sold_24h = sold_24h(state, ctx.cutoff);
     let current_demand = state.demand_bps;
@@ -161,6 +135,14 @@ impl crate::world::World {
         let base_medium = configured.get("medium").copied().unwrap_or(6).max(1);
         let base_low = configured.get("low").copied().unwrap_or(6).max(1);
         let virtual_tiers = self.vault_virtual_stock_enabled();
+        let dirty_categories_set: FastHashSet<&str> =
+            dirty_categories.iter().map(String::as_str).collect();
+        let dirty_collections_set: FastHashSet<&str> =
+            dirty_collections.iter().map(String::as_str).collect();
+        let dirty_families_set: FastHashSet<&str> =
+            dirty_families.iter().map(String::as_str).collect();
+        let dirty_weapons_set: FastHashSet<&str> =
+            dirty_weapons.iter().map(String::as_str).collect();
         let catalog = &self.catalog;
         let market = &self.market;
         let seed = self.seed;
@@ -168,50 +150,58 @@ impl crate::world::World {
         let vault = &mut *self.vault;
         let skus = &mut vault.skus;
         let meta = &vault.meta;
-        let composites_by_base: HashMap<&str, i64> = if all_neutral {
-            HashMap::new()
-        } else {
-            let dirty_categories: crate::util::FastHashSet<&str> =
-                dirty_categories.iter().map(String::as_str).collect();
-            let dirty_collections: crate::util::FastHashSet<&str> =
-                dirty_collections.iter().map(String::as_str).collect();
-            let dirty_families: crate::util::FastHashSet<&str> =
-                dirty_families.iter().map(String::as_str).collect();
-            let dirty_weapons: crate::util::FastHashSet<&str> =
-                dirty_weapons.iter().map(String::as_str).collect();
-            let mut composites = HashMap::new();
-            for sku in skus.keys() {
-                let Some(meta_sku) = catalog.sku(sku) else {
-                    continue;
-                };
-                let base_id = meta_sku.base_id.as_str();
-                if composites.contains_key(base_id) {
-                    continue;
-                }
+        let ctx = MetaTickContext {
+            cutoff,
+            base_high,
+            base_medium,
+            base_low,
+            supply_tiers: virtual_tiers.then_some(&market.supply_tiers),
+            seed,
+            vault_rules,
+        };
+        let mut composites: FastHashMap<&str, i64> = FastHashMap::default();
+        for (sku, state) in skus.iter_mut() {
+            if state.buyback_pressure_bps > 0 {
+                let decay = (state.buyback_pressure_bps / 64).max(1);
+                state.buyback_pressure_bps = (state.buyback_pressure_bps - decay).max(0);
+            }
+            let Some(meta_sku) = catalog.sku(sku) else {
+                continue;
+            };
+            let seed_price = market
+                .seeds
+                .get(sku)
+                .map(|seed| seed.seed_price_cents.max(1));
+            let market_state = market.skus.get(sku);
+            let base_id = meta_sku.base_id.as_str();
+            let composite = if all_neutral {
+                NEUTRAL_BPS
+            } else if let Some(composite) = composites.get(base_id) {
+                *composite
+            } else {
                 let base_meta = catalog.base(base_id);
-                let dirty =
-                    if let Some(base) = base_meta {
-                        (!dirty_categories.is_empty()
-                            && dirty_categories.contains(base.category.as_str()))
-                            || (!dirty_collections.is_empty()
-                                && base.collection.as_deref().is_some_and(|collection| {
-                                    dirty_collections.contains(collection)
-                                }))
-                            || dirty_families.contains(base_id)
-                            || (!dirty_weapons.is_empty()
-                                && base
-                                    .weapon
-                                    .as_deref()
-                                    .is_some_and(|weapon| dirty_weapons.contains(weapon)))
-                    } else {
-                        (!dirty_categories.is_empty()
-                            && dirty_categories.contains(meta_sku.category.as_str()))
-                            || (!dirty_collections.is_empty()
-                                && meta_sku.collection.as_deref().is_some_and(|collection| {
-                                    dirty_collections.contains(collection)
-                                }))
-                            || dirty_families.contains(base_id)
-                    };
+                let dirty = if let Some(base) = base_meta {
+                    (!dirty_categories_set.is_empty()
+                        && dirty_categories_set.contains(base.category.as_str()))
+                        || (!dirty_collections_set.is_empty()
+                            && base.collection.as_deref().is_some_and(|collection| {
+                                dirty_collections_set.contains(collection)
+                            }))
+                        || dirty_families_set.contains(base_id)
+                        || (!dirty_weapons_set.is_empty()
+                            && base
+                                .weapon
+                                .as_deref()
+                                .is_some_and(|weapon| dirty_weapons_set.contains(weapon)))
+                } else {
+                    (!dirty_categories_set.is_empty()
+                        && dirty_categories_set.contains(meta_sku.category.as_str()))
+                        || (!dirty_collections_set.is_empty()
+                            && meta_sku.collection.as_deref().is_some_and(|collection| {
+                                dirty_collections_set.contains(collection)
+                            }))
+                        || dirty_families_set.contains(base_id)
+                };
                 let composite = if dirty {
                     if let Some(base) = base_meta {
                         composite_popularity_bps(
@@ -234,40 +224,190 @@ impl crate::world::World {
                     NEUTRAL_BPS
                 };
                 composites.insert(base_id, composite);
-            }
-            composites
-        };
-        let ctx = MetaTickContext {
-            meta,
-            catalog,
-            all_neutral,
-            composites_by_base: &composites_by_base,
-            cutoff,
-            base_high,
-            base_medium,
-            base_low,
-            supply_tiers: virtual_tiers.then_some(&market.supply_tiers),
-            seed,
-            vault_rules,
-        };
-        for (sku, state) in skus.iter_mut() {
-            if state.buyback_pressure_bps > 0 {
-                let decay = (state.buyback_pressure_bps / 64).max(1);
-                state.buyback_pressure_bps = (state.buyback_pressure_bps - decay).max(0);
-            }
-            let Some(meta_sku) = catalog.sku(sku) else {
-                continue;
+                composite
             };
-            let seed_price = market
-                .seeds
-                .get(sku)
-                .map(|seed| seed.seed_price_cents.max(1));
-            let market_state = market.skus.get(sku);
-            let (new_demand, new_target) =
-                next_sku_meta(sku, state, meta_sku, seed_price, market_state, &ctx);
+            let (new_demand, new_target) = next_sku_meta(
+                sku,
+                state,
+                meta_sku,
+                seed_price,
+                market_state,
+                composite,
+                &ctx,
+            );
             state.demand_bps = new_demand;
             state.target_units_micro = new_target;
         }
         self.vault.meta.last_tick_index = i64::try_from(tick_index).unwrap_or(i64::MAX);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::test_support::load_curated_catalog_and_content;
+    use crate::util::FastHashSet;
+    use crate::world::initialize_new_world;
+
+    #[test]
+    #[allow(clippy::too_many_lines)]
+    fn lazy_composite_matches_dirty_key_precompute() {
+        let (catalog, content) = load_curated_catalog_and_content();
+        let mut world =
+            initialize_new_world(&catalog, &content, &content.config, 730, 1_700_006_400_000)
+                .expect("world");
+        world.ensure_vault_meta_initialized();
+        let category_keys: Vec<String> = world
+            .vault
+            .meta
+            .category_bps
+            .keys()
+            .take(2)
+            .cloned()
+            .collect();
+        for (index, key) in category_keys.iter().enumerate() {
+            let value = if index == 0 { 15_000 } else { NEUTRAL_BPS + 25 };
+            world.vault.meta.category_bps.insert(key.clone(), value);
+        }
+        let collection_keys: Vec<String> = world
+            .vault
+            .meta
+            .collection_bps
+            .keys()
+            .take(2)
+            .cloned()
+            .collect();
+        for (index, key) in collection_keys.iter().enumerate() {
+            let value = if index == 0 { 8_000 } else { NEUTRAL_BPS + 17 };
+            world.vault.meta.collection_bps.insert(key.clone(), value);
+        }
+        let family_keys: Vec<String> = world
+            .vault
+            .meta
+            .family_bps
+            .keys()
+            .step_by(97)
+            .take(4)
+            .cloned()
+            .collect();
+        for (index, key) in family_keys.iter().enumerate() {
+            let value = if index % 2 == 0 {
+                12_345
+            } else {
+                NEUTRAL_BPS + 3
+            };
+            world.vault.meta.family_bps.insert(key.clone(), value);
+        }
+        if let Some(key) = world.vault.meta.weapon_bps.keys().next().cloned() {
+            world.vault.meta.weapon_bps.insert(key, 13_000);
+        }
+        let meta = &world.vault.meta;
+        let dirty_categories: FastHashSet<&str> = meta
+            .category_bps
+            .iter()
+            .filter(|(_, value)| **value != NEUTRAL_BPS)
+            .map(|(key, _)| key.as_str())
+            .collect();
+        let dirty_collections: FastHashSet<&str> = meta
+            .collection_bps
+            .iter()
+            .filter(|(_, value)| **value != NEUTRAL_BPS)
+            .map(|(key, _)| key.as_str())
+            .collect();
+        let dirty_families: FastHashSet<&str> = meta
+            .family_bps
+            .iter()
+            .filter(|(_, value)| **value != NEUTRAL_BPS)
+            .map(|(key, _)| key.as_str())
+            .collect();
+        let dirty_weapons: FastHashSet<&str> = meta
+            .weapon_bps
+            .iter()
+            .filter(|(_, value)| **value != NEUTRAL_BPS)
+            .map(|(key, _)| key.as_str())
+            .collect();
+        let mut old: std::collections::HashMap<&str, (i64, String)> =
+            std::collections::HashMap::new();
+        for sku in world.vault.skus.keys() {
+            let Some(meta_sku) = world.catalog.sku(sku) else {
+                continue;
+            };
+            let base_id = meta_sku.base_id.as_str();
+            if old.contains_key(base_id) {
+                continue;
+            }
+            let base_meta = world.catalog.base(base_id);
+            let dirty = if let Some(base) = base_meta {
+                (!dirty_categories.is_empty() && dirty_categories.contains(base.category.as_str()))
+                    || (!dirty_collections.is_empty()
+                        && base
+                            .collection
+                            .as_deref()
+                            .is_some_and(|collection| dirty_collections.contains(collection)))
+                    || dirty_families.contains(base_id)
+                    || (!dirty_weapons.is_empty()
+                        && base
+                            .weapon
+                            .as_deref()
+                            .is_some_and(|weapon| dirty_weapons.contains(weapon)))
+            } else {
+                (!dirty_categories.is_empty()
+                    && dirty_categories.contains(meta_sku.category.as_str()))
+                    || (!dirty_collections.is_empty()
+                        && meta_sku
+                            .collection
+                            .as_deref()
+                            .is_some_and(|collection| dirty_collections.contains(collection)))
+                    || dirty_families.contains(base_id)
+            };
+            let composite = if dirty {
+                if let Some(base) = base_meta {
+                    composite_popularity_bps(
+                        meta,
+                        &base.category,
+                        base.collection.as_deref(),
+                        base_id,
+                        base.weapon.as_deref(),
+                    )
+                } else {
+                    composite_popularity_bps(
+                        meta,
+                        &meta_sku.category,
+                        meta_sku.collection.as_deref(),
+                        base_id,
+                        None,
+                    )
+                }
+            } else {
+                NEUTRAL_BPS
+            };
+            old.insert(base_id, (composite, sku.clone()));
+        }
+        assert!(!old.is_empty());
+        for (base_id, (old_value, sku)) in old {
+            let meta_sku = world.catalog.sku(&sku).expect("meta sku");
+            let direct = if let Some(base) = world.catalog.base(base_id) {
+                composite_popularity_bps(
+                    &world.vault.meta,
+                    &base.category,
+                    base.collection.as_deref(),
+                    base_id,
+                    base.weapon.as_deref(),
+                )
+            } else {
+                composite_popularity_bps(
+                    &world.vault.meta,
+                    &meta_sku.category,
+                    meta_sku.collection.as_deref(),
+                    base_id,
+                    None,
+                )
+            };
+            assert_eq!(old_value, direct, "composite mismatch for base {base_id}");
+        }
+        let sku_count = world.vault.skus.len();
+        world.update_vault_meta_tick(42);
+        assert_eq!(world.vault.meta.last_tick_index, 42);
+        assert_eq!(world.vault.skus.len(), sku_count);
     }
 }
