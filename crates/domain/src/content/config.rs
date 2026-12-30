@@ -37,7 +37,7 @@ pub use valuation_config::{
 mod market_maker_config;
 pub use market_maker_config::{MarketMakerConfidencePenalty, MarketMakerConfig};
 
-#[path = "simulation_config.rs"]
+#[path = "simulation_config/mod.rs"]
 mod simulation_config;
 pub use simulation_config::{
     CALENDAR_VENUE_IDS, DEFAULT_POPULATION_BANDS, MAX_CALENDAR_MULTIPLIER_BPS,
