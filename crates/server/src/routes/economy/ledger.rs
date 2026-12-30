@@ -1,22 +1,87 @@
 //! Profile and operator economy ledger routes.
 
-use std::collections::BTreeMap;
-
 use axum::Json;
-use axum::extract::{Query, State};
+use axum::extract::State;
 use axum::http::HeaderMap;
 use domain::enums::Wallet;
 use engine::ledger::{LedgerEntry, LedgerKind};
 use engine::world::World;
+use serde::Deserialize;
 
 use crate::dto::{EconomyLedgerEntryView, EconomyLedgerResponse};
 use crate::error::ApiError;
+use crate::extract::ApiQuery;
 use crate::routes::market::{mutation_claims, verified_read_owner};
-use crate::routes::pagination::{MAX_FILTER_QUERY_BYTES, paginate_query, parse_filter_query};
+use crate::routes::pagination::{
+    MAX_FILTER_QUERY_BYTES, QueryParamSource, paginate_query, parse_filter_query,
+};
 use crate::state::AppState;
 
-fn parse_ledger_filters(
-    query: &BTreeMap<String, String>,
+#[derive(Debug, Deserialize)]
+pub struct PlayerLedgerQuery {
+    #[serde(default)]
+    kind: Option<String>,
+    #[serde(default)]
+    wallet: Option<String>,
+    #[serde(default)]
+    limit: Option<String>,
+    #[serde(default)]
+    per_page: Option<String>,
+    #[serde(default)]
+    page: Option<String>,
+    #[serde(default)]
+    cursor: Option<String>,
+}
+
+impl QueryParamSource for PlayerLedgerQuery {
+    fn query_param(&self, key: &str) -> Option<&str> {
+        match key {
+            "kind" => self.kind.as_deref(),
+            "wallet" => self.wallet.as_deref(),
+            "limit" => self.limit.as_deref(),
+            "per_page" => self.per_page.as_deref(),
+            "page" => self.page.as_deref(),
+            "cursor" => self.cursor.as_deref(),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Debug, Deserialize)]
+pub struct OperatorLedgerQuery {
+    #[serde(default)]
+    kind: Option<String>,
+    #[serde(default)]
+    wallet: Option<String>,
+    #[serde(default)]
+    profile_id: Option<String>,
+    #[serde(default)]
+    limit: Option<String>,
+    #[serde(default)]
+    per_page: Option<String>,
+    #[serde(default)]
+    page: Option<String>,
+    #[serde(default)]
+    cursor: Option<String>,
+}
+
+impl QueryParamSource for OperatorLedgerQuery {
+    fn query_param(&self, key: &str) -> Option<&str> {
+        match key {
+            "kind" => self.kind.as_deref(),
+            "wallet" => self.wallet.as_deref(),
+            "profile_id" => self.profile_id.as_deref(),
+            "limit" => self.limit.as_deref(),
+            "per_page" => self.per_page.as_deref(),
+            "page" => self.page.as_deref(),
+            "cursor" => self.cursor.as_deref(),
+            _ => None,
+        }
+    }
+}
+
+fn parse_ledger_filters<Q: QueryParamSource + ?Sized>(
+    query: &Q,
 ) -> Result<(Option<LedgerKind>, Option<Wallet>), ApiError> {
     let kind = match parse_filter_query(query, "kind", MAX_FILTER_QUERY_BYTES)? {
         Some(raw) => Some(LedgerKind::from_key(raw.trim()).ok_or_else(|| {
@@ -83,7 +148,7 @@ fn ledger_entry_view(
 pub async fn player_ledger(
     State(state): State<AppState>,
     headers: HeaderMap,
-    Query(query): Query<BTreeMap<String, String>>,
+    ApiQuery(query): ApiQuery<PlayerLedgerQuery>,
 ) -> Result<Json<EconomyLedgerResponse>, ApiError> {
     let claims = mutation_claims(&state, &headers)?;
     let (kind, wallet) = parse_ledger_filters(&query)?;
@@ -121,7 +186,7 @@ pub async fn player_ledger(
 /// Returns validation API errors.
 pub async fn operator_ledger(
     State(state): State<AppState>,
-    Query(query): Query<BTreeMap<String, String>>,
+    ApiQuery(query): ApiQuery<OperatorLedgerQuery>,
 ) -> Result<Json<EconomyLedgerResponse>, ApiError> {
     let (kind, wallet) = parse_ledger_filters(&query)?;
     let profile_filter = parse_filter_query(&query, "profile_id", 64)?;

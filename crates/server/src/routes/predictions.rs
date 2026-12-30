@@ -1,23 +1,22 @@
 //! Task 10 Vault Predictions routes: public market list/detail/history,
 //! owner positions and session-authenticated trade preview/execute.
 
-use std::collections::BTreeMap;
-
 use axum::Json;
 use axum::Router;
-use axum::extract::{Path, Query, State};
+use axum::extract::{Path, State};
 use axum::http::HeaderMap;
 use axum::routing::{get, post};
 use engine::predictions::{PredictionMarketStatus, PredictionTradeRequest};
+use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::error::ApiError;
-use crate::extract::ApiJson;
+use crate::extract::{ApiJson, ApiQuery};
 use crate::routes::market::{
     broadcast_market_revision, mutation_claims, optional_viewer, verified_owner,
     verified_read_owner,
 };
-use crate::routes::pagination::paginate_query;
+use crate::routes::pagination::{PaginationQuery, QueryParamSource, paginate_query};
 use crate::state::{AppState, now_ms};
 
 pub fn router() -> Router<AppState> {
@@ -60,13 +59,41 @@ fn market_json(
     }))
 }
 
+#[derive(Debug, Deserialize)]
+struct PredictionMarketsQuery {
+    #[serde(default)]
+    status: Option<String>,
+    #[serde(default)]
+    limit: Option<String>,
+    #[serde(default)]
+    per_page: Option<String>,
+    #[serde(default)]
+    page: Option<String>,
+    #[serde(default)]
+    cursor: Option<String>,
+}
+
+impl QueryParamSource for PredictionMarketsQuery {
+    fn query_param(&self, key: &str) -> Option<&str> {
+        match key {
+            "status" => self.status.as_deref(),
+            "limit" => self.limit.as_deref(),
+            "per_page" => self.per_page.as_deref(),
+            "page" => self.page.as_deref(),
+            "cursor" => self.cursor.as_deref(),
+            _ => None,
+        }
+    }
+}
+
 async fn list_markets(
     State(state): State<AppState>,
     headers: HeaderMap,
-    Query(query): Query<BTreeMap<String, String>>,
+    ApiQuery(query): ApiQuery<PredictionMarketsQuery>,
 ) -> Result<Json<Value>, ApiError> {
     let status_filter = query
-        .get("status")
+        .status
+        .as_deref()
         .map(|value| value.trim().to_ascii_lowercase())
         .filter(|value| !value.is_empty() && value != "all");
     if let Some(status) = &status_filter
@@ -156,7 +183,7 @@ async fn market_detail(
 async fn market_history(
     State(state): State<AppState>,
     Path(id): Path<String>,
-    Query(query): Query<BTreeMap<String, String>>,
+    ApiQuery(query): ApiQuery<PaginationQuery>,
 ) -> Result<Json<Value>, ApiError> {
     let world = state.world.lock().await;
     let Some(market) = world.predictions.markets.get(&id) else {
@@ -195,7 +222,7 @@ async fn market_history(
 async fn my_positions(
     State(state): State<AppState>,
     headers: HeaderMap,
-    Query(query): Query<BTreeMap<String, String>>,
+    ApiQuery(query): ApiQuery<PaginationQuery>,
 ) -> Result<Json<Value>, ApiError> {
     let claims = mutation_claims(&state, &headers)?;
     let world = state.world.lock().await;
