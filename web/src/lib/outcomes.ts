@@ -1,10 +1,15 @@
 /** Converts Container Bay opening outcomes into bulk-action payloads. */
 
-import type { GameOutcomeRef } from '../api/games'
+import type { GameOutcomeRef, GameResultItemRef } from '../api/games'
 import type { ContainerOutcome, InventoryItem } from '../api/types'
 import { rarityColor } from './catalogFacets'
 import { floatDisplayText } from './floatView'
-import { normalizeLockScope } from './locks'
+import {
+  isLockedForMarket,
+  isLockedForNonMarket,
+  lockBlockedReason,
+  normalizeLockScope,
+} from './locks'
 import { itemDisplayName } from './skuDisplay'
 import type { SellCandidate } from './sell'
 
@@ -269,6 +274,64 @@ export function listingEntriesFromOutcomes(
       source: 'container',
     })
   })
+}
+
+function canonicalOutcomeKey(outcome: Pick<GameOutcomeRef, 'kind' | 'item_id'>): string {
+  return `${outcome.kind}:${outcome.item_id}`
+}
+
+/** Dedupes exact server refs: repeated canonical stack ids carry summed qty;
+ * unique instances remain individual qty-1 refs. */
+export function outcomeRefsFor(outcomes: GameOutcomeRef[]): GameResultItemRef[] {
+  const refs = new Map<string, GameResultItemRef>()
+  for (const outcome of outcomes) {
+    const key = canonicalOutcomeKey(outcome)
+    const existing = refs.get(key)
+    if (existing) {
+      if (outcome.kind === 'stack') {
+        existing.qty = (existing.qty ?? 1) + 1
+      }
+      continue
+    }
+    refs.set(key, {
+      kind: outcome.kind,
+      item_id: outcome.item_id,
+      qty: 1,
+    })
+  }
+  return [...refs.values()]
+}
+
+export function commonBlockReasons(outcome: GameOutcomeRef): string[] {
+  const reasons: string[] = []
+  if (outcome.promo) {
+    reasons.push('Promo purchase cannot be sold through game result actions')
+  }
+  if (outcome.available === false) {
+    reasons.push(outcome.unavailable_reason || 'Unavailable result item')
+  }
+  if (!outcome.sku?.trim()) {
+    reasons.push('Missing SKU')
+  }
+  return reasons
+}
+
+/** Vault sell / batch sell is Platform 2: only Vault/Trade locks block it. */
+export function sellBlockReasons(outcome: GameOutcomeRef, nowMs?: number | null): string[] {
+  const reasons = commonBlockReasons(outcome)
+  if (isLockedForNonMarket(outcome, nowMs)) {
+    reasons.push(lockBlockedReason(outcome, 'non_market', nowMs) ?? 'Locked on Vault/Trade')
+  }
+  return reasons
+}
+
+/** Market listing is Platform 1: only Market locks block it. */
+export function marketBlockReasons(outcome: GameOutcomeRef, nowMs?: number | null): string[] {
+  const reasons = commonBlockReasons(outcome)
+  if (isLockedForMarket(outcome, nowMs)) {
+    reasons.push(lockBlockedReason(outcome, 'market', nowMs) ?? 'Locked on Market')
+  }
+  return reasons
 }
 
 /**
