@@ -155,7 +155,7 @@ tests below; the heavy 14/30-day soak tiers are nightly/CI-only.
 
 ### T58 full invariant/soak harness
 
-The explicit invariant registry (`crates/engine/src/invariants.rs`) is shared
+The explicit invariant registry (`crates/engine/src/invariants/mod.rs`) is shared
 by engine tests and the importer harness. Stable ids cover: cash/balance
 non-negativity, inventory non-negativity, supply-ledger partition/storage,
 exact money conservation (fees/external inflow), escrow/locks/collateral,
