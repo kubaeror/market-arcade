@@ -49,9 +49,11 @@ dev-reset:
 dev-seed:
 	scripts/dev-seed.sh
 
-# Workspace/frontend tests (excludes fmt/clippy lint, gen-content determinism, E2E, long harness/perf).
+# Rust/frontend tests (server with `test-helpers` feature, remaining crates without it;
+# excludes fmt/clippy lint, gen-content determinism, E2E, long harness/perf).
 test:
-	cargo test --workspace
+	cargo test -p server --features test-helpers
+	cargo test --workspace --exclude server
 	cargo run --locked -p importer -- validate --data-dir data
 	cargo run --locked -p importer -- validate-content --data-dir data
 	cargo run --locked -p importer -- validate-games --data-dir data
@@ -130,6 +132,7 @@ perf:
 lint:
 	cargo fmt --all -- --check
 	cargo clippy --workspace --all-targets -- -D warnings
+	cargo clippy -p server --all-features --all-targets -- -D warnings
 	npm --prefix web run typecheck
 	npm --prefix web run lint
 

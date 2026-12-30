@@ -33,8 +33,12 @@ jobs:
         run: cargo fmt --all -- --check
       - name: Clippy (warnings denied)
         run: cargo clippy --workspace --all-targets -- -D warnings
+      - name: Clippy server all features (warnings denied)
+        run: cargo clippy -p server --all-features --all-targets -- -D warnings
       - name: Tests
-        run: cargo test --workspace
+        run: |
+          cargo test -p server --features test-helpers
+          cargo test --workspace --exclude server
       - name: Fuzz/mutation property suite (bounded, explicit runtime)
         timeout-minutes: 10
         env:
