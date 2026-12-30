@@ -523,31 +523,17 @@ impl World {
     /// migration path.
     pub fn from_snapshot_value(value: Value) -> Result<Self, WorldError> {
         let migrated = migrate_snapshot(value)?;
-        let world: Self = serde_json::from_value(migrated)
+        let mut world: Self = serde_json::from_value(migrated)
             .map_err(|err| WorldError::Snapshot(err.to_string()))?;
-        world.hydrate_and_validate_snapshot()
-    }
-
-    /// Completes hydration and invariant validation for a [`World`]
-    /// deserialized directly from a current-schema snapshot payload.
-    ///
-    /// Runs the same steps as [`World::from_snapshot_value`] after schema
-    /// migration and value deserialization.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`WorldError::Snapshot`] when hydration or invariant validation
-    /// fails.
-    pub fn hydrate_and_validate_snapshot(mut self) -> Result<Self, WorldError> {
-        self.hydrate_agent_models();
-        self.hydrate_agent_realism();
-        self.hydrate_narratives();
-        self.hydrate_realism();
-        self.hydrate_market_events();
-        self.rebuild_market_book_index();
-        self.validate_invariants()?;
-        self.validate_hydrated_money_conservation()?;
-        Ok(self)
+        world.hydrate_agent_models();
+        world.hydrate_agent_realism();
+        world.hydrate_narratives();
+        world.hydrate_realism();
+        world.hydrate_market_events();
+        world.rebuild_market_book_index();
+        world.validate_invariants()?;
+        world.validate_hydrated_money_conservation()?;
+        Ok(world)
     }
 
     /// Classifies one actor's resting-liquidity source without relying on a

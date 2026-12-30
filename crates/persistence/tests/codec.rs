@@ -82,6 +82,24 @@ fn codec_err(err: StoreError) -> CodecError {
     }
 }
 
+fn encode_raw_payload(uncompressed: &[u8], schema_version: u32, revision: u64) -> Vec<u8> {
+    let compressed = zstd::bulk::compress(uncompressed, SNAPSHOT_COMPRESSION_LEVEL)
+        .expect("compress raw payload");
+    let mut crafted = Vec::new();
+    crafted.extend_from_slice(b"V730SNAP");
+    crafted.extend_from_slice(&SNAPSHOT_FORMAT_VERSION.to_be_bytes());
+    crafted.push(SNAPSHOT_CODEC_ZSTD);
+    crafted.push(0);
+    crafted.extend_from_slice(&schema_version.to_be_bytes());
+    crafted.extend_from_slice(&revision.to_be_bytes());
+    crafted.extend_from_slice(&(uncompressed.len() as u64).to_be_bytes());
+    crafted.extend_from_slice(&(compressed.len() as u64).to_be_bytes());
+    crafted.extend_from_slice(&fnv1a(uncompressed).to_be_bytes());
+    crafted.extend_from_slice(&crc32(&compressed).to_be_bytes());
+    crafted.extend_from_slice(&compressed);
+    crafted
+}
+
 fn put_u16(bytes: &mut [u8], offset: usize, value: u16) {
     bytes[offset..offset + 2].copy_from_slice(&value.to_be_bytes());
 }
@@ -375,7 +393,7 @@ fn invalid_json_with_bad_fingerprint_reports_fingerprint_mismatch_first() {
 }
 
 #[test]
-fn current_schema_malformed_payload_falls_back_to_structured_error() {
+fn current_schema_malformed_and_mismatch_return_structured_errors() {
     let mut value = fixture_value("v2_current.json");
     value
         .as_object_mut()
@@ -420,6 +438,98 @@ fn current_schema_malformed_payload_falls_back_to_structured_error() {
         CodecError::SchemaMismatch { header, payload }
             if header == WORLD_SCHEMA_VERSION && payload == 1
     ));
+}
+
+#[test]
+fn current_schema_decode_matches_legacy_value_rejections_for_unknown_values() {
+    let fixture = fixture_value("v2_current.json");
+    let revision = fixture["revision"].as_u64().expect("fixture revision");
+    let base = serde_json::to_string(&fixture).expect("fixture JSON");
+    let with_extra = |extra: &str| -> Vec<u8> {
+        let mut payload = base.clone();
+        assert_eq!(payload.pop(), Some('}'));
+        payload.push_str(",\"unknown_extra\":");
+        payload.push_str(extra);
+        payload.push('}');
+        payload.into_bytes()
+    };
+    let deep = {
+        let mut nested = String::from("0");
+        for _ in 0..200 {
+            nested = format!("[{nested}]");
+        }
+        nested
+    };
+    let cases = [
+        ("exponent_1e400", with_extra("1e400")),
+        ("huge_integer", with_extra(&"9".repeat(400))),
+        ("deep_nesting", with_extra(&deep)),
+        (
+            "malformed_json",
+            br#"{"schema_version":2,"revision":1,"#.to_vec(),
+        ),
+    ];
+    for (label, payload) in cases {
+        let legacy_error = serde_json::from_slice::<Value>(&payload)
+            .expect_err("legacy Value parser must reject payload");
+        let encoded = encode_raw_payload(&payload, WORLD_SCHEMA_VERSION, revision);
+        let raw_error = codec_err(
+            decode_snapshot_value(&encoded).expect_err("raw decode must match legacy rejection"),
+        );
+        let world_error = codec_err(
+            decode_world_snapshot(&encoded).expect_err("world decode must match legacy rejection"),
+        );
+        for error in [&raw_error, &world_error] {
+            match error {
+                CodecError::InvalidJson(message) => {
+                    assert_eq!(message, &legacy_error.to_string(), "case {label}");
+                }
+                other => panic!("case {label}: expected InvalidJson, got {other:?}"),
+            }
+        }
+    }
+
+    let valid_unknown = with_extra("{\"ok\":[1,2,3]}");
+    let encoded = encode_raw_payload(&valid_unknown, WORLD_SCHEMA_VERSION, revision);
+    let decoded = decode_world_snapshot(&encoded).expect("valid unknown field still decodes");
+    let legacy_value = serde_json::from_slice::<Value>(&valid_unknown).expect("legacy value");
+    let expected = World::from_snapshot_value(legacy_value).expect("legacy world");
+    assert_eq!(decoded, expected);
+
+    let mut duplicate_revision = base.clone();
+    assert_eq!(duplicate_revision.pop(), Some('}'));
+    duplicate_revision.push_str(",\"revision\":");
+    duplicate_revision.push_str(&revision.to_string());
+    duplicate_revision.push('}');
+    let encoded = encode_raw_payload(
+        duplicate_revision.as_bytes(),
+        WORLD_SCHEMA_VERSION,
+        revision,
+    );
+    let decoded = decode_world_snapshot(&encoded).expect("duplicate last-wins revision decodes");
+    let legacy_value =
+        serde_json::from_slice::<Value>(duplicate_revision.as_bytes()).expect("legacy value");
+    let expected = World::from_snapshot_value(legacy_value).expect("legacy world");
+    assert_eq!(decoded, expected);
+}
+
+#[test]
+fn dual_invalid_encode_reports_invalid_revision_first() {
+    let mut world = World::from_snapshot_value(fixture_value("v2_current.json"))
+        .expect("fixture world decodes");
+    world.schema_version = 0;
+    world.revision = 0;
+    let err = codec_err(encode_world_snapshot(&world).expect_err("dual invalid world"));
+    assert!(
+        matches!(err, CodecError::InvalidRevision(_)),
+        "unexpected world error: {err:?}"
+    );
+    let value = json!({"schema_version": 0, "revision": 0});
+    let err = codec_err(encode_snapshot_value(&value).expect_err("dual invalid value"));
+    assert!(
+        matches!(err, CodecError::InvalidRevision(_)),
+        "unexpected value error: {err:?}"
+    );
 }
 
 #[test]

@@ -87,7 +87,7 @@ impl ScratchPool {
         if let Some(mut buffer) = inner.buffers.pop() {
             buffer.clear();
             if buffer.capacity() < capacity {
-                buffer.reserve(capacity - buffer.capacity());
+                buffer.reserve(capacity);
             }
             buffer
         } else {
@@ -108,7 +108,7 @@ impl ScratchPool {
         if let Some(mut records) = inner.field_records.pop() {
             records.clear();
             if records.capacity() < capacity {
-                records.reserve(capacity - records.capacity());
+                records.reserve(capacity);
             }
             records
         } else {
@@ -129,7 +129,7 @@ impl ScratchPool {
         if let Some(mut records) = inner.map_records.pop() {
             records.clear();
             if records.capacity() < capacity {
-                records.reserve(capacity - records.capacity());
+                records.reserve(capacity);
             }
             records
         } else {
@@ -1591,6 +1591,40 @@ mod tests {
         Err(CanonicalError("intentional field error".to_string()))
     }
 
+    #[allow(clippy::unnecessary_wraps)]
+    fn parallel_ok_field(
+        _world: &World,
+        out: &mut Vec<u8>,
+        _pool: &ScratchPool,
+        _filters: WorldEncodingFilters,
+    ) -> super::Result<()> {
+        out.extend_from_slice(b"null");
+        Ok(())
+    }
+
+    fn assert_descriptor_keys_match_serialization(world: &World, label: &str) {
+        let value = world.to_snapshot_value().expect("snapshot value");
+        let filters = WorldEncodingFilters {
+            realism: world.realism_enabled(),
+            market_events: world.market_events_enabled(),
+            narratives: world.narratives_enabled(),
+        };
+        let mut included: Vec<&str> = WORLD_FIELDS
+            .iter()
+            .filter(|field| (field.include)(world, filters))
+            .map(|field| field.key)
+            .collect();
+        included.sort_unstable();
+        let mut actual: Vec<&str> = value
+            .as_object()
+            .expect("object")
+            .keys()
+            .map(String::as_str)
+            .collect();
+        actual.sort_unstable();
+        assert_eq!(included, actual, "descriptor keys mismatch for {label}");
+    }
+
     fn curated_world() -> engine::world::World {
         let data_dir =
             std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../testdata/curated");
@@ -1814,13 +1848,242 @@ mod tests {
             panic_error.to_string().contains("worker panicked"),
             "unexpected panic error: {panic_error}"
         );
-        let error_fields = [WorldField {
-            key: "a_error",
-            include: include_always,
-            encode: parallel_error_field,
-        }];
+        let error_fields = [
+            WorldField {
+                key: "a_error",
+                include: include_always,
+                encode: parallel_error_field,
+            },
+            WorldField {
+                key: "b_ok",
+                include: include_always,
+                encode: parallel_ok_field,
+            },
+        ];
         let field_error = encode_fields_with_workers(&world, &error_fields, filters, 2)
-            .expect_err("field error must propagate");
+            .expect_err("field error must propagate through parallel workers");
         assert_eq!(field_error.to_string(), "intentional field error");
+    }
+
+    #[test]
+    fn scratch_pool_reused_buffers_reserve_requested_capacity() {
+        let pool = ScratchPool::new();
+        let buffer = pool.take_buffer(16);
+        assert!(buffer.capacity() >= 16);
+        pool.return_buffer(buffer);
+        let buffer = pool.take_buffer(100);
+        assert!(buffer.is_empty());
+        assert!(
+            buffer.capacity() >= 100,
+            "buffer capacity {} < requested 100",
+            buffer.capacity()
+        );
+        pool.return_buffer(buffer);
+
+        let records = pool.take_field_records(1);
+        pool.return_field_records(records);
+        let records = pool.take_field_records(100);
+        assert!(records.capacity() >= 100);
+        pool.return_field_records(records);
+
+        let records = pool.take_map_records(1);
+        pool.return_map_records(records);
+        let records = pool.take_map_records(100);
+        assert!(records.capacity() >= 100);
+        pool.return_map_records(records);
+    }
+
+    #[test]
+    #[allow(clippy::too_many_lines)]
+    fn optional_field_skip_predicates_match_serialization_when_toggled() {
+        let mut world = curated_world();
+        world.rules.simulation.realism.enabled = true;
+        world.rules.simulation.market_events.enabled = true;
+        world.rules.simulation.narratives_enabled = true;
+        world.snapshot_meta = None;
+        world.speed_epoch = 0;
+        world.operator_paused = false;
+        world
+            .deadlines
+            .replace(engine::sim::deadlines::DeadlineState::default());
+        world
+            .market_maker
+            .replace(engine::market::MarketMakerVenueState::default());
+        world
+            .liquidity
+            .replace(engine::market::LiquidityState::default());
+        world.applied_pricebook.replace(None);
+        world
+            .supply_ledger
+            .replace(engine::inventory::SupplyLedger::default());
+        world
+            .fundamentals
+            .replace(engine::valuation::FundamentalFlowState::default());
+        world
+            .forecasts
+            .replace(engine::sim::forecast::ForecastState::default());
+        world
+            .instruments
+            .replace(engine::instruments::InstrumentsState::default());
+        world
+            .realism
+            .replace(engine::realism::RealismState::default());
+        world
+            .market_events
+            .replace(engine::market_events::MarketEventsState::default());
+        world
+            .economy
+            .replace(engine::economy::EconomyState::default());
+        world
+            .auto_buy
+            .replace(engine::auto_buy::AutoBuyState::default());
+        world.rfq.replace(engine::market::rfq::RfqState::default());
+        world.games.replace(engine::games::GamesState::default());
+        assert_descriptor_keys_match_serialization(&world, "all optional empty");
+
+        let mut toggled = world.clone();
+        toggled.snapshot_meta = Some(engine::world::SnapshotMetadata::default());
+        assert_descriptor_keys_match_serialization(&toggled, "snapshot_meta");
+
+        let mut toggled = world.clone();
+        toggled.speed_epoch = 1;
+        assert_descriptor_keys_match_serialization(&toggled, "speed_epoch");
+
+        let mut toggled = world.clone();
+        toggled.operator_paused = true;
+        assert_descriptor_keys_match_serialization(&toggled, "operator_paused");
+
+        let mut toggled = world.clone();
+        toggled.deadlines.make_mut().ticks = 1;
+        assert_descriptor_keys_match_serialization(&toggled, "deadlines");
+
+        let mut toggled = world.clone();
+        toggled.market_maker.make_mut().seeded = true;
+        assert_descriptor_keys_match_serialization(&toggled, "market_maker");
+
+        let mut toggled = world.clone();
+        toggled.liquidity.make_mut().enabled = true;
+        assert_descriptor_keys_match_serialization(&toggled, "liquidity");
+
+        let mut toggled = world.clone();
+        let pricebook: engine::market::AppliedPriceBook =
+            serde_json::from_value(serde_json::json!({
+                "schema_version": 1,
+                "pricebook_version": "1.0.0",
+                "sha256": "",
+                "fetched_at": "",
+                "source": {
+                    "name": "",
+                    "base_url": "",
+                    "items": {"url": "", "sha256": "", "row_count": 0},
+                    "history": {"url": "", "sha256": "", "row_count": 0},
+                    "snapshot_sha256": "",
+                    "attribution": "",
+                    "caveats": ""
+                },
+                "coverage": {
+                    "total_entries": 0,
+                    "live_listing": 0,
+                    "suggested_only": 0,
+                    "unavailable": 0,
+                    "illiquid_entries": 0,
+                    "with_history": 0,
+                    "with_24h_history": 0,
+                    "with_7d_history": 0,
+                    "with_30d_history": 0,
+                    "with_90d_history": 0
+                },
+                "catalog_skus": 0,
+                "mapped_skus": 0,
+                "resolved_entries": 0,
+                "applied_live": 0,
+                "fallback_counts": {
+                    "missing_market_hash_name": 0,
+                    "missing_entry": 0,
+                    "suggested_only": 0,
+                    "unavailable": 0,
+                    "invalid_reference": 0
+                },
+                "supply_tier_format": 0,
+                "supply_tier_mapped": 0,
+                "supply_tier_counts": [0, 0, 0, 0, 0, 0]
+            }))
+            .expect("applied pricebook");
+        toggled.applied_pricebook.replace(Some(pricebook));
+        assert_descriptor_keys_match_serialization(&toggled, "applied_pricebook");
+
+        let mut toggled = world.clone();
+        toggled.supply_ledger.make_mut().skus.insert(
+            "optional-sku".to_string(),
+            engine::inventory::SkuSupply::default(),
+        );
+        assert_descriptor_keys_match_serialization(&toggled, "supply_ledger");
+
+        let mut toggled = world.clone();
+        toggled.fundamentals.make_mut().supply_shocks_recorded = 1;
+        assert_descriptor_keys_match_serialization(&toggled, "fundamentals");
+
+        let mut toggled = world.clone();
+        toggled.forecasts.make_mut().total_issued = 1;
+        assert_descriptor_keys_match_serialization(&toggled, "forecasts");
+
+        let mut toggled = world.clone();
+        toggled.instruments.make_mut().settled_count = 1;
+        assert_descriptor_keys_match_serialization(&toggled, "instruments");
+
+        let mut toggled = world.clone();
+        toggled.realism.make_mut().sponsorships.next_contract_serial = 1;
+        assert_descriptor_keys_match_serialization(&toggled, "realism");
+
+        let mut toggled = world.clone();
+        toggled.market_events.make_mut().next_serial = 1;
+        assert_descriptor_keys_match_serialization(&toggled, "market_events");
+
+        let mut toggled = world.clone();
+        toggled.economy.make_mut().external_issuance_cents = 1;
+        assert_descriptor_keys_match_serialization(&toggled, "economy");
+
+        let mut toggled = world.clone();
+        toggled
+            .auto_buy
+            .make_mut()
+            .profiles
+            .entry("profile".to_string())
+            .or_default()
+            .insert(
+                "rule".to_string(),
+                serde_json::from_value(serde_json::json!({
+                    "id": "rule",
+                    "label": "",
+                    "max_unit_price_cents": 1,
+                    "budget_cents": 1
+                }))
+                .expect("auto buy rule"),
+            );
+        assert_descriptor_keys_match_serialization(&toggled, "auto_buy");
+
+        let mut toggled = world.clone();
+        toggled.rfq.make_mut().requests.insert(
+            "rfq_000001".to_string(),
+            engine::market::rfq::RfqRequest {
+                id: "rfq_000001".to_string(),
+                requester_id: "profile".to_string(),
+                sku: "sku".to_string(),
+                side: engine::market::OrderSide::Buy,
+                qty: 1,
+                price_cents: 1,
+                client_request_id: None,
+                created_at_ms: 0,
+                expires_at_ms: 1,
+                status: "open".to_string(),
+                accepted_quote_id: None,
+                executed_trade_id: None,
+            },
+        );
+        assert_descriptor_keys_match_serialization(&toggled, "rfq");
+
+        let mut toggled = world.clone();
+        toggled.games.make_mut().next_serial = 2;
+        assert_descriptor_keys_match_serialization(&toggled, "games");
     }
 }

@@ -522,16 +522,16 @@ fn validate_envelope_bounds(
     schema_version: u32,
     revision: u64,
 ) -> Result<(), StoreError> {
+    if revision == 0 {
+        return Err(
+            CodecError::InvalidRevision("revision must be a positive integer".to_string()).into(),
+        );
+    }
     if schema_version == 0 {
         return Err(CodecError::InvalidSchemaVersion(
             "expected a positive integer, found 0".to_string(),
         )
         .into());
-    }
-    if revision == 0 {
-        return Err(
-            CodecError::InvalidRevision("revision must be a positive integer".to_string()).into(),
-        );
     }
     if uncompressed_len > MAX_SNAPSHOT_UNCOMPRESSED_BYTES {
         return Err(CodecError::PayloadTooLarge {
@@ -676,7 +676,14 @@ pub fn encode_world_snapshot(world: &World) -> Result<Vec<u8>, StoreError> {
     Ok(encoded)
 }
 
-fn decompress_and_verify(bytes: &[u8]) -> Result<(SnapshotEnvelopeMeta, Vec<u8>), StoreError> {
+/// Decodes an envelope into its raw snapshot JSON value without applying
+/// engine schema migrations.
+///
+/// # Errors
+///
+/// Returns a structured [`StoreError::SnapshotCodec`] for corrupted,
+/// truncated, unknown or inconsistent envelopes.
+pub fn decode_snapshot_value(bytes: &[u8]) -> Result<Value, StoreError> {
     let meta = inspect_snapshot(bytes)?;
     let payload = &bytes[SNAPSHOT_HEADER_LEN..];
     let capacity =
@@ -706,14 +713,7 @@ fn decompress_and_verify(bytes: &[u8]) -> Result<(SnapshotEnvelopeMeta, Vec<u8>)
         }
         .into());
     }
-    Ok((meta, uncompressed))
-}
-
-fn parse_and_validate_snapshot_value(
-    meta: &SnapshotEnvelopeMeta,
-    uncompressed: &[u8],
-) -> Result<Value, StoreError> {
-    let value: Value = serde_json::from_slice(uncompressed)
+    let value: Value = serde_json::from_slice(&uncompressed)
         .map_err(|err| CodecError::InvalidJson(err.to_string()))?;
     let Some(object) = value.as_object() else {
         return Err(CodecError::NotAnObject.into());
@@ -751,54 +751,15 @@ fn parse_and_validate_snapshot_value(
     Ok(value)
 }
 
-/// Decodes an envelope into its raw snapshot JSON value without applying
-/// engine schema migrations.
-///
-/// # Errors
-///
-/// Returns a structured [`StoreError::SnapshotCodec`] for corrupted,
-/// truncated, unknown or inconsistent envelopes.
-pub fn decode_snapshot_value(bytes: &[u8]) -> Result<Value, StoreError> {
-    let (meta, uncompressed) = decompress_and_verify(bytes)?;
-    parse_and_validate_snapshot_value(&meta, &uncompressed)
-}
-
 /// Decodes an envelope into an engine [`World`], applying ordered schema
 /// migrations and intrinsic invariant validation.
-///
-/// Current-schema payloads are deserialized directly into [`World`] (avoiding
-/// an intermediate [`Value`] tree) when that succeeds; older schemas,
-/// malformed payloads and any direct-parse failure use the canonical
-/// [`Value`] path with identical validation/error semantics.
 ///
 /// # Errors
 ///
 /// Returns a structured codec error for corrupt/malformed envelopes or
 /// [`StoreError::InvalidSnapshot`] when the payload is not a valid world.
 pub fn decode_world_snapshot(bytes: &[u8]) -> Result<World, StoreError> {
-    let (meta, uncompressed) = decompress_and_verify(bytes)?;
-    if meta.schema_version == WORLD_SCHEMA_VERSION
-        && let Ok(world) = serde_json::from_slice::<World>(&uncompressed)
-    {
-        if world.revision != meta.revision {
-            return Err(CodecError::RevisionMismatch {
-                header: meta.revision,
-                payload: world.revision,
-            }
-            .into());
-        }
-        if world.schema_version != meta.schema_version {
-            return Err(CodecError::SchemaMismatch {
-                header: meta.schema_version,
-                payload: world.schema_version,
-            }
-            .into());
-        }
-        return world
-            .hydrate_and_validate_snapshot()
-            .map_err(|err| StoreError::InvalidSnapshot(err.to_string()));
-    }
-    let value = parse_and_validate_snapshot_value(&meta, &uncompressed)?;
+    let value = decode_snapshot_value(bytes)?;
     World::from_snapshot_value(value).map_err(|err| StoreError::InvalidSnapshot(err.to_string()))
 }
 
