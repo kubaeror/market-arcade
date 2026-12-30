@@ -8401,7 +8401,7 @@ above.
   trim over-cap SKU exposure through normal Market IOC sells with real
   accounts/fees/ledger and rebalance cadence (omitted defaults/disabled
   configs return `None` and mutate nothing).
-- **T45 derivative instruments** (`crates/engine/src/instruments.rs`): optional
+- **T45 derivative instruments** (`crates/engine/src/instruments/`): optional
   `simulation.instruments` config section (default disabled and omitted from
   serialized defaults) with `max_instruments`, `max_basket_legs`,
   `max_position_cents`, `max_pool_cents`, `max_payout_cents`, `fee_bps` and
