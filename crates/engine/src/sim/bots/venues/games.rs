@@ -448,7 +448,7 @@ impl World {
     fn demand_tradeup_preview(&self, firm: &BotFirm) -> Option<(TradeUpRequest, i64, i64)> {
         let mut groups: BTreeMap<(String, String), Vec<String>> = BTreeMap::new();
         let owned_instances: Vec<&crate::inventory::ItemInstance> =
-            if let Some(index_ids) = self.indexed_owned_instance_ids(&firm.actor_id) {
+            if let Some(index_ids) = self.visible_indexed_owned_instance_ids(&firm.actor_id) {
                 index_ids
                     .filter_map(|id| self.inventory.instances.get(id))
                     .collect()
@@ -518,7 +518,7 @@ impl World {
         firm: &BotFirm,
     ) -> Option<(String, StickerCraftRequest, i64, i64)> {
         let owned_stacks: Vec<&crate::inventory::ItemStack> =
-            if let Some(ids) = self.indexed_owned_stack_ids(&firm.actor_id) {
+            if let Some(ids) = self.visible_indexed_owned_stack_ids(&firm.actor_id) {
                 ids.filter_map(|id| self.inventory.stacks.get(id)).collect()
             } else {
                 self.inventory
@@ -542,7 +542,7 @@ impl World {
             .min_by(|a, b| a.id.cmp(&b.id))
             .map(|stack| stack.sku.clone())?;
         let owned_instances: Vec<&crate::inventory::ItemInstance> =
-            if let Some(ids) = self.indexed_owned_instance_ids(&firm.actor_id) {
+            if let Some(ids) = self.visible_indexed_owned_instance_ids(&firm.actor_id) {
                 ids.filter_map(|id| self.inventory.instances.get(id))
                     .collect()
             } else {
@@ -596,7 +596,7 @@ impl World {
         firm: &BotFirm,
     ) -> Option<(String, StickerScrapeRequest, i64, i64)> {
         let owned_instances: Vec<&crate::inventory::ItemInstance> =
-            if let Some(ids) = self.indexed_owned_instance_ids(&firm.actor_id) {
+            if let Some(ids) = self.visible_indexed_owned_instance_ids(&firm.actor_id) {
                 ids.filter_map(|id| self.inventory.instances.get(id))
                     .collect()
             } else {

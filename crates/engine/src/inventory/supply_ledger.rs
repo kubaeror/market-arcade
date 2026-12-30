@@ -2004,42 +2004,33 @@ impl World {
     #[must_use]
     pub fn supply_storage_flag_map(&self) -> BTreeMap<String, (u64, u64, u64)> {
         let mut out: BTreeMap<String, (u64, u64, u64)> = BTreeMap::new();
-        self.scan_storage_flags(
-            |_| true,
-            |sku, escrow, lock, coll| {
-                let entry = out.entry(sku.to_string()).or_insert((0, 0, 0));
-                entry.0 = entry.0.saturating_add(escrow);
-                entry.1 = entry.1.saturating_add(lock);
-                entry.2 = entry.2.saturating_add(coll);
-            },
-        );
+        self.scan_storage_flags(|sku, escrow, lock, coll| {
+            let entry = out.entry(sku.to_string()).or_insert((0, 0, 0));
+            entry.0 = entry.0.saturating_add(escrow);
+            entry.1 = entry.1.saturating_add(lock);
+            entry.2 = entry.2.saturating_add(coll);
+        });
         out
     }
 
     #[allow(clippy::too_many_lines)]
-    fn scan_storage_flags(
-        &self,
-        mut allowed: impl FnMut(&str) -> bool,
-        mut add: impl FnMut(&str, u64, u64, u64),
-    ) {
+    fn scan_storage_flags(&self, mut add: impl FnMut(&str, u64, u64, u64)) {
         let now = self.world_time_ms;
         for instance in self.inventory.instances.values() {
-            if !allowed(instance.sku.as_str()) {
-                continue;
-            }
             let escrow = u64::from(instance.escrow_order_id.is_some());
             let coll = u64::from(instance.collateral_id.is_some());
-            let lock = u64::from(instance.is_locked_for_optional(now, None));
+            let lock = u64::from(instance.unlock_at_ms.is_some_and(|until| until > now));
             if escrow > 0 || coll > 0 || lock > 0 {
                 add(&instance.sku, escrow, lock, coll);
             }
         }
         for stack in self.inventory.stacks.values() {
-            if stack.qty == 0 || !allowed(stack.sku.as_str()) {
+            if stack.qty == 0 {
                 continue;
             }
             let coll = u64::from(stack.collateral_id.is_some()).saturating_mul(stack.qty);
-            let lock = u64::from(stack.is_locked_for_optional(now, None)).saturating_mul(stack.qty);
+            let lock = u64::from(stack.unlock_at_ms.is_some_and(|until| until > now))
+                .saturating_mul(stack.qty);
             if coll > 0 || lock > 0 {
                 add(&stack.sku, 0, lock, coll);
             }
@@ -2049,7 +2040,7 @@ impl World {
                 continue;
             }
             for lot in &order.escrow.stack_lots {
-                if lot.qty == 0 || !allowed(lot.sku.as_str()) {
+                if lot.qty == 0 {
                     continue;
                 }
                 let lock = u64::from(lot.unlock_at_ms.is_some_and(|until| until > now))
@@ -2059,7 +2050,7 @@ impl World {
         }
         for iceberg in self.market.icebergs.values() {
             for lot in &iceberg.hidden_escrow.stack_lots {
-                if lot.qty == 0 || !allowed(lot.sku.as_str()) {
+                if lot.qty == 0 {
                     continue;
                 }
                 let lock = u64::from(lot.unlock_at_ms.is_some_and(|until| until > now))
@@ -2081,7 +2072,7 @@ impl World {
                 continue;
             }
             for item in &lot.items {
-                if item.kind != "stack" || item.qty == 0 || !allowed(item.sku.as_str()) {
+                if item.kind != "stack" || item.qty == 0 {
                     continue;
                 }
                 let coll = u64::from(item.collateral_id.is_some()).saturating_mul(item.qty);
@@ -2104,7 +2095,7 @@ impl World {
                 continue;
             };
             for lot in &escrow.stack_lots {
-                if lot.qty == 0 || !allowed(lot.sku.as_str()) {
+                if lot.qty == 0 {
                     continue;
                 }
                 let coll = u64::from(lot.collateral_id.is_some()).saturating_mul(lot.qty);
@@ -2115,7 +2106,7 @@ impl World {
         }
         for quote in self.rfq.quotes.values() {
             for lot in &quote.escrow.stack_lots {
-                if lot.qty == 0 || !allowed(lot.sku.as_str()) {
+                if lot.qty == 0 {
                     continue;
                 }
                 let lock = u64::from(lot.unlock_at_ms.is_some_and(|until| until > now))
@@ -2166,24 +2157,20 @@ impl World {
         &self,
         skus: &[String],
     ) -> BTreeMap<String, SkuSupplyFloatView> {
-        let mut wanted_index: crate::util::FastHashMap<&str, usize> =
-            crate::util::FastHashMap::default();
+        let mut wanted_index: SelectedSkuMap<'_> = SelectedSkuMap::default();
         wanted_index.reserve(skus.len());
         for (index, sku) in skus.iter().enumerate() {
             wanted_index.entry(sku.as_str()).or_insert(index);
         }
         let mut flags: Vec<(u64, u64, u64)> = vec![(0, 0, 0); skus.len()];
-        self.scan_storage_flags(
-            |sku| wanted_index.contains_key(sku),
-            |sku, escrow, lock, coll| {
-                if let Some(&index) = wanted_index.get(sku) {
-                    let entry = &mut flags[index];
-                    entry.0 = entry.0.saturating_add(escrow);
-                    entry.1 = entry.1.saturating_add(lock);
-                    entry.2 = entry.2.saturating_add(coll);
-                }
-            },
-        );
+        self.scan_storage_flags(|sku, escrow, lock, coll| {
+            if let Some(&index) = wanted_index.get(sku) {
+                let entry = &mut flags[index];
+                entry.0 = entry.0.saturating_add(escrow);
+                entry.1 = entry.1.saturating_add(lock);
+                entry.2 = entry.2.saturating_add(coll);
+            }
+        });
         let mut out = BTreeMap::new();
         for sku in skus {
             let (escrow, lock, coll) = wanted_index
@@ -2226,6 +2213,45 @@ impl World {
         out
     }
 }
+
+/// Fast local hasher for the bounded selected-SKU membership table used by
+/// bulk float views (word-at-a-time over internal SKU ids; lookup-only map).
+#[derive(Default)]
+struct SelectedSkuHasher(u64);
+
+impl std::hash::Hasher for SelectedSkuHasher {
+    fn finish(&self) -> u64 {
+        self.0 ^ (self.0 >> 32)
+    }
+
+    fn write(&mut self, bytes: &[u8]) {
+        let mut hash = self.0 ^ 0xCBF2_9CE4_8422_2325u64 ^ u64::try_from(bytes.len()).unwrap_or(0);
+        let (chunks, remainder) = bytes.as_chunks::<8>();
+        for chunk in chunks {
+            let word = u64::from_le_bytes(*chunk);
+            hash = (hash ^ word).wrapping_mul(0x0000_0100_0000_01B3);
+            hash = hash.rotate_left(27);
+        }
+        if !remainder.is_empty() {
+            let mut tail = [0u8; 8];
+            tail[..remainder.len()].copy_from_slice(remainder);
+            let word = u64::from_le_bytes(tail);
+            hash = (hash ^ word).wrapping_mul(0x0000_0100_0000_01B3);
+        }
+        self.0 = hash;
+    }
+
+    fn write_u8(&mut self, byte: u8) {
+        self.0 = (self.0 ^ u64::from(byte)).wrapping_mul(0x0000_0100_0000_01B3);
+    }
+
+    fn write_usize(&mut self, value: usize) {
+        self.write(&u64::try_from(value).unwrap_or(u64::MAX).to_le_bytes());
+    }
+}
+
+type SelectedSkuMap<'a> =
+    std::collections::HashMap<&'a str, usize, std::hash::BuildHasherDefault<SelectedSkuHasher>>;
 
 fn is_house_supply_actor(actor_id: &str) -> bool {
     matches!(
@@ -2345,6 +2371,120 @@ mod overlay_tests {
                     );
                 }
             }
+        }
+    }
+
+    #[test]
+    fn selected_sku_hasher_mixes_prior_write_state() {
+        use std::hash::Hasher;
+        let mut first = SelectedSkuHasher::default();
+        first.write(b"alpha");
+        first.write(b"beta");
+        let mut second = SelectedSkuHasher::default();
+        second.write(b"gamma");
+        second.write(b"beta");
+        assert_ne!(first.finish(), second.finish());
+        assert_ne!(first.finish(), {
+            let mut third = SelectedSkuHasher::default();
+            third.write(b"alpha");
+            third.write_usize(7);
+            third.finish()
+        });
+        assert_ne!(
+            {
+                let mut fourth = SelectedSkuHasher::default();
+                fourth.write(b"alpha");
+                fourth.write_usize(7);
+                fourth.finish()
+            },
+            {
+                let mut fifth = SelectedSkuHasher::default();
+                fifth.write(b"gamma");
+                fifth.write_usize(7);
+                fifth.finish()
+            }
+        );
+    }
+
+    #[test]
+    fn selected_float_views_match_per_sku_views_with_duplicates_and_zero_flags() {
+        let (catalog, content) = crate::test_support::load_curated_catalog_and_content();
+        let mut world = crate::world::initialize_new_world(
+            &catalog,
+            &content,
+            &content.config,
+            730,
+            1_700_006_400_000,
+        )
+        .expect("world");
+        let mut ledger = base_ledger();
+        ledger.skus.insert(
+            "unit_sku_a".to_string(),
+            SkuSupply {
+                minted_units: 10,
+                player_units: 10,
+                ..SkuSupply::default()
+            },
+        );
+        ledger.skus.insert(
+            "unit_sku_b".to_string(),
+            SkuSupply {
+                minted_units: 4,
+                player_units: 3,
+                house_units: 1,
+                ..SkuSupply::default()
+            },
+        );
+        world.supply_ledger = ledger.into();
+        let now_ms = world.world_time_ms;
+        let unlock_at_ms = now_ms.saturating_add(60_000);
+        world.inventory.stacks.insert(
+            "stk_unit_test".to_string(),
+            crate::inventory::ItemStack {
+                id: "stk_unit_test".to_string(),
+                owner_id: "p_unit_test".to_string(),
+                sku: "unit_sku_a".to_string(),
+                qty: 3,
+                cost_basis_total_cents: 0,
+                acquired_at_ms: now_ms,
+                unlock_at_ms: Some(unlock_at_ms),
+                lock_kind: Some(domain::enums::LockKind::Purchase),
+                lock_scope: domain::enums::LockScope::Both,
+                source: "test".to_string(),
+                origin_source: "test".to_string(),
+                locker_id: None,
+                collateral_id: Some("coll_unit_test".to_string()),
+                promo_purchase: false,
+            },
+        );
+        let requested = [
+            "unit_sku_a",
+            "unit_sku_b",
+            "unit_sku_a",
+            "missing_unit_sku",
+            "unit_sku_b",
+        ];
+        let skus: Vec<String> = requested.iter().map(|sku| (*sku).to_string()).collect();
+        let bulk = world.supply_float_views_for_skus(&skus);
+        assert_eq!(bulk.len(), 3);
+        assert!(bulk.contains_key("missing_unit_sku"));
+        let flags = world.supply_storage_flag_map();
+        let (escrow, lock, collateral) = flags.get("unit_sku_a").copied().unwrap_or((0, 0, 0));
+        assert_eq!((escrow, lock, collateral), (0, 3, 3));
+        assert_eq!(flags.get("unit_sku_b").copied(), None);
+        assert_eq!(flags.get("missing_unit_sku").copied(), None);
+        for sku in ["unit_sku_a", "unit_sku_b", "missing_unit_sku"] {
+            let (escrow, lock, collateral) = flags.get(sku).copied().unwrap_or((0, 0, 0));
+            let expected = world.supply_float_view(sku);
+            assert_eq!(
+                expected,
+                world.supply_float_view_with_flags(sku, escrow, lock, collateral)
+            );
+            assert_eq!(
+                bulk.get(sku),
+                Some(&expected),
+                "bulk view mismatch for {sku}"
+            );
         }
     }
 }

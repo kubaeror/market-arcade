@@ -13,6 +13,26 @@ struct DailyMoverScan {
     movers: Vec<(i64, String)>,
 }
 
+fn daily_whale_top<'a>(
+    entries: impl IntoIterator<Item = &'a crate::tape::TapeEntry>,
+    cutoff: i64,
+) -> Option<&'a crate::tape::TapeEntry> {
+    let mut top: Option<&'a crate::tape::TapeEntry> = None;
+    for entry in entries {
+        if !entry.big_print || entry.world_time_ms < cutoff {
+            continue;
+        }
+        let better = top.is_none_or(|best| {
+            entry.gross_cents > best.gross_cents
+                || (entry.gross_cents == best.gross_cents && entry.id < best.id)
+        });
+        if better {
+            top = Some(entry);
+        }
+    }
+    top
+}
+
 fn daily_change_bps(state: &SkuMarketState, day_cutoff: i64) -> Option<i64> {
     let previous = state
         .daily_candles
@@ -356,18 +376,7 @@ impl World {
     #[allow(clippy::too_many_lines)]
     fn publish_daily_whale_watch(&mut self, now_ms: i64) {
         let cutoff = now_ms.saturating_sub(DAY_MS);
-        let mut big: Vec<&crate::tape::TapeEntry> = self
-            .tape
-            .entries
-            .iter()
-            .filter(|entry| entry.big_print && entry.world_time_ms >= cutoff)
-            .collect();
-        big.sort_by(|a, b| {
-            b.gross_cents
-                .cmp(&a.gross_cents)
-                .then_with(|| a.id.cmp(&b.id))
-        });
-        let Some(top) = big.first() else {
+        let Some(top) = daily_whale_top(self.tape.entries.iter(), cutoff) else {
             return;
         };
         let handle = match top.side {
@@ -451,5 +460,82 @@ impl World {
             },
             now_ms,
         );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn tape_entry(
+        id: u64,
+        world_time_ms: i64,
+        gross_cents: i64,
+        big_print: bool,
+    ) -> crate::tape::TapeEntry {
+        crate::tape::TapeEntry {
+            id,
+            world_time_ms,
+            revision: 0,
+            sku: format!("sku-{id}"),
+            qty: 1,
+            unit_price_cents: gross_cents,
+            gross_cents,
+            venue: domain::enums::Venue::Market,
+            buyer_id: format!("buyer-{id}"),
+            buyer_label: None,
+            seller_id: format!("seller-{id}"),
+            seller_label: None,
+            side: None,
+            trade_id: None,
+            order_id: None,
+            maker_order_id: None,
+            related_ids: Vec::new(),
+            big_print,
+            fee_cents: 0,
+        }
+    }
+
+    fn legacy_daily_whale_top(
+        entries: &[crate::tape::TapeEntry],
+        cutoff: i64,
+    ) -> Option<&crate::tape::TapeEntry> {
+        let mut big: Vec<&crate::tape::TapeEntry> = entries
+            .iter()
+            .filter(|entry| entry.big_print && entry.world_time_ms >= cutoff)
+            .collect();
+        big.sort_by(|a, b| {
+            b.gross_cents
+                .cmp(&a.gross_cents)
+                .then_with(|| a.id.cmp(&b.id))
+        });
+        big.first().copied()
+    }
+
+    #[test]
+    fn daily_whale_top_matches_legacy_sort_and_tie_break() {
+        let cutoff = 1_000;
+        let entries = vec![
+            tape_entry(5, 1_000, 50_000, true),
+            tape_entry(3, 1_200, 50_000, true),
+            tape_entry(9, 500, 99_000, true),
+            tape_entry(2, 1_500, 80_000, false),
+            tape_entry(7, 1_500, 60_000, true),
+            tape_entry(4, 1_000, 70_000, true),
+        ];
+        assert_eq!(
+            daily_whale_top(entries.iter(), cutoff),
+            legacy_daily_whale_top(&entries, cutoff)
+        );
+        assert_eq!(
+            daily_whale_top(entries.iter(), cutoff).map(|entry| entry.id),
+            Some(4)
+        );
+        assert_eq!(
+            daily_whale_top(entries[..4].iter(), cutoff),
+            legacy_daily_whale_top(&entries[..4], cutoff)
+        );
+        assert!(daily_whale_top(entries[2..4].iter(), cutoff).is_none());
+        assert!(daily_whale_top(std::iter::empty::<&crate::tape::TapeEntry>(), cutoff).is_none());
     }
 }

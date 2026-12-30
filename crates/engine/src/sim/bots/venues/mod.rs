@@ -23,7 +23,7 @@ impl World {
     ) -> Option<(String, u64)> {
         let now = self.world_time_ms;
         let stacks: Vec<&crate::inventory::ItemStack> =
-            if let Some(ids) = self.indexed_owned_stack_ids(actor_id) {
+            if let Some(ids) = self.visible_indexed_owned_stack_ids(actor_id) {
                 ids.take(BOT_OWNED_SCAN_LIMIT)
                     .filter_map(|id| self.inventory.stacks.get(id))
                     .collect()
@@ -56,7 +56,7 @@ impl World {
     pub(crate) fn bot_unlocked_instance(&self, actor_id: &str) -> Option<(String, String)> {
         let now = self.world_time_ms;
         let instances: Vec<&crate::inventory::ItemInstance> =
-            if let Some(ids) = self.indexed_owned_instance_ids(actor_id) {
+            if let Some(ids) = self.visible_indexed_owned_instance_ids(actor_id) {
                 ids.take(BOT_OWNED_SCAN_LIMIT)
                     .filter_map(|id| self.inventory.instances.get(id))
                     .collect()
@@ -82,7 +82,7 @@ impl World {
     pub(crate) fn bot_curatable_instance(&self, actor_id: &str) -> Option<String> {
         let now = self.world_time_ms;
         let instances: Vec<&crate::inventory::ItemInstance> =
-            if let Some(ids) = self.indexed_owned_instance_ids(actor_id) {
+            if let Some(ids) = self.visible_indexed_owned_instance_ids(actor_id) {
                 ids.take(BOT_OWNED_SCAN_LIMIT)
                     .filter_map(|id| self.inventory.instances.get(id))
                     .collect()

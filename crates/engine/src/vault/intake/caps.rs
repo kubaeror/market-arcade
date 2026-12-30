@@ -1,12 +1,15 @@
 //! Intake caps, category status aggregation and target-stock helpers.
 
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 
 use domain::content::CategoryCapConfig;
 
 use super::{CategoryCapStatus, DAY_MS, IntakeState, NO_SALES_DAYS_OF_SUPPLY};
+use crate::util::FastHashMap;
 use crate::valuation::mul_div_sat;
 use crate::vault::state::SkuVaultState;
+use crate::vault::supply::SupplyTier;
 use crate::vault::virtual_stock::{
     intake_state_for_target, target_units_micro_for_sku, virtual_base_stock_with_tier_for_category,
 };
@@ -138,7 +141,7 @@ pub(super) fn compute_category_statuses<'a>(
     virtual_seed: Option<u64>,
 ) -> (
     BTreeMap<String, CategoryCapStatus>,
-    Vec<(&'a str, &'a str, u64)>,
+    Vec<(Cow<'a, str>, Cow<'a, str>, u64)>,
 ) {
     #[derive(Default)]
     #[allow(clippy::struct_excessive_bools)]
@@ -154,7 +157,7 @@ pub(super) fn compute_category_statuses<'a>(
         return compute_category_statuses_virtual(catalog, vault, market, rules, seed);
     }
     let mut acc: BTreeMap<&str, Acc> = BTreeMap::new();
-    let mut rows: Vec<(&'a str, &'a str, u64)> = Vec::with_capacity(catalog.skus.len());
+    let mut rows: Vec<(Cow<'a, str>, Cow<'a, str>, u64)> = Vec::with_capacity(catalog.skus.len());
     let mut stock_fvm_total = 0i64;
     let mut stock_iter = vault.stock_units.iter().peekable();
     let mut seed_iter = market.seeds.iter().peekable();
@@ -176,7 +179,11 @@ pub(super) fn compute_category_statuses<'a>(
             .peek()
             .filter(|(k, _)| k.as_str() == sku_str)
             .map_or(0, |(_, v)| **v);
-        rows.push((sku_str, meta.category.as_str(), stock));
+        rows.push((
+            Cow::Borrowed(sku_str),
+            Cow::Borrowed(meta.category.as_str()),
+            stock,
+        ));
         while seed_iter.peek().is_some_and(|(k, _)| k.as_str() < sku_str) {
             seed_iter.next();
         }
@@ -354,34 +361,39 @@ fn adjust_virtual_touched_sku(
     stock_fvm_total: &mut i64,
 ) {
     let base_stock = base.base_stock;
-    let base_stock_i64 = i64::try_from(base_stock).unwrap_or(i64::MAX);
     let base_fvm = base.base_fvm_cents;
     let stock_i64 = i64::try_from(stock).unwrap_or(i64::MAX);
     let unit_fvm = market_fvm.unwrap_or(base.seed_price_cents);
     let fvm = stock_i64.saturating_mul(unit_fvm);
     let intake_state = intake_state_override
         .unwrap_or_else(|| intake_state_for_target(&rules.vault, base.target_units_micro, stock));
+    if stock == base_stock {
+        if intake_state != base.state {
+            entry.remove_state(base.state);
+            entry.add_state(intake_state);
+        }
+        if fvm != base_fvm {
+            entry.fvm_cents = entry.fvm_cents.saturating_sub(base_fvm).saturating_add(fvm);
+            *stock_fvm_total = stock_fvm_total.saturating_sub(base_fvm).saturating_add(fvm);
+        }
+        return;
+    }
+    let base_stock_i64 = i64::try_from(base_stock).unwrap_or(i64::MAX);
     let heuristic_unit = base.heuristic_unit_cents;
     let reference_unit = base.reference_unit_cents;
-    entry.identified = entry.identified.saturating_sub(1);
-    entry.remove_state(base.state);
-    entry.units = entry.units.saturating_sub(base_stock);
-    entry.fvm_cents = entry.fvm_cents.saturating_sub(base_fvm);
+    if intake_state != base.state {
+        entry.remove_state(base.state);
+        entry.add_state(intake_state);
+    }
+    entry.units = entry.units.saturating_sub(base_stock).saturating_add(stock);
+    entry.fvm_cents = entry.fvm_cents.saturating_sub(base_fvm).saturating_add(fvm);
     entry.heuristic_fvm_cents = entry
         .heuristic_fvm_cents
-        .saturating_sub(base_stock_i64.saturating_mul(heuristic_unit));
-    entry.reference_fvm_cents = entry
-        .reference_fvm_cents
-        .saturating_sub(base_stock_i64.saturating_mul(reference_unit));
-    entry.identified = entry.identified.saturating_add(1);
-    entry.add_state(intake_state);
-    entry.units = entry.units.saturating_add(stock);
-    entry.fvm_cents = entry.fvm_cents.saturating_add(fvm);
-    entry.heuristic_fvm_cents = entry
-        .heuristic_fvm_cents
+        .saturating_sub(base_stock_i64.saturating_mul(heuristic_unit))
         .saturating_add(stock_i64.saturating_mul(heuristic_unit));
     entry.reference_fvm_cents = entry
         .reference_fvm_cents
+        .saturating_sub(base_stock_i64.saturating_mul(reference_unit))
         .saturating_add(stock_i64.saturating_mul(reference_unit));
     *stock_fvm_total = stock_fvm_total.saturating_sub(base_fvm).saturating_add(fvm);
 }
@@ -576,14 +588,17 @@ pub(crate) struct VaultVirtualSkuBaseline {
     pub(crate) state: crate::vault::state::IntakeState,
     pub(crate) base_stock: u64,
     pub(crate) seed_price_cents: i64,
+    pub(crate) seed_liquidity_tier: String,
+    pub(crate) supply_tier: Option<SupplyTier>,
     pub(crate) has_seed: bool,
     pub(crate) target_units_micro: i64,
     pub(crate) category: String,
     pub(crate) collection: Option<String>,
     pub(crate) tradable: bool,
+    pub(crate) anchor_cents: i64,
+    pub(crate) collar_min_cents: i64,
+    pub(crate) collar_max_cents: i64,
     pub(crate) untouched_sale_bps: i64,
-    pub(crate) untouched_sale_low_cents: i64,
-    pub(crate) untouched_sale_high_cents: i64,
     heuristic_unit_cents: i64,
     reference_unit_cents: i64,
     base_fvm_cents: i64,
@@ -594,7 +609,7 @@ pub(crate) struct VaultVirtualBaseline {
     key: VaultVirtualBaselineKey,
     by_category: BTreeMap<String, CapAcc>,
     stock_fvm_total: i64,
-    per_sku: std::collections::HashMap<String, usize>,
+    per_sku: FastHashMap<String, usize>,
     /// Baseline rows for every retail-sellable catalog SKU in sorted SKU order.
     entries: Vec<VaultVirtualSkuBaseline>,
 }
@@ -662,8 +677,8 @@ fn build_vault_virtual_baseline(
     key: VaultVirtualBaselineKey,
 ) -> VaultVirtualBaseline {
     let mut by_category: BTreeMap<String, CapAcc> = BTreeMap::new();
-    let mut per_sku: std::collections::HashMap<String, usize> =
-        std::collections::HashMap::with_capacity(catalog.skus.len());
+    let mut per_sku: FastHashMap<String, usize> = FastHashMap::default();
+    per_sku.reserve(catalog.skus.len());
     let mut entries: Vec<VaultVirtualSkuBaseline> = Vec::with_capacity(catalog.skus.len());
     let mut stock_fvm_total = 0i64;
     let mut seed_iter = market.seeds.iter().peekable();
@@ -677,10 +692,12 @@ fn build_vault_virtual_baseline(
         while seed_iter.peek().is_some_and(|(k, _)| k.as_str() < sku_str) {
             seed_iter.next();
         }
-        let seed_price = seed_iter
-            .peek()
-            .filter(|(k, _)| k.as_str() == sku_str)
-            .map(|(_, seed)| seed.seed_price_cents.max(1));
+        let seed_row = seed_iter.peek().filter(|(k, _)| k.as_str() == sku_str);
+        let seed_price = seed_row.map(|(_, seed)| seed.seed_price_cents.max(1));
+        let seed_liquidity_tier = seed_row.map_or_else(
+            || meta.liquidity_tier.clone(),
+            |(_, seed)| seed.liquidity_tier.clone(),
+        );
         let supply_tier = market.supply_tiers.get(sku_str).copied();
         let stock = virtual_base_stock_with_tier_for_category(
             seed,
@@ -729,25 +746,23 @@ fn build_vault_virtual_baseline(
             .saturating_add(key.standard_markup_bps)
             .saturating_add(supply_term)
             .max(500);
-        let min_sale = key.min_sale_cents.max(1);
-        let untouched_sale_low_cents =
-            crate::vault::pricing::round_bps(collar_min, untouched_sale_bps.max(1)).max(min_sale);
-        let untouched_sale_high_cents =
-            crate::vault::pricing::round_bps(collar_max, untouched_sale_bps.max(1)).max(min_sale);
         let index = entries.len();
         entries.push(VaultVirtualSkuBaseline {
             sku: sku.clone(),
             state: intake_state,
             base_stock: stock,
             seed_price_cents: seed_price.unwrap_or(1),
+            seed_liquidity_tier,
+            supply_tier,
             has_seed: seed_price.is_some(),
             target_units_micro,
             category: meta.category.clone(),
             collection: meta.collection.clone(),
             tradable: catalog.sku_meta_is_tradable(meta),
+            anchor_cents: anchor,
+            collar_min_cents: collar_min,
+            collar_max_cents: collar_max,
             untouched_sale_bps,
-            untouched_sale_low_cents,
-            untouched_sale_high_cents,
             heuristic_unit_cents: heuristic_unit,
             reference_unit_cents: reference_unit,
             base_fvm_cents: fvm,
@@ -815,7 +830,7 @@ fn compute_category_statuses_virtual<'a>(
     seed: u64,
 ) -> (
     BTreeMap<String, CategoryCapStatus>,
-    Vec<(&'a str, &'a str, u64)>,
+    Vec<(Cow<'a, str>, Cow<'a, str>, u64)>,
 ) {
     let baseline = cached_vault_virtual_baseline(catalog, market, rules, seed);
     let mut acc: BTreeMap<String, CapAcc> = baseline.by_category.clone();
@@ -866,7 +881,11 @@ fn compute_category_statuses_virtual<'a>(
         let stock = stock_entry.map_or(base.base_stock, |(_, qty)| *qty);
         let market_fvm = market_entry.map(|(_, state)| state.fvm_cents.max(1));
         let override_state = vault_entry.map(|(_, state)| state.intake_state);
-        let entry = acc.entry(base.category.clone()).or_default();
+        let category = base.category.as_str();
+        if !acc.contains_key(category) {
+            acc.insert(base.category.clone(), CapAcc::default());
+        }
+        let entry = acc.get_mut(category).expect("category accumulator present");
         adjust_virtual_touched_sku(
             rules,
             base,
@@ -877,29 +896,41 @@ fn compute_category_statuses_virtual<'a>(
             &mut stock_fvm_total,
         );
     }
-    let mut rows: Vec<(&'a str, &'a str, u64)> = Vec::with_capacity(vault.skus.len());
+    let mut rows: Vec<(Cow<'a, str>, Cow<'a, str>, u64)> = Vec::with_capacity(vault.skus.len());
     for sku in vault.skus.keys() {
-        let Some((catalog_sku, meta)) = catalog.skus.get_key_value(sku) else {
+        if let Some(base) = baseline.sku_baseline(sku) {
+            let stock = vault
+                .stock_units
+                .get(sku)
+                .copied()
+                .unwrap_or(base.base_stock);
+            rows.push((
+                Cow::Owned(sku.clone()),
+                Cow::Owned(base.category.clone()),
+                stock,
+            ));
+            continue;
+        }
+        let Some((_, meta)) = catalog.skus.get_key_value(sku) else {
             continue;
         };
         if !catalog.sku_meta_is_retail_sellable(meta) {
             continue;
         }
-        let base_stock = baseline.sku_baseline(sku).map_or_else(
-            || {
-                virtual_base_stock_with_tier_for_category(
-                    seed,
-                    &rules.vault,
-                    sku,
-                    meta.stackable,
-                    &meta.category,
-                    market.supply_tiers.get(sku).copied(),
-                )
-            },
-            |base| base.base_stock,
+        let base_stock = virtual_base_stock_with_tier_for_category(
+            seed,
+            &rules.vault,
+            sku,
+            meta.stackable,
+            &meta.category,
+            market.supply_tiers.get(sku).copied(),
         );
         let stock = vault.stock_units.get(sku).copied().unwrap_or(base_stock);
-        rows.push((catalog_sku.as_str(), meta.category.as_str(), stock));
+        rows.push((
+            Cow::Owned(sku.clone()),
+            Cow::Owned(meta.category.clone()),
+            stock,
+        ));
     }
     let reserve_cents = vault.house.treasury.reserve_cents;
     let mut out = BTreeMap::new();
@@ -1510,5 +1541,158 @@ mod tests {
         assert_eq!(empty.max_share_house_bps, 0);
         assert_eq!(scale_u64_ratio(4_000, 0, 82), 0);
         assert_eq!(scale_i64_ratio(3_000_000, 0, 82), 0);
+    }
+
+    fn legacy_adjust_virtual_touched_sku(
+        rules: &crate::world::WorldRules,
+        base: &super::VaultVirtualSkuBaseline,
+        stock: u64,
+        market_fvm: Option<i64>,
+        intake_state_override: Option<crate::vault::state::IntakeState>,
+        entry: &mut super::CapAcc,
+        stock_fvm_total: &mut i64,
+    ) {
+        let base_stock = base.base_stock;
+        let base_stock_i64 = i64::try_from(base_stock).unwrap_or(i64::MAX);
+        let base_fvm = base.base_fvm_cents;
+        let stock_i64 = i64::try_from(stock).unwrap_or(i64::MAX);
+        let unit_fvm = market_fvm.unwrap_or(base.seed_price_cents);
+        let fvm = stock_i64.saturating_mul(unit_fvm);
+        let intake_state = intake_state_override.unwrap_or_else(|| {
+            super::intake_state_for_target(&rules.vault, base.target_units_micro, stock)
+        });
+        let heuristic_unit = base.heuristic_unit_cents;
+        let reference_unit = base.reference_unit_cents;
+        entry.identified = entry.identified.saturating_sub(1);
+        entry.remove_state(base.state);
+        entry.units = entry.units.saturating_sub(base_stock);
+        entry.fvm_cents = entry.fvm_cents.saturating_sub(base_fvm);
+        entry.heuristic_fvm_cents = entry
+            .heuristic_fvm_cents
+            .saturating_sub(base_stock_i64.saturating_mul(heuristic_unit));
+        entry.reference_fvm_cents = entry
+            .reference_fvm_cents
+            .saturating_sub(base_stock_i64.saturating_mul(reference_unit));
+        entry.identified = entry.identified.saturating_add(1);
+        entry.add_state(intake_state);
+        entry.units = entry.units.saturating_add(stock);
+        entry.fvm_cents = entry.fvm_cents.saturating_add(fvm);
+        entry.heuristic_fvm_cents = entry
+            .heuristic_fvm_cents
+            .saturating_add(stock_i64.saturating_mul(heuristic_unit));
+        entry.reference_fvm_cents = entry
+            .reference_fvm_cents
+            .saturating_add(stock_i64.saturating_mul(reference_unit));
+        *stock_fvm_total = stock_fvm_total.saturating_sub(base_fvm).saturating_add(fvm);
+    }
+
+    #[test]
+    #[allow(clippy::too_many_lines)]
+    fn adjusted_virtual_touched_sku_matches_legacy_and_preserves_noops() {
+        let (catalog, content) = crate::test_support::load_curated_catalog_and_content();
+        let world = crate::world::initialize_new_world(
+            &catalog,
+            &content,
+            &content.config,
+            730,
+            1_700_006_400_000,
+        )
+        .expect("world");
+        let rules = &world.rules;
+        let state = super::intake_state_for_target(&rules.vault, 10_000_000, 13);
+        let base = super::VaultVirtualSkuBaseline {
+            sku: "test-sku".to_string(),
+            state,
+            base_stock: 13,
+            seed_price_cents: 100,
+            seed_liquidity_tier: "high".to_string(),
+            supply_tier: None,
+            has_seed: true,
+            target_units_micro: 10_000_000,
+            category: "rifles".to_string(),
+            collection: None,
+            tradable: true,
+            anchor_cents: 100,
+            collar_min_cents: 35,
+            collar_max_cents: 250,
+            untouched_sale_bps: 10_000,
+            heuristic_unit_cents: 90,
+            reference_unit_cents: 110,
+            base_fvm_cents: 1_300,
+        };
+        let initial = super::CapAcc {
+            skus: 1,
+            identified: 1,
+            open: u64::from(state == crate::vault::IntakeState::Open),
+            full: u64::from(state == crate::vault::IntakeState::Full),
+            limited: u64::from(state == crate::vault::IntakeState::Limited),
+            reopening: u64::from(state == crate::vault::IntakeState::Reopening),
+            units: base.base_stock,
+            fvm_cents: base.base_fvm_cents,
+            reference_fvm_cents: i64::try_from(base.base_stock)
+                .unwrap_or(i64::MAX)
+                .saturating_mul(base.reference_unit_cents),
+            heuristic_fvm_cents: i64::try_from(base.base_stock)
+                .unwrap_or(i64::MAX)
+                .saturating_mul(base.heuristic_unit_cents),
+        };
+        let cases = [
+            (13u64, None, None),
+            (13, Some(120), Some(crate::vault::IntakeState::Full)),
+            (20, Some(90), None),
+            (5, None, Some(crate::vault::IntakeState::Open)),
+        ];
+        for (stock, market_fvm, override_state) in cases {
+            let mut optimized = initial;
+            let mut optimized_total = base.base_fvm_cents;
+            super::adjust_virtual_touched_sku(
+                rules,
+                &base,
+                stock,
+                market_fvm,
+                override_state,
+                &mut optimized,
+                &mut optimized_total,
+            );
+            let mut legacy = initial;
+            let mut legacy_total = base.base_fvm_cents;
+            legacy_adjust_virtual_touched_sku(
+                rules,
+                &base,
+                stock,
+                market_fvm,
+                override_state,
+                &mut legacy,
+                &mut legacy_total,
+            );
+            assert_eq!(
+                (
+                    optimized.skus,
+                    optimized.identified,
+                    optimized.open,
+                    optimized.full,
+                    optimized.limited,
+                    optimized.reopening,
+                    optimized.units,
+                    optimized.fvm_cents,
+                    optimized.reference_fvm_cents,
+                    optimized.heuristic_fvm_cents,
+                ),
+                (
+                    legacy.skus,
+                    legacy.identified,
+                    legacy.open,
+                    legacy.full,
+                    legacy.limited,
+                    legacy.reopening,
+                    legacy.units,
+                    legacy.fvm_cents,
+                    legacy.reference_fvm_cents,
+                    legacy.heuristic_fvm_cents,
+                ),
+                "stock={stock} market_fvm={market_fvm:?} override={override_state:?}"
+            );
+            assert_eq!(optimized_total, legacy_total);
+        }
     }
 }

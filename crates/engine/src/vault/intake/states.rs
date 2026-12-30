@@ -332,19 +332,21 @@ impl crate::world::World {
             let skus = &mut self.vault.skus;
             let mut row_iter = rows.iter().peekable();
             for (sku, state) in skus.iter_mut() {
+                let sku_str = sku.as_str();
                 while row_iter
                     .peek()
-                    .is_some_and(|(row_sku, _, _)| *row_sku < sku.as_str())
+                    .is_some_and(|(row_sku, _, _)| row_sku.as_ref() < sku_str)
                 {
                     row_iter.next();
                 }
-                let Some(&(_, category, stock)) = row_iter
+                let Some((_, category, stock)) = row_iter
                     .peek()
-                    .copied()
-                    .filter(|(row_sku, _, _)| *row_sku == sku.as_str())
+                    .filter(|(row_sku, _, _)| row_sku.as_ref() == sku_str)
                 else {
                     continue;
                 };
+                let category = category.as_ref();
+                let stock = *stock;
                 let Some(&cat_idx) = category_index.get(category) else {
                     continue;
                 };

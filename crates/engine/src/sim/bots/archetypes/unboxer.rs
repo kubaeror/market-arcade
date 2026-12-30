@@ -11,7 +11,7 @@ impl World {
     pub(crate) fn bot_alchemist_tradeup(&mut self, firm: &BotFirm, now_ms: i64) {
         let mut groups: BTreeMap<(String, String), Vec<String>> = BTreeMap::new();
         let owned_instances: Vec<&crate::inventory::ItemInstance> =
-            if let Some(index_ids) = self.indexed_owned_instance_ids(&firm.actor_id) {
+            if let Some(index_ids) = self.visible_indexed_owned_instance_ids(&firm.actor_id) {
                 index_ids
                     .filter_map(|id| self.inventory.instances.get(id))
                     .collect()
@@ -100,7 +100,7 @@ impl World {
 
     pub(crate) fn bot_sticker_craft(&mut self, firm: &BotFirm, now_ms: i64) {
         let owned_stacks: Vec<&crate::inventory::ItemStack> =
-            if let Some(ids) = self.indexed_owned_stack_ids(&firm.actor_id) {
+            if let Some(ids) = self.visible_indexed_owned_stack_ids(&firm.actor_id) {
                 ids.filter_map(|id| self.inventory.stacks.get(id)).collect()
             } else {
                 self.inventory
@@ -126,7 +126,7 @@ impl World {
             return;
         };
         let owned_instances: Vec<&crate::inventory::ItemInstance> =
-            if let Some(ids) = self.indexed_owned_instance_ids(&firm.actor_id) {
+            if let Some(ids) = self.visible_indexed_owned_instance_ids(&firm.actor_id) {
                 ids.filter_map(|id| self.inventory.instances.get(id))
                     .collect()
             } else {

@@ -380,7 +380,7 @@ impl World {
     ) -> bool {
         let mut skus: Vec<String> = if side == "buy" {
             let stacks: Vec<&crate::inventory::ItemStack> =
-                if let Some(ids) = self.indexed_owned_stack_ids(desk_actor) {
+                if let Some(ids) = self.visible_indexed_owned_stack_ids(desk_actor) {
                     ids.take(32)
                         .filter_map(|id| self.inventory.stacks.get(id))
                         .collect()
@@ -406,7 +406,7 @@ impl World {
                 .collect()
         } else {
             let stacks: Vec<&crate::inventory::ItemStack> =
-                if let Some(ids) = self.indexed_owned_stack_ids(&firm.actor_id) {
+                if let Some(ids) = self.visible_indexed_owned_stack_ids(&firm.actor_id) {
                     ids.take(32)
                         .filter_map(|id| self.inventory.stacks.get(id))
                         .collect()

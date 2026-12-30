@@ -140,40 +140,40 @@ impl World {
         now_ms: i64,
         baseline: &'b crate::vault::intake::caps::VaultVirtualBaseline,
     ) -> (Vec<&'b str>, BTreeSet<&'b str>) {
-        use crate::util::{FastHashMap, FastHashSet};
         use crate::vault::state::IntakeState;
         use crate::vault::virtual_stock::intake_state_for_target;
 
         let collect_collections = collection.is_none()
             && (template.kind.contains("collection") || template.collections.is_empty())
             && template.collections.len() <= 1;
-        let active_promo_skus: FastHashSet<&str> = self
+        let mut active_promo_skus: Vec<&str> = self
             .vault
             .promos
             .iter()
             .filter(|promo| promo.is_active(now_ms))
             .map(|promo| promo.sku.as_str())
             .collect();
-        let excluded_set: FastHashSet<&str> = excluded_skus.iter().map(String::as_str).collect();
-        let vault_states: FastHashMap<&str, IntakeState> = self
-            .vault
-            .skus
-            .iter()
-            .map(|(sku, state)| (sku.as_str(), state.intake_state))
-            .collect();
-        let stock_overrides: FastHashMap<&str, u64> = self
-            .vault
-            .stock_units
-            .iter()
-            .map(|(sku, qty)| (sku.as_str(), *qty))
-            .collect();
+        active_promo_skus.sort_unstable();
+        active_promo_skus.dedup();
         let has_price_filter =
             template.max_price_cents.is_some() || template.min_price_cents.is_some();
-        let market_skus: FastHashSet<&str> = if has_price_filter {
-            self.market.skus.keys().map(String::as_str).collect()
+        let price_context = has_price_filter
+            .then(|| crate::valuation::dynamics::DerivedBaselineContext::for_world(self));
+        let min_sale_cents = self.rules.vault.pricing.min_sale_cents.max(1);
+        let drift_bound_bps = if has_price_filter {
+            i64::try_from(self.rules.simulation.volatility.daily_drift_max_bps)
+                .unwrap_or(1_200)
+                .clamp(1, 10_000)
+                .saturating_mul(2)
         } else {
-            FastHashSet::default()
+            0
         };
+        let event_shocks = has_price_filter.then(|| self.campaign_event_shock_map());
+        let mut excluded_iter = excluded_skus.iter().peekable();
+        let mut active_iter = active_promo_skus.iter().peekable();
+        let mut vault_iter = self.vault.skus.iter().peekable();
+        let mut stock_iter = self.vault.stock_units.iter().peekable();
+        let mut market_iter = has_price_filter.then(|| self.market.skus.keys().peekable());
         let mut out = Vec::new();
         let mut collections = BTreeSet::new();
         for entry in baseline.entries() {
@@ -198,12 +198,35 @@ impl World {
                 continue;
             }
             let sku = entry.sku.as_str();
-            if excluded_set.contains(sku) || active_promo_skus.contains(sku) {
+            while excluded_iter.peek().is_some_and(|key| key.as_str() < sku) {
+                excluded_iter.next();
+            }
+            if excluded_iter.peek().is_some_and(|key| key.as_str() == sku) {
                 continue;
             }
-            let state = if let Some(&state) = vault_states.get(sku) {
+            while active_iter.peek().is_some_and(|key| **key < sku) {
+                active_iter.next();
+            }
+            if active_iter.peek().is_some_and(|key| **key == sku) {
+                continue;
+            }
+            while vault_iter.peek().is_some_and(|(key, _)| key.as_str() < sku) {
+                vault_iter.next();
+            }
+            let vault_state = vault_iter
+                .peek()
+                .filter(|(key, _)| key.as_str() == sku)
+                .map(|(_, state)| state.intake_state);
+            while stock_iter.peek().is_some_and(|(key, _)| key.as_str() < sku) {
+                stock_iter.next();
+            }
+            let stock_override = stock_iter
+                .peek()
+                .filter(|(key, _)| key.as_str() == sku)
+                .map(|(_, qty)| **qty);
+            let state = if let Some(state) = vault_state {
                 state
-            } else if let Some(&stock) = stock_overrides.get(sku) {
+            } else if let Some(stock) = stock_override {
                 intake_state_for_target(&self.rules.vault, entry.target_units_micro, stock)
             } else {
                 entry.state
@@ -215,28 +238,65 @@ impl World {
                 if !entry.has_seed {
                     continue;
                 }
-                let untouched_vault =
-                    !vault_states.contains_key(sku) && !stock_overrides.contains_key(sku);
-                let price_ok = if untouched_vault && !market_skus.contains(sku) {
-                    let low_sale = entry.untouched_sale_low_cents;
-                    let high_sale = entry.untouched_sale_high_cents;
-                    if template.max_price_cents.is_some_and(|max| low_sale > max)
-                        || template.min_price_cents.is_some_and(|min| high_sale < min)
+                let untouched_vault = vault_state.is_none() && stock_override.is_none();
+                let market_touched = if let Some(iter) = market_iter.as_mut() {
+                    while iter.peek().is_some_and(|key| key.as_str() < sku) {
+                        iter.next();
+                    }
+                    iter.peek().is_some_and(|key| key.as_str() == sku)
+                } else {
+                    false
+                };
+                let price_ok = if untouched_vault && !market_touched {
+                    let event_shock = event_shocks
+                        .as_ref()
+                        .and_then(|shocks| shocks.get(sku).copied())
+                        .unwrap_or(0);
+                    let offset_bound_bps =
+                        drift_bound_bps.saturating_add(event_shock.saturating_abs());
+                    let low_ref = crate::valuation::scale_bps(
+                        entry.anchor_cents,
+                        10_000i64.saturating_sub(offset_bound_bps).max(0),
+                    )
+                    .saturating_sub(1)
+                    .clamp(entry.collar_min_cents, entry.collar_max_cents)
+                    .max(1);
+                    let high_ref = crate::valuation::scale_bps(
+                        entry.anchor_cents,
+                        10_000i64.saturating_add(offset_bound_bps),
+                    )
+                    .saturating_add(1)
+                    .clamp(entry.collar_min_cents, entry.collar_max_cents)
+                    .max(low_ref);
+                    let sale_bps = entry.untouched_sale_bps.max(1);
+                    let sale_low =
+                        crate::vault::pricing::round_bps(low_ref, sale_bps).max(min_sale_cents);
+                    let sale_high =
+                        crate::vault::pricing::round_bps(high_ref, sale_bps).max(min_sale_cents);
+                    if template.max_price_cents.is_some_and(|max| sale_low > max)
+                        || template.min_price_cents.is_some_and(|min| sale_high < min)
                     {
                         false
-                    } else if template.min_price_cents.is_none_or(|min| low_sale >= min)
-                        && template.max_price_cents.is_none_or(|max| high_sale <= max)
+                    } else if template.min_price_cents.is_none_or(|min| sale_low >= min)
+                        && template.max_price_cents.is_none_or(|max| sale_high <= max)
                     {
                         true
                     } else {
-                        let Ok(derived) = self.derived_market_state(sku) else {
-                            continue;
-                        };
-                        let sale = crate::vault::pricing::round_bps(
-                            derived.reference_cents.max(1),
-                            entry.untouched_sale_bps.max(1),
-                        )
-                        .max(self.rules.vault.pricing.min_sale_cents.max(1));
+                        let context = price_context
+                            .as_ref()
+                            .expect("price context built when price filter active");
+                        let reference = self
+                            .campaign_untouched_fvm_with_shock(
+                                context,
+                                sku,
+                                entry.seed_price_cents,
+                                &entry.seed_liquidity_tier,
+                                entry.supply_tier,
+                                event_shock,
+                            )
+                            .max(1);
+                        let sale = crate::vault::pricing::round_bps(reference, sale_bps)
+                            .max(min_sale_cents);
                         template.max_price_cents.is_none_or(|max| sale <= max)
                             && template.min_price_cents.is_none_or(|min| sale >= min)
                     }
@@ -249,7 +309,7 @@ impl World {
                             derived.reference_cents.max(1),
                             entry.untouched_sale_bps.max(1),
                         )
-                        .max(self.rules.vault.pricing.min_sale_cents.max(1))
+                        .max(min_sale_cents)
                     } else {
                         let Ok(sale) = crate::vault::pricing::sku_normal_sale_from_reference(
                             self,
@@ -437,32 +497,40 @@ impl World {
             )
         });
         let baseline = baseline_arc.as_deref();
-        let (mut probe, collections) = if let Some(baseline) = baseline {
-            self.template_candidates_virtual(template, None, excluded_skus, now_ms, baseline)
+        let (mut probe, collection) = if let Some(baseline) = baseline {
+            let (mut probe, collections) =
+                self.template_candidates_virtual(template, None, excluded_skus, now_ms, baseline);
+            let collection = Self::resolve_campaign_collection(template, &mut rng, &collections);
+            if let Some(collection) = collection.as_deref() {
+                probe.retain(|sku| {
+                    baseline
+                        .sku_baseline(sku)
+                        .and_then(|entry| entry.collection.as_deref())
+                        == Some(collection)
+                });
+            }
+            (probe, collection)
         } else {
-            self.template_candidates_with_collections_catalog(template, None, excluded_skus, now_ms)
-        };
-        let collection = Self::resolve_campaign_collection(template, &mut rng, &collections);
-        if collection.is_some() {
-            probe = if let Some(baseline) = baseline {
-                self.template_candidates_virtual(
+            let (probe, collections) = self.template_candidates_with_collections_catalog(
+                template,
+                None,
+                excluded_skus,
+                now_ms,
+            );
+            let collection = Self::resolve_campaign_collection(template, &mut rng, &collections);
+            let probe = if let Some(collection) = collection.as_deref() {
+                self.template_candidates_with_collections_catalog(
                     template,
-                    collection.as_deref(),
+                    Some(collection),
                     excluded_skus,
                     now_ms,
-                    baseline,
                 )
                 .0
             } else {
-                self.template_candidates_with_collections_catalog(
-                    template,
-                    collection.as_deref(),
-                    excluded_skus,
-                    now_ms,
-                )
-                .0
+                probe
             };
-        }
+            (probe, collection)
+        };
         if probe.is_empty() {
             return None;
         }
@@ -875,5 +943,78 @@ mod tests {
         }
         assert!(!expected.is_empty());
         assert_eq!(candidates, expected);
+    }
+
+    #[test]
+    fn campaign_fast_reference_matches_market_reference_across_ticks() {
+        let mut world = load_virtual_world();
+        let sample: Vec<String> = world.catalog.skus.keys().take(128).cloned().collect();
+        for round in 0..2 {
+            if round == 1 {
+                world.advance_ticks(2);
+            }
+            let context = crate::valuation::dynamics::DerivedBaselineContext::for_world(&world);
+            let mut compared = 0usize;
+            for sku in &sample {
+                let fast = world.campaign_reference_and_fvm_fast(&context, sku);
+                let expected = world.market_reference_and_fvm(sku);
+                match (fast, expected) {
+                    (Ok(fast), Ok(expected)) => {
+                        assert_eq!(fast, expected, "fast reference mismatch for {sku}");
+                        compared += 1;
+                    }
+                    (Err(_), Err(_)) => {}
+                    (fast, expected) => {
+                        panic!("fast/expected error mismatch for {sku}: {fast:?} vs {expected:?}")
+                    }
+                }
+            }
+            assert!(compared > 0, "sample must resolve reference values");
+        }
+    }
+
+    #[test]
+    fn virtual_collection_filter_matches_second_candidate_scan() {
+        let world = load_virtual_world();
+        let template = PromoCampaignTemplate {
+            kind: "collection_spotlight".to_string(),
+            ..PromoCampaignTemplate::default()
+        };
+        let baseline = crate::vault::intake::caps::cached_vault_virtual_baseline(
+            &world.catalog,
+            &world.market,
+            &world.rules,
+            world.seed,
+        );
+        let (probe, collections) = world.template_candidates_virtual(
+            &template,
+            None,
+            &BTreeSet::new(),
+            world.world_time_ms,
+            &baseline,
+        );
+        let collection = collections
+            .iter()
+            .next()
+            .expect("at least one candidate collection")
+            .to_string();
+        let mut filtered = probe;
+        filtered.retain(|sku| {
+            baseline
+                .sku_baseline(sku)
+                .and_then(|entry| entry.collection.as_deref())
+                == Some(collection.as_str())
+        });
+        let expected = world
+            .template_candidates_virtual(
+                &template,
+                Some(&collection),
+                &BTreeSet::new(),
+                world.world_time_ms,
+                &baseline,
+            )
+            .0;
+        assert!(!expected.is_empty());
+        assert_eq!(filtered, expected);
     }
 }

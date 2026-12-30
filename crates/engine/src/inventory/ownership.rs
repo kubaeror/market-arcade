@@ -146,6 +146,9 @@ impl crate::world::World {
 
     /// Owned instance ids from the transient index, when built. Owners with
     /// no indexed items yield an empty iterator (not a fallback scan).
+    /// Read/accounting caches use this raw view even when a trial commit has
+    /// hidden the index from decision paths; use
+    /// [`Self::visible_indexed_owned_instance_ids`] for bot decisions.
     pub(crate) fn indexed_owned_instance_ids(
         &self,
         owner: &str,
@@ -160,6 +163,8 @@ impl crate::world::World {
     }
 
     /// Owned stack ids from the transient index, when built.
+    /// Read/accounting caches use this raw view; bot decisions use
+    /// [`Self::visible_indexed_owned_stack_ids`].
     pub(crate) fn indexed_owned_stack_ids(
         &self,
         owner: &str,
@@ -171,6 +176,40 @@ impl crate::world::World {
                 .into_iter()
                 .flat_map(|by_sku| by_sku.values().flatten())
         })
+    }
+
+    /// Owned instance ids from the transient owner index only while it is
+    /// visible to bot decision and order-sensitive legacy fallback paths
+    /// (a trial commit hides the rebuilt index until the next explicit
+    /// ensure/tick boundary).
+    pub(crate) fn visible_indexed_owned_instance_ids(
+        &self,
+        owner: &str,
+    ) -> Option<impl Iterator<Item = &String>> {
+        let index = self.inventory.visible_owner_index()?;
+        Some(
+            index
+                .instances
+                .get(owner)
+                .into_iter()
+                .flat_map(|by_sku| by_sku.values().flatten()),
+        )
+    }
+
+    /// Owned stack ids from the transient owner index only while it is
+    /// visible to bot decision and order-sensitive legacy fallback paths.
+    pub(crate) fn visible_indexed_owned_stack_ids(
+        &self,
+        owner: &str,
+    ) -> Option<impl Iterator<Item = &String>> {
+        let index = self.inventory.visible_owner_index()?;
+        Some(
+            index
+                .stacks
+                .get(owner)
+                .into_iter()
+                .flat_map(|by_sku| by_sku.values().flatten()),
+        )
     }
 
     /// Marks unique instances as escrowed by `order_id` (or clears with `None`).

@@ -373,6 +373,14 @@ pub struct InventoryState {
     /// Transient derived index (rebuilt lazily after load/clone).
     #[serde(skip, default)]
     pub(crate) owner_index: Option<OwnerIndex>,
+    /// Transient flag hiding `owner_index` from bot decision helpers and
+    /// order-sensitive legacy fallback paths until the next explicit
+    /// `ensure_owner_index()` call (normally the next tick boundary). A
+    /// transactional trial commit rebuilds the index for read/accounting
+    /// helpers while these consumers observe the clone-default absence; never
+    /// persisted.
+    #[serde(skip, default)]
+    pub(crate) owner_index_hidden: bool,
 }
 
 const fn one() -> u64 {
@@ -387,6 +395,7 @@ impl Default for InventoryState {
             instances: BTreeMap::new(),
             stacks: BTreeMap::new(),
             owner_index: None,
+            owner_index_hidden: false,
         }
     }
 }
@@ -399,6 +408,7 @@ impl Clone for InventoryState {
             instances: self.instances.clone(),
             stacks: self.stacks.clone(),
             owner_index: None,
+            owner_index_hidden: false,
         }
     }
 }
@@ -490,6 +500,11 @@ mod tests {
         state
             .stacks
             .insert("stk_00000001".to_string(), sample_stack());
+        state.owner_index = Some(OwnerIndex::default());
+        state.owner_index_hidden = true;
+        let debug = format!("{state:?}");
+        assert!(!debug.contains("owner_index"));
+        assert!(!debug.contains("owner_index_hidden"));
 
         let value = serde_json::to_value(&state).expect("serialize inventory");
         assert_eq!(value["next_instance_serial"], 1);
@@ -509,9 +524,18 @@ mod tests {
         );
         assert!(value["stacks"]["stk_00000001"].get("lock_scope").is_none());
         assert!(value.get("owner_index").is_none());
+        assert!(value.get("owner_index_hidden").is_none());
 
+        let cloned = state.clone();
+        assert!(cloned.owner_index.is_none());
+        assert!(!cloned.owner_index_hidden);
+        assert_eq!(
+            state, cloned,
+            "PartialEq must ignore transient owner-index visibility"
+        );
         let decoded: InventoryState = serde_json::from_value(value).expect("deserialize inventory");
         assert_eq!(decoded, state);
         assert!(decoded.owner_index.is_none());
+        assert!(!decoded.owner_index_hidden);
     }
 }

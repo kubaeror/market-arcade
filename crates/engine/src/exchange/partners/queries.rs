@@ -446,7 +446,9 @@ pub fn partner_inventory(
     let now = world.world_time_ms;
     let mut items = Vec::new();
     let owned_instances: Vec<&crate::inventory::ItemInstance> =
-        if let Some(ids) = world.indexed_owned_instance_ids(&partner.actor_id) {
+        if world.inventory.visible_owner_index().is_some()
+            && let Some(ids) = world.indexed_owned_instance_ids(&partner.actor_id)
+        {
             ids.filter_map(|id| world.inventory.instances.get(id))
                 .collect()
         } else {
@@ -519,7 +521,9 @@ pub fn partner_inventory(
         (u64, bool, LockScope, Option<LockKind>, Option<i64>),
     >::new();
     let owned_stacks: Vec<&crate::inventory::ItemStack> =
-        if let Some(ids) = world.indexed_owned_stack_ids(&partner.actor_id) {
+        if world.inventory.visible_owner_index().is_some()
+            && let Some(ids) = world.indexed_owned_stack_ids(&partner.actor_id)
+        {
             ids.filter_map(|id| world.inventory.stacks.get(id))
                 .collect()
         } else {

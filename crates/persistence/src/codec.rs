@@ -522,16 +522,16 @@ fn validate_envelope_bounds(
     schema_version: u32,
     revision: u64,
 ) -> Result<(), StoreError> {
+    if revision == 0 {
+        return Err(
+            CodecError::InvalidRevision("revision must be a positive integer".to_string()).into(),
+        );
+    }
     if schema_version == 0 {
         return Err(CodecError::InvalidSchemaVersion(
             "expected a positive integer, found 0".to_string(),
         )
         .into());
-    }
-    if revision == 0 {
-        return Err(
-            CodecError::InvalidRevision("revision must be a positive integer".to_string()).into(),
-        );
     }
     if uncompressed_len > MAX_SNAPSHOT_UNCOMPRESSED_BYTES {
         return Err(CodecError::PayloadTooLarge {
@@ -661,17 +661,19 @@ pub fn encode_snapshot_value(value: &Value) -> Result<Vec<u8>, StoreError> {
     encode_snapshot_envelope(value).map(|(bytes, _)| bytes)
 }
 
-/// Encodes an engine [`World`] snapshot.
+/// Encodes an engine [`World`] snapshot through the direct canonical JSON
+/// encoder, overlapping FNV fingerprinting with zstd compression.
 ///
 /// # Errors
 ///
 /// Returns [`StoreError::InvalidSnapshot`] when the world cannot be serialized
 /// or a structured codec error when the envelope cannot be built.
 pub fn encode_world_snapshot(world: &World) -> Result<Vec<u8>, StoreError> {
-    let value = world
-        .to_snapshot_value()
+    let bytes = crate::canonical::canonical_world_bytes(world)
         .map_err(|err| StoreError::InvalidSnapshot(err.to_string()))?;
-    encode_snapshot_value(&value)
+    let (encoded, _) =
+        encode_canonical_envelope_with_hash(&bytes, world.schema_version, world.revision)?;
+    Ok(encoded)
 }
 
 /// Decodes an envelope into its raw snapshot JSON value without applying

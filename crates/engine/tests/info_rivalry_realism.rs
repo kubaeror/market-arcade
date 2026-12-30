@@ -1462,3 +1462,230 @@ fn npc_quote_only_pairs_and_ranked_sku_selection_work() {
     assert!(record.shared_quote_skus.len() <= MAX_NPC_RIVALRY_SKUS);
     assert!(ranked.npc_rivalry_stats().tracked_shared_skus <= MAX_NPC_RIVALRY_PAIR_SKUS);
 }
+
+#[test]
+fn signal_diffusion_pending_dedup_attention_cap_and_clone_parity() {
+    use engine::world_events::state::SignalDelivery;
+
+    let mut world = quiet_world_for_diffusion(742);
+    let sku = stackable_sku(&world);
+    let active: Vec<String> = world
+        .bots
+        .bots
+        .values()
+        .filter(|bot| bot.is_active() && !world.leagues.bankrupt_firms.contains(&bot.id))
+        .map(|bot| bot.id.clone())
+        .collect();
+    assert!(active.len() >= 4);
+    let now = T0 + 6 * TICK;
+    world.world_time_ms = now;
+    world
+        .rules
+        .simulation
+        .news_diffusion
+        .max_recipients_per_signal = 3;
+    world
+        .rules
+        .simulation
+        .news_diffusion
+        .attention_budget_per_agent = 1;
+    let signal_id = world
+        .publish_world_signal(
+            SignalStream::News,
+            "test_attention_cap",
+            Some(&sku),
+            None,
+            180,
+            5_000,
+            8_000,
+            now,
+            10,
+        )
+        .expect("published signal");
+    for firm in &active {
+        world.world_events.signals.deliveries.push(SignalDelivery {
+            signal_id: signal_id.saturating_add(100),
+            stream: SignalStream::News,
+            firm_id: firm.clone(),
+            sku: sku.clone(),
+            delta_bps: 100,
+            attention_bps: 5_000,
+            deliver_tick: 99_999,
+            expires_tick: 99_999,
+        });
+    }
+    let far_tick = u64::try_from(now.div_euclid(TICK).max(0))
+        .unwrap_or(0)
+        .saturating_add(10_000);
+    for delivery in &mut world.world_events.signals.deliveries {
+        delivery.deliver_tick = far_tick;
+        delivery.expires_tick = far_tick;
+    }
+    let deliveries_before = world.world_events.signals.deliveries.clone();
+    world.signal_diffusion_tick(now);
+    assert_eq!(
+        world.world_events.signals.last_tick_deliveries_created, 0,
+        "existing pending deliveries must count toward the per-recipient attention cap"
+    );
+    assert_eq!(
+        world.world_events.signals.deliveries, deliveries_before,
+        "cap-rejected fan-out must not mutate existing deliveries"
+    );
+
+    // A pre-existing delivery for the same (signal, firm) pair must still
+    // suppress duplicate fan-out under the borrowed pending-key lookup.
+    let mut duplicate = quiet_world_for_diffusion(743);
+    let dup_sku = stackable_sku(&duplicate);
+    let dup_active: Vec<String> = duplicate
+        .bots
+        .bots
+        .values()
+        .filter(|bot| bot.is_active() && !duplicate.leagues.bankrupt_firms.contains(&bot.id))
+        .map(|bot| bot.id.clone())
+        .collect();
+    duplicate.world_time_ms = now;
+    duplicate
+        .rules
+        .simulation
+        .news_diffusion
+        .max_recipients_per_signal = 3;
+    let dup_signal = duplicate
+        .publish_world_signal(
+            SignalStream::News,
+            "test_pending_dedup",
+            Some(&dup_sku),
+            None,
+            180,
+            5_000,
+            8_000,
+            now,
+            10,
+        )
+        .expect("published duplicate signal");
+    for firm in &dup_active {
+        duplicate
+            .world_events
+            .signals
+            .deliveries
+            .push(SignalDelivery {
+                signal_id: dup_signal,
+                stream: SignalStream::News,
+                firm_id: firm.clone(),
+                sku: dup_sku.clone(),
+                delta_bps: 100,
+                attention_bps: 5_000,
+                deliver_tick: 99_999,
+                expires_tick: 99_999,
+            });
+    }
+    let dup_far_tick = u64::try_from(now.div_euclid(TICK).max(0))
+        .unwrap_or(0)
+        .saturating_add(10_000);
+    for delivery in &mut duplicate.world_events.signals.deliveries {
+        delivery.deliver_tick = dup_far_tick;
+        delivery.expires_tick = dup_far_tick;
+    }
+    let dup_deliveries_before = duplicate.world_events.signals.deliveries.clone();
+    duplicate.signal_diffusion_tick(now);
+    assert_eq!(
+        duplicate.world_events.signals.last_tick_deliveries_created,
+        0
+    );
+    assert_eq!(
+        duplicate.world_events.signals.deliveries,
+        dup_deliveries_before
+    );
+    assert!(
+        duplicate
+            .world_events
+            .signals
+            .signals
+            .iter()
+            .all(|signal| signal.fanout_done)
+    );
+
+    // Deterministic clone parity across identical signal boards/delivery runs.
+    let mut left = quiet_world_for_diffusion(744);
+    let mut right = left.clone();
+    let parity_sku = stackable_sku(&left);
+    for world in [&mut left, &mut right] {
+        world.world_time_ms = now;
+        for (source, delta, ttl) in [("parity_a", 120, 12), ("parity_b", -90, 8)] {
+            world
+                .publish_world_signal(
+                    SignalStream::News,
+                    source,
+                    Some(&parity_sku),
+                    None,
+                    delta,
+                    4_500,
+                    9_000,
+                    now,
+                    ttl,
+                )
+                .expect("parity signal published");
+        }
+        world.signal_diffusion_tick(now);
+    }
+    assert_eq!(left.world_events.signals, right.world_events.signals);
+    for firm in left
+        .bots
+        .bots
+        .values()
+        .filter(|bot| bot.is_active())
+        .map(|bot| bot.id.clone())
+    {
+        assert_eq!(
+            left.agent_signal_memory(&firm),
+            right.agent_signal_memory(&firm),
+            "signal memory differs for {firm}"
+        );
+    }
+}
+
+#[test]
+fn npc_rivalry_incremental_tape_cache_matches_cold_rebuild() {
+    let mut warm = enabled_world(745);
+    let bots: Vec<(String, String)> = warm
+        .bots
+        .bots
+        .values()
+        .filter(|bot| bot.is_active())
+        .map(|bot| (bot.id.clone(), bot.actor_id.clone()))
+        .take(2)
+        .collect();
+    assert_eq!(bots.len(), 2);
+    let (_, actor_a) = bots[0].clone();
+    let (_, actor_b) = bots[1].clone();
+    let sku = stackable_sku(&warm);
+    let now = T0 + 12 * TICK;
+    warm.world_time_ms = now;
+    record_fill(&mut warm, &sku, &actor_a, &actor_b, 3, 4_000);
+    record_fill(&mut warm, &sku, &actor_a, "external_sector", 2, 1_500);
+    warm.refresh_npc_rivalries(now);
+    assert!(!warm.leagues.npc_rivalries.is_empty());
+
+    // Clone resets the transient tape cache while keeping persisted state.
+    let mut cold = warm.clone();
+    warm.market.orders.clear();
+    cold.market.orders.clear();
+    warm.liquidity.desks.clear();
+    cold.liquidity.desks.clear();
+    let later = now + TICK;
+    warm.world_time_ms = later;
+    cold.world_time_ms = later;
+    record_fill(&mut warm, &sku, &actor_b, &actor_a, 5, 6_500);
+    record_fill(&mut cold, &sku, &actor_b, &actor_a, 5, 6_500);
+    warm.refresh_npc_rivalries(later);
+    cold.refresh_npc_rivalries(later);
+
+    assert_eq!(warm.leagues, cold.leagues);
+    assert_eq!(warm.leagues.npc_rivalries, cold.leagues.npc_rivalries);
+    assert_eq!(warm.world_events, cold.world_events);
+    assert!(
+        warm.leagues
+            .npc_rivalries
+            .values()
+            .any(|record| { record.shared_fill_skus.iter().any(|value| value == &sku) })
+    );
+}

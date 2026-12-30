@@ -7,6 +7,25 @@ use crate::sim::SpeedSemantics;
 use crate::valuation::{self, PrintImpact};
 use domain::enums::Venue;
 
+/// Sorts supply-shock entries by SKU and coalesces duplicate SKUs with
+/// saturating addition, matching the ordered map semantics used to apply
+/// shocks (the stream order is `sku` byte order).
+fn coalesce_supply_shock_entries(mut entries: Vec<(&str, i64)>) -> Vec<(&str, i64)> {
+    entries.sort_by(|left, right| left.0.cmp(right.0));
+    let mut write = 0usize;
+    for read in 0..entries.len() {
+        let (sku, shock) = entries[read];
+        if write > 0 && entries[write - 1].0 == sku {
+            entries[write - 1].1 = entries[write - 1].1.saturating_add(shock);
+        } else {
+            entries[write] = (sku, shock);
+            write += 1;
+        }
+    }
+    entries.truncate(write);
+    entries
+}
+
 impl crate::world::World {
     /// Integrates the deterministic all-SKU speed-time clock once per tick
     /// boundary (idempotent per tick, x1 offline/catch-up, active online speed).
@@ -119,8 +138,7 @@ impl crate::world::World {
         // minted SKU more heavily and spill only standard supply pressure to
         // category/collection theme peers so repeated bot redemptions cannot
         // repeatedly shock an entire category at the armory multiplier.
-        let mut supply_shocks: std::collections::BTreeMap<String, i64> =
-            std::collections::BTreeMap::new();
+        let mut supply_shock_entries: Vec<(&str, i64)> = Vec::new();
         for signal in &signals {
             let MibSignal::SupplyChange {
                 sku,
@@ -149,8 +167,7 @@ impl crate::world::World {
                 standard_pressure
             };
             let shock = -pressure;
-            let entry = supply_shocks.entry(sku.clone()).or_insert(0);
-            *entry = entry.saturating_add(shock);
+            supply_shock_entries.push((sku.as_str(), shock));
             if armory && let Some(meta) = self.catalog.sku(sku) {
                 let peer_shock = -standard_pressure;
                 let category_skus = self.catalog.category_skus.get(&meta.category);
@@ -164,8 +181,7 @@ impl crate::world::World {
                             if peer_sku == sku {
                                 continue;
                             }
-                            let entry = supply_shocks.entry(peer_sku.clone()).or_insert(0);
-                            *entry = entry.saturating_add(peer_shock);
+                            supply_shock_entries.push((peer_sku.as_str(), peer_shock));
                         }
                     }
                     if let Some(peers) = collection_skus {
@@ -179,8 +195,7 @@ impl crate::world::World {
                             {
                                 continue;
                             }
-                            let entry = supply_shocks.entry(peer_sku.clone()).or_insert(0);
-                            *entry = entry.saturating_add(peer_shock);
+                            supply_shock_entries.push((peer_sku.as_str(), peer_shock));
                         }
                     }
                 } else {
@@ -191,14 +206,15 @@ impl crate::world::World {
                         let same_collection =
                             meta.collection.is_some() && peer.collection == meta.collection;
                         if peer.category == meta.category || same_collection {
-                            let entry = supply_shocks.entry(peer_sku.clone()).or_insert(0);
-                            *entry = entry.saturating_add(peer_shock);
+                            supply_shock_entries.push((peer_sku.as_str(), peer_shock));
                         }
                     }
                 }
             }
         }
-        self.apply_supply_shocks_batched(supply_shocks);
+        let supply_shocks = coalesce_supply_shock_entries(supply_shock_entries);
+        let (evicted, survivors) = self.plan_supply_shocks(&supply_shocks);
+        self.apply_supply_shock_plan(evicted, survivors);
         let day = u64::try_from(tick_end_ms.div_euclid(86_400_000)).unwrap_or(0);
         let tick_ms = self.rules.tick_ms.max(1);
         let tick_index = u64::try_from(tick_end_ms.div_euclid(tick_ms)).unwrap_or(0);
@@ -262,25 +278,30 @@ impl crate::world::World {
         self.apply_shock_internal_with_books(sku, delta_bps, None)
     }
 
-    /// Applies a batch of sorted supply shocks with the same `ensure_state` /
-    /// eviction semantics as calling `apply_shock_internal` for each SKU, but
-    /// skips materializing/intermediate states that the bounded 256-SKU touched
-    /// map would immediately evict (notably armory category peers).
-    fn apply_supply_shocks_batched(
-        &mut self,
-        supply_shocks: std::collections::BTreeMap<String, i64>,
-    ) {
+    /// Selects which touched market states survive a batch of sorted supply
+    /// shocks with the same streaming eviction semantics as calling
+    /// `apply_shock_internal` for each SKU, without materializing/intermediate
+    /// states that the bounded 256-SKU touched map would immediately evict.
+    /// Returns the evicted SKU keys and the surviving `(sku, shock)` pairs.
+    fn plan_supply_shocks<'a>(
+        &'a self,
+        supply_shocks: &[(&'a str, i64)],
+    ) -> (Vec<String>, Vec<(String, i64)>) {
         if supply_shocks.is_empty() {
-            return;
+            return (Vec::new(), Vec::new());
         }
-        let protected: std::collections::BTreeSet<String> = self
+        let protected: crate::util::FastHashSet<&str> = self
             .world_events
             .active_booms
             .iter()
-            .flat_map(|boom| boom.targets.iter().cloned())
+            .flat_map(|boom| boom.targets.iter().map(String::as_str))
             .collect();
-        let book_skus: std::collections::BTreeSet<String> =
-            self.market.book_index.indexed_skus().cloned().collect();
+        let book_skus: crate::util::FastHashSet<&str> = self
+            .market
+            .book_index
+            .indexed_skus()
+            .map(String::as_str)
+            .collect();
         let preferred = |sku: &str| -> u8 {
             if protected.contains(sku) {
                 2
@@ -288,40 +309,47 @@ impl crate::world::World {
                 u8::from(book_skus.contains(sku))
             }
         };
-        let mut current: std::collections::BTreeSet<(u8, u64, String)> = self
+        let mut current: std::collections::BinaryHeap<std::cmp::Reverse<(u8, u64, &str)>> = self
             .market
             .skus
             .iter()
-            .map(|(sku, state)| (preferred(sku), state.last_dynamics_tick, sku.clone()))
+            .map(|(sku, state)| {
+                std::cmp::Reverse((preferred(sku), state.last_dynamics_tick, sku.as_str()))
+            })
             .collect();
-        let mut known: std::collections::BTreeSet<String> =
-            self.market.skus.keys().cloned().collect();
-        for sku in supply_shocks.keys() {
-            if !self.market.seeds.contains_key(sku) || !known.insert(sku.clone()) {
+        let mut known: crate::util::FastHashSet<&str> =
+            self.market.skus.keys().map(String::as_str).collect();
+        for &(sku, _) in supply_shocks {
+            if !self.market.seeds.contains_key(sku) || !known.insert(sku) {
                 continue;
             }
             if current.len() >= MAX_TOUCHED_SKU_STATES
-                && let Some(victim) = current.iter().next().cloned()
+                && let Some(std::cmp::Reverse(victim)) = current.pop()
             {
-                current.remove(&victim);
-                known.remove(&victim.2);
+                known.remove(victim.2);
             }
-            current.insert((preferred(sku), 0, sku.clone()));
+            current.push(std::cmp::Reverse((preferred(sku), 0, sku)));
         }
         let evicted: Vec<String> = self
             .market
             .skus
             .keys()
-            .filter(|sku| !known.contains(*sku))
+            .filter(|sku| !known.contains(sku.as_str()))
             .cloned()
             .collect();
+        let survivors: Vec<(String, i64)> = supply_shocks
+            .iter()
+            .filter(|(sku, _)| known.contains(sku))
+            .map(|(sku, bps)| ((*sku).to_string(), *bps))
+            .collect();
+        (evicted, survivors)
+    }
+
+    fn apply_supply_shock_plan(&mut self, evicted: Vec<String>, survivors: Vec<(String, i64)>) {
         for sku in evicted {
             self.market.skus.remove(&sku);
         }
-        for (sku, bps) in supply_shocks {
-            if !known.contains(&sku) {
-                continue;
-            }
+        for (sku, bps) in survivors {
             let bps = bps.clamp(-1_000, 1_000);
             if !self.market.skus.contains_key(&sku) {
                 let Some(seed) = self.market.seeds.get(&sku).cloned() else {
@@ -665,5 +693,239 @@ impl crate::world::World {
                 related_id: Some(entry.id.to_string()),
             });
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::{BTreeMap, BTreeSet};
+
+    use super::*;
+    use crate::market::{MAX_TOUCHED_SKU_STATES, SkuMarketState};
+    use crate::world::{World, initialize_new_world};
+    use crate::world_events::BoomRuntime;
+
+    const TEST_T0: i64 = 1_700_006_400_000;
+
+    fn supply_test_world() -> World {
+        let (catalog, content) = crate::test_support::load_curated_catalog_and_content();
+        let mut world =
+            initialize_new_world(&catalog, &content, &content.config, 730, TEST_T0).expect("world");
+        let template = world
+            .market
+            .seeds
+            .iter()
+            .next()
+            .map(|(_, seed)| seed.clone())
+            .expect("seed template");
+        for idx in 0..320_usize {
+            world
+                .market
+                .seeds
+                .insert(format!("b1_synth_{idx:03}"), template.clone());
+        }
+        world.market.skus.clear();
+        for idx in 0..MAX_TOUCHED_SKU_STATES {
+            let sku = format!("b1_synth_{idx:03}");
+            let mut state =
+                SkuMarketState::seeded(1_000_i64.saturating_add(i64::try_from(idx).unwrap_or(0)));
+            state.last_dynamics_tick = u64::try_from(idx % 7).unwrap_or(0);
+            world.market.skus.insert(sku, state);
+        }
+        world.world_events.active_booms.push(BoomRuntime::default());
+        world
+            .world_events
+            .active_booms
+            .last_mut()
+            .expect("boom")
+            .targets = vec!["b1_synth_005".to_string()];
+        world
+    }
+
+    fn reference_apply_supply_shocks(world: &mut World, supply_shocks: BTreeMap<String, i64>) {
+        if supply_shocks.is_empty() {
+            return;
+        }
+        let protected: BTreeSet<String> = world
+            .world_events
+            .active_booms
+            .iter()
+            .flat_map(|boom| boom.targets.iter().cloned())
+            .collect();
+        let book_skus: BTreeSet<String> = world.market.book_index.indexed_skus().cloned().collect();
+        let preferred = |sku: &str| -> u8 {
+            if protected.contains(sku) {
+                2
+            } else {
+                u8::from(book_skus.contains(sku))
+            }
+        };
+        let mut current: BTreeSet<(u8, u64, String)> = world
+            .market
+            .skus
+            .iter()
+            .map(|(sku, state)| (preferred(sku), state.last_dynamics_tick, sku.clone()))
+            .collect();
+        let mut known: BTreeSet<String> = world.market.skus.keys().cloned().collect();
+        for sku in supply_shocks.keys() {
+            if !world.market.seeds.contains_key(sku) || !known.insert(sku.clone()) {
+                continue;
+            }
+            if current.len() >= MAX_TOUCHED_SKU_STATES
+                && let Some(victim) = current.iter().next().cloned()
+            {
+                current.remove(&victim);
+                known.remove(&victim.2);
+            }
+            current.insert((preferred(sku), 0, sku.clone()));
+        }
+        let evicted: Vec<String> = world
+            .market
+            .skus
+            .keys()
+            .filter(|sku| !known.contains(*sku))
+            .cloned()
+            .collect();
+        for sku in evicted {
+            world.market.skus.remove(&sku);
+        }
+        for (sku, bps) in supply_shocks {
+            if !known.contains(&sku) {
+                continue;
+            }
+            let bps = bps.clamp(-1_000, 1_000);
+            if !world.market.skus.contains_key(&sku) {
+                let Some(seed) = world.market.seeds.get(&sku).cloned() else {
+                    continue;
+                };
+                world
+                    .market
+                    .skus
+                    .insert(sku.clone(), SkuMarketState::seeded(seed.seed_price_cents));
+            }
+            let _ = world.apply_shock_internal(&sku, bps);
+        }
+    }
+
+    #[test]
+    fn coalesce_supply_shock_entries_matches_ordered_map_sum() {
+        let mut entries: Vec<(&str, i64)> = vec![
+            ("zeta", -30),
+            ("alpha", -50),
+            ("alpha", -60),
+            ("missing", -900),
+            ("alpha", -100),
+            ("beta", -5),
+        ];
+        let coalesced = coalesce_supply_shock_entries(std::mem::take(&mut entries));
+        let expected = [
+            ("alpha", -210),
+            ("beta", -5),
+            ("missing", -900),
+            ("zeta", -30),
+        ];
+        assert_eq!(coalesced, expected);
+        let mut map: BTreeMap<String, i64> = BTreeMap::new();
+        for (sku, shock) in coalesced {
+            let entry = map.entry(sku.to_string()).or_insert(0);
+            *entry = entry.saturating_add(shock);
+        }
+        let map_pairs: Vec<(String, i64)> = map.into_iter().collect();
+        assert_eq!(
+            map_pairs,
+            expected
+                .into_iter()
+                .map(|(sku, shock)| (sku.to_string(), shock))
+                .collect::<Vec<_>>()
+        );
+    }
+
+    #[test]
+    fn coalesce_supply_shock_entries_saturates_overflow_like_ordered_map() {
+        let entries: Vec<(&str, i64)> = vec![
+            ("overflow_up", i64::MAX),
+            ("overflow_down", i64::MIN),
+            ("overflow_up", 100),
+            ("overflow_down", -100),
+            ("mixed", 40),
+            ("mixed", i64::MAX),
+            ("mixed", 25),
+        ];
+        let coalesced = coalesce_supply_shock_entries(entries.clone());
+        let mut expected_map: BTreeMap<&str, i64> = BTreeMap::new();
+        for (sku, shock) in entries {
+            let entry = expected_map.entry(sku).or_insert(0);
+            *entry = entry.saturating_add(shock);
+        }
+        let expected: Vec<(&str, i64)> = expected_map.into_iter().collect();
+        assert_eq!(coalesced, expected);
+        assert_eq!(
+            coalesced,
+            vec![
+                ("mixed", i64::MAX),
+                ("overflow_down", i64::MIN),
+                ("overflow_up", i64::MAX),
+            ]
+        );
+    }
+
+    #[test]
+    fn plan_and_apply_supply_shocks_match_legacy_streaming_selection() {
+        let new_world = supply_test_world();
+        let mut reference_world = new_world.clone();
+        let mut world = new_world;
+
+        let keys: Vec<String> = (0..320_i64)
+            .map(|idx| format!("b1_synth_{idx:03}"))
+            .chain((0..4).map(|idx| format!("b1_missing_seed_{idx}")))
+            .collect();
+        let mut entries: Vec<(&str, i64)> = vec![
+            (keys[200].as_str(), -50),
+            (keys[300].as_str(), -30),
+            (keys[5].as_str(), -100),
+            (keys[200].as_str(), -25),
+            (keys[10].as_str(), -60),
+        ];
+        for key in keys.iter().take(320).skip(256) {
+            entries.push((key.as_str(), -40));
+        }
+        for key in keys.iter().skip(320) {
+            entries.push((key.as_str(), -500));
+        }
+
+        let coalesced = coalesce_supply_shock_entries(entries);
+        let mut expected_map: BTreeMap<String, i64> = BTreeMap::new();
+        for (sku, shock) in &coalesced {
+            let entry = expected_map.entry((*sku).to_string()).or_insert(0);
+            *entry = entry.saturating_add(*shock);
+        }
+        assert_eq!(
+            coalesced
+                .iter()
+                .map(|(sku, shock)| ((*sku).to_string(), *shock))
+                .collect::<Vec<_>>(),
+            expected_map
+                .iter()
+                .map(|(sku, shock)| (sku.clone(), *shock))
+                .collect::<Vec<_>>()
+        );
+
+        let (evicted, survivors) = world.plan_supply_shocks(&coalesced);
+        assert!(
+            !evicted.is_empty(),
+            "overflow batch must evict touched states"
+        );
+        assert!(
+            survivors
+                .iter()
+                .any(|(sku, shock)| sku == "b1_synth_005" && *shock == -100),
+            "protected boom target must survive with its shock"
+        );
+        drop(coalesced);
+        world.apply_supply_shock_plan(evicted, survivors);
+        reference_apply_supply_shocks(&mut reference_world, expected_map);
+
+        assert_eq!(world.market.skus.len(), MAX_TOUCHED_SKU_STATES);
+        assert_eq!(world.market, reference_world.market);
     }
 }

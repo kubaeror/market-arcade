@@ -165,6 +165,63 @@ fn newer_revision_prepare_skips_streaming_fingerprint_pass() {
     );
 }
 
+#[tokio::test]
+async fn checkpoint_prepare_matches_direct_encode_and_tracks_unchanged_payloads() {
+    let data_dir =
+        std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../testdata/curated");
+    let catalog = crate::bootstrap::load_catalog_data(&data_dir).expect("catalog");
+    let content = crate::bootstrap::load_content_data(&data_dir.join("content")).expect("content");
+    let world =
+        engine::world::initialize_new_world(&catalog, &content, &content.config, 730, 1_000)
+            .expect("world");
+    let revision = world.revision;
+    let prepared = crate::snapshot::prepare_checkpoint_snapshot_off_executor(
+        world.clone(),
+        revision - 1,
+        None,
+    )
+    .await
+    .expect("checkpoint prepare")
+    .expect("newer revision checkpoint");
+    let direct = persistence::StoredWorld::from_world(&world, prepared.snapshot.saved_at_ms)
+        .expect("direct encode");
+    assert_eq!(prepared.revision, revision);
+    assert_eq!(prepared.snapshot.revision, revision);
+    assert!(!prepared.bumped_revision);
+    assert_eq!(prepared.fingerprint, direct.fingerprint);
+    assert_eq!(prepared.serialized_bytes, direct.uncompressed_bytes);
+    assert_eq!(prepared.stored_bytes, direct.stored_bytes());
+    assert_eq!(prepared.snapshot.state, direct.state);
+
+    let unchanged = crate::snapshot::prepare_checkpoint_snapshot_off_executor(
+        world.clone(),
+        revision,
+        Some(prepared.fingerprint),
+    )
+    .await
+    .expect("unchanged checkpoint");
+    assert!(unchanged.is_none(), "unchanged payload must skip");
+
+    let mut changed = world.clone();
+    changed.world_time_ms = changed.world_time_ms.saturating_add(1);
+    let changed_prepared = crate::snapshot::prepare_checkpoint_snapshot_off_executor(
+        changed.clone(),
+        revision,
+        Some(prepared.fingerprint),
+    )
+    .await
+    .expect("changed checkpoint")
+    .expect("same-revision changed payload");
+    assert_eq!(changed_prepared.revision, revision);
+    assert!(!changed_prepared.bumped_revision);
+    let changed_direct =
+        persistence::StoredWorld::from_world(&changed, changed_prepared.snapshot.saved_at_ms)
+            .expect("changed direct encode");
+    assert_eq!(changed_prepared.fingerprint, changed_direct.fingerprint);
+    assert_ne!(changed_prepared.fingerprint, prepared.fingerprint);
+    assert_eq!(changed_prepared.snapshot.state, changed_direct.state);
+}
+
 #[test]
 fn persistence_stats_records_counters_and_durations() {
     let stats = PersistenceStats::default();

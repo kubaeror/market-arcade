@@ -135,8 +135,38 @@ pub struct AgentFinancials {
     pub investor_buybacks_cents: i64,
 }
 
-fn stack_value_cents(world: &World, sku: &str) -> i64 {
-    crate::vault::stack_unit_value_cents(world, sku).max(1)
+/// Transient per-pass memo of SKU FVM values shared by maintenance accounting
+/// refreshes. Values are valid for one maintenance pass and cleared whenever a
+/// step mutates valuation inputs.
+#[derive(Default)]
+pub(crate) struct AccountingValuationMemo {
+    sku_fvm: std::cell::RefCell<HashMap<String, i64>>,
+}
+
+impl AccountingValuationMemo {
+    fn sku_fvm_cents(&self, world: &World, sku: &str) -> i64 {
+        if let Some(value) = self.sku_fvm.borrow().get(sku).copied() {
+            return value;
+        }
+        let value = world.sku_fvm_cents(sku);
+        self.sku_fvm.borrow_mut().insert(sku.to_string(), value);
+        value
+    }
+
+    pub(crate) fn clear(&self) {
+        self.sku_fvm.borrow_mut().clear();
+    }
+}
+
+fn stack_value_cents(
+    world: &World,
+    sku: &str,
+    valuation_memo: Option<&AccountingValuationMemo>,
+) -> i64 {
+    match valuation_memo {
+        Some(memo) => memo.sku_fvm_cents(world, sku).max(1),
+        None => crate::vault::stack_unit_value_cents(world, sku).max(1),
+    }
 }
 
 fn instance_value_cents(world: &World, instance: &crate::inventory::ItemInstance) -> i64 {
@@ -170,6 +200,7 @@ fn inventory_totals(
     world: &World,
     actor_id: &str,
     accounting_index: Option<&AccountingIndexView<'_>>,
+    valuation_memo: Option<&AccountingValuationMemo>,
 ) -> (i64, i64) {
     let mut value = 0i64;
     let mut basis = 0i64;
@@ -198,7 +229,9 @@ fn inventory_totals(
                 return;
             }
             let qty = i64::try_from(stack.qty).unwrap_or(i64::MAX);
-            value = value.saturating_add(stack_value_cents(world, &stack.sku).saturating_mul(qty));
+            value = value.saturating_add(
+                stack_value_cents(world, &stack.sku, valuation_memo).saturating_mul(qty),
+            );
             basis = basis.saturating_add(stack.cost_basis_total_cents.max(0));
         };
         if let Some(ids) = world.indexed_owned_stack_ids(actor_id) {
@@ -226,8 +259,9 @@ fn inventory_totals(
                     continue;
                 }
                 let qty = i64::try_from(lot.qty).unwrap_or(i64::MAX);
-                value =
-                    value.saturating_add(stack_value_cents(world, &lot.sku).saturating_mul(qty));
+                value = value.saturating_add(
+                    stack_value_cents(world, &lot.sku, valuation_memo).saturating_mul(qty),
+                );
                 basis = basis.saturating_add(lot.cost_basis_cents.max(0));
             }
         }
@@ -243,8 +277,9 @@ fn inventory_totals(
                     continue;
                 }
                 let qty = i64::try_from(lot.qty).unwrap_or(i64::MAX);
-                value =
-                    value.saturating_add(stack_value_cents(world, &lot.sku).saturating_mul(qty));
+                value = value.saturating_add(
+                    stack_value_cents(world, &lot.sku, valuation_memo).saturating_mul(qty),
+                );
                 basis = basis.saturating_add(lot.cost_basis_cents.max(0));
             }
         }
@@ -254,7 +289,9 @@ fn inventory_totals(
     if let Some(index) = accounting_index {
         index.visit_detached_stacks(actor_id, |lot| {
             let qty = i64::try_from(lot.qty).unwrap_or(i64::MAX);
-            value = value.saturating_add(stack_value_cents(world, &lot.sku).saturating_mul(qty));
+            value = value.saturating_add(
+                stack_value_cents(world, &lot.sku, valuation_memo).saturating_mul(qty),
+            );
             basis = basis.saturating_add(lot.basis_cents.max(0));
         });
     } else {
@@ -270,8 +307,9 @@ fn inventory_totals(
                     continue;
                 }
                 let qty = i64::try_from(item.qty).unwrap_or(i64::MAX);
-                value =
-                    value.saturating_add(stack_value_cents(world, &item.sku).saturating_mul(qty));
+                value = value.saturating_add(
+                    stack_value_cents(world, &item.sku, valuation_memo).saturating_mul(qty),
+                );
                 basis = basis.saturating_add(item.cost_basis_cents.max(0));
             }
         }
@@ -290,8 +328,9 @@ fn inventory_totals(
                     continue;
                 }
                 let qty = i64::try_from(lot.qty).unwrap_or(i64::MAX);
-                value =
-                    value.saturating_add(stack_value_cents(world, &lot.sku).saturating_mul(qty));
+                value = value.saturating_add(
+                    stack_value_cents(world, &lot.sku, valuation_memo).saturating_mul(qty),
+                );
                 basis = basis.saturating_add(lot.cost_basis_cents.max(0));
             }
         }
@@ -565,6 +604,14 @@ impl World {
     /// Returns `None` for unknown actors.
     #[must_use]
     pub fn agent_financials(&self, actor_id: &str) -> Option<AgentFinancials> {
+        self.agent_financials_with_valuation_memo(actor_id, None)
+    }
+
+    fn agent_financials_with_valuation_memo(
+        &self,
+        actor_id: &str,
+        valuation_memo: Option<&AccountingValuationMemo>,
+    ) -> Option<AgentFinancials> {
         let profile = self.profile(actor_id);
         let is_profile = profile.is_some();
         if !is_profile && !self.venue_accounts.accounts.contains_key(actor_id) {
@@ -582,7 +629,7 @@ impl World {
         let escrowed_cents =
             escrow_cash_cents(self, actor_id, is_profile, accounting_index.as_ref());
         let (inventory_value_cents, cost_basis_cents) =
-            inventory_totals(self, actor_id, accounting_index.as_ref());
+            inventory_totals(self, actor_id, accounting_index.as_ref(), valuation_memo);
         let (prediction_value_cents, prediction_cost_cents) = prediction_totals(self, actor_id);
         let house_debt_cents = if let Some(profile) = profile {
             profile.debt_cents.max(0)
@@ -713,6 +760,15 @@ impl World {
     /// immediately updates its public leaderboard/rival snapshots.
     #[must_use]
     pub fn refresh_agent_accounting(&mut self, actor_id: &str) -> Option<AgentFinancials> {
+        self.refresh_agent_accounting_with_valuation_memo(actor_id, None)
+    }
+
+    /// Maintenance-pass variant reusing one SKU valuation memo across actors.
+    pub(crate) fn refresh_agent_accounting_with_valuation_memo(
+        &mut self,
+        actor_id: &str,
+        valuation_memo: Option<&AccountingValuationMemo>,
+    ) -> Option<AgentFinancials> {
         self.ensure_accounting_index_cache();
         let Some(firm_id) = self
             .firm_id_for_actor_alias_ref(actor_id)
@@ -720,10 +776,10 @@ impl World {
             .map(str::to_string)
             .or_else(|| self.bot_firm_id_for_actor(actor_id))
         else {
-            return self.agent_financials(actor_id);
+            return self.agent_financials_with_valuation_memo(actor_id, valuation_memo);
         };
         let Some(firm) = self.bots.bots.get(&firm_id) else {
-            return self.agent_financials(actor_id);
+            return self.agent_financials_with_valuation_memo(actor_id, valuation_memo);
         };
         let manual_override = firm.weekly_budget_overridden;
         let stored_weekly_budget = firm.weekly_budget_cents;
@@ -731,7 +787,7 @@ impl World {
         let previous_high_water = firm.high_water_net_worth_cents;
         let external_inflow_cents = firm.external_inflow_cents;
         let fees_cents = firm.fees_cents;
-        let mut fin = self.agent_financials(actor_id)?;
+        let mut fin = self.agent_financials_with_valuation_memo(actor_id, valuation_memo)?;
         let computed_budget =
             Self::agent_risk_budget_from_financials(&fin, &firm.risk_profile, previous_high_water);
         // Explicit override flag only: never infer a manual override from
@@ -921,17 +977,74 @@ mod tests {
             .find(|stack| stack.owner_id == alice)
             .expect("minted stack");
         let expected_value = instance_value_cents(&world, instance).saturating_add(
-            stack_value_cents(&world, &stack.sku)
+            stack_value_cents(&world, &stack.sku, None)
                 .saturating_mul(i64::try_from(stack.qty).expect("stack qty")),
         );
-        let indexed = inventory_totals(&world, &alice, None);
+        let indexed = inventory_totals(&world, &alice, None, None);
         assert_eq!(indexed, (expected_value, 4_000));
 
         world.inventory.clear_owner_index_for_test();
-        let scanned = inventory_totals(&world, &alice, None);
+        let scanned = inventory_totals(&world, &alice, None, None);
         assert_eq!(
             indexed, scanned,
             "indexed and full-scan inventory totals must match"
+        );
+    }
+
+    #[test]
+    fn maintenance_valuation_memo_matches_uncached_refresh() {
+        let mut base = test_world();
+        base.ensure_bots_initialized(T0);
+        let actors: Vec<String> = base
+            .bots
+            .bots
+            .values()
+            .filter(|bot| bot.is_active())
+            .take(12)
+            .map(|bot| bot.actor_id.clone())
+            .collect();
+        assert!(!actors.is_empty(), "expected active bots");
+        let mut memo_world = base.clone();
+        let mut plain_world = base.clone();
+        let memo = AccountingValuationMemo::default();
+        for actor in &actors {
+            let memo_fin =
+                memo_world.refresh_agent_accounting_with_valuation_memo(actor, Some(&memo));
+            let plain_fin = plain_world.refresh_agent_accounting(actor);
+            assert_eq!(memo_fin, plain_fin, "accounting divergence for {actor}");
+        }
+        assert_eq!(
+            memo_world, plain_world,
+            "memoized and uncached refreshes must produce identical worlds"
+        );
+
+        // Clearing the memo after a valuation-input mutation restores fresh
+        // SKU values while an uncleared memo keeps its pass-local value.
+        let sku = base
+            .catalog
+            .skus
+            .keys()
+            .next()
+            .cloned()
+            .expect("catalog sku");
+        let before = memo.sku_fvm_cents(&memo_world, &sku);
+        let next_units = memo_world
+            .supply_ledger
+            .sku_supply(&sku)
+            .map_or(0, |supply| supply.lazy_house_issued_units)
+            .saturating_add(123);
+        memo_world
+            .supply_ledger
+            .make_mut()
+            .skus
+            .entry(sku.clone())
+            .or_default()
+            .lazy_house_issued_units = next_units;
+        assert_eq!(memo.sku_fvm_cents(&memo_world, &sku), before);
+        memo.clear();
+        assert_eq!(
+            memo.sku_fvm_cents(&memo_world, &sku),
+            memo_world.sku_fvm_cents(&sku)
         );
     }
 }

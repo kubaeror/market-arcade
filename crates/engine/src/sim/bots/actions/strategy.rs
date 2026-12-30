@@ -397,12 +397,13 @@ impl World {
 
     /// Bounded list of owned SKUs using the transient owner index.
     #[must_use]
+    /// Owned SKUs for `actor_id` from the transient owner index (bounded).
     pub(crate) fn bot_owned_skus_bounded(&self, actor_id: &str, limit: usize) -> Vec<String> {
         let mut out = Vec::new();
         if limit == 0 {
             return out;
         }
-        let Some(index) = self.inventory.owner_index.as_ref() else {
+        let Some(index) = self.inventory.visible_owner_index() else {
             return out;
         };
         if let Some(by_sku) = index.instances.get(actor_id) {
@@ -431,7 +432,7 @@ impl World {
     /// Owned units of one SKU from the transient owner index.
     #[must_use]
     pub(crate) fn bot_owned_units_indexed(&self, actor_id: &str, sku: &str) -> u64 {
-        let Some(index) = self.inventory.owner_index.as_ref() else {
+        let Some(index) = self.inventory.visible_owner_index() else {
             return 0;
         };
         let mut total = 0u64;
@@ -469,7 +470,7 @@ impl World {
         limit: usize,
     ) -> Vec<ItemInstance> {
         let mut out = Vec::new();
-        let Some(index) = self.inventory.owner_index.as_ref() else {
+        let Some(index) = self.inventory.visible_owner_index() else {
             return out;
         };
         let now = self.world_time_ms;
@@ -505,7 +506,7 @@ impl World {
 
     fn bot_owned_unlocked_stacks_bounded(&self, actor_id: &str, limit: usize) -> Vec<ItemStack> {
         let mut out = Vec::new();
-        let Some(index) = self.inventory.owner_index.as_ref() else {
+        let Some(index) = self.inventory.visible_owner_index() else {
             return out;
         };
         let now = self.world_time_ms;

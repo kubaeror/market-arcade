@@ -374,41 +374,122 @@ fn raw_noise_at_phase(params: &NoiseWaveParams, phase_ms: i64) -> (i64, i64, i64
     )
 }
 
+#[derive(Clone, Copy)]
+struct DerivedTierConstants {
+    base_total_amp: i64,
+    wave_bound_micro: i128,
+}
+
 /// Reusable pure inputs for evaluating many untouched SKUs without touching the
 /// process-local derived-state caches (used by bulk analyst consensus passes,
 /// where per-SKU locking and bounded cache thrash dominate).
-pub(crate) struct DerivedBaselineContext<'a> {
+pub(crate) struct DerivedBaselineContext {
     world_seed: u64,
     tick_ms: i64,
-    world_time_ms: i64,
-    created_at_ms: i64,
     phase_ms: i64,
-    active_speed: u64,
-    config: &'a SimulationVolatilityConfig,
     min_price_cents: i64,
-    tick: u64,
+    mean_reversion: i64,
+    drift_max: i64,
+    clustering_weight: i64,
+    momentum_weight: i64,
+    shock_max: i64,
+    collar_min_bps: i64,
+    collar_max_bps: i64,
+    ramp: i64,
+    step_ms: i128,
+    micro_scale: i128,
+    fast_bucket: i128,
+    desired_cap_micro: i128,
+    high_tier: DerivedTierConstants,
+    low_tier: DerivedTierConstants,
+    other_tier: DerivedTierConstants,
 }
 
-impl<'a> DerivedBaselineContext<'a> {
-    pub(crate) fn for_world(world: &'a World) -> Self {
+impl DerivedBaselineContext {
+    #[allow(clippy::too_many_lines)]
+    pub(crate) fn for_world(world: &World) -> Self {
         let tick_ms = world.rules.tick_ms.max(1);
+        let config = &world.rules.simulation.volatility;
+        let phase_ms = world.effective_dynamics_phase_ms().max(0);
+        let active_speed = world.market_active_speed().max(1);
+        let semantics = SpeedSemantics::from_config(config);
+        let speed_multiplier_bps = semantics.volatility_multiplier_bps(active_speed);
+        let clustering_weight = i64::try_from(config.volatility_clustering_weight_bps)
+            .unwrap_or(2_000)
+            .clamp(0, 10_000);
+        let momentum_weight = i64::try_from(config.momentum_weight_bps)
+            .unwrap_or(1_500)
+            .clamp(0, 10_000);
+        let mean_reversion = i64::try_from(config.daily_mean_reversion_bps)
+            .unwrap_or(800)
+            .clamp(0, 10_000);
+        let drift_max = i64::try_from(config.daily_drift_max_bps)
+            .unwrap_or(1_200)
+            .clamp(1, 10_000);
+        let max_tick_move_bps = i64::try_from(config.max_tick_move_bps)
+            .unwrap_or(500)
+            .clamp(1, 5_000);
+        let step_ms = i128::from(mul_div_sat(tick_ms, speed_multiplier_bps, 10_000).max(1));
+        let slow_bucket = i128::from(SLOW_BUCKET_MS.max(1));
+        let fast_bucket = i128::from(FAST_BUCKET_MS.max(1));
+        let tick_i = i128::from(tick_ms.max(1));
+        let cluster_max = 10_000i128 + i128::from(clustering_weight);
+        let micro_scale = 1_000_000i128;
+        let slow_rate = 2i128 * 7_000 * step_ms * micro_scale / (10_000 * slow_bucket);
+        let fast_rate =
+            2i128 * 2_500 * cluster_max * step_ms * micro_scale / (10_000 * 10_000 * fast_bucket);
+        let micro_rate =
+            2i128 * 500 * cluster_max * step_ms * micro_scale / (10_000 * 10_000 * tick_i);
+        let momentum_rate = 2i128 * i128::from(momentum_weight) * slow_rate / 10_000;
+        let reversion_factor = i128::from(10_000i64.saturating_sub(mean_reversion));
+        let wave_rate =
+            (slow_rate + momentum_rate + fast_rate + micro_rate) * reversion_factor / 10_000;
+        let desired_cap_micro = i128::from(max_tick_move_bps) * 98 / 100 * micro_scale;
+        let tier_constants = |liquidity_tier: &str| {
+            let base_total_amp = mul_div_sat(target_mid_bps(config, liquidity_tier), 8_900, 10_000);
+            DerivedTierConstants {
+                base_total_amp,
+                wave_bound_micro: i128::from(base_total_amp).saturating_mul(wave_rate)
+                    / micro_scale,
+            }
+        };
+        let ramp = if phase_ms <= 0 {
+            0
+        } else {
+            mul_div_sat(phase_ms.min(FAST_BUCKET_MS), 10_000, FAST_BUCKET_MS).clamp(0, 10_000)
+        };
         Self {
             world_seed: world.seed,
             tick_ms,
-            world_time_ms: world.world_time_ms,
-            created_at_ms: world.created_at_ms,
-            phase_ms: world.effective_dynamics_phase_ms(),
-            active_speed: world.market_active_speed(),
-            config: &world.rules.simulation.volatility,
+            phase_ms,
             min_price_cents: world.rules.valuation.reference.min_price_cents,
-            tick: u64::try_from(world.world_time_ms.div_euclid(tick_ms)).unwrap_or(0),
+            mean_reversion,
+            drift_max,
+            clustering_weight,
+            momentum_weight,
+            shock_max: i64::try_from(config.event_shock_max_bps)
+                .unwrap_or(5_000)
+                .clamp(1, 50_000),
+            collar_min_bps: i64::try_from(config.collar_min_bps)
+                .unwrap_or(3_500)
+                .clamp(1, 9_999),
+            collar_max_bps: i64::try_from(config.collar_max_bps)
+                .unwrap_or(25_000)
+                .max(10_001),
+            ramp,
+            step_ms,
+            micro_scale,
+            fast_bucket,
+            desired_cap_micro,
+            high_tier: tier_constants("high"),
+            low_tier: tier_constants("low"),
+            other_tier: tier_constants("medium"),
         }
     }
 
     /// Exact untouched-SKU FVM value matching `World::sku_fvm_cents` for a SKU
-    /// without a materialized `market.skus` entry. `noise_cache` must be local to
-    /// one worker so the evaluation needs no shared locks.
-    #[allow(clippy::too_many_arguments)]
+    /// without a materialized `market.skus` entry.
+    #[allow(clippy::too_many_arguments, clippy::too_many_lines)]
     pub(crate) fn untouched_fvm_cents(
         &self,
         sku: &str,
@@ -417,27 +498,81 @@ impl<'a> DerivedBaselineContext<'a> {
         supply_tier: Option<SupplyTier>,
         pressure_bps: i64,
         event_shock_bps: i64,
-        noise_cache: &mut DerivedNoiseCache,
     ) -> i64 {
-        let inputs = DerivedMarketInputs {
-            world_seed: self.world_seed,
-            sku,
-            seed_price_cents,
-            liquidity_tier,
-            supply_tier,
-            tick: self.tick,
-            tick_ms: self.tick_ms,
-            world_time_ms: self.world_time_ms,
-            created_at_ms: self.created_at_ms,
-            speed_phase_ms: self.phase_ms,
-            active_speed: self.active_speed,
-            config: self.config,
-            min_price_cents: self.min_price_cents,
-            touched: None,
-            pressure_bps,
-            event_shock_bps,
+        let min_price = self.min_price_cents.max(1);
+        let anchor = seed_price_cents.max(min_price);
+        let supply_bias: i64 = match supply_tier {
+            Some(tier) => match tier.number() {
+                0 => 150,
+                1 => 90,
+                2 => 40,
+                3 => -15,
+                4 => -60,
+                _ => -110,
+            },
+            None => 0,
         };
-        derived_market_state_with_origin_cache(&inputs, Some(noise_cache)).fvm_cents
+        let pressure = supply_bias
+            .saturating_add(pressure_bps)
+            .clamp(-self.drift_max, self.drift_max);
+        let tier = match liquidity_tier {
+            "high" => &self.high_tier,
+            "low" => &self.low_tier,
+            _ => &self.other_tier,
+        };
+        let pressure_bound_micro = i128::from(pressure.abs())
+            .saturating_mul(self.step_ms)
+            .saturating_mul(self.micro_scale)
+            / self.fast_bucket;
+        let bound_micro = tier.wave_bound_micro.saturating_add(pressure_bound_micro);
+        let move_scale_bps = if bound_micro > self.desired_cap_micro && bound_micro > 0 {
+            i64::try_from((self.desired_cap_micro * 10_000 / bound_micro).clamp(0, 10_000))
+                .unwrap_or(1)
+        } else {
+            10_000
+        };
+        let total_amp = mul_div_sat(tier.base_total_amp, move_scale_bps, 10_000);
+        let pressure_scaled = mul_div_sat(pressure, move_scale_bps, 10_000);
+        let slow_amp = mul_div_sat(total_amp, 7_000, 10_000);
+        let fast_amp = mul_div_sat(total_amp, 2_500, 10_000);
+        let micro_amp = total_amp
+            .saturating_sub(slow_amp)
+            .saturating_sub(fast_amp)
+            .max(0);
+        let params = NoiseWaveParams {
+            world_seed: self.world_seed,
+            sku_hash: fnv1a(sku.as_bytes()),
+            tick_ms: self.tick_ms,
+            slow_amp,
+            fast_amp,
+            micro_amp,
+            momentum_weight: self.momentum_weight,
+            clustering_weight: self.clustering_weight,
+        };
+        let (_, _, _, _, noise_raw) = raw_noise_at_phase(&params, self.phase_ms);
+        let pressure_ramped = scale_bps(pressure_scaled, self.ramp);
+        let shock = event_shock_bps.clamp(-self.shock_max, self.shock_max);
+        let collar_min_cents = scale_bps(anchor, self.collar_min_bps).max(min_price);
+        let collar_max_cents = scale_bps(anchor, self.collar_max_bps).max(collar_min_cents);
+        let (_, _, _, _, noise_origin) = raw_noise_at_phase(&params, 0);
+        let noise_delta = noise_raw.saturating_sub(noise_origin);
+        let noise_reverted =
+            noise_delta.saturating_sub(scale_bps(noise_delta, self.mean_reversion));
+        let noise_capped = noise_reverted.clamp(-self.drift_max, self.drift_max);
+        let total_offset_bps = noise_capped
+            .saturating_add(pressure_ramped)
+            .saturating_add(shock);
+        let mut baseline = scale_bps(anchor, 10_000i64.saturating_add(total_offset_bps))
+            .clamp(collar_min_cents, collar_max_cents)
+            .max(min_price);
+        if total_offset_bps != 0 && baseline == anchor && anchor > min_price {
+            let step = if total_offset_bps > 0 { 1 } else { -1 };
+            baseline = baseline
+                .saturating_add(step)
+                .clamp(collar_min_cents, collar_max_cents)
+                .max(min_price);
+        }
+        baseline
     }
 }
 
@@ -939,6 +1074,97 @@ mod origin_cache_tests {
             .derived_market_state_at_world_time(&sku, at_world_time_ms)
             .expect("cached history after event");
         assert_eq!(cached, expected);
+    }
+
+    #[test]
+    fn derived_baseline_context_matches_derived_market_state_for_untouched_skus() {
+        let (catalog, content) = crate::test_support::load_curated_catalog_and_content();
+        let config = content.config.clone();
+        for speed in [1_u64, 5, 1_000] {
+            let mut world = crate::world::initialize_new_world(
+                &catalog,
+                &content,
+                &config,
+                730,
+                1_700_006_400_000,
+            )
+            .expect("world");
+            world.speed = speed;
+            world.advance_ticks(5);
+            let mut sample = Vec::new();
+            let mut tiers = std::collections::BTreeSet::new();
+            for sku in world.market.seeds.keys() {
+                let seed = world.market.require_seed(sku).expect("seed");
+                if tiers.insert(seed.liquidity_tier.clone()) || sample.len() < 4 {
+                    sample.push(sku.clone());
+                }
+                if sample.len() >= 8 && tiers.len() >= 3 {
+                    break;
+                }
+            }
+            assert!(!sample.is_empty());
+            for extreme_config in [false, true] {
+                world.rules.simulation.volatility = config.simulation.volatility.clone();
+                if extreme_config {
+                    let volatility = &mut world.rules.simulation.volatility;
+                    volatility.collar_min_bps = 9_999;
+                    volatility.collar_max_bps = 10_001;
+                    volatility.daily_drift_max_bps = 10_000;
+                    volatility.event_shock_max_bps = 50_000;
+                    volatility.max_tick_move_bps = 5_000;
+                }
+                for phase_ms in [0, 1, FAST_BUCKET_MS - 1, FAST_BUCKET_MS, FAST_BUCKET_MS * 3] {
+                    world.market.dynamics_speed_time_ms = phase_ms;
+                    world.world_time_ms = world.created_at_ms.saturating_add(phase_ms);
+                    let derived_baseline = DerivedBaselineContext::for_world(&world);
+                    let tick_ms = world.rules.tick_ms.max(1);
+                    let tick = u64::try_from(world.world_time_ms.div_euclid(tick_ms)).unwrap_or(0);
+                    for sku in &sample {
+                        let seed = world.market.require_seed(sku).expect("seed");
+                        let supply_tier = world.market.supply_tiers.get(sku).copied();
+                        for pressure_bps in [-1_000_000, -400, 0, 700, 1_000_000] {
+                            for event_shock_bps in [-1_000_000, -150, 0, 250, 1_000_000] {
+                                let inputs = DerivedMarketInputs {
+                                    world_seed: world.seed,
+                                    sku,
+                                    seed_price_cents: seed.seed_price_cents,
+                                    liquidity_tier: seed.liquidity_tier.as_str(),
+                                    supply_tier,
+                                    tick,
+                                    tick_ms,
+                                    world_time_ms: world.world_time_ms,
+                                    created_at_ms: world.created_at_ms,
+                                    speed_phase_ms: world.effective_dynamics_phase_ms(),
+                                    active_speed: world.market_active_speed(),
+                                    config: &world.rules.simulation.volatility,
+                                    min_price_cents: world
+                                        .rules
+                                        .valuation
+                                        .reference
+                                        .min_price_cents,
+                                    touched: None,
+                                    pressure_bps,
+                                    event_shock_bps,
+                                };
+                                let expected = derived_market_state(&inputs).fvm_cents;
+                                let actual = derived_baseline.untouched_fvm_cents(
+                                    sku,
+                                    seed.seed_price_cents,
+                                    seed.liquidity_tier.as_str(),
+                                    supply_tier,
+                                    pressure_bps,
+                                    event_shock_bps,
+                                );
+                                assert_eq!(
+                                    actual, expected,
+                                    "context mismatch speed={speed} extreme={extreme_config} phase={phase_ms} sku={sku} pressure={pressure_bps} shock={event_shock_bps}"
+                                );
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
 
     #[test]

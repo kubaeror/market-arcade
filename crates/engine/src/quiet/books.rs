@@ -245,29 +245,58 @@ impl crate::world::World {
             .copied()
             .unwrap_or(9_800);
         let expiry_ms = i64::try_from(self.rules.offer_expiry_ms).unwrap_or(43_200_000);
-        let mut stackables: Vec<String> = self
-            .catalog
-            .skus
-            .iter()
-            .filter(|(id, meta)| {
-                meta.stackable && self.is_sku_tradable(id) && meta.seed_price_cents <= 5_000
-            })
-            .map(|(id, _)| id.clone())
-            .collect();
-        stackables.sort();
-        if stackables.is_empty() {
-            stackables = self
-                .catalog
-                .skus
-                .iter()
-                .filter(|(id, meta)| meta.stackable && self.is_sku_tradable(id))
-                .map(|(id, _)| id.clone())
-                .collect();
-            stackables.sort();
-        }
+        let stackables = self.quiet_indication_stackables();
         let counterparties: Vec<QuietCounterparty> =
             self.quiet.counterparties.values().cloned().collect();
-        for counterparty in counterparties {
+        let now_ms = self.world_time_ms;
+        let mut counterparty_by_actor: crate::util::FastHashMap<&str, Vec<usize>> =
+            crate::util::FastHashMap::default();
+        for (index, counterparty) in counterparties.iter().enumerate() {
+            counterparty_by_actor
+                .entry(counterparty.actor_id.as_str())
+                .or_default()
+                .push(index);
+        }
+        let mut held_stackables_by_cp: Vec<BTreeMap<String, u64>> =
+            vec![BTreeMap::new(); counterparties.len()];
+        let mut held_uniques_by_cp: Vec<BTreeMap<String, u64>> =
+            vec![BTreeMap::new(); counterparties.len()];
+        for stack in self.inventory.stacks.values() {
+            if stack.qty == 0 {
+                continue;
+            }
+            let Some(indices) = counterparty_by_actor.get(stack.owner_id.as_str()) else {
+                continue;
+            };
+            if !self.is_sku_tradable(&stack.sku)
+                || stack.is_locked_for(now_ms, TradePlatform::NonMarket)
+                || stack.is_collateral()
+            {
+                continue;
+            }
+            for &index in indices {
+                *held_stackables_by_cp[index]
+                    .entry(stack.sku.clone())
+                    .or_insert(0) += stack.qty;
+            }
+        }
+        for instance in self.inventory.instances.values() {
+            let Some(indices) = counterparty_by_actor.get(instance.owner_id.as_str()) else {
+                continue;
+            };
+            if !self.is_sku_tradable(&instance.sku)
+                || instance.is_escrowed()
+                || instance.is_locked_for(now_ms, TradePlatform::NonMarket)
+            {
+                continue;
+            }
+            for &index in indices {
+                *held_uniques_by_cp[index]
+                    .entry(instance.sku.clone())
+                    .or_insert(0) += 1;
+            }
+        }
+        for (index, counterparty) in counterparties.iter().enumerate() {
             let mut rng = StreamRng::derive(
                 self.seed,
                 "quiet_indications",
@@ -275,33 +304,13 @@ impl crate::world::World {
                     .wrapping_add(round.wrapping_mul(0x9E37_79B9_7F4A_7C15)),
             );
             // Ask: counterparty sells one of its held SKUs.
-            let now_ms = self.world_time_ms;
-            let mut held_stackables = BTreeMap::<String, u64>::new();
-            let mut held_uniques = BTreeMap::<String, u64>::new();
-            for stack in self.inventory.stacks.values() {
-                if stack.owner_id == counterparty.actor_id
-                    && stack.qty > 0
-                    && self.is_sku_tradable(&stack.sku)
-                    && !stack.is_locked_for(now_ms, TradePlatform::NonMarket)
-                    && !stack.is_collateral()
-                {
-                    *held_stackables.entry(stack.sku.clone()).or_insert(0) += stack.qty;
-                }
-            }
-            for instance in self.inventory.instances.values() {
-                if instance.owner_id == counterparty.actor_id
-                    && self.is_sku_tradable(&instance.sku)
-                    && !instance.is_escrowed()
-                    && !instance.is_locked_for(now_ms, TradePlatform::NonMarket)
-                {
-                    *held_uniques.entry(instance.sku.clone()).or_insert(0) += 1;
-                }
-            }
+            let held_stackables = &held_stackables_by_cp[index];
+            let held_uniques = &held_uniques_by_cp[index];
             let mut ask_choices: Vec<(String, bool, u64)> = Vec::new();
-            for (sku, qty) in &held_stackables {
+            for (sku, qty) in held_stackables {
                 ask_choices.push((sku.clone(), true, *qty));
             }
-            for (sku, qty) in &held_uniques {
+            for (sku, qty) in held_uniques {
                 ask_choices.push((sku.clone(), false, *qty));
             }
             ask_choices.sort_by(|a, b| a.0.cmp(&b.0));

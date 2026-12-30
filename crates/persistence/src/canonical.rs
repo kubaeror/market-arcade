@@ -6,6 +6,12 @@
 //! tree. Snapshot top-level/nested filter rules matching
 //! `engine::World::to_snapshot_value` are applied during encoding.
 //!
+//! Persisted top-level [`World`] fields are encoded through an explicit field
+//! descriptor table (mirroring serde field names, `skip_serializing_if`
+//! predicates and snapshot filters), deterministically in parallel, and
+//! concatenated in sorted key order. The resulting bytes and fingerprint are
+//! identical to sequential encoding and to the legacy `Value` path.
+//!
 //! The same serializer backs [`canonical_json`] for world-shaped values.
 //! Unlike `serde_json::to_value`, it formats `f32` values directly as `f32`
 //! (not widened through `f64`) and rejects float map keys and other map-key
@@ -81,7 +87,7 @@ impl ScratchPool {
         if let Some(mut buffer) = inner.buffers.pop() {
             buffer.clear();
             if buffer.capacity() < capacity {
-                buffer.reserve(capacity - buffer.capacity());
+                buffer.reserve(capacity);
             }
             buffer
         } else {
@@ -102,7 +108,7 @@ impl ScratchPool {
         if let Some(mut records) = inner.field_records.pop() {
             records.clear();
             if records.capacity() < capacity {
-                records.reserve(capacity - records.capacity());
+                records.reserve(capacity);
             }
             records
         } else {
@@ -123,7 +129,7 @@ impl ScratchPool {
         if let Some(mut records) = inner.map_records.pop() {
             records.clear();
             if records.capacity() < capacity {
-                records.reserve(capacity - records.capacity());
+                records.reserve(capacity);
             }
             records
         } else {
@@ -149,17 +155,39 @@ fn hash_update(hash: &mut u64, bytes: &[u8]) {
     *hash = state;
 }
 
-fn push_u64(out: &mut Vec<u8>, value: u64) {
+#[allow(clippy::cast_possible_truncation)]
+const fn make_two_digit_table() -> [u8; 200] {
+    let mut table = [0u8; 200];
+    let mut value = 0usize;
+    while value < 100 {
+        table[value * 2] = b'0' + (value / 10) as u8;
+        table[value * 2 + 1] = b'0' + (value % 10) as u8;
+        value += 1;
+    }
+    table
+}
+
+const TWO_DIGITS: [u8; 200] = make_two_digit_table();
+
+#[allow(clippy::cast_possible_truncation)]
+fn push_u64(out: &mut Vec<u8>, mut value: u64) {
     let mut buf = [0u8; 20];
     let mut index = buf.len();
-    let mut value = value;
-    loop {
+    while value >= 100 {
+        let remainder = (value % 100) as usize;
+        value /= 100;
+        index -= 2;
+        buf[index] = TWO_DIGITS[remainder * 2];
+        buf[index + 1] = TWO_DIGITS[remainder * 2 + 1];
+    }
+    if value < 10 {
         index -= 1;
-        buf[index] = b'0' + (value % 10) as u8;
-        value /= 10;
-        if value == 0 {
-            break;
-        }
+        buf[index] = b'0' + value as u8;
+    } else {
+        let remainder = value as usize;
+        index -= 2;
+        buf[index] = TWO_DIGITS[remainder * 2];
+        buf[index + 1] = TWO_DIGITS[remainder * 2 + 1];
     }
     out.extend_from_slice(&buf[index..]);
 }
@@ -201,36 +229,94 @@ const fn make_escape_lookup() -> [u8; 256] {
     table
 }
 
-fn push_escaped_str(out: &mut Vec<u8>, value: &str) {
+#[inline]
+fn has_zero_byte(value: u64) -> bool {
+    const ONES: u64 = 0x0101_0101_0101_0101;
+    const HIGHS: u64 = 0x8080_8080_8080_8080;
+    (value.wrapping_sub(ONES) & !value & HIGHS) != 0
+}
+
+#[inline]
+fn word_has_json_escape(word: u64) -> bool {
+    // Exact shortcut for bytes < 0x20: only those have all top three bits
+    // clear. False positives are harmless (the per-byte path re-checks), but
+    // the check must never miss a byte that needs escaping.
+    has_zero_byte(word & 0xE0E0_E0E0_E0E0_E0E0)
+        || has_zero_byte(word ^ 0x2222_2222_2222_2222)
+        || has_zero_byte(word ^ 0x5C5C_5C5C_5C5C_5C5C)
+}
+
+#[inline]
+fn push_escape_sequence(out: &mut Vec<u8>, byte: u8, escape: u8) {
     const HEX: &[u8; 16] = b"0123456789abcdef";
+    if escape == b'u' {
+        out.extend_from_slice(b"\\u00");
+        out.push(HEX[(byte >> 4) as usize]);
+        out.push(HEX[(byte & 0x0F) as usize]);
+    } else {
+        out.push(b'\\');
+        out.push(escape);
+    }
+}
+
+fn push_escaped_bytes(out: &mut Vec<u8>, bytes: &[u8]) {
     out.push(b'"');
-    let bytes = value.as_bytes();
+    let len = bytes.len();
     let mut start = 0usize;
-    for (index, &byte) in bytes.iter().enumerate() {
-        let escape = ESCAPE_LOOKUP[byte as usize];
-        if escape == 0 {
+    let mut index = 0usize;
+    while index + 8 <= len {
+        let mut chunk = [0u8; 8];
+        chunk.copy_from_slice(&bytes[index..index + 8]);
+        if !word_has_json_escape(u64::from_le_bytes(chunk)) {
+            index += 8;
             continue;
         }
-        if index > start {
-            out.extend_from_slice(&bytes[start..index]);
-        }
-        match escape {
-            b'u' => {
-                out.extend_from_slice(b"\\u00");
-                out.push(HEX[(byte >> 4) as usize]);
-                out.push(HEX[(byte & 0x0F) as usize]);
+        let end = index + 8;
+        while index < end {
+            let byte = bytes[index];
+            let escape = ESCAPE_LOOKUP[byte as usize];
+            if escape != 0 {
+                if index > start {
+                    out.extend_from_slice(&bytes[start..index]);
+                }
+                push_escape_sequence(out, byte, escape);
+                start = index + 1;
             }
-            other => {
-                out.push(b'\\');
-                out.push(other);
-            }
+            index += 1;
         }
-        start = index + 1;
     }
-    if start < bytes.len() {
+    while index < len {
+        let byte = bytes[index];
+        let escape = ESCAPE_LOOKUP[byte as usize];
+        if escape != 0 {
+            if index > start {
+                out.extend_from_slice(&bytes[start..index]);
+            }
+            push_escape_sequence(out, byte, escape);
+            start = index + 1;
+        }
+        index += 1;
+    }
+    if start < len {
         out.extend_from_slice(&bytes[start..]);
     }
     out.push(b'"');
+}
+
+fn push_escaped_str(out: &mut Vec<u8>, value: &str) {
+    push_escaped_bytes(out, value.as_bytes());
+}
+
+fn escaped_json_str_len(bytes: &[u8]) -> usize {
+    let mut len = 2usize;
+    for &byte in bytes {
+        len += match ESCAPE_LOOKUP[byte as usize] {
+            0 => 1,
+            b'u' => 6,
+            _ => 2,
+        };
+    }
+    len
 }
 
 fn push_f64(out: &mut Vec<u8>, value: f64) -> Result<()> {
@@ -245,9 +331,6 @@ struct CanonicalSerializer<'a> {
     out: &'a mut Vec<u8>,
     pool: &'a ScratchPool,
     pending_struct_skip: &'static [&'static str],
-    filter_leagues_narratives: bool,
-    is_root: bool,
-    root_hash: Option<&'a mut u64>,
 }
 
 impl<'a> CanonicalSerializer<'a> {
@@ -255,34 +338,16 @@ impl<'a> CanonicalSerializer<'a> {
         out: &'a mut Vec<u8>,
         pool: &'a ScratchPool,
         pending_struct_skip: &'static [&'static str],
-        filter_leagues_narratives: bool,
-        is_root: bool,
-        root_hash: Option<&'a mut u64>,
     ) -> Self {
         Self {
             out,
             pool,
             pending_struct_skip,
-            filter_leagues_narratives,
-            is_root,
-            root_hash,
         }
     }
 
-    fn child<'b>(
-        out: &'b mut Vec<u8>,
-        pool: &'b ScratchPool,
-        filter_leagues_narratives: bool,
-        pending_struct_skip: &'static [&'static str],
-    ) -> CanonicalSerializer<'b> {
-        CanonicalSerializer::new(
-            out,
-            pool,
-            pending_struct_skip,
-            filter_leagues_narratives,
-            false,
-            None,
-        )
+    fn child<'b>(out: &'b mut Vec<u8>, pool: &'b ScratchPool) -> CanonicalSerializer<'b> {
+        CanonicalSerializer::new(out, pool, &[])
     }
 }
 
@@ -293,27 +358,10 @@ struct FieldRecord {
     end: usize,
 }
 
-fn final_push(out: &mut Vec<u8>, hash: &mut Option<&mut u64>, byte: u8) {
-    if let Some(state) = hash.as_deref_mut() {
-        hash_update(state, &[byte]);
-    }
-    out.push(byte);
-}
-
-fn final_extend(out: &mut Vec<u8>, hash: &mut Option<&mut u64>, bytes: &[u8]) {
-    if let Some(state) = hash.as_deref_mut() {
-        hash_update(state, bytes);
-    }
-    out.extend_from_slice(bytes);
-}
-
 struct StructSer<'a> {
     out: &'a mut Vec<u8>,
     pool: &'a ScratchPool,
-    root_hash: Option<&'a mut u64>,
     skip_fields: &'static [&'static str],
-    filter_leagues_narratives: bool,
-    is_root: bool,
     values: Vec<u8>,
     records: Vec<FieldRecord>,
 }
@@ -323,38 +371,23 @@ impl StructSer<'_> {
         let StructSer {
             out,
             pool,
-            mut root_hash,
             values,
             mut records,
             ..
         } = self;
-        records.sort_by(|left, right| left.key.cmp(right.key));
-        if root_hash.is_some() {
-            let mut key_buffer = Vec::new();
-            final_push(out, &mut root_hash, b'{');
-            for (index, record) in records.iter().enumerate() {
-                if index > 0 {
-                    final_push(out, &mut root_hash, b',');
-                }
-                key_buffer.clear();
-                push_escaped_str(&mut key_buffer, record.key);
-                final_extend(out, &mut root_hash, &key_buffer);
-                final_push(out, &mut root_hash, b':');
-                final_extend(out, &mut root_hash, &values[record.start..record.end]);
-            }
-            final_push(out, &mut root_hash, b'}');
-        } else {
-            out.push(b'{');
-            for (index, record) in records.iter().enumerate() {
-                if index > 0 {
-                    out.push(b',');
-                }
-                push_escaped_str(out, record.key);
-                out.push(b':');
-                out.extend_from_slice(&values[record.start..record.end]);
-            }
-            out.push(b'}');
+        if records.len() > 1 {
+            records.sort_by(|left, right| left.key.cmp(right.key));
         }
+        out.push(b'{');
+        for (index, record) in records.iter().enumerate() {
+            if index > 0 {
+                out.push(b',');
+            }
+            push_escaped_str(out, record.key);
+            out.push(b':');
+            out.extend_from_slice(&values[record.start..record.end]);
+        }
+        out.push(b'}');
         pool.return_buffer(values);
         pool.return_field_records(records);
     }
@@ -369,21 +402,11 @@ impl SerializeStruct for StructSer<'_> {
         key: &'static str,
         value: &T,
     ) -> Result<()> {
-        if self.skip_fields.contains(&key) {
+        if !self.skip_fields.is_empty() && self.skip_fields.contains(&key) {
             return Ok(());
         }
         let start = self.values.len();
-        let child_skip = if self.is_root && self.filter_leagues_narratives && key == "leagues" {
-            &["narratives"] as &'static [&'static str]
-        } else {
-            &[]
-        };
-        let serializer = CanonicalSerializer::child(
-            &mut self.values,
-            self.pool,
-            self.filter_leagues_narratives,
-            child_skip,
-        );
+        let serializer = CanonicalSerializer::child(&mut self.values, self.pool);
         value.serialize(serializer)?;
         let end = self.values.len();
         self.records.push(FieldRecord { key, start, end });
@@ -421,7 +444,9 @@ impl SerializeStructVariant for StructVariantSer<'_> {
             mut records,
             ..
         } = self.inner;
-        records.sort_by(|left, right| left.key.cmp(right.key));
+        if records.len() > 1 {
+            records.sort_by(|left, right| left.key.cmp(right.key));
+        }
         out.push(b'{');
         push_escaped_str(out, self.variant);
         out.extend_from_slice(b":{");
@@ -444,18 +469,22 @@ impl SerializeStructVariant for StructVariantSer<'_> {
 struct MapRecord {
     key_start: usize,
     key_end: usize,
-    start: usize,
-    end: usize,
+    entry_start: usize,
+    entry_end: usize,
 }
 
+/// Map serializer that speculatively streams entries directly into its parent
+/// buffer while keys arrive in canonical order. Sorted maps (all world
+/// `BTreeMap`s) therefore avoid an intermediate value/keys copy; unsorted maps
+/// fall back to sorting the recorded ranges once at `end`.
 struct MapSer<'a> {
     out: &'a mut Vec<u8>,
     pool: &'a ScratchPool,
-    values: Vec<u8>,
     keys: Vec<u8>,
     records: Vec<MapRecord>,
     current_key: Option<(usize, usize)>,
     sorted: bool,
+    map_start: usize,
 }
 
 impl SerializeMap for MapSer<'_> {
@@ -476,10 +505,15 @@ impl SerializeMap for MapSer<'_> {
             .current_key
             .take()
             .ok_or_else(|| CanonicalError("map value serialized before key".to_string()))?;
-        let start = self.values.len();
-        let serializer = CanonicalSerializer::child(&mut self.values, self.pool, false, &[]);
+        if !self.records.is_empty() {
+            self.out.push(b',');
+        }
+        let entry_start = self.out.len();
+        push_escaped_bytes(&mut *self.out, &self.keys[key_start..key_end]);
+        self.out.push(b':');
+        let serializer = CanonicalSerializer::child(&mut *self.out, self.pool);
         value.serialize(serializer)?;
-        let end = self.values.len();
+        let entry_end = self.out.len();
         if let Some(previous) = self.records.last()
             && self.keys[previous.key_start..previous.key_end] > self.keys[key_start..key_end]
         {
@@ -488,8 +522,8 @@ impl SerializeMap for MapSer<'_> {
         self.records.push(MapRecord {
             key_start,
             key_end,
-            start,
-            end,
+            entry_start,
+            entry_end,
         });
         Ok(())
     }
@@ -498,31 +532,33 @@ impl SerializeMap for MapSer<'_> {
         let MapSer {
             out,
             pool,
-            values,
             keys,
             mut records,
             sorted,
+            map_start,
             ..
         } = self;
         if !sorted {
             records.sort_by(|left, right| {
                 keys[left.key_start..left.key_end].cmp(&keys[right.key_start..right.key_end])
             });
-        }
-        out.push(b'{');
-        for (index, record) in records.iter().enumerate() {
-            if index > 0 {
-                out.push(b',');
+            let region_start = map_start + 1;
+            let region_len = out.len().saturating_sub(region_start);
+            let mut buffered = pool.take_buffer(region_len);
+            buffered.extend_from_slice(&out[region_start..]);
+            out.truncate(region_start);
+            for (index, record) in records.iter().enumerate() {
+                if index > 0 {
+                    out.push(b',');
+                }
+                out.extend_from_slice(
+                    &buffered[record.entry_start - region_start..record.entry_end - region_start],
+                );
             }
-            let key = std::str::from_utf8(&keys[record.key_start..record.key_end])
-                .map_err(|err| CanonicalError(err.to_string()))?;
-            push_escaped_str(out, key);
-            out.push(b':');
-            out.extend_from_slice(&values[record.start..record.end]);
+            pool.return_buffer(buffered);
         }
         out.push(b'}');
         pool.return_buffer(keys);
-        pool.return_buffer(values);
         pool.return_map_records(records);
         Ok(())
     }
@@ -545,7 +581,7 @@ impl SeqSer<'_> {
             self.out.push(b',');
         }
         self.first = false;
-        let serializer = CanonicalSerializer::child(&mut *self.out, self.pool, false, &[]);
+        let serializer = CanonicalSerializer::child(&mut *self.out, self.pool);
         value.serialize(serializer)
     }
 
@@ -950,7 +986,7 @@ impl<'a> Serializer for CanonicalSerializer<'a> {
         out.push(b'{');
         push_escaped_str(out, variant);
         out.push(b':');
-        let serializer = CanonicalSerializer::child(out, self.pool, false, &[]);
+        let serializer = CanonicalSerializer::child(out, self.pool);
         value.serialize(serializer)?;
         out.push(b'}');
         Ok(())
@@ -1012,14 +1048,16 @@ impl<'a> Serializer for CanonicalSerializer<'a> {
 
     fn serialize_map(self, len: Option<usize>) -> Result<Self::SerializeMap> {
         let capacity = len.unwrap_or(0).min(4096);
+        let map_start = self.out.len();
+        self.out.push(b'{');
         Ok(MapSer {
             out: self.out,
             pool: self.pool,
-            values: self.pool.take_buffer(capacity.min(1024) * 16),
             keys: self.pool.take_buffer(capacity * 8),
             records: self.pool.take_map_records(capacity),
             current_key: None,
             sorted: true,
+            map_start,
         })
     }
 
@@ -1027,10 +1065,7 @@ impl<'a> Serializer for CanonicalSerializer<'a> {
         Ok(StructSer {
             out: self.out,
             pool: self.pool,
-            root_hash: self.root_hash,
             skip_fields: self.pending_struct_skip,
-            filter_leagues_narratives: self.filter_leagues_narratives,
-            is_root: self.is_root,
             values: self.pool.take_buffer(len.min(64) * 16),
             records: self.pool.take_field_records(len),
         })
@@ -1048,15 +1083,376 @@ impl<'a> Serializer for CanonicalSerializer<'a> {
             inner: StructSer {
                 out: self.out,
                 pool: self.pool,
-                root_hash: None,
                 skip_fields: &[],
-                filter_leagues_narratives: false,
-                is_root: false,
                 values: self.pool.take_buffer(len.min(64) * 16),
                 records: self.pool.take_field_records(len),
             },
         })
     }
+}
+
+/// Top-level snapshot filtering flags matching [`World::to_snapshot_value`].
+#[derive(Clone, Copy)]
+struct WorldEncodingFilters {
+    realism: bool,
+    market_events: bool,
+    narratives: bool,
+}
+
+/// One persisted top-level [`World`] snapshot field.
+///
+/// The table mirrors `World`'s serde field names, `skip_serializing_if`
+/// predicates, and optional snapshot filters. A coverage test guards the table
+/// against [`World::persisted_snapshot_field_names`].
+#[derive(Clone, Copy)]
+struct WorldField {
+    key: &'static str,
+    include: fn(&World, WorldEncodingFilters) -> bool,
+    encode: fn(&World, &mut Vec<u8>, &ScratchPool, WorldEncodingFilters) -> Result<()>,
+}
+
+fn include_always(_world: &World, _filters: WorldEncodingFilters) -> bool {
+    true
+}
+
+fn include_snapshot_meta(world: &World, _filters: WorldEncodingFilters) -> bool {
+    world.snapshot_meta.is_some()
+}
+
+fn include_speed_epoch(world: &World, _filters: WorldEncodingFilters) -> bool {
+    world.speed_epoch != 0
+}
+
+fn include_operator_paused(world: &World, _filters: WorldEncodingFilters) -> bool {
+    world.operator_paused
+}
+
+fn include_deadlines(world: &World, _filters: WorldEncodingFilters) -> bool {
+    !world.deadlines.is_empty()
+}
+
+fn include_market_maker(world: &World, _filters: WorldEncodingFilters) -> bool {
+    !world.market_maker.is_default()
+}
+
+fn include_liquidity(world: &World, _filters: WorldEncodingFilters) -> bool {
+    !world.liquidity.is_default()
+}
+
+fn include_applied_pricebook(world: &World, _filters: WorldEncodingFilters) -> bool {
+    world.applied_pricebook.is_some()
+}
+
+fn include_supply_ledger(world: &World, _filters: WorldEncodingFilters) -> bool {
+    !world.supply_ledger.is_empty()
+}
+
+fn include_fundamentals(world: &World, _filters: WorldEncodingFilters) -> bool {
+    !world.fundamentals.is_empty()
+}
+
+fn include_forecasts(world: &World, _filters: WorldEncodingFilters) -> bool {
+    !world.forecasts.is_empty()
+}
+
+fn include_instruments(world: &World, _filters: WorldEncodingFilters) -> bool {
+    !world.instruments.is_empty()
+}
+
+fn include_realism(world: &World, filters: WorldEncodingFilters) -> bool {
+    filters.realism && !world.realism.is_empty()
+}
+
+fn include_market_events(world: &World, filters: WorldEncodingFilters) -> bool {
+    filters.market_events && !world.market_events.is_empty()
+}
+
+fn include_economy(world: &World, _filters: WorldEncodingFilters) -> bool {
+    !world.economy.is_default()
+}
+
+fn include_auto_buy(world: &World, _filters: WorldEncodingFilters) -> bool {
+    !world.auto_buy.is_empty()
+}
+
+fn include_rfq(world: &World, _filters: WorldEncodingFilters) -> bool {
+    !world.rfq.is_empty()
+}
+
+fn include_games(world: &World, _filters: WorldEncodingFilters) -> bool {
+    !world.games.is_empty()
+}
+
+fn encode_serializable_field<T: ?Sized + Serialize>(
+    value: &T,
+    skip_leagues_narratives: bool,
+    out: &mut Vec<u8>,
+    pool: &ScratchPool,
+) -> Result<()> {
+    let pending_skip: &'static [&'static str] = if skip_leagues_narratives {
+        &["narratives"]
+    } else {
+        &[]
+    };
+    let serializer = CanonicalSerializer::new(out, pool, pending_skip);
+    value.serialize(serializer)
+}
+
+fn encode_leagues_field(
+    world: &World,
+    out: &mut Vec<u8>,
+    pool: &ScratchPool,
+    filters: WorldEncodingFilters,
+) -> Result<()> {
+    encode_serializable_field(&world.leagues, !filters.narratives, out, pool)
+}
+
+macro_rules! world_field {
+    ($key:literal, $field:ident, $include:expr) => {
+        WorldField {
+            key: $key,
+            include: $include,
+            encode: |world, out, pool, _filters| {
+                encode_serializable_field(&world.$field, false, out, pool)
+            },
+        }
+    };
+}
+
+static WORLD_FIELDS: &[WorldField] = &[
+    world_field!("schema_version", schema_version, include_always),
+    world_field!("revision", revision, include_always),
+    world_field!("seed", seed, include_always),
+    world_field!("rng", rng, include_always),
+    world_field!("created_at_ms", created_at_ms, include_always),
+    world_field!("world_time_ms", world_time_ms, include_always),
+    world_field!("last_clock_real_ms", last_clock_real_ms, include_always),
+    world_field!("rules", rules, include_always),
+    world_field!("catalog_version", catalog_version, include_always),
+    world_field!(
+        "catalog_schema_version",
+        catalog_schema_version,
+        include_always
+    ),
+    world_field!("content_version", content_version, include_always),
+    world_field!("snapshot_meta", snapshot_meta, include_snapshot_meta),
+    world_field!("profiles", profiles, include_always),
+    world_field!("next_profile_serial", next_profile_serial, include_always),
+    world_field!("next_session_serial", next_session_serial, include_always),
+    world_field!("active_session", active_session, include_always),
+    world_field!("speed", speed, include_always),
+    world_field!("speed_epoch", speed_epoch, include_speed_epoch),
+    world_field!("operator_paused", operator_paused, include_operator_paused),
+    world_field!("deadlines", deadlines, include_deadlines),
+    world_field!("session_ended_at_ms", session_ended_at_ms, include_always),
+    world_field!("last_catchup", last_catchup, include_always),
+    world_field!("ledger", ledger, include_always),
+    world_field!("next_ledger_id", next_ledger_id, include_always),
+    world_field!("codes", codes, include_always),
+    world_field!("contacts", contacts, include_always),
+    world_field!("ticks_processed", ticks_processed, include_always),
+    world_field!("bots", bots, include_always),
+    world_field!("market", market, include_always),
+    world_field!("market_maker", market_maker, include_market_maker),
+    world_field!("liquidity", liquidity, include_liquidity),
+    world_field!(
+        "applied_pricebook",
+        applied_pricebook,
+        include_applied_pricebook
+    ),
+    world_field!("vault", vault, include_always),
+    world_field!("tape", tape, include_always),
+    world_field!("inventory", inventory, include_always),
+    world_field!("supply_ledger", supply_ledger, include_supply_ledger),
+    world_field!("fundamentals", fundamentals, include_fundamentals),
+    world_field!("forecasts", forecasts, include_forecasts),
+    world_field!("instruments", instruments, include_instruments),
+    world_field!("realism", realism, include_realism),
+    world_field!("market_events", market_events, include_market_events),
+    world_field!("mib", mib, include_always),
+    world_field!(
+        "active_trade_lock_multiplier_bps",
+        active_trade_lock_multiplier_bps,
+        include_always
+    ),
+    world_field!("exchange", exchange, include_always),
+    world_field!("otc", otc, include_always),
+    world_field!("wanted", wanted, include_always),
+    world_field!("quiet", quiet, include_always),
+    world_field!("lots", lots, include_always),
+    world_field!("venue_accounts", venue_accounts, include_always),
+    world_field!("economy", economy, include_economy),
+    world_field!("progression", progression, include_always),
+    world_field!("world_events", world_events, include_always),
+    WorldField {
+        key: "leagues",
+        include: include_always,
+        encode: encode_leagues_field,
+    },
+    world_field!("predictions", predictions, include_always),
+    world_field!("credit", credit, include_always),
+    world_field!("office", office, include_always),
+    world_field!("trade_journal", trade_journal, include_always),
+    world_field!("auto_buy", auto_buy, include_auto_buy),
+    world_field!("rfq", rfq, include_rfq),
+    world_field!("idempotency", idempotency, include_always),
+    world_field!("offline_reports", offline_reports, include_always),
+    world_field!("catchup_progress", catchup_progress, include_always),
+    world_field!("last_watchlist_tick", last_watchlist_tick, include_always),
+    world_field!("trade_lock_notified", trade_lock_notified, include_always),
+    world_field!("games", games, include_games),
+];
+
+#[derive(Debug)]
+struct EncodedWorldField {
+    key: &'static str,
+    bytes: Vec<u8>,
+}
+
+fn encode_world_fields_with_workers(
+    world: &World,
+    filters: WorldEncodingFilters,
+    workers: usize,
+) -> Result<Vec<EncodedWorldField>> {
+    encode_fields_with_workers(world, WORLD_FIELDS, filters, workers)
+}
+
+fn encode_fields_with_workers(
+    world: &World,
+    table: &[WorldField],
+    filters: WorldEncodingFilters,
+    workers: usize,
+) -> Result<Vec<EncodedWorldField>> {
+    let mut fields: Vec<WorldField> = table
+        .iter()
+        .copied()
+        .filter(|field| (field.include)(world, filters))
+        .collect();
+    fields.sort_by(|left, right| left.key.cmp(right.key));
+    if fields.is_empty() {
+        return Ok(Vec::new());
+    }
+    let worker_count = workers.clamp(1, fields.len());
+    if worker_count == 1 {
+        let pool = ScratchPool::new();
+        let mut encoded = Vec::with_capacity(fields.len());
+        for field in &fields {
+            let mut bytes = Vec::new();
+            (field.encode)(world, &mut bytes, &pool, filters)?;
+            encoded.push(EncodedWorldField {
+                key: field.key,
+                bytes,
+            });
+        }
+        return Ok(encoded);
+    }
+    let results: Vec<std::sync::OnceLock<Result<Vec<u8>>>> = (0..fields.len())
+        .map(|_| std::sync::OnceLock::new())
+        .collect();
+    let next = std::sync::atomic::AtomicUsize::new(0);
+    let join_result: Result<()> = std::thread::scope(|scope| {
+        let mut handles = Vec::with_capacity(worker_count);
+        for _ in 0..worker_count {
+            let fields = &fields;
+            let results = &results;
+            let next = &next;
+            handles.push(scope.spawn(move || {
+                let pool = ScratchPool::new();
+                loop {
+                    let index = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                    let Some(field) = fields.get(index) else {
+                        break;
+                    };
+                    let mut bytes = Vec::new();
+                    let outcome = (field.encode)(world, &mut bytes, &pool, filters).map(|()| bytes);
+                    let _ = results[index].set(outcome);
+                }
+            }));
+        }
+        let mut panicked = false;
+        for handle in handles {
+            if handle.join().is_err() {
+                panicked = true;
+            }
+        }
+        if panicked {
+            Err(CanonicalError(
+                "snapshot canonical worker panicked".to_string(),
+            ))
+        } else {
+            Ok(())
+        }
+    });
+    join_result?;
+    let mut encoded = Vec::with_capacity(fields.len());
+    for (field, result) in fields.iter().zip(results) {
+        let outcome = result.into_inner().ok_or_else(|| {
+            CanonicalError("snapshot canonical worker returned no result".to_string())
+        })?;
+        let bytes = outcome?;
+        encoded.push(EncodedWorldField {
+            key: field.key,
+            bytes,
+        });
+    }
+    Ok(encoded)
+}
+
+fn default_encode_workers() -> usize {
+    std::thread::available_parallelism()
+        .map_or(1, std::num::NonZeroUsize::get)
+        .clamp(1, 8)
+}
+
+fn encode_world_canonical_bytes_with_workers(
+    world: &World,
+    compute_hash: bool,
+    workers: usize,
+) -> Result<(Vec<u8>, u64)> {
+    let filters = WorldEncodingFilters {
+        realism: world.realism_enabled(),
+        market_events: world.market_events_enabled(),
+        narratives: world.narratives_enabled(),
+    };
+    let encoded = encode_world_fields_with_workers(world, filters, workers)?;
+    let mut capacity = 2usize;
+    for (index, field) in encoded.iter().enumerate() {
+        if index > 0 {
+            capacity = capacity.saturating_add(1);
+        }
+        capacity = capacity
+            .saturating_add(escaped_json_str_len(field.key.as_bytes()))
+            .saturating_add(1)
+            .saturating_add(field.bytes.len());
+    }
+    let mut bytes = Vec::with_capacity(capacity);
+    let mut fingerprint = FNV_OFFSET;
+    bytes.push(b'{');
+    if compute_hash {
+        hash_update(&mut fingerprint, b"{");
+    }
+    for (index, field) in encoded.iter().enumerate() {
+        if index > 0 {
+            bytes.push(b',');
+            if compute_hash {
+                hash_update(&mut fingerprint, b",");
+            }
+        }
+        let key_start = bytes.len();
+        push_escaped_str(&mut bytes, field.key);
+        bytes.push(b':');
+        bytes.extend_from_slice(&field.bytes);
+        if compute_hash {
+            hash_update(&mut fingerprint, &bytes[key_start..]);
+        }
+    }
+    bytes.push(b'}');
+    if compute_hash {
+        hash_update(&mut fingerprint, b"}");
+    } else {
+        fingerprint = 0;
+    }
+    Ok((bytes, fingerprint))
 }
 
 /// Encodes `world` into canonical snapshot JSON bytes + fingerprint without
@@ -1066,31 +1462,7 @@ impl<'a> Serializer for CanonicalSerializer<'a> {
 ///
 /// Returns a canonical serialization error when the world cannot be encoded.
 fn encode_world_canonical_bytes(world: &World, compute_hash: bool) -> Result<(Vec<u8>, u64)> {
-    let skip_fields: &'static [&'static str] =
-        match (world.realism_enabled(), world.market_events_enabled()) {
-            (true, true) => &[],
-            (false, true) => &["realism"],
-            (true, false) => &["market_events"],
-            (false, false) => &["realism", "market_events"],
-        };
-    let mut bytes = Vec::with_capacity(4 * 1024 * 1024);
-    let mut fingerprint = FNV_OFFSET;
-    let pool = ScratchPool::new();
-    let filter_leagues_narratives = !world.narratives_enabled();
-    let root_hash = compute_hash.then_some(&mut fingerprint);
-    let serializer = CanonicalSerializer::new(
-        &mut bytes,
-        &pool,
-        skip_fields,
-        filter_leagues_narratives,
-        true,
-        root_hash,
-    );
-    world.serialize(serializer)?;
-    if !compute_hash {
-        fingerprint = 0;
-    }
-    Ok((bytes, fingerprint))
+    encode_world_canonical_bytes_with_workers(world, compute_hash, default_encode_workers())
 }
 
 /// Encodes `world` into canonical snapshot JSON bytes without computing the
@@ -1128,7 +1500,7 @@ pub fn canonical_world_snapshot(world: &World) -> Result<CanonicalJson> {
 pub fn canonical_json<T: ?Sized + Serialize>(value: &T) -> Result<Vec<u8>> {
     let mut bytes = Vec::new();
     let pool = ScratchPool::new();
-    let serializer = CanonicalSerializer::new(&mut bytes, &pool, &[], false, false, None);
+    let serializer = CanonicalSerializer::new(&mut bytes, &pool, &[]);
     value.serialize(serializer)?;
     Ok(bytes)
 }
@@ -1139,11 +1511,15 @@ mod tests {
 
     use domain::catalog::parse_catalog;
     use domain::content::{CONTENT_FILES, parse_content};
-    use engine::world::initialize_new_world;
+    use engine::world::{World, initialize_new_world};
     use serde::Serialize;
     use serde::ser::{SerializeMap, Serializer};
 
-    use super::{canonical_json, canonical_world_snapshot};
+    use super::{
+        CanonicalError, ScratchPool, WORLD_FIELDS, WorldEncodingFilters, WorldField,
+        canonical_json, canonical_world_snapshot, encode_fields_with_workers,
+        encode_world_canonical_bytes_with_workers, include_always,
+    };
     use crate::StoredWorld;
 
     struct FloatKeyMap;
@@ -1157,6 +1533,96 @@ mod tests {
             map.serialize_entry(&0.5_f32, &1_u32)?;
             map.end()
         }
+    }
+
+    struct UnsortedMap;
+
+    impl Serialize for UnsortedMap {
+        fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
+        where
+            S: Serializer,
+        {
+            let mut map = serializer.serialize_map(Some(3))?;
+            map.serialize_entry("z", &3_u32)?;
+            map.serialize_entry("a", &1_u32)?;
+            map.serialize_entry("m", &vec![true, false])?;
+            map.end()
+        }
+    }
+
+    struct NestedUnsortedMap;
+
+    impl Serialize for NestedUnsortedMap {
+        fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
+        where
+            S: Serializer,
+        {
+            let mut map = serializer.serialize_map(Some(2))?;
+            map.serialize_entry("outer", &UnsortedMap)?;
+            map.serialize_entry("before", &7_u32)?;
+            map.end()
+        }
+    }
+
+    fn fnv1a(bytes: &[u8]) -> u64 {
+        let mut hash = 0xCBF2_9CE4_8422_2325_u64;
+        for &byte in bytes {
+            hash ^= u64::from(byte);
+            hash = hash.wrapping_mul(0x0000_0100_0000_01B3);
+        }
+        hash
+    }
+
+    fn parallel_panic_field(
+        _world: &World,
+        _out: &mut Vec<u8>,
+        _pool: &ScratchPool,
+        _filters: WorldEncodingFilters,
+    ) -> super::Result<()> {
+        panic!("intentional snapshot encoder worker panic");
+    }
+
+    fn parallel_error_field(
+        _world: &World,
+        _out: &mut Vec<u8>,
+        _pool: &ScratchPool,
+        _filters: WorldEncodingFilters,
+    ) -> super::Result<()> {
+        Err(CanonicalError("intentional field error".to_string()))
+    }
+
+    #[allow(clippy::unnecessary_wraps)]
+    fn parallel_ok_field(
+        _world: &World,
+        out: &mut Vec<u8>,
+        _pool: &ScratchPool,
+        _filters: WorldEncodingFilters,
+    ) -> super::Result<()> {
+        out.extend_from_slice(b"null");
+        Ok(())
+    }
+
+    fn assert_descriptor_keys_match_serialization(world: &World, label: &str) {
+        let value = world.to_snapshot_value().expect("snapshot value");
+        let filters = WorldEncodingFilters {
+            realism: world.realism_enabled(),
+            market_events: world.market_events_enabled(),
+            narratives: world.narratives_enabled(),
+        };
+        let mut included: Vec<&str> = WORLD_FIELDS
+            .iter()
+            .filter(|field| (field.include)(world, filters))
+            .map(|field| field.key)
+            .collect();
+        included.sort_unstable();
+        let mut actual: Vec<&str> = value
+            .as_object()
+            .expect("object")
+            .keys()
+            .map(String::as_str)
+            .collect();
+        actual.sort_unstable();
+        assert_eq!(included, actual, "descriptor keys mismatch for {label}");
     }
 
     fn curated_world() -> engine::world::World {
@@ -1225,6 +1691,44 @@ mod tests {
                         canonical.bytes, value_bytes,
                         "filter mismatch realism={realism_enabled} market_events={market_events_enabled} narratives={narratives_enabled}"
                     );
+                    assert_eq!(canonical.fingerprint, fnv1a(&value_bytes));
+                    let filters = WorldEncodingFilters {
+                        realism: world.realism_enabled(),
+                        market_events: world.market_events_enabled(),
+                        narratives: world.narratives_enabled(),
+                    };
+                    let mut included: Vec<&str> = WORLD_FIELDS
+                        .iter()
+                        .filter(|field| (field.include)(&world, filters))
+                        .map(|field| field.key)
+                        .collect();
+                    included.sort_unstable();
+                    let mut actual_keys: Vec<&str> = value
+                        .as_object()
+                        .expect("object")
+                        .keys()
+                        .map(String::as_str)
+                        .collect();
+                    actual_keys.sort_unstable();
+                    assert_eq!(
+                        included, actual_keys,
+                        "filtered field table mismatch realism={realism_enabled} market_events={market_events_enabled} narratives={narratives_enabled}"
+                    );
+                    for workers in [1_usize, 2, 4, 8] {
+                        let (bytes, fingerprint) =
+                            encode_world_canonical_bytes_with_workers(&world, true, workers)
+                                .expect("parallel canonical");
+                        assert_eq!(bytes, value_bytes);
+                        assert_eq!(fingerprint, canonical.fingerprint);
+                        let (unhashed, fingerprint) =
+                            encode_world_canonical_bytes_with_workers(&world, false, workers)
+                                .expect("parallel unhashed");
+                        assert_eq!(unhashed, value_bytes);
+                        assert_eq!(fingerprint, 0);
+                    }
+                    let repeated = canonical_world_snapshot(&world).expect("repeated canonical");
+                    assert_eq!(repeated.bytes, canonical.bytes);
+                    assert_eq!(repeated.fingerprint, canonical.fingerprint);
                     assert_eq!(
                         canonical_json(&value).expect("canonical value"),
                         value_bytes
@@ -1238,5 +1742,348 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn world_field_table_matches_persisted_snapshot_field_names() {
+        let mut declared: Vec<&str> = WORLD_FIELDS.iter().map(|field| field.key).collect();
+        let mut unique = declared.clone();
+        unique.sort_unstable();
+        unique.dedup();
+        assert_eq!(unique.len(), declared.len(), "duplicate world field keys");
+        declared.sort_unstable();
+        let mut expected = World::persisted_snapshot_field_names();
+        expected.sort_unstable();
+        assert_eq!(declared, expected);
+    }
+
+    #[test]
+    fn canonical_json_escapes_numbers_floats_and_unsorted_maps_exactly() {
+        let mut control_chars = String::new();
+        for byte in 0_u8..0x20 {
+            control_chars.push(char::from(byte));
+        }
+        let tricky = format!("abcdefgh\"i\\j{control_chars}klmnop\t\r\n\u{007f}é😀");
+        let value = serde_json::json!({
+            "a": tricky,
+            "b": "0123456789abcdefghijklmnopqrstuvwxyz",
+            "c": [0, -1, 1, 9, 10, 99, 100, 1_234_567_890],
+            "d": {"z": false, "a": null},
+        });
+        assert_eq!(
+            canonical_json(&value).expect("canonical strings"),
+            serde_json::to_vec(&value).expect("serde strings")
+        );
+        for offset in 0..16 {
+            for special in ['"', '\\', '\n', '\u{0001}'] {
+                let mut text = "a".repeat(offset);
+                text.push(special);
+                text.push_str(&"b".repeat(17 - offset));
+                assert_eq!(
+                    canonical_json(&text).expect("canonical special string"),
+                    serde_json::to_vec(&text).expect("serde special string"),
+                    "special {special:?} at offset {offset}"
+                );
+            }
+        }
+
+        let numbers = (
+            i64::MIN,
+            i64::MAX,
+            -1_i64,
+            0_i64,
+            1_i64,
+            9_i64,
+            10_i64,
+            99_i64,
+            100_i64,
+            u64::MAX,
+            i128::from(i64::MIN),
+            u128::from(u64::MAX),
+        );
+        assert_eq!(
+            canonical_json(&numbers).expect("canonical ints"),
+            serde_json::to_vec(&numbers).expect("serde ints")
+        );
+        let floats = (
+            -0.0_f64, 0.0_f64, 1.0_f64, 0.1_f64, 1e300_f64, 0.1_f32, -0.0_f32, 1.5_f32,
+        );
+        assert_eq!(
+            canonical_json(&floats).expect("canonical floats"),
+            serde_json::to_vec(&floats).expect("serde floats")
+        );
+        assert_eq!(
+            canonical_json(&UnsortedMap).expect("canonical unsorted map"),
+            br#"{"a":1,"m":[true,false],"z":3}"#
+        );
+        assert_eq!(
+            canonical_json(&NestedUnsortedMap).expect("nested unsorted map"),
+            br#"{"before":7,"outer":{"a":1,"m":[true,false],"z":3}}"#
+        );
+    }
+
+    #[test]
+    fn parallel_field_workers_propagate_panics_and_errors() {
+        let world = curated_world();
+        let filters = WorldEncodingFilters {
+            realism: world.realism_enabled(),
+            market_events: world.market_events_enabled(),
+            narratives: world.narratives_enabled(),
+        };
+        let panic_fields = [
+            WorldField {
+                key: "a_panic",
+                include: include_always,
+                encode: parallel_panic_field,
+            },
+            WorldField {
+                key: "b_error",
+                include: include_always,
+                encode: parallel_error_field,
+            },
+        ];
+        let panic_error = encode_fields_with_workers(&world, &panic_fields, filters, 2)
+            .expect_err("worker panic must surface as an error");
+        assert!(
+            panic_error.to_string().contains("worker panicked"),
+            "unexpected panic error: {panic_error}"
+        );
+        let error_fields = [
+            WorldField {
+                key: "a_error",
+                include: include_always,
+                encode: parallel_error_field,
+            },
+            WorldField {
+                key: "b_ok",
+                include: include_always,
+                encode: parallel_ok_field,
+            },
+        ];
+        let field_error = encode_fields_with_workers(&world, &error_fields, filters, 2)
+            .expect_err("field error must propagate through parallel workers");
+        assert_eq!(field_error.to_string(), "intentional field error");
+    }
+
+    #[test]
+    fn scratch_pool_reused_buffers_reserve_requested_capacity() {
+        let pool = ScratchPool::new();
+        let buffer = pool.take_buffer(16);
+        assert!(buffer.capacity() >= 16);
+        pool.return_buffer(buffer);
+        let buffer = pool.take_buffer(100);
+        assert!(buffer.is_empty());
+        assert!(
+            buffer.capacity() >= 100,
+            "buffer capacity {} < requested 100",
+            buffer.capacity()
+        );
+        pool.return_buffer(buffer);
+
+        let records = pool.take_field_records(1);
+        pool.return_field_records(records);
+        let records = pool.take_field_records(100);
+        assert!(records.capacity() >= 100);
+        pool.return_field_records(records);
+
+        let records = pool.take_map_records(1);
+        pool.return_map_records(records);
+        let records = pool.take_map_records(100);
+        assert!(records.capacity() >= 100);
+        pool.return_map_records(records);
+    }
+
+    #[test]
+    #[allow(clippy::too_many_lines)]
+    fn optional_field_skip_predicates_match_serialization_when_toggled() {
+        let mut world = curated_world();
+        world.rules.simulation.realism.enabled = true;
+        world.rules.simulation.market_events.enabled = true;
+        world.rules.simulation.narratives_enabled = true;
+        world.snapshot_meta = None;
+        world.speed_epoch = 0;
+        world.operator_paused = false;
+        world
+            .deadlines
+            .replace(engine::sim::deadlines::DeadlineState::default());
+        world
+            .market_maker
+            .replace(engine::market::MarketMakerVenueState::default());
+        world
+            .liquidity
+            .replace(engine::market::LiquidityState::default());
+        world.applied_pricebook.replace(None);
+        world
+            .supply_ledger
+            .replace(engine::inventory::SupplyLedger::default());
+        world
+            .fundamentals
+            .replace(engine::valuation::FundamentalFlowState::default());
+        world
+            .forecasts
+            .replace(engine::sim::forecast::ForecastState::default());
+        world
+            .instruments
+            .replace(engine::instruments::InstrumentsState::default());
+        world
+            .realism
+            .replace(engine::realism::RealismState::default());
+        world
+            .market_events
+            .replace(engine::market_events::MarketEventsState::default());
+        world
+            .economy
+            .replace(engine::economy::EconomyState::default());
+        world
+            .auto_buy
+            .replace(engine::auto_buy::AutoBuyState::default());
+        world.rfq.replace(engine::market::rfq::RfqState::default());
+        world.games.replace(engine::games::GamesState::default());
+        assert_descriptor_keys_match_serialization(&world, "all optional empty");
+
+        let mut toggled = world.clone();
+        toggled.snapshot_meta = Some(engine::world::SnapshotMetadata::default());
+        assert_descriptor_keys_match_serialization(&toggled, "snapshot_meta");
+
+        let mut toggled = world.clone();
+        toggled.speed_epoch = 1;
+        assert_descriptor_keys_match_serialization(&toggled, "speed_epoch");
+
+        let mut toggled = world.clone();
+        toggled.operator_paused = true;
+        assert_descriptor_keys_match_serialization(&toggled, "operator_paused");
+
+        let mut toggled = world.clone();
+        toggled.deadlines.make_mut().ticks = 1;
+        assert_descriptor_keys_match_serialization(&toggled, "deadlines");
+
+        let mut toggled = world.clone();
+        toggled.market_maker.make_mut().seeded = true;
+        assert_descriptor_keys_match_serialization(&toggled, "market_maker");
+
+        let mut toggled = world.clone();
+        toggled.liquidity.make_mut().enabled = true;
+        assert_descriptor_keys_match_serialization(&toggled, "liquidity");
+
+        let mut toggled = world.clone();
+        let pricebook: engine::market::AppliedPriceBook =
+            serde_json::from_value(serde_json::json!({
+                "schema_version": 1,
+                "pricebook_version": "1.0.0",
+                "sha256": "",
+                "fetched_at": "",
+                "source": {
+                    "name": "",
+                    "base_url": "",
+                    "items": {"url": "", "sha256": "", "row_count": 0},
+                    "history": {"url": "", "sha256": "", "row_count": 0},
+                    "snapshot_sha256": "",
+                    "attribution": "",
+                    "caveats": ""
+                },
+                "coverage": {
+                    "total_entries": 0,
+                    "live_listing": 0,
+                    "suggested_only": 0,
+                    "unavailable": 0,
+                    "illiquid_entries": 0,
+                    "with_history": 0,
+                    "with_24h_history": 0,
+                    "with_7d_history": 0,
+                    "with_30d_history": 0,
+                    "with_90d_history": 0
+                },
+                "catalog_skus": 0,
+                "mapped_skus": 0,
+                "resolved_entries": 0,
+                "applied_live": 0,
+                "fallback_counts": {
+                    "missing_market_hash_name": 0,
+                    "missing_entry": 0,
+                    "suggested_only": 0,
+                    "unavailable": 0,
+                    "invalid_reference": 0
+                },
+                "supply_tier_format": 0,
+                "supply_tier_mapped": 0,
+                "supply_tier_counts": [0, 0, 0, 0, 0, 0]
+            }))
+            .expect("applied pricebook");
+        toggled.applied_pricebook.replace(Some(pricebook));
+        assert_descriptor_keys_match_serialization(&toggled, "applied_pricebook");
+
+        let mut toggled = world.clone();
+        toggled.supply_ledger.make_mut().skus.insert(
+            "optional-sku".to_string(),
+            engine::inventory::SkuSupply::default(),
+        );
+        assert_descriptor_keys_match_serialization(&toggled, "supply_ledger");
+
+        let mut toggled = world.clone();
+        toggled.fundamentals.make_mut().supply_shocks_recorded = 1;
+        assert_descriptor_keys_match_serialization(&toggled, "fundamentals");
+
+        let mut toggled = world.clone();
+        toggled.forecasts.make_mut().total_issued = 1;
+        assert_descriptor_keys_match_serialization(&toggled, "forecasts");
+
+        let mut toggled = world.clone();
+        toggled.instruments.make_mut().settled_count = 1;
+        assert_descriptor_keys_match_serialization(&toggled, "instruments");
+
+        let mut toggled = world.clone();
+        toggled.realism.make_mut().sponsorships.next_contract_serial = 1;
+        assert_descriptor_keys_match_serialization(&toggled, "realism");
+
+        let mut toggled = world.clone();
+        toggled.market_events.make_mut().next_serial = 1;
+        assert_descriptor_keys_match_serialization(&toggled, "market_events");
+
+        let mut toggled = world.clone();
+        toggled.economy.make_mut().external_issuance_cents = 1;
+        assert_descriptor_keys_match_serialization(&toggled, "economy");
+
+        let mut toggled = world.clone();
+        toggled
+            .auto_buy
+            .make_mut()
+            .profiles
+            .entry("profile".to_string())
+            .or_default()
+            .insert(
+                "rule".to_string(),
+                serde_json::from_value(serde_json::json!({
+                    "id": "rule",
+                    "label": "",
+                    "max_unit_price_cents": 1,
+                    "budget_cents": 1
+                }))
+                .expect("auto buy rule"),
+            );
+        assert_descriptor_keys_match_serialization(&toggled, "auto_buy");
+
+        let mut toggled = world.clone();
+        toggled.rfq.make_mut().requests.insert(
+            "rfq_000001".to_string(),
+            engine::market::rfq::RfqRequest {
+                id: "rfq_000001".to_string(),
+                requester_id: "profile".to_string(),
+                sku: "sku".to_string(),
+                side: engine::market::OrderSide::Buy,
+                qty: 1,
+                price_cents: 1,
+                client_request_id: None,
+                created_at_ms: 0,
+                expires_at_ms: 1,
+                status: "open".to_string(),
+                accepted_quote_id: None,
+                executed_trade_id: None,
+            },
+        );
+        assert_descriptor_keys_match_serialization(&toggled, "rfq");
+
+        let mut toggled = world.clone();
+        toggled.games.make_mut().next_serial = 2;
+        assert_descriptor_keys_match_serialization(&toggled, "games");
     }
 }

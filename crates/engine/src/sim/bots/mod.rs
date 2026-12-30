@@ -27,6 +27,7 @@ pub use directory::{
 pub use identity::{
     GeneratedIdentity, generate_agent_identity, personality_metadata, personality_metadata_for_id,
 };
+pub(crate) use init::BotFocusPool;
 pub use init::{population_targets, try_population_targets};
 pub use models::{
     AgentBehaviorProfile, AgentModelInputs, AgentModelMetrics, AgentModelReadView, AgentModelState,
