@@ -12,6 +12,8 @@
 
 use std::collections::BTreeMap;
 
+use serde::Deserialize;
+
 use crate::error::ApiError;
 
 /// Default page size for list reads that do not define their own default.
@@ -38,6 +40,32 @@ pub trait QueryParamSource {
 impl QueryParamSource for BTreeMap<String, String> {
     fn query_param(&self, key: &str) -> Option<&str> {
         self.get(key).map(String::as_str)
+    }
+}
+
+/// Shared raw pagination query parameters (`limit`/`per_page`, `cursor`,
+/// `page`) for handlers that only paginate a collection.
+#[derive(Debug, Deserialize)]
+pub struct PaginationQuery {
+    #[serde(default)]
+    pub limit: Option<String>,
+    #[serde(default)]
+    pub per_page: Option<String>,
+    #[serde(default)]
+    pub page: Option<String>,
+    #[serde(default)]
+    pub cursor: Option<String>,
+}
+
+impl QueryParamSource for PaginationQuery {
+    fn query_param(&self, key: &str) -> Option<&str> {
+        match key {
+            "limit" => self.limit.as_deref(),
+            "per_page" => self.per_page.as_deref(),
+            "page" => self.page.as_deref(),
+            "cursor" => self.cursor.as_deref(),
+            _ => None,
+        }
     }
 }
 
