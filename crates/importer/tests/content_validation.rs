@@ -887,6 +887,69 @@ fn committed_full_catalog_containers_meet_ev_ceiling_at_references_and_fallback(
 }
 
 #[test]
+fn container_ev_ceiling_acquisition_ignores_key_when_not_required() {
+    let dir = data_dir();
+    let catalog = load_catalog(&dir).expect("full catalog");
+    let bundle = load_content(&dir.join("content")).expect("content");
+    let index = engine::catalog_index::CatalogIndex::from_catalog(&catalog);
+    let crafting = domain::content::CraftingConfig::default();
+    let sku = "crate-4669_stack";
+    let container = index.container_by_sku(sku).expect("key-required case");
+    assert!(container.requires_key);
+    let ev = engine::items::containers::container_ev_per_open_for_catalog(
+        &index,
+        &crafting,
+        container,
+        |other| {
+            index
+                .sku(other)
+                .map_or(1, |meta| meta.seed_price_cents.max(1))
+        },
+    );
+    let required = engine::items::containers::container_open_required_acquisition_cents(ev, 1_000);
+    let key_ref = container
+        .key_sku
+        .as_deref()
+        .and_then(|key| index.sku(key))
+        .map_or(1, |meta| meta.seed_price_cents.max(1));
+    assert!(key_ref > 1);
+
+    let mut broken = catalog.clone();
+    let container_entry = broken
+        .containers
+        .iter_mut()
+        .find(|entry| entry.sku == sku)
+        .expect("container");
+    container_entry.requires_key = false;
+    broken
+        .skus
+        .iter_mut()
+        .find(|entry| entry.id == sku)
+        .expect("sku")
+        .seed_price_cents = required.saturating_sub(1).max(1);
+    let err = importer::content::validate::validate_container_ev_ceilings(
+        &broken,
+        &bundle.config.payload,
+        None,
+    )
+    .expect_err("key must be ignored when requires_key is false");
+    assert!(format!("{err:#}").contains(sku), "{err:#}");
+
+    broken
+        .containers
+        .iter_mut()
+        .find(|entry| entry.sku == sku)
+        .expect("container")
+        .requires_key = true;
+    importer::content::validate::validate_container_ev_ceilings(
+        &broken,
+        &bundle.config.payload,
+        None,
+    )
+    .expect("acquisition includes the key reference when requires_key is true");
+}
+
+#[test]
 fn generation_is_deterministic_and_matches_committed_files() {
     let dir = data_dir();
     let temp = tempfile::tempdir().unwrap();

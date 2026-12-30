@@ -391,3 +391,19 @@ Not implemented in this batch: UI display of pricebook status, runtime hot
 reload/file watching, or a separate operator HTTP apply route (the pure
 `World::apply_pricebook` is invoked by boot/reset; an explicit operator apply
 can reuse it without adding a new data source).
+
+### Synthetic container EV ceiling edits
+
+The committed `data/pricebook.json` snapshot is the source artifact with a
+deliberate balance edit for container opening EV: 122 live container entries
+have only `median_price_cents` (and `max_price_cents` when needed for ordering)
+raised to the deterministic EV house-edge ceiling floor; their `min_price_cents`,
+`mean_price_cents`, `suggested_price_cents`, quantities and sales `history`
+remain the original snapshot values and may therefore look stale relative to the
+synthetic median. `validate-pricebook` still passes because all ordering rules
+hold. Matching container `seed_price_cents` values in `data/catalog.json` (40
+entries) cover the catalog fallback path; no non-container price/book row is
+edited. Existing persisted promos created before this reprice are not
+revalidated on hydration; the approved rollout is a fresh seed-730 world reset,
+and all new/rotation promo creation plus Vault sale paths enforce the container
+EV floor.

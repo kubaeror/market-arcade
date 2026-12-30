@@ -52,10 +52,14 @@ fn validate_basis(
             price_of(sku).max(1)
         });
         let container_price = price_of(&container.sku).max(1);
-        let key_price = container
-            .key_sku
-            .as_deref()
-            .map_or(0, |key| price_of(key).max(1));
+        let key_price = if container.requires_key {
+            container
+                .key_sku
+                .as_deref()
+                .map_or(0, |key| price_of(key).max(1))
+        } else {
+            0
+        };
         let acquisition = container_price.saturating_add(key_price);
         if !container_ev_within_ceiling(ev, acquisition, house_edge_bps) {
             let cap_bps = 10_000i64.saturating_sub(i64::try_from(house_edge_bps).unwrap_or(0));

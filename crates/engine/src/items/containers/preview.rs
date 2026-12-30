@@ -39,9 +39,12 @@ pub struct ContainerOddsEntry {
     pub stat_trak_chance_bps: i64,
     /// `StatTrak` SKU when upgraded.
     pub stat_trak_sku: Option<String>,
-    /// Estimated FVM value of the normal outcome in cents.
+    /// Expected value in cents of the normal outcome including resolved wear
+    /// variant and the conservative float/pattern premium budget for uniques
+    /// (plain prepared SKU FVM for stackables).
     pub estimated_value_cents: i64,
-    /// Estimated FVM value of the `StatTrak` outcome in cents when applicable.
+    /// Expected value in cents of the `StatTrak` outcome including resolved
+    /// wear variant and conservative unique premium budget when applicable.
     pub estimated_stat_trak_value_cents: Option<i64>,
 }
 
@@ -286,10 +289,11 @@ fn unique_row_expected_value_cents(
         );
         let value_den = i128::from(10_000).saturating_mul(premium.den);
         let value = Frac::new(value_num, value_den).ceil_i64().max(1);
-        total = total.add(Frac::new(
-            probability.num * i128::from(value),
-            probability.den,
-        ));
+        let contribution_num = probability
+            .num
+            .checked_mul(i128::from(value))
+            .unwrap_or(i128::MAX);
+        total = total.add(Frac::new(contribution_num, probability.den));
     }
     total.ceil_i64().max(1)
 }
@@ -448,6 +452,42 @@ pub fn container_ev_per_open_with_price(
 }
 
 impl crate::world::World {
+    /// Current EV price basis for container targets: current preview FVM
+    /// clamped up to the market reference so a temporary FVM dip cannot lower
+    /// the sale floor below the reference-basis ceiling.
+    fn container_ev_price_basis_cents(&self, sku: &str) -> i64 {
+        let fvm = self.sku_fvm_cents(sku).max(1);
+        match self.market_reference_price(sku) {
+            Ok(reference) => fvm.max(reference.max(1)),
+            Err(_) => fvm,
+        }
+    }
+
+    /// Minimum Vault container sale price in cents required to keep the
+    /// current opening EV within the configured house-edge ceiling. `None`
+    /// for non-container SKUs.
+    #[must_use]
+    pub fn container_sale_floor_cents(&self, sku: &str) -> Option<i64> {
+        let container = self
+            .catalog
+            .container_by_sku(sku)
+            .or_else(|| self.catalog.container_by_id(sku))?;
+        let mut price_of = |other: &str| self.container_ev_price_basis_cents(other);
+        let ev = container_ev_per_open_with_price(self, container, &mut price_of);
+        let required_acquisition = container_open_required_acquisition_cents(
+            ev,
+            self.rules.crafting.containers.ev_house_edge_bps,
+        );
+        let key_reference = if container.requires_key {
+            container.key_sku.as_deref().map_or(0, |key| {
+                self.market_reference_price(key).unwrap_or(1).max(1)
+            })
+        } else {
+            0
+        };
+        Some(required_acquisition.saturating_sub(key_reference).max(1))
+    }
+
     /// Previews container odds, key availability and EV using current FVM.
     ///
     /// # Errors
@@ -603,5 +643,131 @@ impl crate::world::World {
             lock_scope: domain::enums::LockScope::Market,
             big_pull_threshold_cents: self.rules.crafting.containers.big_pull_threshold_cents,
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use domain::content::CraftingConfig;
+
+    use super::{
+        Frac, WEAR_REGIONS, container_drop_ev_cents, container_row_expected_value_cents,
+        draw_region_probability,
+    };
+    use crate::catalog_index::{BaseMeta, CatalogIndex, DropRow, SkuMeta};
+    use crate::vault::unique::{apply_premium, float_premium_bps};
+
+    fn unique_catalog(base_name: &str, max_float_micro: i64) -> CatalogIndex {
+        let mut catalog = CatalogIndex::default();
+        catalog.bases.insert(
+            "base".to_string(),
+            BaseMeta {
+                id: "base".to_string(),
+                name: base_name.to_string(),
+                item_type: "skin".to_string(),
+                category: "pistols".to_string(),
+                rarity: "rarity_mythical".to_string(),
+                ..BaseMeta::default()
+            },
+        );
+        catalog.skus.insert(
+            "target".to_string(),
+            SkuMeta {
+                base_id: "base".to_string(),
+                category: "pistols".to_string(),
+                rarity: "rarity_mythical".to_string(),
+                stackable: false,
+                kind: "unique_skin_variant".to_string(),
+                wear: Some("fn".to_string()),
+                edition: Some("normal".to_string()),
+                min_float_micro: Some(0),
+                max_float_micro: Some(max_float_micro),
+                seed_price_cents: 10_000,
+                ..SkuMeta::default()
+            },
+        );
+        catalog
+    }
+
+    #[test]
+    fn wear_region_probabilities_are_exact_and_sum_to_one() {
+        let mut total = Frac::ZERO;
+        for (_, lo, hi) in WEAR_REGIONS {
+            total = total.add(draw_region_probability(0, 1_000_000, true, lo, hi));
+        }
+        assert_eq!(total.num, total.den, "regions must sum to 100%");
+
+        let fn_probability = draw_region_probability(0, 1_000_000, true, 0, 69_999);
+        let expected = Frac::new(0, 1)
+            .add(Frac::new(9_450 * 70_000, 10_000 * 1_000_001))
+            .add(Frac::new(450, 10_000))
+            .add(Frac::new(80, 10_000))
+            .add(Frac::new(15, 10_000))
+            .add(Frac::new(5, 10_000));
+        assert_eq!(
+            (fn_probability.num, fn_probability.den),
+            (expected.num, expected.den)
+        );
+
+        let unauthored = draw_region_probability(0, 100, false, 0, 69_999);
+        assert_eq!((unauthored.num, unauthored.den), (1, 1));
+    }
+
+    #[test]
+    fn stattrak_weighting_matches_integer_half_up_formula() {
+        let row = DropRow {
+            probability_bps: 10_000,
+            stat_trak_chance_bps: 1_000,
+            ..DropRow::default()
+        };
+        assert_eq!(container_drop_ev_cents(1_000, Some(3_000), &row), 1_200);
+        let row = DropRow {
+            probability_bps: 2_500,
+            stat_trak_chance_bps: 1_000,
+            ..DropRow::default()
+        };
+        assert_eq!(container_drop_ev_cents(1_000, Some(3_000), &row), 300);
+        let no_st = DropRow {
+            probability_bps: 10_000,
+            stat_trak_chance_bps: 0,
+            ..DropRow::default()
+        };
+        assert_eq!(container_drop_ev_cents(1_000, Some(3_000), &no_st), 1_000);
+    }
+
+    #[test]
+    fn unique_premium_expectation_matches_pattern_and_cap() {
+        let catalog = unique_catalog("Glock-18 | Doppler", 50_000);
+        let crafting = CraftingConfig::default();
+        let mut price_of = |_sku: &str| 10_000;
+        // Doppler expected pattern = 4% * 2000 bps = 80 bps; fn-region max
+        // float premium = 1000 bps -> 1080 bps on a 10 000c base.
+        assert_eq!(
+            container_row_expected_value_cents(&catalog, &crafting, "target", false, &mut price_of),
+            11_080
+        );
+        let mut capped = CraftingConfig::default();
+        capped.unique_pricing.total_premium_cap_bps = 500;
+        assert_eq!(
+            container_row_expected_value_cents(&catalog, &capped, "target", false, &mut price_of),
+            10_500
+        );
+    }
+
+    #[test]
+    fn conservative_region_float_budget_never_understates_open_outcomes() {
+        let catalog = unique_catalog("AK-47 | Plain", 2_000);
+        let crafting = CraftingConfig::default();
+        let mut price_of = |_sku: &str| 10_000;
+        let expected =
+            container_row_expected_value_cents(&catalog, &crafting, "target", false, &mut price_of);
+        assert_eq!(expected, 11_000);
+        for float_micro in 0..=2_000 {
+            let premium = float_premium_bps(float_micro, &crafting);
+            assert!(
+                apply_premium(10_000, premium) <= expected,
+                "max-float region budget understated float {float_micro}"
+            );
+        }
     }
 }

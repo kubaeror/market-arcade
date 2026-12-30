@@ -216,7 +216,8 @@ pub fn sku_normal_sale_from_reference(
         None,
     );
     let min_sale = world.rules.vault.pricing.min_sale_cents.max(1);
-    Ok(round_bps(reference_cents.max(1), sale_bps.max(1)).max(min_sale))
+    let sale = round_bps(reference_cents.max(1), sale_bps.max(1)).max(min_sale);
+    Ok(sale.max(world.container_sale_floor_cents(sku).unwrap_or(0)))
 }
 
 /// Computes the normal (non-promo) retail sale price in cents for `sku`.
@@ -320,7 +321,9 @@ fn quote_sku_core(
         promo.as_ref().map(|promo| promo.discount_bps),
     );
     let min_sale = world.rules.vault.pricing.min_sale_cents.max(1);
-    let sale_cents = round_bps(reference, sale_bps.max(1)).max(min_sale);
+    let sale_cents = round_bps(reference, sale_bps.max(1))
+        .max(min_sale)
+        .max(world.container_sale_floor_cents(sku).unwrap_or(0));
     let intake_state = if let Some(state) = world.vault.skus.get(sku) {
         state.intake_state
     } else if world.vault_virtual_stock_enabled() {
@@ -557,7 +560,9 @@ pub fn instance_quote(
         promo.as_ref().map(|promo| promo.discount_bps),
     );
     let min_sale = world.rules.vault.pricing.min_sale_cents.max(1);
-    let base_sale = round_bps(reference, sale_bps.max(1)).max(min_sale);
+    let base_sale = round_bps(reference, sale_bps.max(1))
+        .max(min_sale)
+        .max(world.container_sale_floor_cents(&instance.sku).unwrap_or(0));
     let premiums = unique_premiums(world, instance, base_sale);
     let cashout_premiums = unique_premiums_cashout(world, instance, base_sale);
     let sale_cents = apply_premium(base_sale, premiums.total_bps);
@@ -640,7 +645,8 @@ pub(crate) fn effective_retail_ask_cents_with_meta(
         promo_discount_bps,
     );
     let min_sale = world.rules.vault.pricing.min_sale_cents.max(1);
-    Some(round_bps(reference, sale_bps.max(1)).max(min_sale))
+    let sale = round_bps(reference, sale_bps.max(1)).max(min_sale);
+    Some(sale.max(world.container_sale_floor_cents(sku).unwrap_or(0)))
 }
 
 /// Computes the effective Vault retail ask cap and promo-aware buy cap for one
@@ -782,7 +788,9 @@ pub(crate) fn effective_buyback_cents_with_context(
         promo_discount,
     );
     let min_sale = world.rules.vault.pricing.min_sale_cents.max(1);
-    let sale_cents = round_bps(reference, sale_bps.max(1)).max(min_sale);
+    let sale_cents = round_bps(reference, sale_bps.max(1))
+        .max(min_sale)
+        .max(world.container_sale_floor_cents(sku).unwrap_or(0));
     let tier_multiplier_bps = if intake_state == IntakeState::Limited {
         let tiers = &world.rules.vault.intake.states.limited_tier_multipliers_bps;
         if tiers.is_empty() {

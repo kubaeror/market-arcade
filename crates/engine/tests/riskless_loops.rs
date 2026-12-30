@@ -685,7 +685,12 @@ fn containers_and_tradeups_have_finite_ev_and_consume_inputs() {
     let reference_of = |sku: &str| world.market_reference_price(sku).unwrap_or(1).max(1);
     let container_ev =
         engine::items::container_ev_per_open_with_price(&world, container, |sku| reference_of(sku));
-    let acquisition = reference_of(CASE_SKU) + container.key_sku.as_deref().map_or(0, reference_of);
+    let key_price = if container.requires_key {
+        container.key_sku.as_deref().map_or(0, reference_of)
+    } else {
+        0
+    };
+    let acquisition = reference_of(CASE_SKU) + key_price;
     assert!(
         engine::items::container_ev_within_ceiling(container_ev, acquisition, edge_bps),
         "container EV {container_ev} must not exceed acquisition {acquisition} × (1 - {edge_bps} bps)"

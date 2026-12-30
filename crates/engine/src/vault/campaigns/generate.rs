@@ -656,6 +656,7 @@ impl World {
         let signal_sku = collection.as_deref().map(Self::meta_collection_key);
         let mut promos = Vec::new();
         let mut featured_skus = Vec::new();
+        let mut next_promo_serial = self.vault.next_promo_serial;
         for sku in &featured {
             let _ = self.ensure_campaign_stock(sku, now_ms);
             if self.vault_finite_or_scarce_supply(sku) {
@@ -665,6 +666,17 @@ impl World {
             if stock == 0 {
                 continue;
             }
+            let discount = if self.catalog.container_by_sku(sku).is_some() {
+                let max_discount = self.container_promo_max_discount_bps(sku);
+                if max_discount == 0 {
+                    continue;
+                }
+                roll_range(&mut rng, disc_lo, disc_hi)
+                    .min(9_000)
+                    .min(max_discount)
+            } else {
+                roll_range(&mut rng, disc_lo, disc_hi).min(9_000)
+            };
             let base_qty = stock.min(max_qty).max(1);
             let qty_limit = u64::try_from(crate::valuation::mul_div_sat(
                 i64::try_from(base_qty).unwrap_or(1),
@@ -673,22 +685,9 @@ impl World {
             ))
             .unwrap_or(base_qty)
             .clamp(1, max_qty);
-            let discount = roll_range(&mut rng, disc_lo, disc_hi).min(9_000);
-            let discount = if self.catalog.container_by_sku(sku).is_some() {
-                let max_discount = self.container_promo_max_discount_bps(sku);
-                if max_discount == 0 {
-                    continue;
-                }
-                discount.min(max_discount)
-            } else {
-                discount
-            };
-            let promo_serial = self.vault.next_promo_serial;
+            let promo_serial = next_promo_serial;
             let promo_id = format!("promo_{promo_serial:08}");
-            self.vault.next_promo_serial = promo_serial.saturating_add(1);
-            if active_now {
-                self.vault_ensure_sku_state(sku).last_promo_at_ms = Some(now_ms);
-            }
+            next_promo_serial = promo_serial.saturating_add(1);
             promos.push(Promo {
                 id: promo_id,
                 kind: template.kind.clone(),
@@ -703,6 +702,15 @@ impl World {
                 campaign_kind: Some(template.kind.clone()),
             });
             featured_skus.push(sku.clone());
+        }
+        if featured_skus.len() < lo_usize {
+            return None;
+        }
+        self.vault.next_promo_serial = next_promo_serial;
+        if active_now {
+            for sku in &featured_skus {
+                self.vault_ensure_sku_state(sku).last_promo_at_ms = Some(now_ms);
+            }
         }
         let campaign = PromoCampaign {
             id: campaign_id.clone(),
@@ -880,11 +888,27 @@ mod tests {
     use crate::world::initialize_new_world;
 
     fn load_virtual_world() -> crate::world::World {
+        load_virtual_world_with_container_seed(None)
+    }
+
+    fn load_virtual_world_with_container_seed(container_seed: Option<i64>) -> crate::world::World {
         let data_dir =
             std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../testdata/curated");
         let catalog_text = std::fs::read_to_string(data_dir.join("catalog.json"))
             .expect("read repository catalog");
         let mut catalog = parse_catalog(&catalog_text).expect("catalog parses");
+        if let Some(seed_price) = container_seed {
+            let container_skus: BTreeSet<String> = catalog
+                .containers
+                .iter()
+                .map(|container| container.sku.clone())
+                .collect();
+            for sku in &mut catalog.skus {
+                if container_skus.contains(&sku.id) {
+                    sku.seed_price_cents = seed_price;
+                }
+            }
+        }
         let documents = CONTENT_FILES
             .into_iter()
             .map(|stem| {
@@ -1209,5 +1233,41 @@ mod tests {
             true,
             true
         ));
+    }
+
+    #[test]
+    fn campaign_creation_skips_containers_without_safe_promo_discount() {
+        let mut world = load_virtual_world_with_container_seed(Some(1));
+        world.vault.promos.clear();
+        world.vault.promo_campaigns.clear();
+        world.vault.promo_overhangs.clear();
+        world.vault.next_campaign_serial = 1;
+        world.vault.next_promo_serial = 1;
+        let template = PromoCampaignTemplate {
+            kind: "capsule_case_sale".to_string(),
+            categories: vec!["cases_capsules".to_string()],
+            featured_skus_range: vec![4, 5],
+            discount_range_bps: vec![2_500, 3_000],
+            duration_range_ms: vec![21_600_000, 43_200_000],
+            ..PromoCampaignTemplate::default()
+        };
+        let mut index = super::super::rotate::CampaignLeftIndex::new(&world);
+        let now = world.world_time_ms;
+        let created = world.create_campaign_from_template(
+            &template,
+            now,
+            now,
+            &BTreeSet::new(),
+            8,
+            &mut index,
+        );
+        assert!(
+            created.is_none(),
+            "campaign with only unsafe container discounts must be skipped"
+        );
+        assert_eq!(world.vault.next_campaign_serial, 1);
+        assert_eq!(world.vault.next_promo_serial, 1);
+        assert!(world.vault.promo_campaigns.is_empty());
+        assert!(world.vault.promos.is_empty());
     }
 }

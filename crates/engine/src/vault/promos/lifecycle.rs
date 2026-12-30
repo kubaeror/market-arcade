@@ -10,41 +10,15 @@ use crate::vault::state::Promo;
 use super::types::MAX_PROMO_RECORDS;
 
 impl crate::world::World {
-    /// Maximum safe promo discount in bps for `sku`. Non-containers return the
-    /// generic cap; containers are bounded so a promo sale price cannot fall
-    /// below the EV house-edge acquisition floor (no promo opening loophole).
+    /// Maximum safe promo discount in bps for `sku`. Non-containers preserve
+    /// the full `1..9999` discount range; containers are bounded so a promo
+    /// sale price cannot fall below the current preview-consistent EV
+    /// house-edge acquisition floor (no promo opening loophole).
     pub(crate) fn container_promo_max_discount_bps(&self, sku: &str) -> u64 {
-        const MAX_DISCOUNT_BPS: u64 = 9_000;
-        let Some(container) = self
-            .catalog
-            .container_by_sku(sku)
-            .or_else(|| self.catalog.container_by_id(sku))
-        else {
-            return MAX_DISCOUNT_BPS;
+        const MAX_CONTAINER_DISCOUNT_BPS: u64 = 9_000;
+        let Some(floor_cents) = self.container_sale_floor_cents(sku) else {
+            return 9_999;
         };
-        let mut price_of = |other: &str| {
-            self.market_reference_price(other)
-                .unwrap_or_else(|_| {
-                    self.catalog
-                        .sku(other)
-                        .map_or(1, |meta| meta.seed_price_cents.max(1))
-                })
-                .max(1)
-        };
-        let ev = crate::items::containers::container_ev_per_open_with_price(
-            self,
-            container,
-            &mut price_of,
-        );
-        let required_acquisition =
-            crate::items::containers::container_open_required_acquisition_cents(
-                ev,
-                self.rules.crafting.containers.ev_house_edge_bps,
-            );
-        let key_reference = container.key_sku.as_deref().map_or(0, |key| {
-            self.market_reference_price(key).unwrap_or(1).max(1)
-        });
-        let floor_cents = required_acquisition.saturating_sub(key_reference).max(1);
         let reference = self.market_reference_price(sku).unwrap_or(1).max(1);
         if floor_cents > reference {
             return 0;
@@ -54,7 +28,7 @@ impl crate::world::World {
             crate::vault::pricing::round_bps(reference, scale.max(1))
         };
         let mut low = 0_u64;
-        let mut high = MAX_DISCOUNT_BPS;
+        let mut high = MAX_CONTAINER_DISCOUNT_BPS;
         while low < high {
             let mid = low.saturating_add(high).saturating_add(1) / 2;
             if sale_for_discount(mid) >= floor_cents {

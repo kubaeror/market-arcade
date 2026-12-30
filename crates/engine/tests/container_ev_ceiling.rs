@@ -7,9 +7,11 @@ use domain::enums::Difficulty;
 use domain::pricebook::parse_pricebook;
 use engine::items::{
     ContainerOpenRequest, container_ev_per_open_for_catalog, container_ev_per_open_with_price,
-    container_ev_within_ceiling,
+    container_ev_within_ceiling, container_open_required_acquisition_cents,
 };
-use engine::world::{World, initialize_new_world_with_pricebook};
+use engine::vault::pricing::{effective_retail_ask_cents, sku_normal_sale_cents};
+use engine::vault::{IntakeState, SkuVaultState, buyback_guard_cap, sku_quote};
+use engine::world::{World, initialize_new_world, initialize_new_world_with_pricebook};
 
 const T0: i64 = 1_700_006_400_000;
 
@@ -74,8 +76,12 @@ fn committed_full_catalog_containers_respect_ev_ceiling_committed_and_fallback()
                 container,
                 price_of,
             );
-            let acquisition = price_of(&container.sku)
-                .saturating_add(container.key_sku.as_deref().map_or(0, price_of));
+            let key_price = if container.requires_key {
+                container.key_sku.as_deref().map_or(0, price_of)
+            } else {
+                0
+            };
+            let acquisition = price_of(&container.sku).saturating_add(key_price);
             assert!(
                 container_ev_within_ceiling(ev, acquisition, edge),
                 "{} ({label}) EV {ev} > acquisition {acquisition} × ceiling",
@@ -106,8 +112,12 @@ fn committed_full_catalog_containers_respect_ev_ceiling_committed_and_fallback()
             container,
             committed_price,
         );
-        let acquisition = committed_price(&container.sku)
-            + container.key_sku.as_deref().map_or(0, &committed_price);
+        let key_price = if container.requires_key {
+            container.key_sku.as_deref().map_or(0, &committed_price)
+        } else {
+            0
+        };
+        let acquisition = committed_price(&container.sku) + key_price;
         assert!(
             container_ev_within_ceiling(ev, acquisition, edge),
             "{sku}: EV {ev} exceeds acquisition {acquisition} × ceiling"
@@ -227,6 +237,154 @@ fn promo_discount_cannot_undercut_container_ev_ceiling() {
     if let Some(buyback) = quote.buyback_cents {
         assert!(buyback < quote.sale_cents);
     }
+}
+
+#[test]
+fn normal_sale_paths_hold_container_ev_floor_under_pressure() {
+    let mut world = full_world_with_pricebook();
+    let profile = world
+        .create_profile("Pressure", Difficulty::Standard, None, T0)
+        .expect("profile")
+        .id;
+    let sku = "crate-5181_stack";
+    let mut state = world.vault_effective_sku_state(sku);
+    state.target_units_micro = 1_000_000;
+    state.demand_bps = 2_000;
+    state.buyback_pressure_bps = 3_000;
+    state.intake_state = IntakeState::Open;
+    state.last_promo_at_ms = Some(T0);
+    world.vault.skus.insert(sku.to_string(), state);
+    world.vault.stock_units.insert(sku.to_string(), 500);
+
+    let quote = sku_quote(&world, sku, Some(&profile)).expect("quote");
+    let preview = world
+        .preview_container_open(
+            &profile,
+            &ContainerOpenRequest {
+                sku: sku.to_string(),
+                qty: Some(1),
+                all_possible: None,
+            },
+        )
+        .expect("preview");
+    let edge = world.rules.crafting.containers.ev_house_edge_bps;
+    let container = world.catalog.container_by_sku(sku).expect("container");
+    let key_ref = if container.requires_key {
+        container.key_sku.as_deref().map_or(0, |key| {
+            world.market_reference_price(key).unwrap_or(1).max(1)
+        })
+    } else {
+        0
+    };
+    let required_acquisition =
+        container_open_required_acquisition_cents(preview.ev_per_open_cents, edge)
+            .saturating_sub(key_ref);
+    assert!(
+        quote.sale_cents >= required_acquisition,
+        "quote sale {} below EV floor {required_acquisition} under pressure",
+        quote.sale_cents
+    );
+    assert!(
+        container_ev_within_ceiling(
+            preview.ev_per_open_cents,
+            quote.sale_cents.saturating_add(key_ref),
+            edge
+        ),
+        "EV {} exceeds acquisition {} after floor",
+        preview.ev_per_open_cents,
+        quote.sale_cents.saturating_add(key_ref)
+    );
+    let normal = sku_normal_sale_cents(&world, sku, Some(&profile)).expect("normal sale");
+    assert!(normal >= required_acquisition);
+    let retail = effective_retail_ask_cents(&world, sku).expect("retail ask");
+    assert!(retail >= required_acquisition);
+    if let Some(buyback) = quote.buyback_cents {
+        let margin = i64::try_from(world.rules.vault.min_buyback_margin_bps).unwrap_or(300);
+        assert!(buyback <= buyback_guard_cap(quote.sale_cents, margin));
+    }
+}
+
+#[test]
+fn positive_container_promo_discount_is_clamped_and_non_container_preserved() {
+    let (mut world, _) = common::market_world(T0);
+    let profile = world
+        .create_profile("Promo Clamp", Difficulty::Casual, None, T0)
+        .expect("profile")
+        .id;
+    let sku = "crate-4184_stack";
+    world.vault.stock_units.insert(sku.to_string(), 100);
+    let promo = world
+        .create_vault_promo(sku, "scheduled", 9_000, 10, T0, T0 + 3_600_000)
+        .expect("container promo");
+    assert!(promo.discount_bps > 0 && promo.discount_bps < 9_000);
+    let quote = sku_quote(&world, sku, Some(&profile)).expect("promo quote");
+    let preview = world
+        .preview_container_open(
+            &profile,
+            &ContainerOpenRequest {
+                sku: sku.to_string(),
+                qty: Some(1),
+                all_possible: None,
+            },
+        )
+        .expect("preview");
+    let edge = world.rules.crafting.containers.ev_house_edge_bps;
+    let container = world.catalog.container_by_sku(sku).expect("container");
+    let key_ref = if container.requires_key {
+        container.key_sku.as_deref().map_or(0, |key| {
+            world.market_reference_price(key).unwrap_or(1).max(1)
+        })
+    } else {
+        0
+    };
+    let required_acquisition =
+        container_open_required_acquisition_cents(preview.ev_per_open_cents, edge)
+            .saturating_sub(key_ref);
+    assert!(quote.sale_cents >= required_acquisition);
+    assert!(container_ev_within_ceiling(
+        preview.ev_per_open_cents,
+        quote.sale_cents.saturating_add(key_ref),
+        edge
+    ));
+
+    let sticker = "sticker-34_stack";
+    world.vault.stock_units.insert(sticker.to_string(), 100);
+    let sticker_promo = world
+        .create_vault_promo(sticker, "scheduled", 9_500, 10, T0, T0 + 3_600_000)
+        .expect("sticker promo");
+    assert_eq!(sticker_promo.discount_bps, 9_500);
+}
+
+#[test]
+fn clearance_skips_containers_without_a_safe_promo_discount() {
+    let dir = common::curated_data_dir();
+    let (mut catalog, content) = common::load_catalog_and_content(&dir);
+    let sku = "crate-4184_stack";
+    catalog
+        .skus
+        .iter_mut()
+        .find(|item| item.id == sku)
+        .expect("container sku")
+        .seed_price_cents = 1;
+    let config = content.config.clone();
+    let mut world =
+        initialize_new_world(&catalog, &content, &config, 730, T0).expect("curated world");
+    world.vault.promos.clear();
+    world.vault.promo_campaigns.clear();
+    world.vault.promo_overhangs.clear();
+    world.vault.stock_units.clear();
+    world.vault.stock_units.insert(sku.to_string(), 100);
+    world.vault.skus.clear();
+    let state = SkuVaultState {
+        target_units_micro: 1_000_000,
+        intake_state: IntakeState::Open,
+        ..SkuVaultState::default()
+    };
+    world.vault.skus.insert(sku.to_string(), state);
+    let serial = world.vault.next_promo_serial;
+    assert!(world.refresh_vault_promos_tick().is_none());
+    assert_eq!(world.vault.next_promo_serial, serial);
+    assert!(!world.vault.promos.iter().any(|promo| promo.sku == sku));
 }
 
 #[test]
