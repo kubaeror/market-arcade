@@ -1,21 +1,16 @@
-import { useId, useMemo, useState, type Dispatch, type SetStateAction } from 'react'
+import { useId, useMemo, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { useQueryClient } from '@tanstack/react-query'
 
-import { isApiError } from '../../api/client'
 import {
   gamesApi,
-  type GameAutoSellResult,
   type GameOutcomeRef,
   type GamePreferencesPatch,
-  type GameResultSellPreviewResponse,
   type GameResultSellRequest,
   type GameResultSellResultResponse,
-  type GameResultSkippedGroup,
-  type GameResultSoldGroup,
 } from '../../api/games'
 import { vaultApi } from '../../api/endpoints'
-import { useKeyedPreview, type KeyedPreviewResult } from '../../hooks/useKeyedPreview'
+import { useKeyedPreview } from '../../hooks/useKeyedPreview'
 import { useSellGameResults, useUpdateGamePreferences } from '../../hooks/gamesQueries'
 import { centsToInput, parseUsdToCents } from '../../lib/format'
 import {
@@ -24,11 +19,7 @@ import {
   shouldRetryWithSameKey,
   type PendingGameRequest,
 } from '../../lib/gameRequests'
-import {
-  groupGameOutcomes,
-  remainingOutcomesAfterAutoSell,
-  type GameOutcomeGroup,
-} from '../../lib/gameOutcomeGroups'
+import { groupGameOutcomes, remainingOutcomesAfterAutoSell } from '../../lib/gameOutcomeGroups'
 import { invalidateVaultCommerce } from '../../lib/invalidation'
 import {
   listingEntriesFromGameOutcomes,
@@ -39,104 +30,20 @@ import {
 import { buildBuybackItems } from '../../lib/sell'
 import { itemDisplayName } from '../../lib/skuDisplay'
 import {
+  batchDialogTitleFor,
+  buildPreviewLineGroups,
+  buildSkippedGroups,
+  buildSoldGroups,
   canonicalOutcomeKey,
+  failedBatchItemLabel,
   MAX_THRESHOLD_CENTS,
   outcomeName,
   type DialogState,
-  type PreviewLineGroup,
+  type GameResultActionsModel,
+  type GameResultActionsProps,
 } from './gameResultActionsModel'
 
-export interface GameResultActionsProps {
-  outcomes: GameOutcomeRef[]
-  thresholdDefault?: number | null
-  onDone?: () => void
-  /** World time used to treat expired cached locks as inert. */
-  worldTimeMs?: number
-  /** Optional screen-level catalog name resolver for SKU fallbacks. */
-  nameForSku?: (sku: string) => string | undefined
-  /** Server-authoritative auto-sell summary; sold refs are removed from actions. */
-  autoSell?: GameAutoSellResult | null
-}
-
-export interface GameResultActionsModel {
-  kept: boolean
-  setKept: Dispatch<SetStateAction<boolean>>
-  dialog: DialogState | null
-  thresholdInput: string
-  setThresholdInput: Dispatch<SetStateAction<string>>
-  singleSubmitting: boolean
-  singleExecuteError: unknown
-  singleResult: Awaited<ReturnType<typeof vaultApi.buyback>> | null
-  batchPending: PendingGameRequest<GameResultSellRequest> | null
-  setBatchPending: Dispatch<SetStateAction<PendingGameRequest<GameResultSellRequest> | null>>
-  batchSubmitting: boolean
-  batchExecuteError: unknown
-  setBatchExecuteError: Dispatch<SetStateAction<unknown>>
-  batchResult: GameResultSellResultResponse | null
-  autoPending: PendingGameRequest<GamePreferencesPatch> | null
-  setAutoPending: Dispatch<SetStateAction<PendingGameRequest<GamePreferencesPatch> | null>>
-  autoSubmitting: boolean
-  autoExecuteError: unknown
-  setAutoExecuteError: Dispatch<SetStateAction<unknown>>
-  autoSaved: boolean
-  marketListOpen: boolean
-  setMarketListOpen: Dispatch<SetStateAction<boolean>>
-  activeOutcomes: GameOutcomeRef[]
-  autoSoldCount: number
-  singleOutcome: GameOutcomeRef | null
-  groups: GameOutcomeGroup<GameOutcomeRef>[]
-  marketListEntries: ReturnType<typeof listingEntriesFromGameOutcomes>
-  outcomeLabel: (outcome: GameOutcomeRef) => string
-  lineName: (line: {
-    kind: string
-    item_id: string
-    sku: string
-    display_name?: string | null
-  }) => string
-  sellDisabled: boolean
-  marketDisabled: boolean
-  blocked: Array<{ outcome: GameOutcomeRef; reasons: string[] }>
-  singleRequest: Awaited<ReturnType<typeof buildBuybackItems>>
-  singleRequestKey: string
-  singlePreview: KeyedPreviewResult<Awaited<ReturnType<typeof vaultApi.buybackPreview>>>
-  thresholdCents: number | null | undefined
-  scopedOutcomes: GameOutcomeRef[]
-  batchBody: GameResultSellRequest | null
-  batchBodyKey: string
-  batchPreview: KeyedPreviewResult<GameResultSellPreviewResponse>
-  thresholdInvalid: boolean
-  singleTotal: number | undefined
-  batchError: unknown
-  batchPreviewData: GameResultSellPreviewResponse | null
-  batchSoldUnits: number
-  batchCanConfirm: boolean
-  batchNeedsRetry: boolean
-  singleRetry: boolean
-  autoRetry: boolean
-  previewGroups: PreviewLineGroup[]
-  fallbackName: (sku: string, displayName?: string | null) => string
-  soldGroups: GameResultSoldGroup[]
-  skippedGroups: GameResultSkippedGroup[]
-  failedItemLabel: string | null
-  batchDialogTitle: string
-  thresholdId: string
-  autoThresholdId: string
-  singleOpen: boolean
-  batchOpen: boolean
-  autoOpen: boolean
-  batchBelowMode: boolean
-  openSingle: () => void
-  openBatch: (mode: 'all' | 'below', scopeSku?: string) => void
-  openAuto: () => void
-  closeDialog: () => void
-  finish: () => void
-  executeSingle: () => Promise<void>
-  executeBatch: () => Promise<void>
-  executeAutoSave: () => Promise<void>
-  listOnMarket: () => void
-  changeBatchThreshold: (value: string) => void
-  changeAutoThreshold: (value: string) => void
-}
+export type { GameResultActionsProps }
 
 /** Owns all GameResultActions state, previews, handlers and derived view-model
  * values. Pure extraction of the logic previously inline in the component. */
@@ -521,67 +428,9 @@ export function useGameResultActions({
   const autoRetry =
     autoExecuteError != null && shouldRetryWithSameKey(autoExecuteError)
 
-  const previewGroups: PreviewLineGroup[] = []
-  if (batchPreviewData) {
-    const bySku = new Map<string, PreviewLineGroup>()
-    for (const line of batchPreviewData.lines) {
-      const key = line.sku || line.item_id
-      let group = bySku.get(key)
-      if (!group) {
-        group = {
-          sku: key,
-          name: lineName({
-            kind: line.kind,
-            item_id: line.item_id,
-            sku: line.sku,
-            display_name: line.display_name,
-          }),
-          itemIds: [],
-          qty: 0,
-          selectedQty: 0,
-          skippedQty: 0,
-          quoteCents: 0,
-          intrinsicMinCents: null,
-          intrinsicMaxCents: null,
-          skipReasons: [],
-          errors: [],
-        }
-        bySku.set(key, group)
-        previewGroups.push(group)
-      }
-      group.itemIds.push(line.item_id)
-      group.qty += line.qty
-      if (line.current_intrinsic_value_cents != null) {
-        group.intrinsicMinCents =
-          group.intrinsicMinCents == null
-            ? line.current_intrinsic_value_cents
-            : Math.min(group.intrinsicMinCents, line.current_intrinsic_value_cents)
-        group.intrinsicMaxCents =
-          group.intrinsicMaxCents == null
-            ? line.current_intrinsic_value_cents
-            : Math.max(group.intrinsicMaxCents, line.current_intrinsic_value_cents)
-      }
-      if (line.selected) {
-        group.selectedQty += line.qty
-        group.quoteCents += line.buyback_total_cents ?? 0
-      } else {
-        group.skippedQty += line.qty
-      }
-      if (line.skip_reason && !group.skipReasons.includes(line.skip_reason)) {
-        group.skipReasons.push(line.skip_reason)
-      }
-      if (line.error) {
-        group.errors.push(
-          `${lineName({
-            kind: line.kind,
-            item_id: line.item_id,
-            sku: line.sku,
-            display_name: line.display_name,
-          })} · ${line.error.code} — ${line.error.message}`,
-        )
-      }
-    }
-  }
+  const previewGroups = batchPreviewData
+    ? buildPreviewLineGroups(batchPreviewData.lines, lineName)
+    : []
 
   const fallbackName = (sku: string, displayName?: string | null): string => {
     if (displayName) {
@@ -594,74 +443,16 @@ export function useGameResultActions({
     return itemDisplayName({ name: nameForSku?.(sku), sku })
   }
 
-  let soldGroups: GameResultSoldGroup[] = []
-  let skippedGroups: GameResultSkippedGroup[] = []
-  if (batchResult) {
-    if (batchResult.sold_groups && batchResult.sold_groups.length > 0) {
-      soldGroups = batchResult.sold_groups
-    } else {
-      const bySku = new Map<string, GameResultSoldGroup>()
-      for (const line of batchResult.sold) {
-        const existing = bySku.get(line.sku)
-        if (existing) {
-          existing.qty += line.qty
-          existing.proceeds_cents += line.proceeds_cents
-        } else {
-          bySku.set(line.sku, {
-            sku: line.sku,
-            display_name: fallbackName(line.sku),
-            qty: line.qty,
-            proceeds_cents: line.proceeds_cents,
-          })
-        }
-      }
-      soldGroups = [...bySku.values()]
-    }
-    if (batchResult.skipped_groups && batchResult.skipped_groups.length > 0) {
-      skippedGroups = batchResult.skipped_groups
-    } else {
-      const byKey = new Map<string, GameResultSkippedGroup>()
-      for (const line of batchResult.skipped) {
-        const reason = line.skip_reason ?? 'skipped'
-        const key = `${line.sku}:${reason}`
-        const existing = byKey.get(key)
-        if (existing) {
-          existing.qty += line.qty
-        } else {
-          byKey.set(key, {
-            sku: line.sku,
-            display_name:
-              line.display_name ?? fallbackName(line.sku),
-            qty: line.qty,
-            reason,
-          })
-        }
-      }
-      skippedGroups = [...byKey.values()]
-    }
-  }
+  const soldGroups = batchResult ? buildSoldGroups(batchResult, fallbackName) : []
+  const skippedGroups = batchResult ? buildSkippedGroups(batchResult, fallbackName) : []
 
-  const failedItemLabel = (() => {
-    if (!isApiError(batchExecuteError)) {
-      return null
-    }
-    const itemId = batchExecuteError.extra<string>('item_id')
-    const failedOutcome = itemId
-      ? activeOutcomes.find((outcome) => outcome.item_id === itemId)
-      : undefined
-    return failedOutcome ? outcomeLabel(failedOutcome) : itemId ? 'Item' : null
-  })()
+  const failedItemLabel = failedBatchItemLabel(
+    batchExecuteError,
+    activeOutcomes,
+    outcomeLabel,
+  )
 
-  const scopedGroup =
-    dialog?.kind === 'batch' && dialog.scopeSku
-      ? groups.find((group) => group.sku === dialog.scopeSku)
-      : null
-  const batchDialogTitle =
-    dialog?.kind === 'batch' && dialog.mode === 'below'
-      ? 'Sell all below $X'
-      : scopedGroup
-        ? `Sell all ${scopedGroup.displayName} ×${scopedGroup.qty}`
-        : 'Sell all'
+  const batchDialogTitle = batchDialogTitleFor(dialog, groups)
 
   const changeBatchThreshold = (value: string) => {
     setThresholdInput(value)
