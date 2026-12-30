@@ -48,6 +48,54 @@ impl World {
         self.start_boom_template_inner(template, source, now_ms, true)
     }
 
+    fn boom_target_candidates<'a>(
+        &'a self,
+        template: &BoomEventTemplate,
+        collections: &[String],
+    ) -> Vec<&'a str> {
+        let index_available =
+            !self.catalog.category_skus.is_empty() || !self.catalog.collection_skus.is_empty();
+        let mut candidate_pool: Vec<&str> = if index_available {
+            let mut pool: Vec<&str> = Vec::new();
+            if !template.categories.is_empty() {
+                for category in &template.categories {
+                    if let Some(skus) = self.catalog.category_skus.get(category) {
+                        pool.extend(skus.iter().map(String::as_str));
+                    }
+                }
+            } else if !collections.is_empty() {
+                for collection in collections {
+                    if let Some(skus) = self.catalog.collection_skus.get(collection) {
+                        pool.extend(skus.iter().map(String::as_str));
+                    }
+                }
+            } else {
+                pool.extend(self.catalog.skus.keys().map(String::as_str));
+            }
+            pool
+        } else {
+            self.catalog.skus.keys().map(String::as_str).collect()
+        };
+        candidate_pool.sort_unstable();
+        candidate_pool.dedup();
+        candidate_pool
+            .into_iter()
+            .filter(|sku| {
+                let Some(meta) = self.catalog.skus.get(*sku) else {
+                    return false;
+                };
+                self.is_sku_tradable(sku)
+                    && (template.categories.is_empty()
+                        || template.categories.iter().any(|c| c == &meta.category))
+                    && (collections.is_empty()
+                        || meta
+                            .collection
+                            .as_ref()
+                            .is_some_and(|c| collections.contains(c)))
+            })
+            .collect()
+    }
+
     #[allow(clippy::too_many_arguments, clippy::too_many_lines)]
     pub(super) fn start_boom_template_inner(
         &mut self,
@@ -140,52 +188,7 @@ impl World {
         } else {
             template.collections.clone()
         };
-        let index_available =
-            !self.catalog.category_skus.is_empty() || !self.catalog.collection_skus.is_empty();
-        let candidate_pool: Vec<&str> = if index_available {
-            let mut pool: BTreeSet<&str> = BTreeSet::new();
-            if !template.categories.is_empty() {
-                for category in &template.categories {
-                    if let Some(skus) = self.catalog.category_skus.get(category) {
-                        for sku in skus {
-                            pool.insert(sku.as_str());
-                        }
-                    }
-                }
-            } else if !collections.is_empty() {
-                for collection in &collections {
-                    if let Some(skus) = self.catalog.collection_skus.get(collection) {
-                        for sku in skus {
-                            pool.insert(sku.as_str());
-                        }
-                    }
-                }
-            } else {
-                for sku in self.catalog.skus.keys() {
-                    pool.insert(sku.as_str());
-                }
-            }
-            pool.into_iter().collect()
-        } else {
-            self.catalog.skus.keys().map(String::as_str).collect()
-        };
-        let mut candidates: Vec<String> = candidate_pool
-            .into_iter()
-            .filter(|sku| {
-                let Some(meta) = self.catalog.skus.get(*sku) else {
-                    return false;
-                };
-                self.is_sku_tradable(sku)
-                    && (template.categories.is_empty()
-                        || template.categories.iter().any(|c| c == &meta.category))
-                    && (collections.is_empty()
-                        || meta
-                            .collection
-                            .as_ref()
-                            .is_some_and(|c| collections.contains(c)))
-            })
-            .map(str::to_string)
-            .collect();
+        let mut candidates = self.boom_target_candidates(template, &collections);
         if candidates.is_empty() {
             return None;
         }
@@ -193,22 +196,22 @@ impl World {
         // cheap 25-35 cent stickers make percentage moves noisy from cent
         // rounding, so pick from the upper price band when enough candidates
         // exist (fallback to all candidates for tiny catalogs/collections).
-        let priced: Vec<String> = candidates
+        let priced: Vec<&str> = candidates
             .iter()
+            .copied()
             .filter(|sku| {
                 self.catalog
                     .sku(sku)
                     .is_some_and(|meta| meta.seed_price_cents >= 100)
             })
-            .cloned()
             .collect();
         if priced.len() >= MAX_BOOM_TARGETS {
             candidates = priced;
         }
         target_rng.shuffle(&mut candidates);
         candidates.truncate(MAX_BOOM_TARGETS);
-        candidates.sort();
-        let targets = candidates;
+        candidates.sort_unstable();
+        let targets: Vec<String> = candidates.into_iter().map(str::to_string).collect();
         let promo_campaign_id = if template.promo_campaign_kinds.is_empty() {
             None
         } else {
@@ -377,5 +380,133 @@ impl World {
             .active_event(&event.id)
             .cloned()
             .or(Some(event))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::world::{World, initialize_new_world};
+    use std::collections::BTreeSet;
+
+    fn legacy_boom_target_candidates(
+        world: &World,
+        template: &BoomEventTemplate,
+        collections: &[String],
+    ) -> Vec<String> {
+        let index_available =
+            !world.catalog.category_skus.is_empty() || !world.catalog.collection_skus.is_empty();
+        let candidate_pool: Vec<&str> = if index_available {
+            let mut pool: BTreeSet<&str> = BTreeSet::new();
+            if !template.categories.is_empty() {
+                for category in &template.categories {
+                    if let Some(skus) = world.catalog.category_skus.get(category) {
+                        for sku in skus {
+                            pool.insert(sku.as_str());
+                        }
+                    }
+                }
+            } else if !collections.is_empty() {
+                for collection in collections {
+                    if let Some(skus) = world.catalog.collection_skus.get(collection) {
+                        for sku in skus {
+                            pool.insert(sku.as_str());
+                        }
+                    }
+                }
+            } else {
+                for sku in world.catalog.skus.keys() {
+                    pool.insert(sku.as_str());
+                }
+            }
+            pool.into_iter().collect()
+        } else {
+            world.catalog.skus.keys().map(String::as_str).collect()
+        };
+        candidate_pool
+            .into_iter()
+            .filter(|sku| {
+                let Some(meta) = world.catalog.skus.get(*sku) else {
+                    return false;
+                };
+                world.is_sku_tradable(sku)
+                    && (template.categories.is_empty()
+                        || template.categories.iter().any(|c| c == &meta.category))
+                    && (collections.is_empty()
+                        || meta
+                            .collection
+                            .as_ref()
+                            .is_some_and(|c| collections.contains(c)))
+            })
+            .map(str::to_string)
+            .collect()
+    }
+
+    #[test]
+    fn borrowed_boom_candidate_pool_matches_legacy_sorted_pool() {
+        let (catalog, content) = crate::test_support::load_curated_catalog_and_content();
+        let config = content.config.clone();
+        let world = initialize_new_world(&catalog, &content, &config, 730, 1_700_006_400_000)
+            .expect("world");
+        let categories: Vec<String> = world
+            .catalog
+            .category_skus
+            .keys()
+            .take(2)
+            .cloned()
+            .collect();
+        assert!(!categories.is_empty());
+        let collections: Vec<String> = world
+            .catalog
+            .collection_skus
+            .keys()
+            .take(1)
+            .cloned()
+            .collect();
+        let cases: Vec<(BoomEventTemplate, Vec<String>)> = vec![
+            (
+                BoomEventTemplate {
+                    id: "single_category".to_string(),
+                    categories: vec![categories[0].clone()],
+                    ..BoomEventTemplate::default()
+                },
+                Vec::new(),
+            ),
+            (
+                BoomEventTemplate {
+                    id: "category_union".to_string(),
+                    categories: categories.clone(),
+                    ..BoomEventTemplate::default()
+                },
+                Vec::new(),
+            ),
+            (
+                BoomEventTemplate {
+                    id: "collection".to_string(),
+                    ..BoomEventTemplate::default()
+                },
+                collections.clone(),
+            ),
+            (
+                BoomEventTemplate {
+                    id: "all".to_string(),
+                    ..BoomEventTemplate::default()
+                },
+                Vec::new(),
+            ),
+        ];
+        for (template, collections) in cases {
+            let new_candidates: Vec<String> = world
+                .boom_target_candidates(&template, &collections)
+                .into_iter()
+                .map(str::to_string)
+                .collect();
+            let legacy = legacy_boom_target_candidates(&world, &template, &collections);
+            assert_eq!(
+                new_candidates, legacy,
+                "candidate pool mismatch for template {}",
+                template.id
+            );
+        }
     }
 }

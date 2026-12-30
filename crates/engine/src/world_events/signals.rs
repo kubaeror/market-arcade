@@ -8,7 +8,7 @@
 //! per-agent signal queue (`AgentModelState`), so there is no global
 //! agent-times-news scan and no future/secret outcome leakage before reveal.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 
 use domain::rng::splitmix64;
 
@@ -18,7 +18,7 @@ use super::state::{
     SignalRecord, SignalStream, SignalView, WireEntry, WorldEvent,
 };
 use crate::sim::bots::{AgentSignalKind, AgentSignalMemory};
-use crate::util::FastHashMap;
+use crate::util::{FastHashMap, FastHashSet};
 use crate::world::World;
 
 const MAX_EVENT_SIGNAL_TARGETS: usize = 8;
@@ -449,7 +449,7 @@ impl World {
         let (subscriber_buckets, active_recipient_count) = if pending.is_empty() {
             (Vec::new(), 0usize)
         } else {
-            let mut subscriber_buckets: Vec<Vec<(String, String)>> =
+            let mut subscriber_buckets: Vec<Vec<(&str, &str)>> =
                 vec![Vec::new(); SIGNAL_SUBSCRIBER_BUCKETS];
             let mut active_recipient_count = 0usize;
             for bot in self.bots.bots.values() {
@@ -462,38 +462,31 @@ impl World {
                 )
                 .unwrap_or(0)
                     % SIGNAL_SUBSCRIBER_BUCKETS;
-                subscriber_buckets[bucket].push((bot.id.clone(), bot.archetype.clone()));
+                subscriber_buckets[bucket].push((bot.id.as_str(), bot.archetype.as_str()));
                 active_recipient_count = active_recipient_count.saturating_add(1);
             }
             (subscriber_buckets, active_recipient_count)
         };
         let bots_ready = active_recipient_count > 0 || self.bots.initialized;
         let mut new_deliveries: Vec<SignalDelivery> = Vec::new();
-        let mut fanout_ids: BTreeSet<u64> = BTreeSet::new();
+        let mut fanout_ids: FastHashSet<u64> = FastHashSet::default();
         let mut route_visits = 0u64;
         let mut dropped = 0u64;
         let mut fanout_work = 0usize;
-        let (mut pending_keys, mut per_recipient_counts): (
-            BTreeSet<(u64, String)>,
-            BTreeMap<String, usize>,
-        ) = if pending.is_empty() {
-            (BTreeSet::new(), BTreeMap::new())
+        let pending_keys: FastHashSet<(u64, &str)> = if pending.is_empty() {
+            FastHashSet::default()
         } else {
-            let pending_keys: BTreeSet<(u64, String)> = self
-                .world_events
+            let pending_signal_ids: FastHashSet<u64> =
+                pending.iter().map(|signal| signal.id).collect();
+            self.world_events
                 .signals
                 .deliveries
                 .iter()
-                .map(|delivery| (delivery.signal_id, delivery.firm_id.clone()))
-                .collect();
-            let mut per_recipient_counts: BTreeMap<String, usize> = BTreeMap::new();
-            for delivery in &self.world_events.signals.deliveries {
-                *per_recipient_counts
-                    .entry(delivery.firm_id.clone())
-                    .or_insert(0) += 1;
-            }
-            (pending_keys, per_recipient_counts)
+                .filter(|delivery| pending_signal_ids.contains(&delivery.signal_id))
+                .map(|delivery| (delivery.signal_id, delivery.firm_id.as_str()))
+                .collect()
         };
+        let mut new_pairs: FastHashMap<u64, FastHashSet<String>> = FastHashMap::default();
         let visit_budget = max_recipients
             .saturating_mul(4)
             .saturating_add(SIGNAL_SUBSCRIBER_BUCKETS);
@@ -526,18 +519,18 @@ impl World {
             )
             .unwrap_or(0)
                 % SIGNAL_SUBSCRIBER_BUCKETS;
-            let mut chosen: Vec<(String, String)> =
+            let mut chosen: Vec<(&str, &str)> =
                 Vec::with_capacity(max_recipients.min(active_recipient_count));
             let mut local_visits = 0usize;
             'buckets: for offset in 0..SIGNAL_SUBSCRIBER_BUCKETS {
                 let bucket =
                     &subscriber_buckets[(start_bucket + offset) % SIGNAL_SUBSCRIBER_BUCKETS];
-                for (firm_id, archetype) in bucket {
+                for &(firm_id, archetype) in bucket {
                     if chosen.len() >= max_recipients || local_visits >= visit_budget {
                         break 'buckets;
                     }
                     local_visits = local_visits.saturating_add(1);
-                    chosen.push((firm_id.clone(), archetype.clone()));
+                    chosen.push((firm_id, archetype));
                 }
                 if chosen.len() >= max_recipients || local_visits >= visit_budget {
                     break;
@@ -554,7 +547,11 @@ impl World {
                 }
                 processed = processed.saturating_add(1);
                 fanout_work = fanout_work.saturating_add(1);
-                if pending_keys.contains(&(signal.id, firm_id.clone())) {
+                if pending_keys.contains(&(signal.id, firm_id))
+                    || new_pairs
+                        .get(&signal.id)
+                        .is_some_and(|pairs| pairs.contains(firm_id))
+                {
                     continue;
                 }
                 let route_hash = splitmix64(
@@ -573,7 +570,7 @@ impl World {
                 }
                 let attention_component = crate::valuation::mul_div_sat(
                     signal.attention_bps.clamp(1_000, 10_000),
-                    archetype_attention_bps(&archetype),
+                    archetype_attention_bps(archetype),
                     10_000,
                 )
                 .clamp(1_000, 12_000);
@@ -610,11 +607,14 @@ impl World {
                     dropped = dropped.saturating_add(1);
                     continue;
                 }
-                pending_keys.insert((signal.id, firm_id.clone()));
+                new_pairs
+                    .entry(signal.id)
+                    .or_default()
+                    .insert(firm_id.to_string());
                 new_deliveries.push(SignalDelivery {
                     signal_id: signal.id,
                     stream: signal.stream,
-                    firm_id,
+                    firm_id: firm_id.to_string(),
                     sku: sku.clone(),
                     delta_bps: delta,
                     attention_bps: signal.attention_bps,
@@ -627,6 +627,9 @@ impl World {
                     dropped.saturating_add(u64::try_from(total_chosen - processed).unwrap_or(0));
             }
         }
+        drop(subscriber_buckets);
+        drop(pending_keys);
+        drop(new_pairs);
         if !fanout_ids.is_empty() {
             for signal in &mut self.world_events.signals.signals {
                 if fanout_ids.contains(&signal.id) {
@@ -634,11 +637,18 @@ impl World {
                 }
             }
         }
+        let existing_counts: FastHashMap<&str, usize> = {
+            let mut counts: FastHashMap<&str, usize> = FastHashMap::default();
+            for delivery in &self.world_events.signals.deliveries {
+                *counts.entry(delivery.firm_id.as_str()).or_insert(0) += 1;
+            }
+            counts
+        };
         let mut accepted = Vec::new();
         if !new_deliveries.is_empty() {
             // Per-recipient attention queue bound before insertion: prefer higher
             // attention, then stronger signal, then earlier delivery.
-            new_deliveries.sort_by(|a, b| {
+            new_deliveries.sort_unstable_by(|a, b| {
                 b.attention_bps
                     .cmp(&a.attention_bps)
                     .then_with(|| b.delta_bps.abs().cmp(&a.delta_bps.abs()))
@@ -647,21 +657,25 @@ impl World {
                     .then_with(|| a.firm_id.cmp(&b.firm_id))
             });
             accepted = Vec::with_capacity(new_deliveries.len());
+            let mut added_counts: FastHashMap<String, usize> = FastHashMap::default();
             for delivery in new_deliveries {
-                let count = per_recipient_counts
-                    .get(&delivery.firm_id)
+                let existing = existing_counts
+                    .get(delivery.firm_id.as_str())
                     .copied()
                     .unwrap_or(0);
-                if count >= max_attention_queue {
+                let added = added_counts
+                    .get(delivery.firm_id.as_str())
+                    .copied()
+                    .unwrap_or(0);
+                if existing.saturating_add(added) >= max_attention_queue {
                     dropped = dropped.saturating_add(1);
                     continue;
                 }
-                *per_recipient_counts
-                    .entry(delivery.firm_id.clone())
-                    .or_insert(0) += 1;
+                *added_counts.entry(delivery.firm_id.clone()).or_insert(0) += 1;
                 accepted.push(delivery);
             }
         }
+        drop(existing_counts);
         let created_now = u64::try_from(accepted.len()).unwrap_or(0);
         if !accepted.is_empty() || self.world_events.signals.deliveries.len() > pending_cap {
             self.world_events.signals.deliveries.extend(accepted);
@@ -694,10 +708,10 @@ impl World {
             .filter(|(_, delivery)| delivery.deliver_tick <= tick)
             .map(|(index, delivery)| (index, delivery.clone()))
             .collect();
-        due.sort_by(|(_, a), (_, b)| delivery_priority_less(a, b));
-        let mut per_agent: BTreeMap<String, usize> = BTreeMap::new();
+        due.sort_unstable_by(|(_, a), (_, b)| delivery_priority_less(a, b));
+        let mut per_agent: FastHashMap<String, usize> = FastHashMap::default();
         let mut delivered_this_tick = 0usize;
-        let mut remove_indices: BTreeSet<usize> = BTreeSet::new();
+        let mut remove_indices: FastHashSet<usize> = FastHashSet::default();
         let mut delivered_now = 0u64;
         let mut dropped_now = 0u64;
         let mut pending_tick_deliveries: Vec<SignalDelivery> = Vec::new();
@@ -716,8 +730,9 @@ impl World {
             pending_tick_deliveries.push(delivery);
             delivered_this_tick += 1;
         }
+        let agent_models = self.rules.simulation.agent_models.clone();
         for delivery in pending_tick_deliveries {
-            if self.deliver_signal_to_agent(&delivery, tick) {
+            if self.deliver_signal_to_agent(&delivery, tick, &agent_models) {
                 delivered_now = delivered_now.saturating_add(1);
             } else {
                 dropped_now = dropped_now.saturating_add(1);
@@ -739,14 +754,18 @@ impl World {
         board.last_tick_deliveries_delivered = delivered_now;
     }
 
-    fn deliver_signal_to_agent(&mut self, delivery: &SignalDelivery, current_tick: u64) -> bool {
-        if !self.rules.simulation.agent_models.enabled {
+    fn deliver_signal_to_agent(
+        &mut self,
+        delivery: &SignalDelivery,
+        current_tick: u64,
+        config: &domain::content::config::SimulationAgentModelsConfig,
+    ) -> bool {
+        if !config.enabled {
             return false;
         }
         if delivery.deliver_tick > current_tick || delivery.sku.trim().is_empty() {
             return false;
         }
-        let config = self.rules.simulation.agent_models.clone();
         let Some(bot) = self.bots.bots.get_mut(&delivery.firm_id) else {
             return false;
         };
@@ -758,9 +777,9 @@ impl World {
             delivery.delta_bps,
             stream_kind(delivery.stream),
             delivery.deliver_tick,
-            &config,
+            config,
         );
-        bot.model_state.enforce_caps(&config, current_tick);
+        bot.model_state.enforce_caps(config, current_tick);
         true
     }
 
