@@ -4,7 +4,7 @@ use serde::{Deserialize, Serialize};
 
 use super::ProfileSummary;
 
-pub use crate::runtime::types::SessionInfo;
+pub use runtime::types::SessionInfo;
 
 /// Offline catch-up summary returned on session select.
 #[derive(Debug, Clone, Copy, Serialize)]

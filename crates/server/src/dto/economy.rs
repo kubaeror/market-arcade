@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::perf::PerfHistogramSnapshot;
 
-pub use crate::runtime::observability::types::EconomyTickLatencyMetrics;
+pub use runtime::observability::types::EconomyTickLatencyMetrics;
 
 /// Response for `GET /api/operator/economy/summary` (operator-auth read-only).
 #[derive(Debug, Clone, Serialize)]

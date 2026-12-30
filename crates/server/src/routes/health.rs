@@ -10,8 +10,8 @@ use crate::dto::{
     DatabaseStatus, HealthResponse, PersistenceStatus, ReadyDatabaseStatus, ReadyResponse,
     WriterLockStatus,
 };
-use crate::runtime::{DatabaseHealth, StoreMode, WriterLockStatus as RuntimeWriterLockStatus};
 use crate::state::AppState;
+use runtime::{DatabaseHealth, StoreMode, WriterLockStatus as RuntimeWriterLockStatus};
 
 /// Process liveness plus database reachability. Always returns HTTP 200 while
 /// the process serves requests; use `/api/ready` for load-balancer/container

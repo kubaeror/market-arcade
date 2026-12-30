@@ -6,8 +6,8 @@ use axum::Json;
 use axum::extract::State;
 
 use crate::dto::{MetricsResponse, PersistenceMetrics, ProjectionMetrics, WorldMetrics};
-use crate::runtime::StoreMode;
 use crate::state::{AppState, now_ms};
+use runtime::StoreMode;
 
 /// Bounded public metrics snapshot: process uptime/build version, world
 /// scalars (no profile data), persistence counters, HTTP counters and SSE

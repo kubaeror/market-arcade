@@ -9,7 +9,7 @@ use engine::vault::CheckoutChange;
 use serde_json::{Value, json};
 
 use super::{ApiError, ErrorBody, ErrorEnvelope};
-use crate::runtime::error::RuntimeError;
+use runtime::error::RuntimeError;
 
 fn expected_extra(fields: &[(&str, Value)]) -> BTreeMap<String, Value> {
     fields

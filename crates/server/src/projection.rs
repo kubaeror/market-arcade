@@ -5,7 +5,7 @@
 //! Serialization happens outside the world lock and read projections never
 //! clone or serialize the full [`engine::world::World`].
 //!
-//! The cache core lives in [`crate::runtime::read_models`] with a neutral
+//! The cache core lives in `runtime::read_models` with a neutral
 //! error type; this module keeps the public server API wrapper that maps
 //! serialization failures to [`ApiError::internal`].
 
@@ -14,9 +14,9 @@ use std::sync::Arc;
 use serde::Serialize;
 
 use crate::error::ApiError;
-use crate::runtime::read_models::ProjectionCacheCore;
+use runtime::read_models::ProjectionCacheCore;
 
-pub use crate::runtime::read_models::{
+pub use runtime::read_models::{
     MAX_PROJECTION_CACHE_BYTES, MAX_PROJECTION_CACHE_ENTRIES, ProjectionSnapshot,
 };
 

@@ -21,7 +21,7 @@ use crate::hardening::{
     DEFAULT_READS_PER_MINUTE, DEFAULT_REQUEST_TIMEOUT_SECS, DEFAULT_SESSION_MAX_AGE_HOURS,
     DEFAULT_SSE_MAX_SUBSCRIBERS, HardeningConfig, HardeningLimitsConfig,
 };
-use crate::runtime::Database;
+use runtime::Database;
 
 /// Default HTTP listen port when `PORT` is unset or empty.
 pub const DEFAULT_PORT: u16 = 8080;

@@ -30,7 +30,6 @@ pub mod perf;
 pub mod pricebook;
 pub mod projection;
 pub mod routes;
-pub mod runtime;
 pub mod session;
 pub mod snapshot;
 pub mod sse;

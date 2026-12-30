@@ -13,7 +13,7 @@ use crate::dto::{
     OperatorProfileView, ProfileSummary,
 };
 
-pub use crate::runtime::types::session_info;
+pub use runtime::types::session_info;
 
 /// Maps an engine avatar into its DTO.
 #[must_use]

@@ -12,8 +12,8 @@ use domain::Difficulty;
 use engine::world::initialize_new_world_with_pricebook;
 
 use crate::bootstrap::{load_catalog_data, load_content_data, random_world_seed};
-use crate::runtime::{Database, StoredWorld, WorldStore, WriterGuard};
 use crate::state::now_ms;
+use runtime::{Database, StoredWorld, WorldStore, WriterGuard};
 
 /// Applies pending PostgreSQL migrations to `database_url`.
 ///

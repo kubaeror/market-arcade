@@ -2,7 +2,7 @@
 
 use serde::Serialize;
 
-pub use crate::runtime::observability::types::{
+pub use runtime::observability::types::{
     ClientErrorMetrics, ClientErrorReport, HttpMetrics, SseMetrics,
 };
 

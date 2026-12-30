@@ -4,7 +4,7 @@
 use axum::http::StatusCode;
 
 use super::ApiError;
-use crate::runtime::error::RuntimeError;
+use runtime::error::RuntimeError;
 
 impl From<RuntimeError> for ApiError {
     fn from(err: RuntimeError) -> Self {

@@ -9,7 +9,7 @@ use axum::http::{HeaderMap, Request};
 use tracing::Span;
 use tracing_subscriber::EnvFilter;
 
-pub use crate::runtime::trace_util::{
+pub use runtime::trace_util::{
     MAX_LOGGED_PATH_LEN, MAX_REQUEST_ID_LEN, REQUEST_ID_HEADER, access_path_template,
     generate_request_id, is_valid_request_id, redact_uri, sanitize_path_for_log,
 };

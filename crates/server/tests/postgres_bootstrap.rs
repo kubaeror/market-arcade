@@ -10,9 +10,9 @@ mod common;
 use axum::http::{Method, StatusCode};
 use common::{create_profile, send_json};
 use persistence::Database;
+use runtime::DatabaseHealth;
 use server::app::build_router;
 use server::bootstrap::{ServerConfig, bootstrap};
-use server::runtime::DatabaseHealth;
 
 fn postgres_config(url: &str, seed: u64) -> ServerConfig {
     ServerConfig {

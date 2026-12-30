@@ -17,12 +17,12 @@
 //! Hardening subscriber permits are held for the stream lifetime, so the
 //! subscriber cap and replay ring are independent knobs.
 //!
-//! The pure hub core lives in [`crate::runtime::sse`]; this server module
+//! The pure hub core lives in `runtime::sse`; this server module
 //! re-exports its public API and hosts the Axum handler, stream and tests.
 
 #[cfg(test)]
-pub(crate) use crate::runtime::sse::parse_replay_events;
-pub use crate::runtime::sse::{
+pub(crate) use runtime::sse::parse_replay_events;
+pub use runtime::sse::{
     DEFAULT_SSE_REPLAY_EVENTS, EventId, MAX_SSE_REPLAY_EVENTS, SseHub, StampedEvent,
     SubscriptionPlan, parse_event_id, replay_events_from_env,
 };

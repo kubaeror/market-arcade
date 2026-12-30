@@ -1,6 +1,6 @@
 //! Access-log + request-id + metrics middleware.
 
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use axum::extract::{MatchedPath, Request, State};
 use axum::http::HeaderValue;
@@ -8,7 +8,6 @@ use axum::middleware::Next;
 use axum::response::Response;
 use tracing::Instrument;
 
-use crate::runtime::observability::counters::duration_ms;
 use crate::state::AppState;
 use crate::trace::{
     REQUEST_ID_HEADER, access_path_template, generate_request_id, request_id_from_headers,
@@ -58,4 +57,8 @@ pub async fn observe_request(
         "http request"
     );
     response
+}
+
+fn duration_ms(duration: Duration) -> u64 {
+    u64::try_from(duration.as_millis()).unwrap_or(u64::MAX)
 }
