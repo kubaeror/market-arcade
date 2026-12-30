@@ -649,21 +649,16 @@ pub fn max_effective_retail_ask_cents(world: &crate::world::World, sku: &str) ->
     max_effective_retail_ask_cents_with_meta(world, sku, meta, promo_discount_bps)
 }
 
-/// Standard/anonymous Vault retail ask (cents) for `sku` (existing market
-/// desk/quote path); cross-venue automated bid caps use the conservative
-/// [`min_effective_retail_ask_cents`] helper.
+/// Viewer-independent Vault retail ask cap (cents) used by every automated
+/// bid/valuation path, including Market desk quotes; see
+/// [`min_effective_retail_ask_cents`].
 #[must_use]
 pub fn effective_retail_ask_cents(world: &crate::world::World, sku: &str) -> Option<i64> {
-    let meta = world.catalog.sku(sku)?;
-    if !world.catalog.sku_meta_is_retail_sellable(meta) {
-        return None;
-    }
-    let promo_discount_bps = world.vault_active_promo_discount_bps_at(sku, world.world_time_ms);
-    effective_retail_ask_cents_with_meta(world, sku, meta, promo_discount_bps)
+    min_effective_retail_ask_cents(world, sku)
 }
 
-/// Standard-difficulty retail ask from catalog metadata already in hand and a
-/// caller-supplied active promo discount for `sku`.
+/// Conservative automated retail ask cap from catalog metadata already in
+/// hand and a caller-supplied active promo discount for `sku`.
 #[must_use]
 pub(crate) fn effective_retail_ask_cents_with_meta(
     world: &crate::world::World,
@@ -671,14 +666,7 @@ pub(crate) fn effective_retail_ask_cents_with_meta(
     meta: &crate::catalog_index::SkuMeta,
     promo_discount_bps: Option<u64>,
 ) -> Option<i64> {
-    let standard_markup = difficulty_for(world, None).markup_bps;
-    effective_retail_ask_cents_with_meta_and_markup(
-        world,
-        sku,
-        meta,
-        promo_discount_bps,
-        standard_markup,
-    )
+    min_effective_retail_ask_cents_with_meta(world, sku, meta, promo_discount_bps)
 }
 
 /// Conservative automated cap from catalog metadata and active promo

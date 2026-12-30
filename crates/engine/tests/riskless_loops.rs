@@ -911,9 +911,9 @@ fn vault_buy_then_exchange_cashout_is_unprofitable_on_every_difficulty() {
                 engine::vault::pricing::min_effective_retail_ask_cents(&world, &sku).unwrap();
             let max_cap =
                 engine::vault::pricing::max_effective_retail_ask_cents(&world, &sku).unwrap();
-            let standard_cap =
+            let effective_cap =
                 engine::vault::pricing::effective_retail_ask_cents(&world, &sku).unwrap();
-            assert!(min_cap <= standard_cap && standard_cap <= max_cap);
+            assert_eq!(effective_cap, min_cap);
             assert!(min_cap <= quote.sale_cents && quote.sale_cents <= max_cap);
             let automated_cap = world.automated_max_buy_price(&sku, i64::MAX / 4);
             assert!(
