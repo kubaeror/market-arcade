@@ -121,6 +121,53 @@ fn dependency_names(manifest: &str) -> BTreeSet<String> {
     names
 }
 
+fn normal_dependency_names(manifest: &str) -> BTreeSet<String> {
+    let mut names = BTreeSet::new();
+    let mut in_normal_section = false;
+    for raw_line in manifest.lines() {
+        let line = raw_line.split('#').next().unwrap_or("").trim();
+        if line.is_empty() {
+            continue;
+        }
+        if line.starts_with('[') && line.ends_with(']') {
+            let section = line[1..line.len() - 1].trim();
+            in_normal_section = section == "dependencies" || section.ends_with(".dependencies");
+            if !in_normal_section {
+                if let Some(rest) = section.strip_prefix("dependencies.")
+                    && let Some(name) = first_toml_key(rest)
+                {
+                    names.insert(name);
+                } else if let Some(index) = section.find(".dependencies.")
+                    && let Some(name) = first_toml_key(&section[index + ".dependencies.".len()..])
+                {
+                    names.insert(name);
+                }
+            }
+            continue;
+        }
+        if !in_normal_section {
+            continue;
+        }
+        let Some((key, _)) = line.split_once('=') else {
+            continue;
+        };
+        let key = key.trim();
+        if key.is_empty() || key.starts_with('[') {
+            continue;
+        }
+        let name = key
+            .split('.')
+            .next()
+            .unwrap_or(key)
+            .trim()
+            .trim_matches('"');
+        if !name.is_empty() {
+            names.insert(name.to_string());
+        }
+    }
+    names
+}
+
 fn check_forbidden_dependencies(manifest: &str, forbidden: &[&str]) -> Vec<String> {
     let names = dependency_names(manifest);
     forbidden
@@ -167,6 +214,85 @@ fn crate_dependency_directions_are_enforced() {
     // `engine` is a known persistence debt tracked for B4 and stays allowed.
     assert_dependency_direction("persistence", &["server", "importer", "axum"]);
     assert_dependency_direction("server", &["importer"]);
+    assert_dependency_direction(
+        "runtime",
+        &["axum", "tower-http", "sqlx", "server", "importer"],
+    );
+}
+
+#[test]
+fn server_normal_dependencies_are_runtime_facade_only() {
+    let path = repo_root().join("crates/server/Cargo.toml");
+    let manifest =
+        fs::read_to_string(&path).unwrap_or_else(|err| panic!("read {}: {err}", path.display()));
+    let names = normal_dependency_names(&manifest);
+    assert!(
+        names.contains("runtime"),
+        "server normal dependencies must include `runtime`; got {names:?}"
+    );
+    assert!(
+        !names.contains("persistence"),
+        "server normal dependencies must not include `persistence`; got {names:?}"
+    );
+    assert!(
+        !names.contains("sqlx"),
+        "server normal dependencies must not include `sqlx`; got {names:?}"
+    );
+}
+
+#[test]
+fn dependency_parser_normal_only_excludes_dev_and_build_dependencies() {
+    let manifest = r#"
+[package]
+name = "server"
+
+[dependencies]
+serde.workspace = true
+runtime = { path = "../runtime" }
+
+[dependencies.axum]
+version = "0.8"
+
+[dev-dependencies]
+sqlx = { workspace = true }
+persistence = { path = "../persistence" }
+
+[dev-dependencies.tower]
+version = "0.5"
+
+[build-dependencies]
+tokio = "1"
+
+[target.'cfg(unix)'.dependencies]
+tower-http = { workspace = true }
+
+[target.'cfg(unix)'.dependencies.serde_json]
+version = "1"
+
+[target.'cfg(unix)'.dev-dependencies]
+clap = { workspace = true }
+
+[target.'cfg(unix)'.build-dependencies.cc]
+version = "1"
+"#;
+    assert_eq!(
+        normal_dependency_names(manifest),
+        BTreeSet::from([
+            "axum".to_string(),
+            "runtime".to_string(),
+            "serde".to_string(),
+            "serde_json".to_string(),
+            "tower-http".to_string(),
+        ])
+    );
+    assert_eq!(
+        check_forbidden_dependencies(manifest, &["persistence", "sqlx", "tokio"]),
+        vec![
+            "persistence".to_string(),
+            "sqlx".to_string(),
+            "tokio".to_string()
+        ]
+    );
 }
 
 #[test]
@@ -956,7 +1082,7 @@ fn test_helpers_module_and_merge_are_feature_gated() {
 
 #[test]
 fn runtime_module_is_axum_error_dto_free() {
-    let runtime_root = repo_root().join("crates/server/src/runtime");
+    let runtime_root = repo_root().join("crates/runtime/src");
     let mut sources = BTreeMap::new();
     collect_rs_files(&runtime_root, &runtime_root, &mut sources);
     assert!(
@@ -966,17 +1092,48 @@ fn runtime_module_is_axum_error_dto_free() {
     );
     let needles = [
         "axum::",
+        "sqlx::",
+        "tower_http",
         "ApiError",
         "StatusCode",
+        "PgPool",
         "crate::dto",
         "crate::session",
         "crate::views",
-        "crate::error",
+        "crate::bootstrap",
+        "crate::state",
+        "server::",
     ];
     let violations = count_occurrences(&sources, &needles);
     assert!(
         violations.is_empty(),
-        "runtime module must stay transport-neutral:\n{violations:#?}"
+        "runtime crate must stay transport-neutral:\n{violations:#?}"
+    );
+}
+
+#[test]
+fn server_production_sources_have_no_direct_persistence_imports() {
+    let sources = load_crate_sources("server");
+    let mut violations = BTreeMap::new();
+    for (path, source) in &sources {
+        // Sibling `tests.rs` / `tests/*.rs` modules are compiled only under
+        // `#[cfg(test)]` from their parent module and are not production code.
+        if path == "tests.rs"
+            || path.ends_with("/tests.rs")
+            || path.starts_with("tests/")
+            || path.contains("/tests/")
+        {
+            continue;
+        }
+        let production = production_source_without_tests(source);
+        let count = production.matches("persistence::").count();
+        if count > 0 {
+            violations.insert(path.clone(), count);
+        }
+    }
+    assert!(
+        violations.is_empty(),
+        "server production code must route persistence through the runtime facade:\n{violations:#?}"
     );
 }
 

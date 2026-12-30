@@ -133,6 +133,7 @@ lint:
 	cargo fmt --all -- --check
 	cargo clippy --workspace --all-targets -- -D warnings
 	cargo clippy -p server --all-features --all-targets -- -D warnings
+	cargo clippy -p runtime --all-features --all-targets -- -D warnings
 	npm --prefix web run typecheck
 	npm --prefix web run lint
 

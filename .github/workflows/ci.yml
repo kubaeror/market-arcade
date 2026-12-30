@@ -35,6 +35,8 @@ jobs:
         run: cargo clippy --workspace --all-targets -- -D warnings
       - name: Clippy server all features (warnings denied)
         run: cargo clippy -p server --all-features --all-targets -- -D warnings
+      - name: Clippy runtime all features (warnings denied)
+        run: cargo clippy -p runtime --all-features --all-targets -- -D warnings
       - name: Tests
         run: |
           cargo test -p server --features test-helpers
