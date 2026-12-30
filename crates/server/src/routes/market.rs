@@ -13,6 +13,7 @@ use axum::Router;
 use axum::http::{HeaderMap, StatusCode};
 use axum::routing::{delete, get, post};
 use engine::world::World;
+use serde::Deserialize;
 use serde_json::json;
 
 use crate::error::ApiError;
@@ -142,6 +143,22 @@ pub(crate) fn verified_read_owner(
 ) -> Result<String, ApiError> {
     let profile = verify_session(world, claims)?;
     Ok(profile.id.clone())
+}
+
+/// Shared `depth` query parameter for order-book and stream reads.
+#[derive(Debug, Deserialize)]
+pub(crate) struct DepthQuery {
+    #[serde(default)]
+    pub depth: Option<String>,
+}
+
+impl QueryParamSource for DepthQuery {
+    fn query_param(&self, key: &str) -> Option<&str> {
+        match key {
+            "depth" => self.depth.as_deref(),
+            _ => None,
+        }
+    }
 }
 
 /// Parses an optional integer query parameter.

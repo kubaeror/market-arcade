@@ -1,20 +1,36 @@
 //! Public Market movers read handler.
 
-use std::collections::BTreeMap;
-
 use axum::Json;
-use axum::extract::{Query, State};
+use axum::extract::State;
 use axum::http::HeaderMap;
 use axum::response::{IntoResponse, Response};
 use domain::catalog::Sku;
 use engine::market::MarketQuote;
 use engine::valuation::TopOfBookSnapshot;
+use serde::Deserialize;
 
 use crate::dto::market::{MarketMover, MarketMoversResponse};
 use crate::error::ApiError;
+use crate::extract::ApiQuery;
 use crate::http_cache::{CacheMeta, EtagBuilder, not_modified, with_cache_headers};
 use crate::routes::market::query_u64;
+use crate::routes::pagination::QueryParamSource;
 use crate::state::AppState;
+
+#[derive(Debug, Deserialize)]
+pub struct MoversQuery {
+    #[serde(default)]
+    pub limit: Option<String>,
+}
+
+impl QueryParamSource for MoversQuery {
+    fn query_param(&self, key: &str) -> Option<&str> {
+        match key {
+            "limit" => self.limit.as_deref(),
+            _ => None,
+        }
+    }
+}
 
 /// `GET /api/market/movers` — public top 24h gainers and losers for the ticker.
 ///
@@ -24,7 +40,7 @@ use crate::state::AppState;
 pub async fn movers(
     State(state): State<AppState>,
     headers: HeaderMap,
-    Query(query): Query<BTreeMap<String, String>>,
+    ApiQuery(query): ApiQuery<MoversQuery>,
 ) -> Result<Response, ApiError> {
     let limit = usize::try_from(query_u64(&query, "limit")?.unwrap_or(6).clamp(1, 20)).unwrap_or(6);
     let world = state.world.lock().await;

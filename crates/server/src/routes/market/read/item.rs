@@ -1,26 +1,55 @@
 //! Public Market item detail, book, trades and candle read handlers.
 
-use std::collections::BTreeMap;
-
 use axum::Json;
-use axum::extract::{Path, Query, State};
+use axum::extract::{Path, State};
 use axum::http::HeaderMap;
 use axum::response::{IntoResponse, Response};
 use domain::catalog::Sku;
 use engine::market::{CandleInterval, MARKET_DEPTH_MAX_LEVELS};
 use engine::tape::TapeFilter;
 use engine::valuation::TopOfBookSnapshot;
+use serde::Deserialize;
 
 use crate::dto::market::{
     CandlesResponse, MarketItemDetail, MarketVariantSummary, OrderBookResponse, TapeResponse,
 };
 use crate::error::ApiError;
+use crate::extract::ApiQuery;
 use crate::http_cache::{CacheMeta, EtagBuilder, not_modified, with_cache_headers};
-use crate::routes::market::{optional_viewer, query_u64, sku_not_found};
+use crate::routes::market::{DepthQuery, optional_viewer, query_u64, sku_not_found};
+use crate::routes::pagination::QueryParamSource;
 use crate::state::AppState;
 
+use super::super::tape::TapeQuery;
 use super::list::{cheapest_asks_by_sku, summary_for};
 use super::order_profile_response;
+
+#[derive(Debug, Deserialize)]
+pub struct CandlesQuery {
+    #[serde(default)]
+    pub bucket_ticks: Option<String>,
+    #[serde(default)]
+    pub cursor: Option<String>,
+    #[serde(default)]
+    pub interval: Option<String>,
+    #[serde(default)]
+    pub limit: Option<String>,
+    #[serde(default)]
+    pub rollup_ticks: Option<String>,
+}
+
+impl QueryParamSource for CandlesQuery {
+    fn query_param(&self, key: &str) -> Option<&str> {
+        match key {
+            "bucket_ticks" => self.bucket_ticks.as_deref(),
+            "cursor" => self.cursor.as_deref(),
+            "interval" => self.interval.as_deref(),
+            "limit" => self.limit.as_deref(),
+            "rollup_ticks" => self.rollup_ticks.as_deref(),
+            _ => None,
+        }
+    }
+}
 
 /// `GET /api/market/items/{sku}` — full item detail with variants, stats and
 /// recent public prints.
@@ -154,7 +183,7 @@ pub async fn item_book(
     State(state): State<AppState>,
     headers: HeaderMap,
     Path(sku_id): Path<String>,
-    Query(query): Query<BTreeMap<String, String>>,
+    ApiQuery(query): ApiQuery<DepthQuery>,
 ) -> Result<Json<OrderBookResponse>, ApiError> {
     if state.catalog_lookup().sku(&sku_id).is_none() {
         return Err(sku_not_found(&sku_id));
@@ -195,7 +224,7 @@ pub async fn item_book(
 pub async fn item_trades(
     State(state): State<AppState>,
     Path(sku_id): Path<String>,
-    Query(query): Query<BTreeMap<String, String>>,
+    ApiQuery(query): ApiQuery<TapeQuery>,
 ) -> Result<Json<TapeResponse>, ApiError> {
     if state.catalog_lookup().sku(&sku_id).is_none() {
         return Err(sku_not_found(&sku_id));
@@ -226,7 +255,7 @@ pub async fn item_trades(
 pub async fn item_candles(
     State(state): State<AppState>,
     Path(sku_id): Path<String>,
-    Query(query): Query<BTreeMap<String, String>>,
+    ApiQuery(query): ApiQuery<CandlesQuery>,
 ) -> Result<Json<CandlesResponse>, ApiError> {
     if state.catalog_lookup().sku(&sku_id).is_none() {
         return Err(sku_not_found(&sku_id));
@@ -236,8 +265,9 @@ pub async fn item_candles(
         return Err(sku_not_found(&sku_id));
     }
     let interval_raw = query
-        .get("interval")
-        .map(|value| value.trim())
+        .interval
+        .as_deref()
+        .map(str::trim)
         .filter(|value| !value.is_empty())
         .unwrap_or("5m");
     let interval = CandleInterval::parse(interval_raw)
@@ -316,7 +346,7 @@ pub async fn item_candles(
     }))
 }
 
-fn parse_candle_cursor(query: &BTreeMap<String, String>) -> Result<Option<u64>, ApiError> {
+fn parse_candle_cursor(query: &CandlesQuery) -> Result<Option<u64>, ApiError> {
     let Some(raw) = crate::routes::pagination::parse_cursor(
         query,
         "cursor",
@@ -335,11 +365,8 @@ fn parse_candle_cursor(query: &BTreeMap<String, String>) -> Result<Option<u64>, 
         .map_err(|_| ApiError::bad_request("invalid_request", "invalid cursor"))
 }
 
-fn parse_rollup_param(
-    query: &BTreeMap<String, String>,
-    key: &str,
-) -> Result<Option<u64>, ApiError> {
-    let Some(raw) = query.get(key).map(|value| value.trim()) else {
+fn parse_rollup_param(raw: Option<&str>, key: &str) -> Result<Option<u64>, ApiError> {
+    let Some(raw) = raw.map(str::trim) else {
         return Ok(None);
     };
     if raw.is_empty() {
@@ -357,9 +384,9 @@ fn parse_rollup_param(
     Ok(Some(value))
 }
 
-fn parse_rollup_ticks(query: &BTreeMap<String, String>) -> Result<u64, ApiError> {
-    let bucket = parse_rollup_param(query, "bucket_ticks")?;
-    let rollup = parse_rollup_param(query, "rollup_ticks")?;
+fn parse_rollup_ticks(query: &CandlesQuery) -> Result<u64, ApiError> {
+    let bucket = parse_rollup_param(query.bucket_ticks.as_deref(), "bucket_ticks")?;
+    let rollup = parse_rollup_param(query.rollup_ticks.as_deref(), "rollup_ticks")?;
     if let (Some(bucket), Some(rollup)) = (bucket, rollup)
         && bucket != rollup
     {

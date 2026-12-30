@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use std::sync::PoisonError;
 
 use axum::Json;
-use axum::extract::{Query, State};
+use axum::extract::State;
 use axum::http::HeaderMap;
 use axum::response::{IntoResponse, Response};
 use domain::catalog::Sku;
@@ -14,17 +14,104 @@ use engine::market::{Order, OrderSide};
 use engine::valuation::{TopOfBookSnapshot, mul_div_sat};
 use engine::vault::{sku_bulk_purchasable, sku_is_floatless_unique};
 use engine::world::World;
+use serde::Deserialize;
 
 use crate::catalog_index::CatalogIndex;
 use crate::dto::market::{MarketItemSummary, MarketItemsResponse};
 use crate::error::ApiError;
+use crate::extract::ApiQuery;
 use crate::float_view::FloatViewFields;
 use crate::http_cache::{CacheMeta, EtagBuilder, not_modified, with_cache_headers};
 use crate::routes::market::{optional_viewer, query_bool, query_i64};
 use crate::routes::pagination::{
-    MAX_FILTER_QUERY_BYTES, encode_offset_cursor, parse_filter_query, parse_page_request,
+    MAX_FILTER_QUERY_BYTES, QueryParamSource, encode_offset_cursor, parse_filter_query,
+    parse_page_request,
 };
 use crate::state::{AppState, MarketListCoreRow};
+
+#[derive(Debug, Deserialize)]
+pub struct MarketListQuery {
+    #[serde(default)]
+    pub category: Option<String>,
+    #[serde(default)]
+    pub collection: Option<String>,
+    #[serde(default)]
+    pub cursor: Option<String>,
+    #[serde(default)]
+    pub edition: Option<String>,
+    #[serde(default)]
+    pub effect: Option<String>,
+    #[serde(default)]
+    pub float_max_micro: Option<String>,
+    #[serde(default)]
+    pub float_min_micro: Option<String>,
+    #[serde(default)]
+    pub has_ask: Option<String>,
+    #[serde(default)]
+    pub limit: Option<String>,
+    #[serde(default)]
+    pub only_discounted: Option<String>,
+    #[serde(default)]
+    pub only_listed: Option<String>,
+    #[serde(default)]
+    pub only_with_orders: Option<String>,
+    #[serde(default)]
+    pub page: Option<String>,
+    #[serde(default)]
+    pub per_page: Option<String>,
+    #[serde(default)]
+    pub price_max_cents: Option<String>,
+    #[serde(default)]
+    pub price_min_cents: Option<String>,
+    #[serde(default)]
+    pub rarity: Option<String>,
+    #[serde(default)]
+    pub search: Option<String>,
+    #[serde(default)]
+    pub sort: Option<String>,
+    #[serde(default)]
+    pub sticker_effect: Option<String>,
+    #[serde(default)]
+    pub sticker_type: Option<String>,
+    #[serde(default)]
+    pub team: Option<String>,
+    #[serde(default)]
+    pub tournament: Option<String>,
+    #[serde(default)]
+    pub wear: Option<String>,
+}
+
+impl QueryParamSource for MarketListQuery {
+    fn query_param(&self, key: &str) -> Option<&str> {
+        match key {
+            "category" => self.category.as_deref(),
+            "collection" => self.collection.as_deref(),
+            "cursor" => self.cursor.as_deref(),
+            "edition" => self.edition.as_deref(),
+            "effect" => self.effect.as_deref(),
+            "float_max_micro" => self.float_max_micro.as_deref(),
+            "float_min_micro" => self.float_min_micro.as_deref(),
+            "has_ask" => self.has_ask.as_deref(),
+            "limit" => self.limit.as_deref(),
+            "only_discounted" => self.only_discounted.as_deref(),
+            "only_listed" => self.only_listed.as_deref(),
+            "only_with_orders" => self.only_with_orders.as_deref(),
+            "page" => self.page.as_deref(),
+            "per_page" => self.per_page.as_deref(),
+            "price_max_cents" => self.price_max_cents.as_deref(),
+            "price_min_cents" => self.price_min_cents.as_deref(),
+            "rarity" => self.rarity.as_deref(),
+            "search" => self.search.as_deref(),
+            "sort" => self.sort.as_deref(),
+            "sticker_effect" => self.sticker_effect.as_deref(),
+            "sticker_type" => self.sticker_type.as_deref(),
+            "team" => self.team.as_deref(),
+            "tournament" => self.tournament.as_deref(),
+            "wear" => self.wear.as_deref(),
+            _ => None,
+        }
+    }
+}
 
 /// Precomputes the cheapest open ask order per SKU in one pass over the book.
 /// `summary_for` then derives card previews from this map instead of rescanning
@@ -237,11 +324,8 @@ fn normalize_taxonomy_value(raw: &str) -> Option<String> {
     (!out.is_empty()).then_some(out)
 }
 
-fn taxonomy_filter(
-    query: &BTreeMap<String, String>,
-    key: &str,
-) -> Result<Option<String>, ApiError> {
-    if !query.contains_key(key) {
+fn taxonomy_filter(query: &MarketListQuery, key: &str) -> Result<Option<String>, ApiError> {
+    if query.query_param(key).is_none() {
         return Ok(None);
     }
     let bounded = parse_filter_query(query, key, MAX_FILTER_QUERY_BYTES)?;
@@ -253,9 +337,10 @@ fn taxonomy_filter(
     ))
 }
 
-fn parse_list_filters(query: &BTreeMap<String, String>) -> Result<MarketListFilters, ApiError> {
+fn parse_list_filters(query: &MarketListQuery) -> Result<MarketListFilters, ApiError> {
     let sort = query
-        .get("sort")
+        .sort
+        .as_deref()
         .map(|value| value.trim().to_ascii_lowercase())
         .filter(|value| !value.is_empty())
         .unwrap_or_else(|| "best_price".to_string());
@@ -552,7 +637,7 @@ pub(crate) fn newest_listed_by_sku(world: &World) -> BTreeMap<&str, i64> {
 pub(crate) async fn list_items(
     State(state): State<AppState>,
     headers: HeaderMap,
-    Query(query): Query<BTreeMap<String, String>>,
+    ApiQuery(query): ApiQuery<MarketListQuery>,
 ) -> Result<Response, ApiError> {
     let filters = parse_list_filters(&query)?;
     let world = state.world.lock().await;
