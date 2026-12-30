@@ -2,6 +2,7 @@
 //! read-model caches. Kept transport-neutral so later refactor batches can
 //! extract it into its own crate.
 
+pub mod error;
 pub mod events;
 pub mod mutations;
 pub mod persist;
@@ -9,6 +10,7 @@ pub mod read_models;
 pub mod state;
 pub mod types;
 
+pub use error::RuntimeError;
 pub use persist::TickPersistControl;
 pub use read_models::ProjectionSnapshot;
 pub use state::RuntimeState;

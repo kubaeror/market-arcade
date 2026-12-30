@@ -9,6 +9,7 @@
 //! `session_active` adds an `active_profile` field next to `code`/`message`.
 
 mod mapping;
+mod runtime;
 
 use std::collections::BTreeMap;
 

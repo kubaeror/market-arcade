@@ -9,6 +9,7 @@ use engine::vault::CheckoutChange;
 use serde_json::{Value, json};
 
 use super::{ApiError, ErrorBody, ErrorEnvelope};
+use crate::runtime::error::RuntimeError;
 
 fn expected_extra(fields: &[(&str, Value)]) -> BTreeMap<String, Value> {
     fields
@@ -556,4 +557,40 @@ fn domain_errors_preserve_engine_codes_statuses_and_messages() {
         assert_eq!(api.envelope.error.message, "Internal server error");
         assert!(!api.envelope.error.message.contains("secret"));
     }
+}
+
+fn assert_runtime_mapping(err: RuntimeError, status: StatusCode, code: &str, message: &str) {
+    let api = ApiError::from(err);
+    assert_eq!(api.status(), status);
+    assert_eq!(api.envelope.error.code, code);
+    assert_eq!(api.envelope.error.message, message);
+    assert!(api.envelope.error.extra.is_empty());
+}
+
+#[test]
+fn runtime_errors_preserve_existing_statuses_codes_and_messages() {
+    assert_runtime_mapping(
+        RuntimeError::persistence("disk full"),
+        StatusCode::INTERNAL_SERVER_ERROR,
+        "internal_error",
+        "Internal server error",
+    );
+    assert_runtime_mapping(
+        RuntimeError::internal("serialization failed"),
+        StatusCode::INTERNAL_SERVER_ERROR,
+        "internal_error",
+        "Internal server error",
+    );
+    assert_runtime_mapping(
+        RuntimeError::writer_lock_lost(),
+        StatusCode::SERVICE_UNAVAILABLE,
+        "writer_lock_lost",
+        "This API instance no longer holds the PostgreSQL writer lock; restart it after confirming no other API writer is running",
+    );
+    assert_runtime_mapping(
+        RuntimeError::idempotency_key_reused(),
+        StatusCode::CONFLICT,
+        "idempotency_key_reused",
+        "X-Idempotency-Key was already used with a different request body",
+    );
 }
