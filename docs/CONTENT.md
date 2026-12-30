@@ -481,7 +481,7 @@ optional P1/P2 surfaces stay disabled.
   EV/RTP is never modified), `min_ev_edge_bps` 500. When `enabled=false`
   legacy unboxer/craft/armory/games bot behavior runs unchanged with no
   `BotsState.game_demand` budgets/metrics serialized. When enabled, the
-  shared deterministic demand planner (`sim/bots/venues/games.rs`) routes
+  shared deterministic demand planner (`sim/bots/venues/games/`) routes
   containers/trade-ups/stickers/Armory/Games through the real engine paths
   with per-archetype propensities (unboxer/alchemist, casual, collector, whale,
   flipper, sniper, market-maker, analyst) multiplied by EV/price edge
