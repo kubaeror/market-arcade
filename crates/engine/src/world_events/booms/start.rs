@@ -446,7 +446,7 @@ mod tests {
     fn borrowed_boom_candidate_pool_matches_legacy_sorted_pool() {
         let (catalog, content) = crate::test_support::load_curated_catalog_and_content();
         let config = content.config.clone();
-        let world = initialize_new_world(&catalog, &content, &config, 730, 1_700_006_400_000)
+        let mut world = initialize_new_world(&catalog, &content, &config, 730, 1_700_006_400_000)
             .expect("world");
         let categories: Vec<String> = world
             .catalog
@@ -495,16 +495,34 @@ mod tests {
                 Vec::new(),
             ),
         ];
-        for (template, collections) in cases {
+        for (template, collections) in &cases {
             let new_candidates: Vec<String> = world
-                .boom_target_candidates(&template, &collections)
+                .boom_target_candidates(template, collections)
                 .into_iter()
                 .map(str::to_string)
                 .collect();
-            let legacy = legacy_boom_target_candidates(&world, &template, &collections);
+            let legacy = legacy_boom_target_candidates(&world, template, collections);
             assert_eq!(
                 new_candidates, legacy,
                 "candidate pool mismatch for template {}",
+                template.id
+            );
+        }
+        let mut no_index_catalog = (*world.catalog).clone();
+        no_index_catalog.category_skus.clear();
+        no_index_catalog.collection_skus.clear();
+        world.catalog = std::sync::Arc::new(no_index_catalog);
+        assert!(world.catalog.category_skus.is_empty() && world.catalog.collection_skus.is_empty());
+        for (template, collections) in &cases {
+            let new_candidates: Vec<String> = world
+                .boom_target_candidates(template, collections)
+                .into_iter()
+                .map(str::to_string)
+                .collect();
+            let legacy = legacy_boom_target_candidates(&world, template, collections);
+            assert_eq!(
+                new_candidates, legacy,
+                "no-index candidate pool mismatch for template {}",
                 template.id
             );
         }

@@ -964,6 +964,247 @@ mod tests {
         }
     }
 
+    #[allow(clippy::too_many_lines)]
+    fn legacy_form_factions_reference(
+        world: &World,
+        now_ms: i64,
+    ) -> (Vec<FactionRecord>, bool, bool) {
+        let defs = World::faction_defs();
+        let old: BTreeMap<String, FactionRecord> = world
+            .leagues
+            .narratives
+            .factions
+            .iter()
+            .map(|faction| (faction.id.clone(), faction.clone()))
+            .collect();
+        let mut factions: Vec<FactionRecord> = defs
+            .into_iter()
+            .take(MAX_FACTIONS)
+            .map(|(id, name, kind, motto, alignment)| {
+                let created_at_ms = old
+                    .get(id)
+                    .map_or(now_ms, |existing| existing.created_at_ms);
+                FactionRecord {
+                    id: id.to_string(),
+                    name: name.to_string(),
+                    kind: kind.to_string(),
+                    motto: motto.to_string(),
+                    alignment_traits: alignment.iter().map(|value| (*value).to_string()).collect(),
+                    member_ids: Vec::new(),
+                    archived_member_ids: Vec::new(),
+                    leader_id: None,
+                    created_at_ms,
+                    updated_at_ms: now_ms,
+                }
+            })
+            .collect();
+        let faction_index: BTreeMap<String, usize> = factions
+            .iter()
+            .enumerate()
+            .map(|(index, faction)| (faction.id.clone(), index))
+            .collect();
+        let mut assigned: BTreeMap<String, String> = old
+            .iter()
+            .flat_map(|(faction_id, record)| {
+                record
+                    .member_ids
+                    .iter()
+                    .chain(record.archived_member_ids.iter())
+                    .map(move |member| (member.clone(), faction_id.clone()))
+            })
+            .collect();
+        let active: Vec<_> = {
+            let mut values: Vec<_> = world
+                .bots
+                .bots
+                .values()
+                .filter(|bot| bot.is_active())
+                .collect();
+            values.sort_by(|a, b| a.id.cmp(&b.id));
+            values
+        };
+        let mut saw_tie = false;
+        let mut saw_capacity_skip = false;
+        for bot in active {
+            if let Some(parent) = bot.parent_firm_id.as_deref()
+                && let Some(parent_faction) = assigned.get(parent)
+                && bot
+                    .id
+                    .bytes()
+                    .fold(0_u64, |acc, byte| acc.wrapping_add(u64::from(byte)))
+                    % 4
+                    != 0
+                && let Some(index) = faction_index.get(parent_faction).copied()
+                && factions[index].member_ids.len() < MAX_FACTION_MEMBERS
+            {
+                factions[index].member_ids.push(bot.id.clone());
+                assigned.insert(bot.id.clone(), parent_faction.clone());
+                continue;
+            }
+            let mut scored: Vec<(i64, String)> = factions
+                .iter()
+                .map(|faction| {
+                    let score = world.score_faction_for_bot(
+                        &bot.id,
+                        &bot.strategy_style,
+                        &bot.strategy_traits,
+                        &bot.archetype,
+                        &faction.alignment_traits,
+                    );
+                    let ownership_bonus = if assigned
+                        .get(bot.parent_firm_id.as_deref().unwrap_or(""))
+                        .is_some_and(|parent_faction| parent_faction == &faction.id)
+                    {
+                        25
+                    } else {
+                        0
+                    };
+                    (score.saturating_add(ownership_bonus), faction.id.clone())
+                })
+                .collect();
+            scored.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
+            if scored.windows(2).any(|pair| pair[0].0 == pair[1].0) {
+                saw_tie = true;
+            }
+            for (_, faction_id) in scored {
+                if let Some(index) = faction_index.get(&faction_id).copied() {
+                    if factions[index].member_ids.len() >= MAX_FACTION_MEMBERS {
+                        saw_capacity_skip = true;
+                        continue;
+                    }
+                    factions[index].member_ids.push(bot.id.clone());
+                    assigned.insert(bot.id.clone(), faction_id);
+                    break;
+                }
+            }
+        }
+        let former_ids: BTreeSet<String> = world.bots.former_agents.keys().cloned().collect();
+        for faction in &mut factions {
+            let previous: Vec<String> = old.get(&faction.id).map_or_default(|record| {
+                record
+                    .member_ids
+                    .iter()
+                    .chain(record.archived_member_ids.iter())
+                    .cloned()
+                    .collect()
+            });
+            for member in previous {
+                if former_ids.contains(&member) && !faction.archived_member_ids.contains(&member) {
+                    bounded_push(
+                        &mut faction.archived_member_ids,
+                        member,
+                        MAX_FACTION_ARCHIVED_MEMBERS,
+                    );
+                }
+            }
+            if faction
+                .leader_id
+                .as_ref()
+                .is_none_or(|leader| !faction.member_ids.contains(leader))
+            {
+                faction.leader_id = faction.member_ids.first().cloned();
+            }
+        }
+        factions.retain(|faction| {
+            !faction.member_ids.is_empty() || !faction.archived_member_ids.is_empty()
+        });
+        for faction in &mut factions {
+            faction.member_ids.sort();
+            faction.member_ids.dedup();
+            faction.archived_member_ids.sort();
+            faction.archived_member_ids.dedup();
+        }
+        factions.sort_by(|a, b| a.id.cmp(&b.id));
+        (factions, saw_tie, saw_capacity_skip)
+    }
+
+    #[test]
+    fn form_factions_matches_legacy_sorted_selection_with_capacity_and_ties() {
+        let mut world = test_world();
+        let now_ms = T0 + 86_400_000;
+        world.bots.bots.clear();
+        world.bots.former_agents.clear();
+        world.leagues.narratives.factions = vec![FactionRecord {
+            id: "faction_foundry".to_string(),
+            member_ids: vec!["parent_owner".to_string()],
+            ..FactionRecord::default()
+        }];
+        let owner_id = (0..10_000)
+            .map(|index| format!("firm_owner_{index:04}"))
+            .find(|id| {
+                id.bytes()
+                    .fold(0_u64, |acc, byte| acc.wrapping_add(u64::from(byte)))
+                    % 4
+                    == 0
+            })
+            .expect("ownership test firm id");
+        world.bots.bots.insert(
+            owner_id.clone(),
+            BotFirm {
+                id: owner_id,
+                status: "active".to_string(),
+                parent_firm_id: Some("parent_owner".to_string()),
+                strategy_style: "value".to_string(),
+                archetype: "collector_fund".to_string(),
+                ..BotFirm::default()
+            },
+        );
+        for index in 0..70 {
+            let id = format!("firm_cap_{index:03}");
+            world.bots.bots.insert(
+                id.clone(),
+                BotFirm {
+                    id,
+                    status: "active".to_string(),
+                    strategy_style: "liquidity".to_string(),
+                    strategy_traits: vec!["liquidity".to_string()],
+                    archetype: "market_maker".to_string(),
+                    ..BotFirm::default()
+                },
+            );
+        }
+        let defs = World::faction_defs();
+        let tie_id = (0..10_000)
+            .map(|index| format!("firm_tie_{index:04}"))
+            .find(|id| {
+                let mut scores: Vec<i64> = defs
+                    .iter()
+                    .map(|(_, _, _, _, alignment)| {
+                        let alignment: Vec<String> =
+                            alignment.iter().map(|value| (*value).to_string()).collect();
+                        world.score_faction_for_bot(id, "", &[], "", &alignment)
+                    })
+                    .collect();
+                scores.sort_unstable_by(|a, b| b.cmp(a));
+                scores[0] == scores[1]
+            })
+            .expect("tie test firm id");
+        world.bots.bots.insert(
+            tie_id.clone(),
+            BotFirm {
+                id: tie_id,
+                status: "active".to_string(),
+                ..BotFirm::default()
+            },
+        );
+
+        let actual = world.form_factions(now_ms);
+        let (expected, saw_tie, saw_capacity_skip) = legacy_form_factions_reference(&world, now_ms);
+        assert!(saw_tie, "test must exercise a faction score tie");
+        assert!(
+            saw_capacity_skip,
+            "test must exercise a full-capacity faction skip"
+        );
+        assert_eq!(
+            actual
+                .iter()
+                .find(|faction| faction.id == "faction_obsidian")
+                .map(|faction| faction.member_ids.len()),
+            Some(MAX_FACTION_MEMBERS)
+        );
+        assert_eq!(actual, expected);
+    }
+
     #[test]
     fn legacy_former_tape_stats_match_rival_public_tape_stats() {
         let mut world = test_world();

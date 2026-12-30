@@ -637,15 +637,15 @@ impl World {
                 }
             }
         }
-        let existing_counts: FastHashMap<&str, usize> = {
-            let mut counts: FastHashMap<&str, usize> = FastHashMap::default();
-            for delivery in &self.world_events.signals.deliveries {
-                *counts.entry(delivery.firm_id.as_str()).or_insert(0) += 1;
-            }
-            counts
-        };
         let mut accepted = Vec::new();
         if !new_deliveries.is_empty() {
+            let existing_counts: FastHashMap<&str, usize> = {
+                let mut counts: FastHashMap<&str, usize> = FastHashMap::default();
+                for delivery in &self.world_events.signals.deliveries {
+                    *counts.entry(delivery.firm_id.as_str()).or_insert(0) += 1;
+                }
+                counts
+            };
             // Per-recipient attention queue bound before insertion: prefer higher
             // attention, then stronger signal, then earlier delivery.
             new_deliveries.sort_unstable_by(|a, b| {
@@ -675,7 +675,6 @@ impl World {
                 accepted.push(delivery);
             }
         }
-        drop(existing_counts);
         let created_now = u64::try_from(accepted.len()).unwrap_or(0);
         if !accepted.is_empty() || self.world_events.signals.deliveries.len() > pending_cap {
             self.world_events.signals.deliveries.extend(accepted);

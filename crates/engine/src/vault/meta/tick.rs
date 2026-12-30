@@ -246,12 +246,11 @@ impl crate::world::World {
 mod tests {
     use super::*;
     use crate::test_support::load_curated_catalog_and_content;
-    use crate::util::FastHashSet;
     use crate::world::initialize_new_world;
 
     #[test]
     #[allow(clippy::too_many_lines)]
-    fn lazy_composite_matches_dirty_key_precompute() {
+    fn lazy_composite_tick_matches_eager_reference_state() {
         let (catalog, content) = load_curated_catalog_and_content();
         let mut world =
             initialize_new_world(&catalog, &content, &content.config, 730, 1_700_006_400_000)
@@ -301,92 +300,23 @@ mod tests {
         if let Some(key) = world.vault.meta.weapon_bps.keys().next().cloned() {
             world.vault.meta.weapon_bps.insert(key, 13_000);
         }
-        let meta = &world.vault.meta;
-        let dirty_categories: FastHashSet<&str> = meta
-            .category_bps
-            .iter()
-            .filter(|(_, value)| **value != NEUTRAL_BPS)
-            .map(|(key, _)| key.as_str())
-            .collect();
-        let dirty_collections: FastHashSet<&str> = meta
-            .collection_bps
-            .iter()
-            .filter(|(_, value)| **value != NEUTRAL_BPS)
-            .map(|(key, _)| key.as_str())
-            .collect();
-        let dirty_families: FastHashSet<&str> = meta
-            .family_bps
-            .iter()
-            .filter(|(_, value)| **value != NEUTRAL_BPS)
-            .map(|(key, _)| key.as_str())
-            .collect();
-        let dirty_weapons: FastHashSet<&str> = meta
-            .weapon_bps
-            .iter()
-            .filter(|(_, value)| **value != NEUTRAL_BPS)
-            .map(|(key, _)| key.as_str())
-            .collect();
-        let mut old: std::collections::HashMap<&str, (i64, String)> =
-            std::collections::HashMap::new();
-        for sku in world.vault.skus.keys() {
-            let Some(meta_sku) = world.catalog.sku(sku) else {
-                continue;
-            };
+        let previous_states = world.vault.skus.clone();
+        assert!(!previous_states.is_empty());
+        let sku_count = previous_states.len();
+        world.update_vault_meta_tick(42);
+        assert_eq!(world.vault.meta.last_tick_index, 42);
+        assert_eq!(world.vault.skus.len(), sku_count);
+
+        // Eager reference: compute a composite for every base once from the
+        // post-reversion meta maps, then derive each SKU's expected state from
+        // its pre-tick demand/target snapshot.
+        let mut eager_composites: BTreeMap<String, i64> = BTreeMap::new();
+        for meta_sku in world.catalog.skus.values() {
             let base_id = meta_sku.base_id.as_str();
-            if old.contains_key(base_id) {
+            if eager_composites.contains_key(base_id) {
                 continue;
             }
-            let base_meta = world.catalog.base(base_id);
-            let dirty = if let Some(base) = base_meta {
-                (!dirty_categories.is_empty() && dirty_categories.contains(base.category.as_str()))
-                    || (!dirty_collections.is_empty()
-                        && base
-                            .collection
-                            .as_deref()
-                            .is_some_and(|collection| dirty_collections.contains(collection)))
-                    || dirty_families.contains(base_id)
-                    || (!dirty_weapons.is_empty()
-                        && base
-                            .weapon
-                            .as_deref()
-                            .is_some_and(|weapon| dirty_weapons.contains(weapon)))
-            } else {
-                (!dirty_categories.is_empty()
-                    && dirty_categories.contains(meta_sku.category.as_str()))
-                    || (!dirty_collections.is_empty()
-                        && meta_sku
-                            .collection
-                            .as_deref()
-                            .is_some_and(|collection| dirty_collections.contains(collection)))
-                    || dirty_families.contains(base_id)
-            };
-            let composite = if dirty {
-                if let Some(base) = base_meta {
-                    composite_popularity_bps(
-                        meta,
-                        &base.category,
-                        base.collection.as_deref(),
-                        base_id,
-                        base.weapon.as_deref(),
-                    )
-                } else {
-                    composite_popularity_bps(
-                        meta,
-                        &meta_sku.category,
-                        meta_sku.collection.as_deref(),
-                        base_id,
-                        None,
-                    )
-                }
-            } else {
-                NEUTRAL_BPS
-            };
-            old.insert(base_id, (composite, sku.clone()));
-        }
-        assert!(!old.is_empty());
-        for (base_id, (old_value, sku)) in old {
-            let meta_sku = world.catalog.sku(&sku).expect("meta sku");
-            let direct = if let Some(base) = world.catalog.base(base_id) {
+            let composite = if let Some(base) = world.catalog.base(base_id) {
                 composite_popularity_bps(
                     &world.vault.meta,
                     &base.category,
@@ -403,11 +333,68 @@ mod tests {
                     None,
                 )
             };
-            assert_eq!(old_value, direct, "composite mismatch for base {base_id}");
+            eager_composites.insert(base_id.to_string(), composite);
         }
-        let sku_count = world.vault.skus.len();
-        world.update_vault_meta_tick(42);
-        assert_eq!(world.vault.meta.last_tick_index, 42);
-        assert_eq!(world.vault.skus.len(), sku_count);
+        assert!(
+            eager_composites
+                .values()
+                .any(|composite| *composite != NEUTRAL_BPS)
+        );
+        let cutoff = world
+            .world_time_ms
+            .saturating_sub(crate::vault::intake::DAY_MS);
+        let configured = &world.rules.vault.intake.base_target_units;
+        let ctx = MetaTickContext {
+            cutoff,
+            base_high: configured.get("high").copied().unwrap_or(6).max(1),
+            base_medium: configured.get("medium").copied().unwrap_or(6).max(1),
+            base_low: configured.get("low").copied().unwrap_or(6).max(1),
+            supply_tiers: world
+                .vault_virtual_stock_enabled()
+                .then_some(&world.market.supply_tiers),
+            seed: world.seed,
+            vault_rules: &world.rules.vault,
+        };
+        let mut changed = 0usize;
+        for (sku, old_state) in &previous_states {
+            let Some(meta_sku) = world.catalog.sku(sku) else {
+                continue;
+            };
+            let base_id = meta_sku.base_id.as_str();
+            let composite = eager_composites
+                .get(base_id)
+                .copied()
+                .unwrap_or(NEUTRAL_BPS);
+            let seed_price = world
+                .market
+                .seeds
+                .get(sku)
+                .map(|seed| seed.seed_price_cents.max(1));
+            let market_state = world.market.skus.get(sku);
+            let (expected_demand, expected_target) = next_sku_meta(
+                sku,
+                old_state,
+                meta_sku,
+                seed_price,
+                market_state,
+                composite,
+                &ctx,
+            );
+            let state = world.vault.skus.get(sku).expect("sku state after tick");
+            assert_eq!(
+                state.demand_bps, expected_demand,
+                "demand mismatch for {sku}"
+            );
+            assert_eq!(
+                state.target_units_micro, expected_target,
+                "target mismatch for {sku}"
+            );
+            if state.demand_bps != old_state.demand_bps
+                || state.target_units_micro != old_state.target_units_micro
+            {
+                changed += 1;
+            }
+        }
+        assert!(changed > 0, "tick must update at least one SKU state");
     }
 }

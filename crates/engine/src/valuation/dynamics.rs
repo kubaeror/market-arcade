@@ -1080,7 +1080,7 @@ mod origin_cache_tests {
     fn derived_baseline_context_matches_derived_market_state_for_untouched_skus() {
         let (catalog, content) = crate::test_support::load_curated_catalog_and_content();
         let config = content.config.clone();
-        for speed in [1_u64, 5] {
+        for speed in [1_u64, 5, 1_000] {
             let mut world = crate::world::initialize_new_world(
                 &catalog,
                 &content,
@@ -1091,9 +1091,6 @@ mod origin_cache_tests {
             .expect("world");
             world.speed = speed;
             world.advance_ticks(5);
-            let derived_baseline = DerivedBaselineContext::for_world(&world);
-            let tick_ms = world.rules.tick_ms.max(1);
-            let tick = u64::try_from(world.world_time_ms.div_euclid(tick_ms)).unwrap_or(0);
             let mut sample = Vec::new();
             let mut tiers = std::collections::BTreeSet::new();
             for sku in world.market.seeds.keys() {
@@ -1106,42 +1103,64 @@ mod origin_cache_tests {
                 }
             }
             assert!(!sample.is_empty());
-            for sku in &sample {
-                let seed = world.market.require_seed(sku).expect("seed");
-                let supply_tier = world.market.supply_tiers.get(sku).copied();
-                for pressure_bps in [-400, 0, 700] {
-                    for event_shock_bps in [-150, 0, 250] {
-                        let inputs = DerivedMarketInputs {
-                            world_seed: world.seed,
-                            sku,
-                            seed_price_cents: seed.seed_price_cents,
-                            liquidity_tier: seed.liquidity_tier.as_str(),
-                            supply_tier,
-                            tick,
-                            tick_ms,
-                            world_time_ms: world.world_time_ms,
-                            created_at_ms: world.created_at_ms,
-                            speed_phase_ms: world.effective_dynamics_phase_ms(),
-                            active_speed: world.market_active_speed(),
-                            config: &world.rules.simulation.volatility,
-                            min_price_cents: world.rules.valuation.reference.min_price_cents,
-                            touched: None,
-                            pressure_bps,
-                            event_shock_bps,
-                        };
-                        let expected = derived_market_state(&inputs).fvm_cents;
-                        let actual = derived_baseline.untouched_fvm_cents(
-                            sku,
-                            seed.seed_price_cents,
-                            seed.liquidity_tier.as_str(),
-                            supply_tier,
-                            pressure_bps,
-                            event_shock_bps,
-                        );
-                        assert_eq!(
-                            actual, expected,
-                            "context mismatch speed={speed} sku={sku} pressure={pressure_bps} shock={event_shock_bps}"
-                        );
+            for extreme_config in [false, true] {
+                world.rules.simulation.volatility = config.simulation.volatility.clone();
+                if extreme_config {
+                    let volatility = &mut world.rules.simulation.volatility;
+                    volatility.collar_min_bps = 9_999;
+                    volatility.collar_max_bps = 10_001;
+                    volatility.daily_drift_max_bps = 10_000;
+                    volatility.event_shock_max_bps = 50_000;
+                    volatility.max_tick_move_bps = 5_000;
+                }
+                for phase_ms in [0, 1, FAST_BUCKET_MS - 1, FAST_BUCKET_MS, FAST_BUCKET_MS * 3] {
+                    world.market.dynamics_speed_time_ms = phase_ms;
+                    world.world_time_ms = world.created_at_ms.saturating_add(phase_ms);
+                    let derived_baseline = DerivedBaselineContext::for_world(&world);
+                    let tick_ms = world.rules.tick_ms.max(1);
+                    let tick = u64::try_from(world.world_time_ms.div_euclid(tick_ms)).unwrap_or(0);
+                    for sku in &sample {
+                        let seed = world.market.require_seed(sku).expect("seed");
+                        let supply_tier = world.market.supply_tiers.get(sku).copied();
+                        for pressure_bps in [-1_000_000, -400, 0, 700, 1_000_000] {
+                            for event_shock_bps in [-1_000_000, -150, 0, 250, 1_000_000] {
+                                let inputs = DerivedMarketInputs {
+                                    world_seed: world.seed,
+                                    sku,
+                                    seed_price_cents: seed.seed_price_cents,
+                                    liquidity_tier: seed.liquidity_tier.as_str(),
+                                    supply_tier,
+                                    tick,
+                                    tick_ms,
+                                    world_time_ms: world.world_time_ms,
+                                    created_at_ms: world.created_at_ms,
+                                    speed_phase_ms: world.effective_dynamics_phase_ms(),
+                                    active_speed: world.market_active_speed(),
+                                    config: &world.rules.simulation.volatility,
+                                    min_price_cents: world
+                                        .rules
+                                        .valuation
+                                        .reference
+                                        .min_price_cents,
+                                    touched: None,
+                                    pressure_bps,
+                                    event_shock_bps,
+                                };
+                                let expected = derived_market_state(&inputs).fvm_cents;
+                                let actual = derived_baseline.untouched_fvm_cents(
+                                    sku,
+                                    seed.seed_price_cents,
+                                    seed.liquidity_tier.as_str(),
+                                    supply_tier,
+                                    pressure_bps,
+                                    event_shock_bps,
+                                );
+                                assert_eq!(
+                                    actual, expected,
+                                    "context mismatch speed={speed} extreme={extreme_config} phase={phase_ms} sku={sku} pressure={pressure_bps} shock={event_shock_bps}"
+                                );
+                            }
+                        }
                     }
                 }
             }

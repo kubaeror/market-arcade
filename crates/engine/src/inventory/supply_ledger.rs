@@ -2225,7 +2225,7 @@ impl std::hash::Hasher for SelectedSkuHasher {
     }
 
     fn write(&mut self, bytes: &[u8]) {
-        let mut hash = 0xCBF2_9CE4_8422_2325u64 ^ u64::try_from(bytes.len()).unwrap_or(0);
+        let mut hash = self.0 ^ 0xCBF2_9CE4_8422_2325u64 ^ u64::try_from(bytes.len()).unwrap_or(0);
         let (chunks, remainder) = bytes.as_chunks::<8>();
         for chunk in chunks {
             let word = u64::from_le_bytes(*chunk);
@@ -2371,6 +2371,120 @@ mod overlay_tests {
                     );
                 }
             }
+        }
+    }
+
+    #[test]
+    fn selected_sku_hasher_mixes_prior_write_state() {
+        use std::hash::Hasher;
+        let mut first = SelectedSkuHasher::default();
+        first.write(b"alpha");
+        first.write(b"beta");
+        let mut second = SelectedSkuHasher::default();
+        second.write(b"gamma");
+        second.write(b"beta");
+        assert_ne!(first.finish(), second.finish());
+        assert_ne!(first.finish(), {
+            let mut third = SelectedSkuHasher::default();
+            third.write(b"alpha");
+            third.write_usize(7);
+            third.finish()
+        });
+        assert_ne!(
+            {
+                let mut fourth = SelectedSkuHasher::default();
+                fourth.write(b"alpha");
+                fourth.write_usize(7);
+                fourth.finish()
+            },
+            {
+                let mut fifth = SelectedSkuHasher::default();
+                fifth.write(b"gamma");
+                fifth.write_usize(7);
+                fifth.finish()
+            }
+        );
+    }
+
+    #[test]
+    fn selected_float_views_match_per_sku_views_with_duplicates_and_zero_flags() {
+        let (catalog, content) = crate::test_support::load_curated_catalog_and_content();
+        let mut world = crate::world::initialize_new_world(
+            &catalog,
+            &content,
+            &content.config,
+            730,
+            1_700_006_400_000,
+        )
+        .expect("world");
+        let mut ledger = base_ledger();
+        ledger.skus.insert(
+            "unit_sku_a".to_string(),
+            SkuSupply {
+                minted_units: 10,
+                player_units: 10,
+                ..SkuSupply::default()
+            },
+        );
+        ledger.skus.insert(
+            "unit_sku_b".to_string(),
+            SkuSupply {
+                minted_units: 4,
+                player_units: 3,
+                house_units: 1,
+                ..SkuSupply::default()
+            },
+        );
+        world.supply_ledger = ledger.into();
+        let now_ms = world.world_time_ms;
+        let unlock_at_ms = now_ms.saturating_add(60_000);
+        world.inventory.stacks.insert(
+            "stk_unit_test".to_string(),
+            crate::inventory::ItemStack {
+                id: "stk_unit_test".to_string(),
+                owner_id: "p_unit_test".to_string(),
+                sku: "unit_sku_a".to_string(),
+                qty: 3,
+                cost_basis_total_cents: 0,
+                acquired_at_ms: now_ms,
+                unlock_at_ms: Some(unlock_at_ms),
+                lock_kind: Some(domain::enums::LockKind::Purchase),
+                lock_scope: domain::enums::LockScope::Both,
+                source: "test".to_string(),
+                origin_source: "test".to_string(),
+                locker_id: None,
+                collateral_id: Some("coll_unit_test".to_string()),
+                promo_purchase: false,
+            },
+        );
+        let requested = [
+            "unit_sku_a",
+            "unit_sku_b",
+            "unit_sku_a",
+            "missing_unit_sku",
+            "unit_sku_b",
+        ];
+        let skus: Vec<String> = requested.iter().map(|sku| (*sku).to_string()).collect();
+        let bulk = world.supply_float_views_for_skus(&skus);
+        assert_eq!(bulk.len(), 3);
+        assert!(bulk.contains_key("missing_unit_sku"));
+        let flags = world.supply_storage_flag_map();
+        let (escrow, lock, collateral) = flags.get("unit_sku_a").copied().unwrap_or((0, 0, 0));
+        assert_eq!((escrow, lock, collateral), (0, 3, 3));
+        assert_eq!(flags.get("unit_sku_b").copied(), None);
+        assert_eq!(flags.get("missing_unit_sku").copied(), None);
+        for sku in ["unit_sku_a", "unit_sku_b", "missing_unit_sku"] {
+            let (escrow, lock, collateral) = flags.get(sku).copied().unwrap_or((0, 0, 0));
+            let expected = world.supply_float_view(sku);
+            assert_eq!(
+                expected,
+                world.supply_float_view_with_flags(sku, escrow, lock, collateral)
+            );
+            assert_eq!(
+                bulk.get(sku),
+                Some(&expected),
+                "bulk view mismatch for {sku}"
+            );
         }
     }
 }

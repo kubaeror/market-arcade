@@ -1598,7 +1598,7 @@ impl World {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::sim::bots::BotFirm;
+    use crate::sim::bots::{AgentStatus, BotFirm, FormerAgent, FrozenAgentMarker};
     use crate::world::{World, initialize_new_world};
     use crate::world_events::content::FirmProfile;
 
@@ -1668,10 +1668,42 @@ mod tests {
             name: "Content Firm".to_string(),
             ..FirmProfile::default()
         });
+        for (former_id, name) in [("former_named", " Former Firm "), ("former_blank", "   ")] {
+            let former = FormerAgent::from_bot(
+                &BotFirm {
+                    id: former_id.to_string(),
+                    actor_id: format!("actor_{former_id}"),
+                    name: name.to_string(),
+                    status: "former".to_string(),
+                    ..BotFirm::default()
+                },
+                AgentStatus::Former,
+                T0,
+            );
+            world.bots.former_agents.insert(former.id.clone(), former);
+        }
+        for (frozen_id, name) in [("frozen_named", " Frozen Firm "), ("frozen_blank", "   ")] {
+            world.bots.frozen_agents.insert(
+                frozen_id.to_string(),
+                FrozenAgentMarker {
+                    id: frozen_id.to_string(),
+                    actor_id: format!("actor_{frozen_id}"),
+                    name: name.to_string(),
+                    status: AgentStatus::Retired,
+                    is_analyst: false,
+                    archived_at_ms: T0,
+                },
+            );
+        }
         for firm_id in [
             "firm_named",
             "firm_blank",
             "content_firm",
+            "former_named",
+            "former_blank",
+            " frozen_named ",
+            "frozen_named",
+            "frozen_blank",
             "missing_firm",
             " missing_firm ",
             "",

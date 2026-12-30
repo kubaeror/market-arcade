@@ -214,7 +214,6 @@ impl crate::world::World {
         }
         let supply_shocks = coalesce_supply_shock_entries(supply_shock_entries);
         let (evicted, survivors) = self.plan_supply_shocks(&supply_shocks);
-        drop(supply_shocks);
         self.apply_supply_shock_plan(evicted, survivors);
         let day = u64::try_from(tick_end_ms.div_euclid(86_400_000)).unwrap_or(0);
         let tick_ms = self.rules.tick_ms.max(1);
@@ -838,6 +837,35 @@ mod tests {
                 .into_iter()
                 .map(|(sku, shock)| (sku.to_string(), shock))
                 .collect::<Vec<_>>()
+        );
+    }
+
+    #[test]
+    fn coalesce_supply_shock_entries_saturates_overflow_like_ordered_map() {
+        let entries: Vec<(&str, i64)> = vec![
+            ("overflow_up", i64::MAX),
+            ("overflow_down", i64::MIN),
+            ("overflow_up", 100),
+            ("overflow_down", -100),
+            ("mixed", 40),
+            ("mixed", i64::MAX),
+            ("mixed", 25),
+        ];
+        let coalesced = coalesce_supply_shock_entries(entries.clone());
+        let mut expected_map: BTreeMap<&str, i64> = BTreeMap::new();
+        for (sku, shock) in entries {
+            let entry = expected_map.entry(sku).or_insert(0);
+            *entry = entry.saturating_add(shock);
+        }
+        let expected: Vec<(&str, i64)> = expected_map.into_iter().collect();
+        assert_eq!(coalesced, expected);
+        assert_eq!(
+            coalesced,
+            vec![
+                ("mixed", i64::MAX),
+                ("overflow_down", i64::MIN),
+                ("overflow_up", i64::MAX),
+            ]
         );
     }
 
