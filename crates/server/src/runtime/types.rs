@@ -2,13 +2,57 @@
 
 use std::sync::Arc;
 
+use engine::world::World;
 use persistence::StoredWorld;
+use serde::Serialize;
 use serde_json::Value;
 use tokio::sync::{Mutex, watch};
 use tokio::task::JoinHandle;
 
 use crate::runtime::error::RuntimeError;
 use crate::snapshot::PreparedSnapshot;
+
+/// Public summary of the single active session.
+#[derive(Debug, Clone, Serialize)]
+pub struct SessionInfo {
+    /// Session id bound to the signed cookie.
+    pub session_id: String,
+    /// Playing profile id.
+    pub profile_id: String,
+    /// Playing profile display name.
+    pub profile_name: String,
+    /// Current online speed multiplier.
+    pub speed: u64,
+    /// Real UTC session start timestamp in milliseconds.
+    pub started_at_ms: i64,
+    /// Real UTC last heartbeat timestamp in milliseconds.
+    pub last_heartbeat_ms: i64,
+    /// Placeholder catch-up flag (Task 11 fills real catch-up).
+    pub catching_up: bool,
+    /// Profile actions recorded during this session.
+    #[serde(default)]
+    pub action_count: u64,
+}
+
+/// Builds the public session summary, if a session is active.
+#[must_use]
+pub fn session_info(world: &World) -> Option<SessionInfo> {
+    let session = world.active_session.as_ref()?;
+    let profile_name = world.profile(&session.profile_id).map_or_else(
+        || session.profile_id.clone(),
+        |profile| profile.name.clone(),
+    );
+    Some(SessionInfo {
+        session_id: session.id.clone(),
+        profile_id: session.profile_id.clone(),
+        profile_name,
+        speed: session.speed,
+        started_at_ms: session.started_at_ms,
+        last_heartbeat_ms: session.last_heartbeat_ms,
+        catching_up: session.catching_up,
+        action_count: session.action_count,
+    })
+}
 
 /// Stored chunked catch-up task handle keyed by owning session token.
 pub type CatchupTaskSlot = Arc<Mutex<Option<(String, JoinHandle<()>)>>>;

@@ -4,27 +4,7 @@ use serde::{Deserialize, Serialize};
 
 use super::ProfileSummary;
 
-/// Public summary of the single active session.
-#[derive(Debug, Clone, Serialize)]
-pub struct SessionInfo {
-    /// Session id bound to the signed cookie.
-    pub session_id: String,
-    /// Playing profile id.
-    pub profile_id: String,
-    /// Playing profile display name.
-    pub profile_name: String,
-    /// Current online speed multiplier.
-    pub speed: u64,
-    /// Real UTC session start timestamp in milliseconds.
-    pub started_at_ms: i64,
-    /// Real UTC last heartbeat timestamp in milliseconds.
-    pub last_heartbeat_ms: i64,
-    /// Placeholder catch-up flag (Task 11 fills real catch-up).
-    pub catching_up: bool,
-    /// Profile actions recorded during this session.
-    #[serde(default)]
-    pub action_count: u64,
-}
+pub use crate::runtime::types::SessionInfo;
 
 /// Offline catch-up summary returned on session select.
 #[derive(Debug, Clone, Copy, Serialize)]
