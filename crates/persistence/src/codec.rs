@@ -2,10 +2,11 @@
 //!
 //! The generic `V730SNAP` envelope implementation (constants, zstd
 //! compression, CRC-32/FNV-1a, header/bounds validation, raw `Value`
-//! encode/decode) lives in the pure `snapshot-codec` crate. This module keeps
+//! encode/decode) lives in the pure `snapshot-codec` crate. The World-aware
+//! snapshot wrappers moved to `engine::snapshot` in B4-3a; this module keeps
 //! the legacy persistence public API paths/signatures/error types and passes
 //! the engine schema bounds so existing callers and stored snapshots behave
-//! identically until the World bridge moves in B4-3/B4-4.
+//! identically until B4-3b/B4-4 migrate callers and make persistence opaque.
 //!
 //! # Envelope format (format version 1)
 //!
@@ -25,7 +26,8 @@
 //! | 48 | 4 | CRC-32 (IEEE) checksum of the compressed payload |
 //! | 52 | N | zstd-compressed canonical JSON payload |
 
-use engine::world::{OLDEST_SUPPORTED_SCHEMA_VERSION, WORLD_SCHEMA_VERSION, World};
+use engine::snapshot::SnapshotError;
+use engine::world::World;
 use serde_json::Value;
 use snapshot_codec::SchemaBounds;
 
@@ -38,9 +40,9 @@ pub use snapshot_codec::{
 use crate::error::StoreError;
 
 /// Engine schema bounds supplied to the generic snapshot-codec until bounds
-/// ownership moves to engine/runtime/persistence constructors in B4-3/B4-4.
+/// ownership moves to runtime/persistence constructors in B4-3b/B4-4.
 pub(crate) fn schema_bounds() -> SchemaBounds {
-    SchemaBounds::new(OLDEST_SUPPORTED_SCHEMA_VERSION, WORLD_SCHEMA_VERSION)
+    engine::snapshot::engine_schema_bounds()
 }
 
 /// Parses and validates an envelope header (including schema range, lengths
@@ -115,11 +117,7 @@ pub fn encode_snapshot_value(value: &Value) -> Result<Vec<u8>, StoreError> {
 /// Returns [`StoreError::InvalidSnapshot`] when the world cannot be serialized
 /// or a structured codec error when the envelope cannot be built.
 pub fn encode_world_snapshot(world: &World) -> Result<Vec<u8>, StoreError> {
-    let bytes = crate::canonical::canonical_world_bytes(world)
-        .map_err(|err| StoreError::InvalidSnapshot(err.to_string()))?;
-    let (encoded, _) =
-        encode_canonical_envelope_with_hash(&bytes, world.schema_version, world.revision)?;
-    Ok(encoded)
+    engine::snapshot::encode_world_snapshot(world).map_err(world_snapshot_error)
 }
 
 /// Decodes an envelope into its raw snapshot JSON value without applying
@@ -141,6 +139,13 @@ pub fn decode_snapshot_value(bytes: &[u8]) -> Result<Value, StoreError> {
 /// Returns a structured codec error for corrupt/malformed envelopes or
 /// [`StoreError::InvalidSnapshot`] when the payload is not a valid world.
 pub fn decode_world_snapshot(bytes: &[u8]) -> Result<World, StoreError> {
-    let value = decode_snapshot_value(bytes)?;
-    World::from_snapshot_value(value).map_err(|err| StoreError::InvalidSnapshot(err.to_string()))
+    engine::snapshot::decode_world_snapshot(bytes).map_err(world_snapshot_error)
+}
+
+fn world_snapshot_error(err: SnapshotError) -> StoreError {
+    match err {
+        SnapshotError::Codec(err) => StoreError::SnapshotCodec(err),
+        SnapshotError::Canonical(err) => StoreError::InvalidSnapshot(err.to_string()),
+        SnapshotError::InvalidSnapshot(message) => StoreError::InvalidSnapshot(message),
+    }
 }
