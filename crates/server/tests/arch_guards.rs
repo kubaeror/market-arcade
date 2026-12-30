@@ -211,12 +211,41 @@ fn crate_dependency_directions_are_enforced() {
         "engine",
         &["persistence", "server", "importer", "axum", "sqlx", "tokio"],
     );
-    // `engine` is a known persistence debt tracked for B4 and stays allowed.
-    assert_dependency_direction("persistence", &["server", "importer", "axum"]);
+    assert_dependency_direction(
+        "persistence",
+        &["engine", "domain", "server", "importer", "axum"],
+    );
     assert_dependency_direction("server", &["importer"]);
     assert_dependency_direction(
         "runtime",
         &["axum", "tower-http", "sqlx", "server", "importer"],
+    );
+}
+
+#[test]
+fn persistence_dependency_direction_catches_all_dependency_sections() {
+    let manifest = r#"
+[package]
+name = "persistence"
+
+[dependencies]
+serde.workspace = true
+
+[dev-dependencies]
+engine = { path = "../engine" }
+
+[build-dependencies]
+domain = { path = "../domain" }
+
+[target.'cfg(unix)'.dependencies]
+engine = { path = "../engine" }
+
+[target.'cfg(unix)'.dev-dependencies.serde]
+version = "1"
+"#;
+    assert_eq!(
+        check_forbidden_dependencies(manifest, &["engine", "domain"]),
+        vec!["engine".to_string(), "domain".to_string()]
     );
 }
 
@@ -1181,6 +1210,94 @@ fn persistence_production_is_world_free() {
     assert!(
         violations.is_empty(),
         "persistence production code must stay engine-state-free (World/WorldDelta/engine::world):\n{violations:#?}"
+    );
+}
+
+#[test]
+fn persistence_production_has_no_engine_or_domain_references() {
+    let sources = load_crate_sources("persistence");
+    let mut violations = BTreeMap::new();
+    for (path, source) in &sources {
+        let production = production_source_without_tests(source);
+        let mut counts = BTreeMap::new();
+        for token in ["engine::", "domain::"] {
+            let count = production.matches(token).count();
+            if count > 0 {
+                counts.insert(token.to_string(), count);
+            }
+        }
+        if !counts.is_empty() {
+            violations.insert(path.clone(), counts);
+        }
+    }
+    assert!(
+        violations.is_empty(),
+        "persistence production code must not reference engine/domain crates:\n{violations:#?}"
+    );
+}
+
+#[test]
+fn persistence_integration_tests_have_no_engine_or_domain_references() {
+    let tests_root = repo_root().join("crates/persistence/tests");
+    let mut sources = BTreeMap::new();
+    collect_rs_files(&tests_root, &tests_root, &mut sources);
+    assert!(
+        !sources.is_empty(),
+        "persistence tests directory {} yielded no Rust files",
+        tests_root.display()
+    );
+    let mut violations = BTreeMap::new();
+    for (path, source) in &sources {
+        let masked = mask_comments_and_literals(source);
+        let mut counts = BTreeMap::new();
+        for token in ["engine::", "domain::"] {
+            let count = masked.matches(token).count();
+            if count > 0 {
+                counts.insert(token.to_string(), count);
+            }
+        }
+        if !counts.is_empty() {
+            violations.insert(path.clone(), counts);
+        }
+    }
+    assert!(
+        violations.is_empty(),
+        "persistence tests must not reference engine/domain crates:\n{violations:#?}"
+    );
+}
+
+#[test]
+fn persistence_lib_does_not_reexport_sqlx() {
+    let lib_path = repo_root().join("crates/persistence/src/lib.rs");
+    let source = fs::read_to_string(&lib_path).expect("read persistence lib.rs");
+    let masked = mask_comments_and_literals(&source);
+    assert!(
+        !masked.contains("pub use sqlx"),
+        "persistence/src/lib.rs must not re-export sqlx"
+    );
+}
+
+#[test]
+fn no_workspace_crate_imports_persistence_sqlx() {
+    let crates_root = repo_root().join("crates");
+    let mut sources = BTreeMap::new();
+    collect_rs_files(&crates_root, &crates_root, &mut sources);
+    assert!(
+        !sources.is_empty(),
+        "crates directory {} yielded no Rust files",
+        crates_root.display()
+    );
+    let mut violations = BTreeMap::new();
+    for (path, source) in &sources {
+        let masked = mask_comments_and_literals(source);
+        let count = masked.matches("persistence::sqlx").count();
+        if count > 0 {
+            violations.insert(path.clone(), count);
+        }
+    }
+    assert!(
+        violations.is_empty(),
+        "workspace crates must not import persistence::sqlx:\n{violations:#?}"
     );
 }
 
