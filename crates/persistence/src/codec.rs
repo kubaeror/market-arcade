@@ -2,11 +2,12 @@
 //!
 //! The generic `V730SNAP` envelope implementation (constants, zstd
 //! compression, CRC-32/FNV-1a, header/bounds validation, raw `Value`
-//! encode/decode) lives in the pure `snapshot-codec` crate. The World-aware
-//! snapshot wrappers moved to `engine::snapshot` in B4-3a; this module keeps
-//! the legacy persistence public API paths/signatures/error types and passes
-//! the engine schema bounds so existing callers and stored snapshots behave
-//! identically until B4-3b/B4-4 migrate callers and make persistence opaque.
+//! encode/decode) lives in the pure `snapshot-codec` crate. Persistence is
+//! engine-state-free: it stores and returns raw envelope bytes/values and
+//! delegates engine-aware snapshot encoding/decoding to `engine::snapshot`
+//! through the runtime bridge. Schema bounds are temporarily supplied by
+//! `engine::snapshot::engine_schema_bounds()` until B4-4 moves bounds ownership
+//! to persistence/runtime constructors.
 //!
 //! # Envelope format (format version 1)
 //!
@@ -26,8 +27,6 @@
 //! | 48 | 4 | CRC-32 (IEEE) checksum of the compressed payload |
 //! | 52 | N | zstd-compressed canonical JSON payload |
 
-use engine::snapshot::SnapshotError;
-use engine::world::World;
 use serde_json::Value;
 use snapshot_codec::SchemaBounds;
 
@@ -79,25 +78,6 @@ pub(crate) fn encode_snapshot_envelope(
     snapshot_codec::encode_snapshot_envelope(value, schema_bounds()).map_err(StoreError::from)
 }
 
-pub(crate) fn encode_canonical_envelope(
-    uncompressed: &[u8],
-    fingerprint: u64,
-    schema_version: u32,
-    revision: u64,
-) -> Result<(Vec<u8>, SnapshotEnvelopeMeta), StoreError> {
-    snapshot_codec::encode_canonical_envelope(uncompressed, fingerprint, schema_version, revision)
-        .map_err(StoreError::from)
-}
-
-pub(crate) fn encode_canonical_envelope_with_hash(
-    uncompressed: &[u8],
-    schema_version: u32,
-    revision: u64,
-) -> Result<(Vec<u8>, SnapshotEnvelopeMeta), StoreError> {
-    snapshot_codec::encode_canonical_envelope_with_hash(uncompressed, schema_version, revision)
-        .map_err(StoreError::from)
-}
-
 /// Encodes a snapshot JSON value into the deterministic compressed envelope.
 ///
 /// # Errors
@@ -109,17 +89,6 @@ pub fn encode_snapshot_value(value: &Value) -> Result<Vec<u8>, StoreError> {
     snapshot_codec::encode_snapshot_value(value, schema_bounds()).map_err(StoreError::from)
 }
 
-/// Encodes an engine [`World`] snapshot through the direct canonical JSON
-/// encoder, overlapping FNV fingerprinting with zstd compression.
-///
-/// # Errors
-///
-/// Returns [`StoreError::InvalidSnapshot`] when the world cannot be serialized
-/// or a structured codec error when the envelope cannot be built.
-pub fn encode_world_snapshot(world: &World) -> Result<Vec<u8>, StoreError> {
-    engine::snapshot::encode_world_snapshot(world).map_err(world_snapshot_error)
-}
-
 /// Decodes an envelope into its raw snapshot JSON value without applying
 /// engine schema migrations.
 ///
@@ -129,23 +98,4 @@ pub fn encode_world_snapshot(world: &World) -> Result<Vec<u8>, StoreError> {
 /// truncated, unknown or inconsistent envelopes.
 pub fn decode_snapshot_value(bytes: &[u8]) -> Result<Value, StoreError> {
     snapshot_codec::decode_snapshot_value(bytes, schema_bounds()).map_err(StoreError::from)
-}
-
-/// Decodes an envelope into an engine [`World`], applying ordered schema
-/// migrations and intrinsic invariant validation.
-///
-/// # Errors
-///
-/// Returns a structured codec error for corrupt/malformed envelopes or
-/// [`StoreError::InvalidSnapshot`] when the payload is not a valid world.
-pub fn decode_world_snapshot(bytes: &[u8]) -> Result<World, StoreError> {
-    engine::snapshot::decode_world_snapshot(bytes).map_err(world_snapshot_error)
-}
-
-fn world_snapshot_error(err: SnapshotError) -> StoreError {
-    match err {
-        SnapshotError::Codec(err) => StoreError::SnapshotCodec(err),
-        SnapshotError::Canonical(err) => StoreError::InvalidSnapshot(err.to_string()),
-        SnapshotError::InvalidSnapshot(message) => StoreError::InvalidSnapshot(message),
-    }
 }

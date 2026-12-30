@@ -3,16 +3,11 @@
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use engine::world::World;
 use serde_json::Value;
 use tokio::sync::Mutex;
 
-use crate::canonical::{CanonicalJson, canonical_world_bytes};
-use crate::codec::{
-    CodecError, decode_snapshot_value, decode_world_snapshot, encode_canonical_envelope,
-    encode_canonical_envelope_with_hash, encode_snapshot_envelope, inspect_snapshot,
-};
-use crate::delta::{StoredDelta, apply_delta_to_value, inspect_delta};
+use crate::codec::{CodecError, decode_snapshot_value, encode_snapshot_envelope, inspect_snapshot};
+use crate::delta::{StoredDelta, apply_delta_value, decode_delta_envelope, inspect_delta};
 use crate::error::StoreError;
 use crate::writer_lock::WriterGuard;
 
@@ -77,89 +72,6 @@ impl StoredWorld {
         })
     }
 
-    /// Builds a stored snapshot directly from an engine [`World`] using the
-    /// direct canonical JSON encoder (no intermediate [`Value`] tree).
-    ///
-    /// # Errors
-    ///
-    /// Returns [`StoreError::InvalidSnapshot`] when serialization fails or a
-    /// structured codec error when the envelope cannot be encoded.
-    pub fn from_world(world: &World, saved_at_ms: i64) -> Result<Self, StoreError> {
-        Self::from_world_canonical(world, saved_at_ms)
-    }
-
-    /// Builds a stored snapshot from precomputed canonical world JSON bytes
-    /// and fingerprint, avoiding a second serialization pass.
-    ///
-    /// Precondition: `canonical` must have been produced from `world`'s current
-    /// snapshot state (for example by [`crate::canonical_world_snapshot`]).
-    /// This constructor does not re-encode or verify that `canonical` matches
-    /// `world`; use [`Self::from_world`] or [`Self::from_world_canonical`] when
-    /// the bytes are not already trusted. The envelope header uses
-    /// `world.schema_version` and `world.revision`.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`StoreError::InvalidSnapshot`] when the revision is non-positive
-    /// or a structured codec error when the envelope cannot be encoded.
-    pub fn from_world_canonical_json(
-        world: &World,
-        canonical: &CanonicalJson,
-        saved_at_ms: i64,
-    ) -> Result<Self, StoreError> {
-        if world.revision == 0 {
-            return Err(StoreError::InvalidSnapshot(
-                "snapshot has no positive integer revision".into(),
-            ));
-        }
-        let (encoded, meta) = encode_canonical_envelope(
-            &canonical.bytes,
-            canonical.fingerprint,
-            world.schema_version,
-            world.revision,
-        )?;
-        Ok(Self {
-            revision: world.revision,
-            saved_at_ms,
-            state: encoded,
-            format_version: meta.format_version,
-            codec: meta.codec,
-            schema_version: meta.schema_version,
-            uncompressed_bytes: meta.uncompressed_len,
-            fingerprint: meta.fingerprint,
-            checksum: meta.checksum,
-        })
-    }
-
-    /// Builds a stored snapshot directly from canonical world JSON.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`StoreError::InvalidSnapshot`] when serialization fails or a
-    /// structured codec error when the envelope cannot be encoded.
-    pub fn from_world_canonical(world: &World, saved_at_ms: i64) -> Result<Self, StoreError> {
-        if world.revision == 0 {
-            return Err(StoreError::InvalidSnapshot(
-                "snapshot has no positive integer revision".into(),
-            ));
-        }
-        let bytes = canonical_world_bytes(world)
-            .map_err(|err| StoreError::InvalidSnapshot(err.to_string()))?;
-        let (encoded, meta) =
-            encode_canonical_envelope_with_hash(&bytes, world.schema_version, world.revision)?;
-        Ok(Self {
-            revision: world.revision,
-            saved_at_ms,
-            state: encoded,
-            format_version: meta.format_version,
-            codec: meta.codec,
-            schema_version: meta.schema_version,
-            uncompressed_bytes: meta.uncompressed_len,
-            fingerprint: meta.fingerprint,
-            checksum: meta.checksum,
-        })
-    }
-
     /// Rebuilds a stored snapshot from persisted envelope bytes, validating
     /// header format/codec/schema/size/length/checksum metadata.
     ///
@@ -189,17 +101,6 @@ impl StoredWorld {
     /// Returns a structured codec error when the envelope/payload is corrupt.
     pub fn decoded_value(&self) -> Result<Value, StoreError> {
         decode_snapshot_value(&self.state)
-    }
-
-    /// Decodes this snapshot into a hydrated [`World`] with ordered schema
-    /// migrations and invariant validation applied.
-    ///
-    /// # Errors
-    ///
-    /// Returns a structured codec error or [`StoreError::InvalidSnapshot`]
-    /// when the payload is not a valid world.
-    pub fn decoded_world(&self) -> Result<World, StoreError> {
-        decode_world_snapshot(&self.state)
     }
 
     /// Compressed stored payload bytes (including envelope header).
@@ -335,14 +236,14 @@ impl MemoryStoreState {
                 }
                 .into());
             }
-            let delta = row.decoded_delta()?;
+            let delta = decode_delta_envelope(&row.state)?;
             if delta.base_revision != revision {
                 return Err(StoreError::Journal(format!(
                     "journal chain gap: expected base revision {revision}, row {} has base {}",
                     delta.revision, delta.base_revision
                 )));
             }
-            apply_delta_to_value(&mut value, &delta)?;
+            apply_delta_value(&mut value, &delta)?;
             let row_schema = value.get("schema_version").and_then(Value::as_u64);
             if row_schema != Some(u64::from(base.schema_version)) {
                 return Err(CodecError::SchemaMismatch {
@@ -519,15 +420,21 @@ impl WorldStore for MemoryWorldStore {
 
 #[cfg(test)]
 mod tests {
+    use std::collections::BTreeMap;
+
     use serde_json::json;
+    use snapshot_codec::{RawDelta, encode_delta_envelope};
 
     use super::{MemoryWorldStore, StoredDelta, StoredWorld, WorldStore};
     use crate::codec::CodecError;
     use crate::error::StoreError;
 
+    const SCHEMA_VERSION: u32 = 2;
+    const OLDEST_SCHEMA_VERSION: u32 = 1;
+
     fn snapshot(revision: u64) -> StoredWorld {
         StoredWorld::from_world_value(
-            json!({ "schema_version": engine::world::WORLD_SCHEMA_VERSION, "revision": revision }),
+            json!({ "schema_version": SCHEMA_VERSION, "revision": revision }),
             1000,
         )
         .unwrap()
@@ -563,13 +470,13 @@ mod tests {
     async fn checkpoint_save_allows_equal_revision_without_weakening_save() {
         let store = MemoryWorldStore::new();
         let first = StoredWorld::from_world_value(
-            json!({ "schema_version": engine::world::WORLD_SCHEMA_VERSION, "revision": 5, "progress": 1 }),
+            json!({ "schema_version": SCHEMA_VERSION, "revision": 5, "progress": 1 }),
             1000,
         )
         .unwrap();
         store.save(first).await.unwrap();
         let checkpoint = StoredWorld::from_world_value(
-            json!({ "schema_version": engine::world::WORLD_SCHEMA_VERSION, "revision": 5, "progress": 2 }),
+            json!({ "schema_version": SCHEMA_VERSION, "revision": 5, "progress": 2 }),
             1000,
         )
         .unwrap();
@@ -607,25 +514,26 @@ mod tests {
         value: i64,
         schema_version: u32,
     ) -> StoredDelta {
-        let mut sets = std::collections::BTreeMap::new();
+        let mut sets = BTreeMap::new();
         sets.insert("revision".to_string(), json!(revision));
         sets.insert("value".to_string(), json!(value));
-        let delta = engine::world::WorldDelta {
+        let delta = RawDelta {
             base_revision: base,
             revision,
             sets,
             removes: Vec::new(),
         };
-        StoredDelta::from_world_delta(
-            &delta,
-            schema_version,
+        let (state, _) = encode_delta_envelope(&delta, schema_version).expect("encode raw delta");
+        StoredDelta::from_encoded(
+            state,
             1_000 + i64::try_from(revision).unwrap_or(i64::MAX),
+            Some(schema_version),
         )
-        .unwrap()
+        .expect("stored delta")
     }
 
     fn journal_delta(base: u64, revision: u64, value: i64) -> StoredDelta {
-        journal_delta_with_schema(base, revision, value, engine::world::WORLD_SCHEMA_VERSION)
+        journal_delta_with_schema(base, revision, value, SCHEMA_VERSION)
     }
 
     #[tokio::test]
@@ -634,7 +542,7 @@ mod tests {
         assert!(store.supports_journal());
         let base = StoredWorld::from_world_value(
             json!({
-                "schema_version": engine::world::WORLD_SCHEMA_VERSION,
+                "schema_version": SCHEMA_VERSION,
                 "revision": 1,
                 "value": 1
             }),
@@ -669,7 +577,7 @@ mod tests {
         let stale_save = store
             .save(
                 StoredWorld::from_world_value(
-                    json!({"schema_version": engine::world::WORLD_SCHEMA_VERSION, "revision": 3}),
+                    json!({"schema_version": SCHEMA_VERSION, "revision": 3}),
                     1000,
                 )
                 .unwrap(),
@@ -685,7 +593,7 @@ mod tests {
         ));
         let checkpoint = StoredWorld::from_world_value(
             json!({
-                "schema_version": engine::world::WORLD_SCHEMA_VERSION,
+                "schema_version": SCHEMA_VERSION,
                 "revision": 3,
                 "value": 3
             }),
@@ -700,7 +608,7 @@ mod tests {
         assert_eq!(store.load_journal().await.unwrap().len(), 1);
         let replacement = StoredWorld::from_world_value(
             json!({
-                "schema_version": engine::world::WORLD_SCHEMA_VERSION,
+                "schema_version": SCHEMA_VERSION,
                 "revision": 1,
                 "value": 99
             }),
@@ -732,7 +640,7 @@ mod tests {
         let store = MemoryWorldStore::new();
         let base = StoredWorld::from_world_value(
             json!({
-                "schema_version": engine::world::WORLD_SCHEMA_VERSION,
+                "schema_version": SCHEMA_VERSION,
                 "revision": 1,
                 "value": 1
             }),
@@ -772,8 +680,8 @@ mod tests {
 
     #[tokio::test]
     async fn mixed_schema_journal_chain_rejected_on_append_and_materialize() {
-        let current = engine::world::WORLD_SCHEMA_VERSION;
-        let other = engine::world::OLDEST_SUPPORTED_SCHEMA_VERSION;
+        let current = SCHEMA_VERSION;
+        let other = OLDEST_SCHEMA_VERSION;
         assert_ne!(current, other, "test needs two supported schema versions");
         let store = MemoryWorldStore::new();
         store.save(snapshot(1)).await.unwrap();

@@ -1139,6 +1139,51 @@ fn server_production_sources_have_no_direct_persistence_imports() {
     );
 }
 
+fn count_standalone_identifier(source: &str, identifier: &str) -> usize {
+    let bytes = source.as_bytes();
+    let is_ident = |byte: u8| byte.is_ascii_alphanumeric() || byte == b'_';
+    let mut count = 0_usize;
+    let mut offset = 0_usize;
+    while let Some(found) = source[offset..].find(identifier) {
+        let start = offset + found;
+        let end = start + identifier.len();
+        let before_ok = start == 0 || !is_ident(bytes[start - 1]);
+        let after_ok = end == bytes.len() || !is_ident(bytes[end]);
+        if before_ok && after_ok {
+            count += 1;
+        }
+        offset = end;
+    }
+    count
+}
+
+#[test]
+fn persistence_production_is_world_free() {
+    let sources = load_crate_sources("persistence");
+    let mut violations = BTreeMap::new();
+    for (path, source) in &sources {
+        let production = production_source_without_tests(source);
+        let mut counts = BTreeMap::new();
+        let engine_world = production.matches("engine::world").count();
+        if engine_world > 0 {
+            counts.insert("engine::world".to_string(), engine_world);
+        }
+        for token in ["World", "WorldDelta"] {
+            let count = count_standalone_identifier(&production, token);
+            if count > 0 {
+                counts.insert(token.to_string(), count);
+            }
+        }
+        if !counts.is_empty() {
+            violations.insert(path.clone(), counts);
+        }
+    }
+    assert!(
+        violations.is_empty(),
+        "persistence production code must stay engine-state-free (World/WorldDelta/engine::world):\n{violations:#?}"
+    );
+}
+
 #[test]
 fn cfg_test_stripper_handles_attributes_fields_and_functions() {
     let source = r"

@@ -2,10 +2,10 @@
 //!
 //! The generic `V730DLTA` envelope, zstd/CRC/FNV framing, schema validation
 //! and raw JSON patch/apply implementation live in the pure `snapshot-codec`
-//! crate; WorldDelta adaptation, codec wrappers and raw patch application
-//! moved to `engine::snapshot` in B4-3a. This module keeps the legacy
-//! persistence API (`StoredDelta`, error classification) until B4-3b/B4-4
-//! migrate callers and make persistence opaque.
+//! crate; engine delta adaptation, codec wrappers and raw patch application
+//! moved to `engine::snapshot` in B4-3a. Persistence keeps the engine-free
+//! envelope row (`StoredDelta`) and raw journal decode/apply helpers used by
+//! store replay; engine-aware conversion lives in `runtime::snapshot`.
 //!
 //! | Offset | Size | Field |
 //! | ---: | ---: | --- |
@@ -20,10 +20,10 @@
 //! | 40 | 8 | compressed payload length |
 //! | 48 | 8 | FNV-1a 64-bit fingerprint of uncompressed payload |
 //! | 56 | 4 | CRC-32 checksum of compressed payload |
-//! | 60 | N | zstd-compressed canonical JSON `WorldDelta` |
+//! | 60 | N | zstd-compressed canonical JSON delta payload |
 
-use engine::world::WorldDelta;
 use serde_json::Value;
+use snapshot_codec::RawDelta;
 
 pub use snapshot_codec::{DELTA_FORMAT_VERSION, DELTA_HEADER_LEN, DELTA_MAGIC, DeltaEnvelopeMeta};
 
@@ -52,30 +52,6 @@ pub struct StoredDelta {
 }
 
 impl StoredDelta {
-    /// Encodes a `WorldDelta` into a deterministic compressed journal row.
-    ///
-    /// # Errors
-    ///
-    /// Returns a structured codec/serialization error when the delta cannot be
-    /// serialized or exceeds envelope bounds.
-    pub fn from_world_delta(
-        delta: &WorldDelta,
-        schema_version: u32,
-        saved_at_ms: i64,
-    ) -> Result<Self, StoreError> {
-        let (state, meta) = engine::snapshot::encode_world_delta(delta, schema_version)?;
-        Ok(Self {
-            base_revision: delta.base_revision,
-            revision: delta.revision,
-            state,
-            saved_at_ms,
-            schema_version,
-            uncompressed_bytes: meta.uncompressed_len,
-            fingerprint: meta.fingerprint,
-            checksum: meta.checksum,
-        })
-    }
-
     /// Rebuilds a journal row from persisted envelope bytes, validating the
     /// header format/codec/schema/size/checksum.
     ///
@@ -114,16 +90,6 @@ impl StoredDelta {
     pub fn stored_bytes(&self) -> u64 {
         u64::try_from(self.state.len()).unwrap_or(u64::MAX)
     }
-
-    /// Decodes and validates the contained [`WorldDelta`].
-    ///
-    /// # Errors
-    ///
-    /// Returns a structured codec error when the envelope/payload is corrupt
-    /// or its embedded revisions disagree with the header.
-    pub fn decoded_delta(&self) -> Result<WorldDelta, StoreError> {
-        decode_delta_envelope(&self.state)
-    }
 }
 
 /// Parses and validates a delta envelope header without decompressing.
@@ -135,25 +101,26 @@ pub fn inspect_delta(bytes: &[u8]) -> Result<DeltaEnvelopeMeta, StoreError> {
     snapshot_codec::inspect_delta(bytes, schema_bounds()).map_err(StoreError::from)
 }
 
-/// Decodes a delta envelope into a validated [`WorldDelta`].
+/// Decodes a delta envelope into its validated raw payload for journal replay.
 ///
 /// # Errors
 ///
-/// Returns a structured codec error for corrupt envelopes or mismatched
-/// embedded revisions.
-pub fn decode_delta_envelope(bytes: &[u8]) -> Result<WorldDelta, StoreError> {
-    engine::snapshot::decode_world_delta(bytes).map_err(StoreError::from)
+/// Returns a structured codec error for corrupt envelopes, schema bounds
+/// violations, mismatched embedded revisions, or invalid payload schema.
+pub(crate) fn decode_delta_envelope(bytes: &[u8]) -> Result<RawDelta, StoreError> {
+    snapshot_codec::decode_delta_envelope(bytes, schema_bounds()).map_err(StoreError::from)
 }
 
-/// Applies a decoded delta to a full snapshot JSON value.
+/// Applies a decoded raw delta to a full snapshot JSON value.
 ///
 /// # Errors
 ///
-/// Returns [`StoreError::Journal`] when the delta does not chain onto `value`.
-pub fn apply_delta_to_value(value: &mut Value, delta: &WorldDelta) -> Result<(), StoreError> {
-    // Legacy `World::apply_delta_value` errors are `WorldError::Snapshot`,
-    // whose Display is `snapshot error: {message}`; keep the exact journal
-    // message classification during B4-3a compatibility delegation.
-    engine::snapshot::apply_world_delta_to_value(value, delta)
+/// Returns [`StoreError::Journal`] with the legacy `snapshot error: {message}`
+/// classification when the delta does not chain onto `value`.
+pub(crate) fn apply_delta_value(value: &mut Value, delta: &RawDelta) -> Result<(), StoreError> {
+    // Legacy engine delta-apply errors are snapshot errors whose Display is
+    // `snapshot error: {message}`; keep the exact journal message
+    // classification.
+    snapshot_codec::apply_delta_value(value, delta)
         .map_err(|err| StoreError::Journal(format!("snapshot error: {err}")))
 }

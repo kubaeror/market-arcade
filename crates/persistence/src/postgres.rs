@@ -4,7 +4,7 @@ use async_trait::async_trait;
 use sqlx::PgPool;
 
 use crate::codec::{CodecError, inspect_snapshot_header};
-use crate::delta::{StoredDelta, apply_delta_to_value, inspect_delta};
+use crate::delta::{StoredDelta, apply_delta_value, decode_delta_envelope, inspect_delta};
 use crate::error::StoreError;
 use crate::store::{StoredWorld, WorldStore};
 use crate::writer_lock::{PgWriterLock, WriterGuard};
@@ -224,14 +224,14 @@ impl WorldStore for PgWorldStore {
                 }
                 .into());
             }
-            let delta = row.decoded_delta()?;
+            let delta = decode_delta_envelope(&row.state)?;
             if delta.base_revision != current_revision {
                 return Err(StoreError::Journal(format!(
                     "journal chain gap: expected base revision {current_revision}, row {} has base {}",
                     delta.revision, delta.base_revision
                 )));
             }
-            apply_delta_to_value(&mut value, &delta)?;
+            apply_delta_value(&mut value, &delta)?;
             let row_schema = value
                 .get("schema_version")
                 .and_then(serde_json::Value::as_u64);
