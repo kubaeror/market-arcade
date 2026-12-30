@@ -3056,6 +3056,42 @@ fn virtual_create_promo_rejects_finite_and_zero_stock() {
 }
 
 #[test]
+fn virtual_create_promo_rejects_zero_purchasable_stock_with_positive_tracked_stock() {
+    let mut fixture = synthetic_virtual_fixture_with_limited_containers(785);
+    let world = &mut fixture.world;
+    let sku = fixture.stack_sku.clone();
+    let stock = world.vault_stock_units(&sku);
+    assert!(stock > 0);
+    assert!(
+        !world.vault_finite_supply(&sku),
+        "fixture needs a non-finite SKU with positive tracked stock"
+    );
+    // Materialize a locked concrete house stack covering the tracked stock so
+    // the effective purchasable units drop to zero even though tracked stock
+    // and finite status remain unchanged.
+    world
+        .mint_stack(
+            HOUSE_RETAIL_ACTOR,
+            &sku,
+            stock,
+            100,
+            "test_locked_stock",
+            Some(T0 + 86_400_000),
+            Some(LockKind::Purchase),
+        )
+        .expect("locked house stack");
+    assert!(world.vault_stock_units(&sku) > 0);
+    assert_eq!(world.vault_purchasable_stock_units(&sku), 0);
+    let err = world
+        .create_vault_promo(&sku, "scheduled", 2_000, 1, T0, T0 + 3_600_000)
+        .expect_err("zero purchasable stock must reject promo creation");
+    assert!(
+        err.to_string().contains("purchasable stock"),
+        "unexpected error: {err:?}"
+    );
+}
+
+#[test]
 fn virtual_event_promos_skip_finite_scarce_and_limited_skus() {
     let mut fixture = synthetic_virtual_fixture_with_limited_containers(784);
     let world = &mut fixture.world;

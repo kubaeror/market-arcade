@@ -1811,6 +1811,138 @@ fn boom_tie_in_capacity_eviction_is_atomic_and_preserves_other_boom_tie_ins() {
 }
 
 #[test]
+fn boom_tie_in_creation_failure_restores_world_after_evicting_victims() {
+    let (mut world, nonboom_id) = campaign_tie_in_test_world(733, true);
+    let nonboom_id = nonboom_id.expect("boomer campaign id");
+    let now = world.world_time_ms;
+    let nonboom_live = world
+        .vault
+        .promos
+        .iter()
+        .filter(|promo| {
+            promo.campaign_id.as_deref() == Some(nonboom_id.as_str())
+                && promo.end_at_ms > now
+                && promo.remaining() > 0
+        })
+        .count();
+    let live_before = world.vault_live_promo_count(now);
+    let min_featured = 4usize;
+    let max_after_evict = live_before
+        .saturating_sub(nonboom_live)
+        .saturating_add(min_featured);
+    assert!(
+        nonboom_live > 0,
+        "fixture must have a live evictable victim"
+    );
+    assert!(
+        live_before.saturating_add(min_featured) > max_after_evict,
+        "capacity forces eviction of the non-boom victim before creation"
+    );
+    world.rules.promos.max_concurrent =
+        u8::try_from(max_after_evict).expect("max_concurrent fits u8");
+    // Keep the eviction plan identical but make post-eviction campaign
+    // creation fail: no knives/gloves remain eligible for featured selection.
+    let knife_glove_skus: Vec<String> = world
+        .catalog
+        .skus
+        .iter()
+        .filter(|(_, meta)| matches!(meta.category.as_str(), "knives" | "gloves"))
+        .map(|(sku, _)| sku.clone())
+        .collect();
+    assert!(!knife_glove_skus.is_empty());
+    for sku in &knife_glove_skus {
+        world.vault.stock_units.insert(sku.clone(), 0);
+    }
+    let before = world.clone();
+    assert_eq!(
+        world.ensure_campaign_for_boom("knife_glove_fever", now),
+        None,
+        "empty knife/glove candidate pool must fail creation after eviction"
+    );
+    assert_eq!(
+        world, before,
+        "failed creation after victim eviction must restore the complete pre-call World"
+    );
+    assert!(
+        world
+            .vault
+            .promo_campaigns
+            .iter()
+            .find(|campaign| campaign.id == nonboom_id)
+            .is_some_and(|campaign| campaign.ended_early_ms.is_none()),
+        "evicted victim must be restored active/present after rollback"
+    );
+}
+
+#[test]
+fn skipped_campaign_does_not_top_up_stock_or_mutate_ledger_without_virtual_stock() {
+    let data_dir = common::curated_data_dir();
+    let (mut catalog, content) = common::load_catalog_and_content(&data_dir);
+    let container_skus: std::collections::BTreeSet<String> = catalog
+        .containers
+        .iter()
+        .map(|container| container.sku.clone())
+        .collect();
+    for sku in &mut catalog.skus {
+        if container_skus.contains(&sku.id) {
+            // Reference 1c makes the EV acquisition floor exceed the reference,
+            // so no positive container promo discount is safe.
+            sku.seed_price_cents = 1;
+        }
+    }
+    let config = content.config.clone();
+    let mut world = initialize_new_world(&catalog, &content, &config, 730, T0).expect("world");
+    assert!(
+        !world.vault_virtual_stock_enabled(),
+        "fixture must exercise the curated/non-virtual stock path"
+    );
+    clear_booms_for_test(&mut world);
+    world.vault.promo_campaigns.clear();
+    world.vault.promos.clear();
+    world.vault.promo_overhangs.clear();
+    world.vault.next_campaign_serial = 1;
+    world.vault.next_promo_serial = 1;
+    world.rules.promos.upcoming_campaigns = 0;
+    world.rules.promos.hero_min_active = 1;
+    world.rules.promos.hero_target_active = 1;
+    world.rules.promos.max_hero_campaigns = 1;
+    world.rules.promos.max_concurrent = 32;
+    world.rules.promos.featured_skus_range = vec![4, 5];
+    world
+        .world_events
+        .content
+        .promo_campaigns
+        .retain(|template| template.kind == "capsule_case_sale");
+    assert!(
+        world.catalog.skus.iter().any(|(sku, meta)| {
+            meta.category == "cases_capsules"
+                && world.catalog.container_by_sku(sku).is_some()
+                && world.vault_stock_units(sku) > 0
+        }),
+        "fixture requires stocked curated containers in the campaign candidate pool"
+    );
+    let stock_before = world.vault.stock_units.clone();
+    let vault_skus_before = world.vault.skus.clone();
+    let inventory_before = world.inventory.clone();
+    let ledger_before = world.supply_ledger.clone();
+    let serial_before = world.vault.next_campaign_serial;
+    world.ensure_vault_campaigns();
+    assert!(
+        world.vault.promo_campaigns.is_empty(),
+        "campaign below featured minimum must be skipped"
+    );
+    assert!(world.vault.promos.is_empty());
+    assert_eq!(world.vault.next_campaign_serial, serial_before);
+    assert_eq!(
+        world.vault.stock_units, stock_before,
+        "skipped campaign must not leave orphan stock top-ups"
+    );
+    assert_eq!(world.vault.skus, vault_skus_before);
+    assert_eq!(world.inventory, inventory_before);
+    assert_eq!(world.supply_ledger, ledger_before);
+}
+
+#[test]
 fn tight_cap_never_truncates_campaign_below_featured_minimum() {
     let mut world = new_world_at(730, T0);
     clear_booms_for_test(&mut world);

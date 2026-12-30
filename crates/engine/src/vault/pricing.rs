@@ -970,7 +970,9 @@ pub fn instance_normal_sale_cents(
         None,
     );
     let min_sale = world.rules.vault.pricing.min_sale_cents.max(1);
-    let base_sale = round_bps(reference, sale_bps.max(1)).max(min_sale);
+    let base_sale = round_bps(reference, sale_bps.max(1))
+        .max(min_sale)
+        .max(world.container_sale_floor_cents(sku).unwrap_or(0));
     let premiums = unique_premiums(world, instance, base_sale);
     Ok(apply_premium(base_sale, premiums.total_bps))
 }

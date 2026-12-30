@@ -57,20 +57,34 @@ values are integer cents/bps/micros.
   item→cash trades no longer pay zero commission. The shared helper is used by
   offer preview/settlement and trade suggestions (zero cash leg).
 - **Certification fee vs premium:** fee is
-  `max($5 flat, 1.5% FVM min $2, premium_bps × FVM)`, so the fee covers the
-  full tier premium uplift granted on the item's FVM (and exceeds the ~82%
-  buyback realization).
+  `max($5 flat, 1.5% FVM min $2, premium_bps × max(FVM, market reference))`,
+  so the fee covers the full tier premium uplift granted on the item's
+  reference/FVM basis, including reference-based Vault buyback when reference
+  is far above FVM (and exceeds the ~82% buyback realization).
 - **Prediction bankroll escrow:** market creation moves `house_bankroll_cents`
   from the liquid Treasury reserve into market escrow (reported as prediction
   escrow in money-supply metrics); settlement pays from the full escrow so
   concurrent resolutions/Treasury spends cannot haircut winners, returning
   unused escrow and residual pool cash to Treasury. CPMM math/fees unchanged;
-  no new persisted World field.
+  no new persisted World field. **Legacy prediction snapshot note:** worlds
+  persisted before this rule may contain already-active markets whose
+  `house_bankroll_cents` was never physically debited from the liquid reserve
+  (no schema marker or migration is applied); their existing state is kept
+  as-is, so a fresh reset/reseed is recommended when exact escrow/bankroll
+  accounting is required.
 - **Liquidation lot lock:** liquidation lot acquisitions write
   `LockScope::Both` purchase locks instead of Market-only, removing the
   instant Vault buyback/Exchange/Market resale edge until the standard
   purchase lock expires.
 - **Retired backed MM config/docs:** see the MM-2 retired note below.
+- **Armory strict live-FVM redemption caps:** offer costs and redemption caps
+  are enforced against current live/reference FVM (per-offer `$8`, per-credit
+  `$0.20`, per-pass 90% EV multiple, per-profile `$100` redeemable). Because
+  offers can be generated close to a cap (~0–19¢ headroom), ordinary upward
+  FVM drift can intentionally make an offer temporarily non-redeemable
+  (`value_limit_reached: true`, `can_redeem: false`,
+  `409 armory_offer_value_limit`) until FVM returns or the rotation refreshes;
+  the strict EV cap is never weakened for drift.
 
 ## Backed Market Maker venue (MM-2, retired)
 
@@ -417,11 +431,12 @@ and no guaranteed buyback profit after the promo purchase.
   live-state objective. `legacy_4` Armory-sourced profit threshold is lowered
   from `$200` to `$50` (5,000¢), achievable within the `$100` per-profile
   Armory redeemable cap and covered by the real capped Armory sale test.
-- **Generic quest loot:** generic pools are bounded to unit FVM `10..=500¢`
-  (`GENERIC_LOOT_*` domain constants) before deterministic sampling, with
-  content validation enforcing expected total ≤ 500¢ and worst-case
-  `quantity × max unit` ≤ 1,000¢ against catalog seed and committed PriceBook
-  references. The prior rare-sticker uniform lottery (~3.2k tradable SKUs,
+- **Generic quest loot:** generic pools are bounded to premium-adjusted unit
+  value `10..=500¢` (`GENERIC_LOOT_*` domain constants; unit FVM for stackables,
+  including the maximum float/pattern attribute premium for non-stackable
+  uniques) before deterministic sampling, with content validation enforcing
+  expected total ≤ 500¢ and worst-case `quantity × max premium-adjusted unit
+  value` ≤ 1,000¢ against catalog seed and committed PriceBook references. The prior rare-sticker uniform lottery (~3.2k tradable SKUs,
   mean ~$7.92/unit, max $3,442.94, `camp_3_4` qty 2 EV ~$15.84) becomes a
   bounded band (~$1.48/unit mean, max $5/unit, `camp_3_4` EV ~$2.95 and
   worst-case $10) while staying deterministic per salt.

@@ -22,6 +22,7 @@ pub(crate) struct TransientCaches {
     derived_markets: Mutex<DerivedMarketCache>,
     derived_fast: Mutex<DerivedFastCache>,
     sku_fvm: Mutex<SkuFvmCache>,
+    container_floors: Mutex<ContainerFloorCache>,
     derived_history: Mutex<DerivedHistoryCache>,
     derived_noise_origins: Mutex<DerivedNoiseCache>,
     pub(crate) npc_tape: Mutex<crate::world_events::rivals::npc::RivalryTapeCache>,
@@ -104,6 +105,12 @@ struct SkuFvmEpoch {
 struct SkuFvmCache {
     epoch: Option<SkuFvmEpoch>,
     by_sku: FastHashMap<String, i64>,
+}
+
+#[derive(Default)]
+struct ContainerFloorCache {
+    epoch: Option<SkuFvmEpoch>,
+    by_sku: FastHashMap<String, Option<i64>>,
 }
 
 impl DerivedFastCache {
@@ -599,6 +606,49 @@ impl World {
             cache.epoch = Some(epoch);
         }
         if cache.by_sku.len() >= 16_384 && !cache.by_sku.contains_key(sku) {
+            cache.by_sku.clear();
+        }
+        cache.by_sku.insert(sku.to_string(), value);
+        value
+    }
+
+    /// Memoized container EV sale floor keyed by the same complete FVM/reference
+    /// epoch used for [`Self::cached_sku_fvm_cents`]. The floor depends only on
+    /// catalog container metadata/drop tables, config rules and drop-target FVM
+    /// and reference prices; all of those are part of [`SkuFvmEpoch`]. Clone
+    /// resets the cache and snapshot serialization excludes it.
+    pub(crate) fn cached_container_sale_floor_cents(
+        &self,
+        sku: &str,
+        compute: impl FnOnce() -> Option<i64>,
+    ) -> Option<i64> {
+        let epoch = SkuFvmEpoch {
+            base: DerivedFastCache::epoch_for(self),
+            market: self.market.identity(),
+        };
+        {
+            let cache = self
+                .transient_caches
+                .container_floors
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            if cache.epoch == Some(epoch)
+                && let Some(value) = cache.by_sku.get(sku)
+            {
+                return *value;
+            }
+        }
+        let value = compute();
+        let mut cache = self
+            .transient_caches
+            .container_floors
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if cache.epoch != Some(epoch) {
+            cache.by_sku.clear();
+            cache.epoch = Some(epoch);
+        }
+        if cache.by_sku.len() >= 4_096 && !cache.by_sku.contains_key(sku) {
             cache.by_sku.clear();
         }
         cache.by_sku.insert(sku.to_string(), value);

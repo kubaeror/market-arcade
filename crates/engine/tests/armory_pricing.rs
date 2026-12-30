@@ -51,19 +51,41 @@ fn ceil_div_i128(value: i128, divisor: i128) -> i128 {
     (value + divisor - 1) / divisor
 }
 
-fn offer_value_cap_for_test(world: &World, offer: &ArmoryOffer) -> i64 {
+/// Independent numeric cap expectation for the curated test config. Pins the
+/// shipped config anchors to literals and evaluates the documented ceiling
+/// formula directly so production config/formula regressions fail this test
+/// instead of being mirrored by a copied implementation.
+fn curated_expected_offer_value_cap(world: &World, offer: &ArmoryOffer) -> i64 {
     let rules = &world.rules.armory;
+    assert_eq!(
+        rules.offer_min_fvm_cents, 100,
+        "curated offer_min_fvm_cents"
+    );
+    assert_eq!(
+        rules.offer_max_fvm_cents, 800,
+        "curated offer_max_fvm_cents"
+    );
+    assert_eq!(
+        rules.offer_target_value_per_credit_cents, 20,
+        "curated offer_target_value_per_credit_cents"
+    );
+    assert_eq!(
+        rules.offer_max_ev_bps_per_pass, 9_000,
+        "curated offer_max_ev_bps_per_pass"
+    );
+    assert_eq!(
+        rules.offer_max_profile_redeemable_fvm_cents, 10_000,
+        "curated offer_max_profile_redeemable_fvm_cents"
+    );
+    assert_eq!(rules.pass_price_cents, 999, "curated pass_price_cents");
+    assert_eq!(rules.credits_per_pass, 40, "curated credits_per_pass");
     let cost = i128::from(offer.cost_credits.max(1));
-    let target = i128::from(rules.offer_target_value_per_credit_cents.max(1));
     let profile_limit = i128::from(offer.profile_limit.max(1));
-    let credits_per_pass = i128::from(rules.credits_per_pass.max(1));
-    let pass_price = i128::from(rules.pass_price_cents.max(1));
-    let max_ev_bps = i128::from(rules.offer_max_ev_bps_per_pass.max(1));
     let cap = [
-        i128::from(rules.offer_max_fvm_cents.max(1)),
-        cost * target,
-        i128::from(rules.offer_max_profile_redeemable_fvm_cents.max(1)) / profile_limit,
-        (pass_price * max_ev_bps * cost) / (credits_per_pass * 10_000),
+        800_i128,
+        cost * 20,
+        10_000_i128 / profile_limit,
+        (999_i128 * 9_000 * cost) / (40 * 10_000),
     ]
     .into_iter()
     .min()
@@ -373,7 +395,7 @@ fn armory_redemption_rejects_mid_rotation_fvm_spike_above_caps() {
         .expect("armory offer");
     grant_armory_credits(&mut world, &alice, 1_000, "test", T0);
     assert!(world.armory_offer_views(&alice)[0].can_redeem);
-    let cap = offer_value_cap_for_test(&world, &offer);
+    let cap = curated_expected_offer_value_cap(&world, &offer);
     for _ in 0..20 {
         if world.sku_fvm_cents(&offer.sku) > cap {
             break;
@@ -411,6 +433,90 @@ fn armory_redemption_rejects_mid_rotation_fvm_spike_above_caps() {
     assert_eq!(world.armory_credits_for(&alice), credits_before);
     assert_eq!(world.supply_ledger, ledger_before);
     assert_eq!(world.inventory, inventory_before);
+}
+
+#[test]
+fn normal_upward_fvm_drift_can_lock_out_a_tight_value_cap_offer() {
+    let data_dir = common::curated_data_dir();
+    let (catalog, content) = common::load_catalog_and_content(&data_dir);
+    let config = content.config.clone();
+    let mut world = initialize_new_world(&catalog, &content, &config, SEED, T0).expect("world");
+    let alice = world
+        .create_profile("ArmoryDrift", Difficulty::Standard, None, T0)
+        .expect("profile")
+        .id;
+    let rotation = armory::current_rotation_index(&world);
+    let (offer, cap, before_fvm, headroom) = armory_offers(&world, rotation)
+        .into_iter()
+        .filter_map(|offer| {
+            let cap = curated_expected_offer_value_cap(&world, &offer);
+            let fvm = world.sku_fvm_cents(&offer.sku);
+            let headroom = cap - fvm;
+            (headroom >= 0).then_some((offer, cap, fvm, headroom))
+        })
+        .min_by_key(|(_, _, _, headroom)| *headroom)
+        .expect("curated rotation has an at-cap offer");
+    assert!(
+        headroom <= 19,
+        "expected a tight 0..=19c value-cap headroom, got {headroom} (fvm {before_fvm}, cap {cap})"
+    );
+    grant_armory_credits(&mut world, &alice, 1_000, "test", T0);
+    let view_before = world
+        .armory_offer_views(&alice)
+        .into_iter()
+        .find(|view| view.offer.id == offer.id)
+        .expect("offer view before drift");
+    assert!(view_before.can_redeem);
+    assert!(!view_before.value_limit_reached);
+
+    // A small ordinary upward market move (strictly <= 5%) exhausts the fixed
+    // headroom; the strict current-FVM redemption cap intentionally makes the
+    // offer non-redeemable until FVM returns or the rotation refreshes.
+    let needed_drift_bps = i64::try_from(
+        (i128::from(headroom + 1) * 10_000 + i128::from(before_fvm) - 1)
+            / i128::from(before_fvm.max(1)),
+    )
+    .unwrap_or(10_000)
+    .max(1);
+    assert!(
+        needed_drift_bps <= 500,
+        "drift needed to exhaust headroom {headroom}c must be ordinary: {needed_drift_bps} bps"
+    );
+    world
+        .apply_reference_shock(&offer.sku, needed_drift_bps)
+        .expect("small upward reference shock");
+    world.advance_ticks(1);
+    let after_fvm = world.sku_fvm_cents(&offer.sku);
+    assert!(
+        after_fvm > cap,
+        "ordinary drift should push FVM {after_fvm} above cap {cap}"
+    );
+    let view_after = world
+        .armory_offer_views(&alice)
+        .into_iter()
+        .find(|view| view.offer.id == offer.id)
+        .expect("offer view after drift");
+    assert!(
+        !view_after.can_redeem,
+        "over-cap offer must be non-redeemable"
+    );
+    assert!(
+        view_after.value_limit_reached,
+        "view must expose the value-cap reason separately from limits/credits"
+    );
+    let now = world.world_time_ms;
+    match redeem_armory_offer(&mut world, &alice, &offer.id, now) {
+        Err(WorldError::ArmoryOfferValueLimit {
+            offer: rejected,
+            fvm_cents,
+            max_fvm_cents,
+        }) => {
+            assert_eq!(rejected, offer.id);
+            assert_eq!(fvm_cents, after_fvm);
+            assert_eq!(max_fvm_cents, cap);
+        }
+        other => panic!("expected strict armory value cap lockout, got {other:?}"),
+    }
 }
 
 #[test]

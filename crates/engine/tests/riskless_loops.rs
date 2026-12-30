@@ -922,6 +922,33 @@ fn vault_buy_then_exchange_cashout_is_unprofitable_on_every_difficulty() {
                 difficulty.as_str(),
                 quote.sale_cents
             );
+            // Explicit desk-path regression guard: the executable derived
+            // liquidity book's best (and every) bid must stay at or below the
+            // viewer's Vault sale quote for this difficulty/promo combination.
+            let desk_book = world.liquidity_book(&sku).expect("desk liquidity book");
+            if let Some(best_desk_bid) = desk_book.bids.iter().map(|level| level.price_cents).max()
+            {
+                assert!(
+                    best_desk_bid <= quote.sale_cents,
+                    "{} (promo={with_promo}): best desk bid {best_desk_bid} exceeds Vault sale {}",
+                    difficulty.as_str(),
+                    quote.sale_cents
+                );
+            }
+            for level in &desk_book.bids {
+                assert!(
+                    level.price_cents <= quote.sale_cents,
+                    "{} (promo={with_promo}): desk bid {} ({}) exceeds Vault sale {}",
+                    difficulty.as_str(),
+                    level.owner_id,
+                    level.price_cents,
+                    quote.sale_cents
+                );
+            }
+            // Wanted and Quiet automated bids share automated_max_buy_price
+            // (already asserted above), so their caps are covered by the same
+            // viewer-ask bound.
+            assert!(world.automated_max_buy_price(&sku, automated_cap) <= quote.sale_cents);
             let balance_before = world
                 .profile(&profile)
                 .expect("profile")

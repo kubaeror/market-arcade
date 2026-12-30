@@ -302,6 +302,61 @@ fn normal_sale_paths_hold_container_ev_floor_under_pressure() {
         let margin = i64::try_from(world.rules.vault.min_buyback_margin_bps).unwrap_or(300);
         assert!(buyback <= buyback_guard_cap(quote.sale_cents, margin));
     }
+    // The unique-instance normal sale helper applies the same container floor.
+    let mut container_instance = world
+        .inventory
+        .instances
+        .values()
+        .next()
+        .expect("existing instance template")
+        .clone();
+    container_instance.sku = sku.to_string();
+    container_instance.float_micro = 0;
+    container_instance.wear = None;
+    container_instance.edition = None;
+    container_instance.pattern_seed = None;
+    container_instance.pattern_label = None;
+    container_instance.pattern_tier = None;
+    container_instance.stickers.clear();
+    let instance_sale =
+        engine::vault::instance_normal_sale_cents(&world, &container_instance, Some(&profile))
+            .expect("instance normal sale");
+    assert!(
+        instance_sale >= required_acquisition,
+        "instance normal sale {instance_sale} below container floor {required_acquisition}"
+    );
+}
+
+#[test]
+fn container_floor_cache_reuses_and_invalidates_with_rules_epoch() {
+    let mut world = full_world_with_pricebook();
+    let sku = "crate-5181_stack";
+    let first = world
+        .container_sale_floor_cents(sku)
+        .expect("container floor");
+    assert_eq!(
+        world.container_sale_floor_cents(sku),
+        Some(first),
+        "repeated floor reads share the same cached value"
+    );
+    // Rules are part of the transient cache epoch; a stricter edge must
+    // recompute a higher acquisition floor instead of serving a stale entry.
+    world.rules.crafting.containers.ev_house_edge_bps = 5_000;
+    let stricter = world
+        .container_sale_floor_cents(sku)
+        .expect("stricter container floor");
+    assert!(
+        stricter > first,
+        "raised EV edge must invalidate cache: first {first}, stricter {stricter}"
+    );
+    assert!(
+        world
+            .to_snapshot_value()
+            .expect("snapshot")
+            .get("transient_caches")
+            .is_none(),
+        "container floor cache must never serialize into snapshots"
+    );
 }
 
 #[test]
@@ -385,6 +440,64 @@ fn clearance_skips_containers_without_a_safe_promo_discount() {
     assert!(world.refresh_vault_promos_tick().is_none());
     assert_eq!(world.vault.next_promo_serial, serial);
     assert!(!world.vault.promos.iter().any(|promo| promo.sku == sku));
+}
+
+#[test]
+fn promo_quote_and_pricing_guard_clamp_container_sale_to_ev_floor() {
+    let (catalog, content) = common::load_catalog_and_content(&common::curated_data_dir());
+    let mut world = initialize_new_world(&catalog, &content, &content.config, 730, T0)
+        .expect("curated world initializes");
+    let sku = "crate-4481_stack";
+    let now = world.world_time_ms;
+    world.vault.promos.clear();
+    world.vault.promo_campaigns.clear();
+    world.vault.promo_overhangs.clear();
+    world.vault.promos.push(engine::vault::Promo {
+        id: "promo_floor_check".to_string(),
+        kind: "scheduled".to_string(),
+        sku: sku.to_string(),
+        discount_bps: 5_000,
+        qty_limit: 5,
+        qty_sold: 0,
+        start_at_ms: now.saturating_sub(1),
+        end_at_ms: now.saturating_add(86_400_000),
+        created_at_ms: now,
+        campaign_id: None,
+        campaign_kind: None,
+    });
+    let floor = world
+        .container_sale_floor_cents(sku)
+        .expect("crate-4481 container floor");
+    let reference = world
+        .market_reference_price(sku)
+        .expect("crate-4481 reference")
+        .max(1);
+    let min_sale = world.rules.vault.pricing.min_sale_cents.max(1);
+    let raw_discounted = engine::vault::pricing::round_bps(reference, 5_000).max(min_sale);
+    assert!(
+        floor > raw_discounted,
+        "fixture requires floor {floor} above raw discounted sale {raw_discounted}"
+    );
+    let quote = sku_quote(&world, sku, None).expect("promo quote");
+    assert!(quote.promo.is_some());
+    assert_eq!(
+        quote.sale_cents, floor,
+        "promo quote must clamp to the container EV floor"
+    );
+    let report = engine::invariants::check_world(
+        &world,
+        &engine::invariants::InvariantScope::explicit([sku.to_string()]),
+    );
+    assert!(
+        report.passed(),
+        "vault_pricing_guard must accept floor-clamped promo sale: {:?}",
+        report
+            .checks
+            .iter()
+            .filter(|check| !check.passed)
+            .map(|check| (check.id.clone(), check.failure.clone()))
+            .collect::<Vec<_>>()
+    );
 }
 
 #[test]

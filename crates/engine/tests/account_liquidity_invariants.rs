@@ -1025,7 +1025,7 @@ fn sampled_scope_covers_wanted_quiet_lot_skus_and_checks_unscoped_wanted_caps() 
 fn promo_taint_survives_market_transfer_and_caps_later_buyback() {
     let (mut world, _) = common::market_world(T0);
     let sku = "sticker-103_stack".to_string();
-    ensure_house_stack(&mut world, &sku, 10);
+    ensure_house_stack(&mut world, &sku, 4);
     let alice = funded_profile(&mut world, "Taint Alice");
     let bob = funded_profile(&mut world, "Taint Bob");
     let promo = world
@@ -1121,7 +1121,7 @@ fn promo_taint_survives_market_transfer_and_caps_later_buyback() {
 fn cross_venue_settlements_preserve_conservation_escrow_promo_and_intake() {
     let (mut world, _) = common::market_world(T0);
     let sku = "sticker-103_stack".to_string();
-    ensure_house_stack(&mut world, &sku, 30);
+    ensure_house_stack(&mut world, &sku, 4);
     let alice = funded_profile(&mut world, "Settle Alice");
     let bob = funded_profile(&mut world, "Settle Bob");
     let carol = funded_profile(&mut world, "Settle Carol");
@@ -1536,7 +1536,7 @@ struct RandomHarnessStats {
 
 fn run_randomized_command_harness(world: &mut World) -> RandomHarnessStats {
     let sku = "sticker-103_stack".to_string();
-    ensure_house_stack(world, &sku, 30);
+    ensure_house_stack(world, &sku, 4);
     let alice = funded_profile(world, "Random Alice");
     let bob = funded_profile(world, "Random Bob");
     let carol = funded_profile(world, "Random Carol");

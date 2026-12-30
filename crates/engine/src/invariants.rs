@@ -1667,7 +1667,10 @@ fn check_vault_pricing(
                 reference,
                 i64::try_from(10_000u64.saturating_sub(promo.discount_bps)).unwrap_or(1),
             )
-            .max(world.rules.vault.pricing.min_sale_cents.max(1));
+            .max(world.rules.vault.pricing.min_sale_cents.max(1))
+            // Container promos are additionally clamped by the current
+            // preview-consistent EV acquisition floor in every quote path.
+            .max(world.container_sale_floor_cents(sku).unwrap_or(0));
             if quote.sale_cents != expected_sale {
                 return Err(fail(
                     "vault_pricing_guard",

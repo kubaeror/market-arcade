@@ -639,7 +639,13 @@ impl World {
             crate::items::provenance::CertificateTier::Verified,
             |(_, tier)| tier,
         );
-        let fee = self.certification_fee_cents_for_tier(self.sku_fvm_cents(&sku), tier);
+        let fvm_cents = self.sku_fvm_cents(&sku);
+        let premium_base = self.certification_premium_base_cents(&sku, fvm_cents);
+        let fee = self.certification_fee_cents_for_premium_base(
+            fvm_cents,
+            premium_base,
+            self.certificate_premium_bps(tier),
+        );
         let remaining = self.bot_budget_remaining_fresh(&firm.id, now_ms);
         if fee > 0 && (remaining < fee || !self.bot_charge_budget(&firm.id, fee)) {
             return false;

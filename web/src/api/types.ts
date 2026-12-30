@@ -5206,6 +5206,7 @@ export interface ArmoryOfferView extends ArmoryOffer {
   remaining_limit: number
   affordable: boolean
   can_redeem: boolean
+  value_limit_reached: boolean
 }
 
 export interface ArmoryRotationView {

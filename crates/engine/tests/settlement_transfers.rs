@@ -1550,7 +1550,7 @@ fn randomized_settlement_sequence_conserves_cash_fees_and_items() {
         .id;
     fund(&mut world, &alice, 2_000_000, 2_000_000);
     fund(&mut world, &bob, 2_000_000, 2_000_000);
-    ensure_house_stack(&mut world, STICKER, 500);
+    ensure_house_stack(&mut world, STICKER, 4);
     assert_no_negative_cash(&world);
     let baseline_cash = total_cash(&world);
     let mut rng = 0x5eed_c0de_1234_5678u64;

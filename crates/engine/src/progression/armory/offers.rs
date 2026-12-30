@@ -123,16 +123,25 @@ impl ArmoryOfferMembership {
         self.offers.is_empty() && self.cost_credits_by_sku.is_empty()
     }
 
+    /// Cheap identity check for hot paths: the cache belongs to this world's
+    /// seed/current rotation and carries a non-empty internally consistent
+    /// offer/cost pair. Full catalog/metadata validation is performed by
+    /// [`Self::matches`] at hydration (`hydrate_armory_offer_cache`), while
+    /// read/build paths use this cheap identity gate.
+    #[must_use]
+    pub fn matches_identity(&self, world: &World) -> bool {
+        self.seed == world.seed
+            && self.rotation_index == super::current_rotation_index(world)
+            && !self.offers.is_empty()
+            && !self.cost_credits_by_sku.is_empty()
+            && self.offers.len() == self.cost_credits_by_sku.len()
+    }
+
     /// Whether this cache matches the world's current seed/rotation and still
     /// describes valid retail-sellable offers with a consistent cost map.
     #[must_use]
     pub fn matches(&self, world: &World) -> bool {
-        if self.seed != world.seed
-            || self.rotation_index != super::current_rotation_index(world)
-            || self.offers.is_empty()
-            || self.cost_credits_by_sku.is_empty()
-            || self.offers.len() != self.cost_credits_by_sku.len()
-        {
+        if !self.matches_identity(world) {
             return false;
         }
         let (min_credit, max_credit) = offer_credit_bounds(world);
@@ -152,7 +161,7 @@ impl ArmoryOfferMembership {
     /// Offered credit cost for `sku` when this cache matches the world.
     #[must_use]
     pub fn cost_for(&self, world: &World, sku: &str) -> Option<u64> {
-        if !self.matches(world) {
+        if !self.matches_identity(world) {
             return None;
         }
         self.cost_credits_by_sku.get(sku).copied()
@@ -161,7 +170,7 @@ impl ArmoryOfferMembership {
     /// Cached offers for the matching rotation.
     #[must_use]
     pub fn offers_for(&self, world: &World, rotation_index: u32) -> Option<&[ArmoryOffer]> {
-        (self.matches(world) && self.rotation_index == rotation_index)
+        (self.matches_identity(world) && self.rotation_index == rotation_index)
             .then_some(self.offers.as_slice())
     }
 }

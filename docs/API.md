@@ -844,7 +844,7 @@ server-side.
 | 401 Unauthorized | `unauthorized` |
 | 403 Forbidden | `contact_locked`, `forbidden`, `path_locked`, `prerequisites_not_met`, `trust_too_low` |
 | 404 Not Found | `agent_not_found`, `armory_offer_not_found`, `auto_buy_rule_not_found`, `challenge_not_found`, `code_not_found`, `collection_not_found`, `contact_not_found`, `container_not_openable`, `event_not_found`, `game_case_not_found`, `gazette_not_found`, `image_not_found`, `instance_not_found`, `instrument_not_found`, `insurance_policy_not_found`, `interbank_loan_not_found`, `interbank_offer_not_found`, `ladder_not_found`, `locker_not_found`, `lot_not_found`, `news_not_found`, `not_found`, `offer_not_found`, `order_not_found`, `otc_desk_not_found`, `partner_not_found`, `prediction_market_not_found`, `profile_not_found`, `quest_not_found`, `quiet_deal_not_found`, `rfq_quote_not_found`, `rfq_request_not_found`, `rival_not_found`, `rule_not_found`, `sku_not_found`, `stream_disabled`, `trace_revision_unavailable`, `trace_tick_unavailable`, `wanted_ad_not_found` |
-| 409 Conflict | `already_certified`, `already_in_league`, `already_redeemed`, `armory_insufficient_credits`, `armory_pass_limit`, `armory_redeem_limit`, `business_disabled`, `catching_up`, `certification_limit`, `challenge_limit`, `challenge_not_available`, `choice_required`, `code_exists`, `collateral_locked`, `credit_loan_exists`, `credit_no_loan`, `daily_contract_limit`, `game_case_unavailable_event`, `game_case_unavailable_season`, `house_credit_budget_exceeded`, `idempotency_key_reused`, `insufficient_battle_bots`, `insufficient_shop_value`, `instrument_cap_exceeded`, `instrument_disabled`, `insurance_disabled`, `insurance_insolvent`, `interbank_disabled`, `item_not_tradable`, `job_limit`, `limit_reached`, `locker_limit`, `lot_has_bids`, `lot_limit`, `lot_not_open`, `ltv_exceeded`, `margin_grace_active`, `market_closed`, `market_events_disabled`, `market_quote_stale`, `no_active_session`, `not_in_league`, `offer_not_pending`, `office_item_locked`, `order_limit`, `order_not_open`, `otc_limit`, `paused_required`, `population_already_initialized`, `population_disabled`, `population_not_initialized`, `prediction_cap_exceeded`, `pricebook_busy`, `profile_already_retired`, `profile_delete_blocked`, `profile_limit`, `profile_name_taken`, `profile_retired`, `quest_not_available`, `quest_not_completed`, `quiet_cooling_off`, `quiet_deal_not_pending`, `quiet_limit`, `realism_disabled`, `rfq_disabled`, `rfq_not_open`, `scenario_disabled`, `session_active`, `session_mismatch`, `shop_trade_conflict`, `stale_season_claim`, `telemetry_disabled`, `tracker_full`, `vault_buyback_suspended`, `vault_checkout_conflict`, `vault_intake_full`, `vault_offer_stale`, `vault_out_of_stock`, `vault_quota_exceeded`, `vault_reserve_low`, `wanted_ad_closed` |
+| 409 Conflict | `already_certified`, `already_in_league`, `already_redeemed`, `armory_insufficient_credits`, `armory_offer_value_limit`, `armory_pass_limit`, `armory_redeem_limit`, `business_disabled`, `catching_up`, `certification_limit`, `challenge_limit`, `challenge_not_available`, `choice_required`, `code_exists`, `collateral_locked`, `credit_loan_exists`, `credit_no_loan`, `daily_contract_limit`, `game_case_unavailable_event`, `game_case_unavailable_season`, `house_credit_budget_exceeded`, `idempotency_key_reused`, `insufficient_battle_bots`, `insufficient_shop_value`, `instrument_cap_exceeded`, `instrument_disabled`, `insurance_disabled`, `insurance_insolvent`, `interbank_disabled`, `item_not_tradable`, `job_limit`, `limit_reached`, `locker_limit`, `lot_has_bids`, `lot_limit`, `lot_not_open`, `ltv_exceeded`, `margin_grace_active`, `market_closed`, `market_events_disabled`, `market_quote_stale`, `no_active_session`, `not_in_league`, `offer_not_pending`, `office_item_locked`, `order_limit`, `order_not_open`, `otc_limit`, `paused_required`, `population_already_initialized`, `population_disabled`, `population_not_initialized`, `prediction_cap_exceeded`, `pricebook_busy`, `profile_already_retired`, `profile_delete_blocked`, `profile_limit`, `profile_name_taken`, `profile_retired`, `quest_not_available`, `quest_not_completed`, `quiet_cooling_off`, `quiet_deal_not_pending`, `quiet_limit`, `realism_disabled`, `rfq_disabled`, `rfq_not_open`, `scenario_disabled`, `session_active`, `session_mismatch`, `shop_trade_conflict`, `stale_season_claim`, `telemetry_disabled`, `tracker_full`, `vault_buyback_suspended`, `vault_checkout_conflict`, `vault_intake_full`, `vault_offer_stale`, `vault_out_of_stock`, `vault_quota_exceeded`, `vault_reserve_low`, `wanted_ad_closed` |
 | 410 Gone | `armory_offer_expired`, `code_revoked`, `expired` |
 | 413 Payload Too Large | `payload_too_large` |
 | 415 Unsupported Media Type | `unsupported_media_type` |
@@ -1355,8 +1355,9 @@ Watch, Prediction Tape, Pedigree, Wanted/Exchange history) so raw actor ids
 never need to be rendered as primary copy. No auth. Lists non-retired profiles,
 active and archived bot/former firms, contacts (`contact_*`), house desks
 (`vault_trade_desk` / `trade_desk`, `vault_retail`, `vault_buyback`,
-`vault_treasury`, `vault_liquidation_desk`), the backed market maker (when
-seeded) and the legacy venue bots. Retired profiles and unknown actors are
+`vault_treasury`, `vault_liquidation_desk`) and the legacy venue bots. The
+retired backed market maker (`market_maker_core`) is never seeded or listed.
+Retired profiles and unknown actors are
 never included. Entries are sorted by id. Bounded query params: `limit`
 (default 100, clamped to 200), `cursor` (exclusive id), `query` (id/name
 search) and `kind` (`profile` | `bot` | `contact` | `venue`). Responses carry
@@ -1764,7 +1765,7 @@ asks that match its predicates and limits. Rules are stored in the world
 snapshot (`World.auto_buy`; the field is omitted when no rules exist so legacy
 snapshot shape is unchanged) and evaluated deterministically once per tick
 boundary after the Market Maker requote. Only executable Market sell limit
-orders (including supported bot/backed-MM asks) are eligible; own orders,
+orders (including supported bot asks) are eligible; own orders,
 Vault, auctions, Exchange and Wanted liquidity are never touched. Purchases
 settle through the normal Market matching pipeline: buyer Market balance is
 debited atomically, the seller pays the normal fee, items transfer into the
@@ -3172,14 +3173,15 @@ Public full detail. **200 OK** is the same summary fields flattened plus:
 }
 ```
 
-In full/large virtual-stock worlds (`>= 6,000` SKUs) the resting MM orders
-from Phase MM-2 appear naturally in the aggregated book and are real,
-escrowed and matchable; the `indicative_book` field remains display-only.
-In that mode `market_maker_qty`/`market_maker_order_count` on each level
-report how much of that level belongs to the backed venue, and order views
-carry additive `owner_kind` (`market_maker`, `profile`, `bot`, …) and
-`is_market_maker` flags for badges. Curated worlds expose no backed MM actor,
-orders or inventory and remain unchanged.
+The legacy backed Market Maker venue (Phase MM-2, `market_maker_core`) is
+retired: `market_maker_backed_enabled()` returns `false`, fresh worlds never
+seed a backed MM actor/inventory/orders, and hydrated legacy stray orders are
+cancelled/rejected and never match. The additive `market_maker_qty`/
+`market_maker_order_count` level fields remain for schema compatibility but
+always report zero for the retired backed venue; order views keep additive
+`owner_kind` (`profile`, `bot`, …) and `is_market_maker` (always `false`
+because the backed actor is never seeded). The `indicative_book` field remains
+display-only.
 
 `indicative_book` is display-only deterministic Market Maker depth (Phase
 MM-0/1): bids then asks best-first, derived on demand with no order-book scan
@@ -3237,13 +3239,14 @@ cookie marks own quantity per level and adds `own_orders`.
 
 The aggregated resting-order book (`bids`/`asks`, own markers, FVM) keeps
 existing price-time ordering and fills; additive `market_maker_qty` /
-`market_maker_order_count` fields identify backed MM liquidity per level (zero
-unless MM orders rest there) and `OrderView` adds `owner_kind` +
-`is_market_maker`. `indicative_book` is the same pure display-only ladder
+`market_maker_order_count` fields are schema-compatibility fields that stay
+zero because the backed MM venue is retired, and `OrderView` keeps `owner_kind`
++ `is_market_maker` (always `false` for backed MM; real bot/profile orders are
+labeled normally). `indicative_book` is the same pure display-only ladder
 returned on the detail endpoint and is omitted when `market_maker.enabled` is
-false; it never adds orders, matches or escrow. Backed executable quotes are
-ordinary Market orders and remain visible/executable through the normal
-preview/place endpoints.
+false; it never adds orders, matches or escrow. Executable quotes come from
+the account-backed sharded liquidity desks and remain visible/executable
+through the normal preview/place endpoints.
 
 **Errors:** `404 sku_not_found` for unknown or non-tradable SKUs; `400 invalid_request`.
 
@@ -5340,9 +5343,11 @@ certification fee fields (`fee_flat_cents`, `fee_percent_cents`,
 `can_certify`, `reason` (`provenance_ineligible`, `already_certified`,
 `contact_locked`, `trust_too_low`, `certification_limit`,
 `insufficient_funds`) and `vault_balance_cents`. Fee is
-`max(flat, max(round(fvm × 1.5%), min), round(fvm × premium_bps))` ($5 flat,
-min $2; the tier premium component is at least the full FVM premium granted,
-so certification cannot create net positive value uplift beyond fee). Execute deducts the
+`max(flat, max(round(fvm × 1.5%), min), round(max(fvm, market_reference) ×
+premium_bps))` ($5 flat, min $2; `fee_percent_cents` reports the FVM-based 1.5%
+term and the tier premium component is at least the full premium granted on the
+reference/FVM basis, so certification cannot create net positive value uplift
+beyond fee even when buyback reference is far above FVM). Execute deducts the
 fee from Vault Balance as a `Fee` ledger sink (credited to house fee/P&L
 metrics, not the reserve), writes a `certified` pedigree entry, activates
 provenance if needed, updates the bounded provenance premium hook on the SKU
@@ -7349,7 +7354,12 @@ limits.
 - `GET /api/armory/offers` — optional cookie; `{ items: ArmoryOfferView[],
   total, rotation, revision, world_time_ms }`; each offer includes
   `estimated_fvm_cents`, `redeemed`, `remaining_limit`, `affordable`,
-  `can_redeem`.
+  `can_redeem`, `value_limit_reached`. Redemption caps (per-offer `$8`,
+  per-credit `$0.20`, 90% per-pass EV multiple, `$100` per-profile redeemable)
+  are enforced against current live/reference FVM at redemption; normal upward
+  FVM drift can make a tight-cap offer non-redeemable (`can_redeem: false`,
+  `value_limit_reached: true`) until FVM returns or the rotation refreshes,
+  intentionally without weakening the EV cap.
 - `GET /api/armory/passes` — optional cookie; `{ passes: { max_active_passes,
   active_count, free_slots, pass_price_cents, credits_per_pass,
   xp_per_credit, xp_target, passes[] }, credits, revision, world_time_ms }`.
@@ -7369,7 +7379,8 @@ limits.
   cost_basis_cents }`. Errors: `404 armory_offer_not_found`,
   `410 armory_offer_expired`, `409 armory_insufficient_credits` (`required`,
   `available`), `409 armory_redeem_limit` (`offer`, `max`; bot rotation
-  quota reports `offer: "rotation:<idx>"`).
+  quota reports `offer: "rotation:<idx>"`), `409 armory_offer_value_limit`
+  (`offer`, `fvm_cents`, `max_fvm_cents`).
 
 ### Progression tick hook contract (Task 8 → Task 11)
 
@@ -7399,6 +7410,7 @@ Task 11 contact recapitalization must treat all 12 contacts as protected
 (extra `max`), `tracker_full` (extra `max`), `path_locked` (extra `chapter`),
 `invalid_path`, `armory_offer_not_found`, `armory_offer_expired`,
 `armory_insufficient_credits` (extra `required`, `available`),
+`armory_offer_value_limit` (extra `offer`, `fvm_cents`, `max_fvm_cents`),
 `armory_redeem_limit` (extra `offer`, `max`), `armory_pass_limit` (extra
 `max`), plus existing `contact_locked`, `trust_too_low`,
 `insufficient_funds`, `unauthorized`.
@@ -7996,6 +8008,11 @@ available funds and records any shortfall in `total_unpaid_cents` instead of
 minting/negative balances, books residual pool cash to House Treasury and
 releases unused escrowed bankroll back to the reserve. Close checks use the
 explicit effective operation time consistently for preview and execute.
+**Legacy prediction snapshot note:** worlds persisted before bankroll escrow
+may contain already-active prediction markets whose `house_bankroll_cents`
+was not physically debited from the liquid Treasury reserve. Such state is kept
+as-is (no schema marker or retroactive migration); a fresh reset/reseed is
+recommended for exact escrow/bankroll accounting.
 
 Engine modules: `crates/engine/src/predictions/{mod,state,cpmm,resolve,trade,tick}.rs`;
 routes: `crates/server/src/routes/predictions.rs`. All values are integer cents /
@@ -8472,10 +8489,10 @@ boundary `tick_end_ms`, restored to the batch end after the loop):
 Bots start lazily on the first tick when a non-retired profile exists, seeded
 from `firms.json` + config counts/capital tiers for that difficulty (analyst
 personas added; 20–40 bots): finite Market/Vault balances in
-`venue_accounts` (single source of truth synced with `market.actor_cash`,
-including the full-mode backed Market Maker actor `market_maker_core`, so
+`venue_accounts` (single source of truth synced with `market.actor_cash`, so
 passive market fills credit proceeds exactly once into the venue account and
-bot net worth), seeded inventory with basis, strict weekly budgets
+bot net worth; the retired backed Market Maker actor `market_maker_core` is
+never seeded or funded), seeded inventory with basis, strict weekly budgets
 (`weekly_spent_cents <= weekly_budget_cents` invariant; buy orders pre-check
 and reserve budget on placement with unfilled-portion refunds on cancel; every
 taker/venue action rejects over-budget and refreshes remaining budget per

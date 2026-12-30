@@ -27,7 +27,7 @@ use crate::vault::state::{HOUSE_RETAIL_ACTOR, IntakeState, SkuVaultState};
 use crate::vault::supply::{
     LIMITED_CONTAINER_STOCK_UNITS, STICKER_CATEGORY, STICKER_STACKABLE_FALLBACK_RANGE, SupplyTier,
     effective_base_units, effective_target_units, fallback_effective_units,
-    is_finite_or_scarce_supply, is_limited_container_sku,
+    is_finite_or_scarce_supply, is_finite_supply, is_limited_container_sku,
 };
 use crate::vault::unique::sku_is_floatless_unique;
 use crate::world::World;
@@ -516,11 +516,16 @@ impl World {
     /// discontinued classification are metadata/event state.
     #[must_use]
     pub fn vault_finite_supply(&self, sku: &str) -> bool {
-        self.vault_limited_supply(sku)
-            || self.vault_discontinued_supply(sku)
-            || self
-                .vault_supply_tier(sku)
-                .is_some_and(SupplyTier::is_finite)
+        if self.vault_limited_supply(sku) || self.vault_discontinued_supply(sku) {
+            return true;
+        }
+        // Shared predicate includes the tier-0 zero baseline and any explicit
+        // effective baseline of zero. Non-retail SKUs have no baseline and are
+        // treated as unbounded here (they are rejected by promo/tradability
+        // guards separately).
+        let tier = self.vault_supply_tier(sku);
+        let effective_base = self.vault_virtual_base_stock_for(sku).unwrap_or(u64::MAX);
+        is_finite_supply(tier, effective_base, false)
     }
 
     /// Whether supply for `sku` is finite or scarce: finite supply, a

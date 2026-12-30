@@ -30,18 +30,47 @@ impl crate::world::World {
         flat.max(percent_floor)
     }
 
+    /// Premium base value for certification fees: the larger of the SKU FVM
+    /// and its current market reference price. Vault buyback realization is
+    /// reference-based (`vault/pricing.rs`), so pricing the premium fee only
+    /// on FVM can undercharge whenever reference is materially above FVM.
+    #[must_use]
+    pub fn certification_premium_base_cents(&self, sku: &str, fvm_cents: i64) -> i64 {
+        let fvm = fvm_cents.max(0);
+        let reference = self
+            .market_reference_price(sku)
+            .map_or(fvm, |price| price.max(0));
+        fvm.max(reference)
+    }
+
     /// Certification fee in cents aligned with the premium uplift granted by
-    /// a certificate: `max(base fee, fvm × premium_bps / 10 000)`.
+    /// a certificate: `max(base fee, premium_base × premium_bps / 10 000)`
+    /// where callers that use the reference-aware premium base pass
+    /// [`Self::certification_premium_base_cents`]. The no-argument variant
+    /// below uses `fvm_cents` for both components for API compatibility.
     ///
-    /// The fee is at least the full FVM premium the certificate adds; cash
-    /// realization through Vault buyback is lower (~82% before state
-    /// multipliers) and partner/Quiet venue valuations exclude provenance
-    /// premiums, so certifying cannot create net positive realized value.
+    /// The fee is at least the full premium the certificate adds on the
+    /// reference/FVM basis; cash realization through Vault buyback is lower
+    /// (~82% before state multipliers) and partner/Quiet venue valuations
+    /// exclude provenance premiums, so certifying cannot create net positive
+    /// realized value.
     #[must_use]
     pub fn certification_fee_cents_for_premium(&self, fvm_cents: i64, premium_bps: i64) -> i64 {
+        self.certification_fee_cents_for_premium_base(fvm_cents, fvm_cents, premium_bps)
+    }
+
+    /// Certification fee with an explicit fee base (`fvm_cents`) for the flat/
+    /// percent component and `premium_base_cents` for the tier premium term.
+    #[must_use]
+    pub fn certification_fee_cents_for_premium_base(
+        &self,
+        fvm_cents: i64,
+        premium_base_cents: i64,
+        premium_bps: i64,
+    ) -> i64 {
         let base = self.certification_fee_cents(fvm_cents);
         let premium_fee =
-            mul_div_half_up(fvm_cents.max(0), premium_bps.max(0), 10_000).unwrap_or(0);
+            mul_div_half_up(premium_base_cents.max(0), premium_bps.max(0), 10_000).unwrap_or(0);
         base.max(premium_fee)
     }
 
@@ -154,7 +183,9 @@ impl crate::world::World {
             .evaluate_certification_tier(instance_id)
             .unwrap_or((0, CertificateTier::Verified));
         let premium_bps = self.certificate_premium_bps(tier);
-        let fee_cents = self.certification_fee_cents_for_premium(fvm_cents, premium_bps);
+        let premium_base = self.certification_premium_base_cents(&instance.sku, fvm_cents);
+        let fee_cents =
+            self.certification_fee_cents_for_premium_base(fvm_cents, premium_base, premium_bps);
         let day = u64::try_from(self.world_time_ms.div_euclid(86_400_000)).unwrap_or(0);
         let daily_used = if profile.certification_day == day {
             profile.certifications_today
@@ -443,7 +474,9 @@ impl crate::world::World {
             .evaluate_certification_tier(instance_id)
             .unwrap_or((0, CertificateTier::Verified));
         let premium_bps = self.certificate_premium_bps(tier);
-        let fee_cents = self.certification_fee_cents_for_premium(fvm_cents, premium_bps);
+        let premium_base = self.certification_premium_base_cents(&instance.sku, fvm_cents);
+        let fee_cents =
+            self.certification_fee_cents_for_premium_base(fvm_cents, premium_base, premium_bps);
         let balance = self.venue_balance(actor_id, Wallet::Vault);
         if balance < fee_cents {
             return Err(WorldError::InsufficientFunds {

@@ -291,10 +291,13 @@ impl World {
                     .clamp(entry.collar_min_cents, entry.collar_max_cents)
                     .max(low_ref);
                     let sale_bps = entry.untouched_sale_bps.max(1);
-                    let sale_low =
-                        crate::vault::pricing::round_bps(low_ref, sale_bps).max(min_sale_cents);
-                    let sale_high =
-                        crate::vault::pricing::round_bps(high_ref, sale_bps).max(min_sale_cents);
+                    let container_floor = self.container_sale_floor_cents(sku).unwrap_or(0);
+                    let sale_low = crate::vault::pricing::round_bps(low_ref, sale_bps)
+                        .max(min_sale_cents)
+                        .max(container_floor);
+                    let sale_high = crate::vault::pricing::round_bps(high_ref, sale_bps)
+                        .max(min_sale_cents)
+                        .max(container_floor);
                     if template.max_price_cents.is_some_and(|max| sale_low > max)
                         || template.min_price_cents.is_some_and(|min| sale_high < min)
                     {
@@ -318,7 +321,8 @@ impl World {
                             )
                             .max(1);
                         let sale = crate::vault::pricing::round_bps(reference, sale_bps)
-                            .max(min_sale_cents);
+                            .max(min_sale_cents)
+                            .max(container_floor);
                         template.max_price_cents.is_none_or(|max| sale <= max)
                             && template.min_price_cents.is_none_or(|min| sale >= min)
                     }
@@ -332,6 +336,7 @@ impl World {
                             entry.untouched_sale_bps.max(1),
                         )
                         .max(min_sale_cents)
+                        .max(self.container_sale_floor_cents(sku).unwrap_or(0))
                     } else {
                         let Ok(sale) = crate::vault::pricing::sku_normal_sale_from_reference(
                             self,
@@ -654,23 +659,50 @@ impl World {
             });
         let active_now = start_at_ms <= now_ms;
         let signal_sku = collection.as_deref().map(Self::meta_collection_key);
-        let mut promos = Vec::new();
-        let mut featured_skus = Vec::new();
-        let mut next_promo_serial = self.vault.next_promo_serial;
+        // Pre-validate featured candidates and container discount ceilings
+        // before any campaign-restock mutation or RNG draws so a skipped
+        // campaign (below featured minimum) leaves stock/inventory/ledger
+        // untouched and never advances campaign/promo serials.
+        let mut prepared: Vec<(String, Option<u64>)> = Vec::new();
+        let mut needs_stock_backup = false;
         for sku in &featured {
-            let _ = self.ensure_campaign_stock(sku, now_ms);
             if self.vault_finite_or_scarce_supply(sku) {
                 continue;
             }
-            let stock = self.vault_purchasable_stock_units(sku);
-            if stock == 0 {
-                continue;
-            }
-            let discount = if self.catalog.container_by_sku(sku).is_some() {
+            let container_max_discount = if self.catalog.container_by_sku(sku).is_some() {
                 let max_discount = self.container_promo_max_discount_bps(sku);
                 if max_discount == 0 {
                     continue;
                 }
+                Some(max_discount)
+            } else {
+                None
+            };
+            if self.vault_purchasable_stock_units(sku) == 0 {
+                if self.campaign_stock_topup_plan(sku).is_none() {
+                    continue;
+                }
+                needs_stock_backup = true;
+            }
+            prepared.push((sku.clone(), container_max_discount));
+        }
+        if prepared.len() < lo_usize {
+            return None;
+        }
+        let backup = needs_stock_backup.then(|| self.clone());
+        let mut promos = Vec::new();
+        let mut featured_skus = Vec::new();
+        let mut next_promo_serial = self.vault.next_promo_serial;
+        for (sku, container_max_discount) in prepared {
+            let _ = self.ensure_campaign_stock(&sku, now_ms);
+            if self.vault_finite_or_scarce_supply(&sku) {
+                continue;
+            }
+            let stock = self.vault_purchasable_stock_units(&sku);
+            if stock == 0 {
+                continue;
+            }
+            let discount = if let Some(max_discount) = container_max_discount {
                 roll_range(&mut rng, disc_lo, disc_hi)
                     .min(9_000)
                     .min(max_discount)
@@ -701,9 +733,12 @@ impl World {
                 campaign_id: Some(campaign_id.clone()),
                 campaign_kind: Some(template.kind.clone()),
             });
-            featured_skus.push(sku.clone());
+            featured_skus.push(sku);
         }
         if featured_skus.len() < lo_usize {
+            if let Some(backup) = backup {
+                *self = backup;
+            }
             return None;
         }
         self.vault.next_promo_serial = next_promo_serial;

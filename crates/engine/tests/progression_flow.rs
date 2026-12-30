@@ -1557,6 +1557,78 @@ fn generic_quest_loot_respects_bounded_value_band_ev_and_determinism() {
     );
 }
 
+#[test]
+fn generic_loot_mint_rejects_quantity_total_above_worst_case_cap() {
+    let mut world = new_world();
+    let alice = profile(&mut world, "QuantityLoot");
+    // Pick a stackable base whose every tradable SKU is individually inside
+    // the generic band (>333c and <=500c) so quantity 3 exceeds the 1,000c
+    // worst-case total even after deterministic resolution.
+    let base_id = world
+        .catalog
+        .skus
+        .iter()
+        .find_map(|(sku, meta)| {
+            if !meta.stackable || !world.is_sku_tradable(sku) {
+                return None;
+            }
+            let base = meta.base_id.clone();
+            let mut candidates = 0usize;
+            for (other_sku, other_meta) in &world.catalog.skus {
+                if other_meta.base_id != base || !world.is_sku_tradable(other_sku) {
+                    continue;
+                }
+                let fvm = world.sku_fvm_cents(other_sku);
+                if !other_meta.stackable || !(334..=500).contains(&fvm) {
+                    return None;
+                }
+                candidates += 1;
+            }
+            (candidates > 0).then_some(base)
+        })
+        .expect("curated catalog has a stackable base in the 334..=500c band");
+    let spec = domain::content::LootSpec {
+        base_id: Some(base_id.clone()),
+        quantity: 3,
+        ..Default::default()
+    };
+    match rewards::mint_loot(
+        &mut world,
+        &alice,
+        &spec,
+        "generic_total_cap",
+        1,
+        "quest_reward",
+        T0,
+    ) {
+        Err(WorldError::QuestNotAvailable(message)) => {
+            assert!(
+                message.contains("generic loot value bound exceeded"),
+                "unexpected rejection message: {message}"
+            );
+        }
+        other => panic!("quantity-driven generic loot above total cap must fail: {other:?}"),
+    }
+    // Same base at quantity 2 (<= 1,000c with >333c units? 2*500 = 1000);
+    // choose a unit <=500 so quantity 2 passes the total cap and mints.
+    let ok_spec = domain::content::LootSpec {
+        base_id: Some(base_id),
+        quantity: 2,
+        ..Default::default()
+    };
+    let grant = rewards::mint_loot(
+        &mut world,
+        &alice,
+        &ok_spec,
+        "generic_total_cap",
+        1,
+        "quest_reward",
+        T0,
+    )
+    .expect("quantity 2 within worst-case cap");
+    assert!(grant.cost_basis_cents <= domain::content::GENERIC_LOOT_MAX_WORST_CASE_TOTAL_FVM_CENTS);
+}
+
 fn real_market_trade(world: &mut World, buyer: &str, now: i64) -> String {
     let sku = "sticker-34_stack".to_string();
     let actor = format!("bot_tester_{}", world.market.next_trade_serial);
@@ -2861,9 +2933,10 @@ fn real_engine_campaign_chapters_one_through_eleven() {
     engine::progression::quests::ensure_auto_quests(&mut world, &alice, now);
 
     // Chapter 9: real Armory pass/XP/redemption and armory-sourced profit.
-    // Four passes fund four copies of one stackable offer; the merged stack is
-    // boosted and sold once so realized profit clears the $20 objective.
-    for _ in 0..4 {
+    // Five passes (the max active) fund multiple copies of one stackable offer
+    // within its per-profile limit; the merged stack is boosted and sold once
+    // so realized profit clears the $20 objective.
+    for _ in 0..5 {
         armory::buy_armory_pass(&mut world, &alice, now).expect("armory pass");
     }
     armory::earn_profile_xp(&mut world, &alice, "quest", 5_000, now);
@@ -2873,8 +2946,20 @@ fn real_engine_campaign_chapters_one_through_eleven() {
         .filter(|offer| offer.stackable && offer.cost_credits <= 40)
         .max_by_key(|offer| world.sku_fvm_cents(&offer.sku))
         .expect("affordable stackable armory offer");
+    let credits = world.armory_credits_for(&alice);
+    let copies = u64::try_from(credits)
+        .unwrap_or(0)
+        .checked_div(offer.cost_credits.max(1))
+        .unwrap_or(0)
+        .clamp(1, offer.profile_limit.max(1));
+    assert!(
+        copies >= 6,
+        "amortized chapter fixture needs enough armory copies: {copies} (credits {credits}, cost {}, limit {})",
+        offer.cost_credits,
+        offer.profile_limit
+    );
     let mut redeemed = None;
-    for _ in 0..4 {
+    for _ in 0..copies {
         redeemed = Some(
             armory::redeem_armory_offer(&mut world, &alice, &offer.id, now).expect("armory redeem"),
         );
@@ -2894,7 +2979,10 @@ fn real_engine_campaign_chapters_one_through_eleven() {
         )
         .cloned()
         .expect("armory stack");
-    assert_eq!(stack.qty, 4, "repeated redemptions merge into one stack");
+    assert_eq!(
+        stack.qty, copies,
+        "repeated redemptions merge into one stack"
+    );
     assert_eq!(stack.effective_origin_source(), "armory");
     let armory_basis = stack.cost_basis_total_cents;
     let armory_request = engine::vault::BuybackRequest {
@@ -2909,7 +2997,13 @@ fn real_engine_campaign_chapters_one_through_eleven() {
     let armory_sale = world
         .preview_buyback(&alice, &armory_request)
         .expect("armory buyback preview");
-    assert!(armory_sale.total_cents - armory_basis >= 2_000);
+    assert!(
+        armory_sale.total_cents - armory_basis >= 2_000,
+        "armory sale profit {} < 2000 (basis {}, sale {})",
+        armory_sale.total_cents - armory_basis,
+        armory_basis,
+        armory_sale.total_cents
+    );
     world
         .execute_buyback(&alice, &armory_request, now)
         .expect("armory buyback");

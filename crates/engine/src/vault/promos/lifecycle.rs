@@ -45,6 +45,10 @@ impl crate::world::World {
 
     /// Creates a promo (scheduled/config/clearance) after validation.
     ///
+    /// Requires a non-finite SKU with both positive tracked stock and positive
+    /// purchasable stock (virtual baseline units count as purchasable; scarce
+    /// positive-stock SKUs such as Cobblestone containers remain promotable).
+    ///
     /// # Errors
     ///
     /// Returns [`WorldError::InvalidSku`] for unknown SKUs,
@@ -72,6 +76,11 @@ impl crate::world::World {
         if self.vault_finite_supply(sku) || self.vault_stock_units(sku) == 0 {
             return Err(WorldError::InvalidAmount(
                 "promo requires non-finite SKU with positive stock".to_string(),
+            ));
+        }
+        if self.vault_purchasable_stock_units(sku) == 0 {
+            return Err(WorldError::InvalidAmount(
+                "promo requires non-finite SKU with positive purchasable stock".to_string(),
             ));
         }
         if discount_bps == 0 || discount_bps >= 10_000 {

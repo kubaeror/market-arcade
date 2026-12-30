@@ -10,28 +10,29 @@ use crate::vault::unique::sku_is_floatless_unique;
 use crate::world::World;
 
 impl World {
-    /// Ensures featured stock exists for a campaign SKU via normal House
-    /// supply top-ups (bounded below soft cap and category/house caps).
-    /// Returns the added units.
-    #[allow(clippy::too_many_lines)]
-    pub(super) fn ensure_campaign_stock(&mut self, sku: &str, now_ms: i64) -> u64 {
-        let Some(meta) = self.catalog.sku(sku).cloned() else {
-            return 0;
-        };
+    /// Read-only plan for a campaign stock top-up: returns the SKU metadata and
+    /// the bounded unit deficit if [`Self::ensure_campaign_stock`] would mint
+    /// supply, otherwise `None`. Used to pre-validate campaign features before
+    /// mutating inventory/ledger state.
+    pub(super) fn campaign_stock_topup_plan(
+        &self,
+        sku: &str,
+    ) -> Option<(crate::catalog_index::SkuMeta, u64)> {
+        let meta = self.catalog.sku(sku)?.clone();
         if !self.is_sku_tradable(sku) || !self.is_sku_promo_eligible(sku) {
-            return 0;
+            return None;
         }
         if self.vault_finite_or_scarce_supply(sku) {
             // Finite, scarce/price-capped and limited-container supplies are
             // never restocked by promo campaigns.
-            return 0;
+            return None;
         }
         if self.vault_virtual_stock_enabled() {
             // Virtual supply already exposes deterministic baseline stock for
             // every SKU and must not be restocked by promo campaigns; do not
             // materialize per-campaign concrete restock (including scarce
             // SKUs that passed the guard above).
-            return 0;
+            return None;
         }
         let current = self.vault_stock_units(sku);
         let configured_target = if meta.stackable {
@@ -46,17 +47,26 @@ impl World {
             .min(hard.saturating_sub(1).max(1))
             .max(1);
         if current >= target {
-            return 0;
+            return None;
         }
         let unit_value = self.sku_fvm_cents(sku).max(1);
         let cap_room = self.vault_category_supply_headroom_units(&meta.category, unit_value);
-        if cap_room == 0 {
-            return 0;
-        }
-        let mut deficit = (target - current).min(cap_room);
+        let deficit = (target - current).min(cap_room);
         if deficit == 0 {
-            return 0;
+            return None;
         }
+        Some((meta, deficit))
+    }
+
+    /// Ensures featured stock exists for a campaign SKU via normal House
+    /// supply top-ups (bounded below soft cap and category/house caps).
+    /// Returns the added units.
+    #[allow(clippy::too_many_lines)]
+    pub(super) fn ensure_campaign_stock(&mut self, sku: &str, now_ms: i64) -> u64 {
+        let Some((meta, deficit)) = self.campaign_stock_topup_plan(sku) else {
+            return 0;
+        };
+        let mut deficit = deficit;
         let seed_price = meta.seed_price_cents.max(1);
         let mut rng = StreamRng::derive(
             self.seed,

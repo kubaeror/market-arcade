@@ -235,9 +235,14 @@ fn certification_fee_covers_premium_and_buyback_uplift_for_every_tier() {
             preview.fee_cents,
             fvm_uplift
         );
+        let premium_base = world.certification_premium_base_cents(&instance.sku, preview.fvm_cents);
         assert_eq!(
             preview.fee_cents,
-            world.certification_fee_cents_for_tier(preview.fvm_cents, preview.tier)
+            world.certification_fee_cents_for_premium_base(
+                preview.fvm_cents,
+                premium_base,
+                preview.premium_bps
+            )
         );
         let result = world
             .curator_certify(&profile, &id, T0)
@@ -262,6 +267,80 @@ fn certification_fee_covers_premium_and_buyback_uplift_for_every_tier() {
             );
         }
     }
+}
+
+#[test]
+fn certification_fee_covers_buyback_uplift_when_reference_far_exceeds_fvm() {
+    let (mut world, profile) = setup("ReferenceEdge");
+    unlock_iris(&mut world, &profile, 3);
+    let id = mint(&mut world, &profile, KNIFE, 50_000);
+    let fvm = world.sku_fvm_cents(KNIFE).max(1);
+    let seed_price = world
+        .market
+        .seeds
+        .get(KNIFE)
+        .map_or(fvm, |seed| seed.seed_price_cents.max(1));
+    let target_reference = seed_price.saturating_mul(2).max(fvm.saturating_mul(2));
+    {
+        let state = world.market.ensure_state(KNIFE).expect("market state");
+        state.reference_price_cents = target_reference;
+        state.reference_anchor_cents = target_reference;
+        state.fvm_cents = fvm;
+        state.fvm_tick_start_cents = fvm;
+    }
+    let reference = world.market_reference_price(KNIFE).expect("reference");
+    let current_fvm = world.sku_fvm_cents(KNIFE).max(1);
+    assert!(
+        i128::from(reference) * 88 > i128::from(current_fvm) * 100,
+        "fixture requires reference {reference} > FVM {current_fvm} / 0.88"
+    );
+    let instance = world
+        .inventory
+        .instances
+        .get(&id)
+        .expect("instance")
+        .clone();
+    let quote_before =
+        engine::vault::instance_quote(&world, &instance, Some(&profile)).expect("quote before");
+    let preview = world
+        .preview_curator_certification(&profile, &id)
+        .expect("preview");
+    assert!(preview.can_certify, "{:?}: {preview:?}", preview.reason);
+    assert_eq!(
+        preview.fee_cents,
+        world.certification_fee_cents_for_premium_base(
+            preview.fvm_cents,
+            reference,
+            preview.premium_bps
+        )
+    );
+    let result = world
+        .curator_certify(&profile, &id, T0)
+        .expect("certification succeeds");
+    assert_eq!(result.fee_cents, preview.fee_cents);
+    let certified = world
+        .inventory
+        .instances
+        .get(&id)
+        .expect("certified")
+        .clone();
+    let quote_after =
+        engine::vault::instance_quote(&world, &certified, Some(&profile)).expect("quote after");
+    let (Some(before), Some(after)) = (quote_before.buyback_cents, quote_after.buyback_cents)
+    else {
+        panic!("buyback quotes must exist for reference-edge fixture");
+    };
+    let buyback_uplift = after.saturating_sub(before);
+    assert!(
+        buyback_uplift > 0,
+        "certificate must uplift reference-based buyback"
+    );
+    assert!(
+        result.fee_cents >= buyback_uplift,
+        "cert fee {} below reference-based buyback uplift {} (reference {reference}, FVM {current_fvm})",
+        result.fee_cents,
+        buyback_uplift
+    );
 }
 
 #[test]

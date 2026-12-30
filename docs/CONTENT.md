@@ -276,8 +276,9 @@ durations 6 h / 24 h / 3 d / 7 d; min bid increment `max($0.50, 2%)`.
   `rarity_ancient_weapon`, `rarity_contraband_weapon` plus an FVM threshold of
   $50 (`min_fvm_cents` 5000); premium caps (Curator Choice +800, Masterwork
   +1200, Featured +500, Craft Seal +800, total cap +1500 bps); certification
-  fee is `max($5 flat, 1.5% FVM min $2, premium_bps × FVM)` (3/day), so the
-  fee always covers the full tier premium uplift granted on the item's FVM
+  fee is `max($5 flat, 1.5% FVM min $2, premium_bps × max(FVM, market reference))`
+  (3/day), so the fee always covers the full tier premium uplift granted on
+  the item's reference/FVM basis
   and certification cannot create net positive value beyond fee/realization
   (Vault buyback uplift ≈ 82% of the premium before state multipliers).
 - Lockers: 4 defaults, max 12, max 20 auto-file rules.

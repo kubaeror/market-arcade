@@ -465,27 +465,36 @@ impl crate::world::World {
 
     /// Minimum Vault container sale price in cents required to keep the
     /// current opening EV within the configured house-edge ceiling. `None`
-    /// for non-container SKUs.
+    /// for non-container SKUs. Results are memoized in the snapshot-excluded
+    /// transient cache keyed by the complete FVM/reference epoch so repeated
+    /// campaign/deals/quotes reads within one market state share the EV pass.
     #[must_use]
     pub fn container_sale_floor_cents(&self, sku: &str) -> Option<i64> {
-        let container = self
-            .catalog
-            .container_by_sku(sku)
-            .or_else(|| self.catalog.container_by_id(sku))?;
-        let mut price_of = |other: &str| self.container_ev_price_basis_cents(other);
-        let ev = container_ev_per_open_with_price(self, container, &mut price_of);
-        let required_acquisition = container_open_required_acquisition_cents(
-            ev,
-            self.rules.crafting.containers.ev_house_edge_bps,
-        );
-        let key_reference = if container.requires_key {
-            container.key_sku.as_deref().map_or(0, |key| {
-                self.market_reference_price(key).unwrap_or(1).max(1)
-            })
-        } else {
-            0
-        };
-        Some(required_acquisition.saturating_sub(key_reference).max(1))
+        if self.catalog.container_by_sku(sku).is_none()
+            && self.catalog.container_by_id(sku).is_none()
+        {
+            return None;
+        }
+        self.cached_container_sale_floor_cents(sku, || {
+            let container = self
+                .catalog
+                .container_by_sku(sku)
+                .or_else(|| self.catalog.container_by_id(sku))?;
+            let mut price_of = |other: &str| self.container_ev_price_basis_cents(other);
+            let ev = container_ev_per_open_with_price(self, container, &mut price_of);
+            let required_acquisition = container_open_required_acquisition_cents(
+                ev,
+                self.rules.crafting.containers.ev_house_edge_bps,
+            );
+            let key_reference = if container.requires_key {
+                container.key_sku.as_deref().map_or(0, |key| {
+                    self.market_reference_price(key).unwrap_or(1).max(1)
+                })
+            } else {
+                0
+            };
+            Some(required_acquisition.saturating_sub(key_reference).max(1))
+        })
     }
 
     /// Previews container odds, key availability and EV using current FVM.

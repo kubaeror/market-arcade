@@ -626,8 +626,9 @@ fn buyback_never_pays_more_than_guarded_sale_price() {
             None,
         )
         .expect("knife");
-    reset_stock_for_buyback(&mut world, KNIFE);
     world.vault.house.treasury.reserve_cents = world.vault.house.treasury.target_cents;
+    // Promo creation requires positive purchasable stock; create it before
+    // resetting stock to zero for the buyback-guard fixture.
     let _ = world
         .create_vault_promo(
             KNIFE,
@@ -638,6 +639,7 @@ fn buyback_never_pays_more_than_guarded_sale_price() {
             world.world_time_ms + 3_600_000,
         )
         .expect("promo");
+    reset_stock_for_buyback(&mut world, KNIFE);
     let instance = world
         .inventory
         .instances
