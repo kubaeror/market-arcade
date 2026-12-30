@@ -11,6 +11,7 @@
 
 mod canonical;
 pub mod codec;
+mod database;
 pub mod db;
 pub mod delta;
 pub mod error;
@@ -28,6 +29,7 @@ pub use codec::{
     decode_world_snapshot, encode_snapshot_value, encode_world_snapshot, inspect_snapshot,
     inspect_snapshot_header, snapshot_within_size_target,
 };
+pub use database::{Database, DatabaseUrlError};
 pub use delta::{
     DELTA_FORMAT_VERSION, DELTA_HEADER_LEN, DELTA_MAGIC, DeltaEnvelopeMeta, StoredDelta,
     apply_delta_to_value, decode_delta_envelope, inspect_delta,
