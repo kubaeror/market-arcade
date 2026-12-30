@@ -9,14 +9,13 @@ import {
   type GameAutoSellResult,
   type GameOutcomeRef,
   type GamePreferencesPatch,
-  type GameResultItemRef,
   type GameResultSellRequest,
   type GameResultSellResultResponse,
   type GameResultSkippedGroup,
   type GameResultSoldGroup,
 } from '../../api/games'
 import { vaultApi } from '../../api/endpoints'
-import { useKeyedAsync } from '../../hooks/useKeyedAsync'
+import { useKeyedPreview } from '../../hooks/useKeyedPreview'
 import { useSellGameResults, useUpdateGamePreferences } from '../../hooks/gamesQueries'
 import { centsToInput, formatFloatMicro, formatUsd, parseUsdToCents, pluralize } from '../../lib/format'
 import {
@@ -30,14 +29,14 @@ import {
   remainingOutcomesAfterAutoSell,
 } from '../../lib/gameOutcomeGroups'
 import { invalidateVaultCommerce } from '../../lib/invalidation'
-import { listingEntriesFromGameOutcomes } from '../../lib/outcomes'
+import {
+  listingEntriesFromGameOutcomes,
+  marketBlockReasons,
+  outcomeRefsFor,
+  sellBlockReasons,
+} from '../../lib/outcomes'
 import { buildBuybackItems } from '../../lib/sell'
 import { itemDisplayName } from '../../lib/skuDisplay'
-import {
-  isLockedForMarket,
-  isLockedForNonMarket,
-  lockBlockedReason,
-} from '../../lib/locks'
 import { BulkListMarketModal } from '../market/BulkListMarketModal'
 import { Badge } from '../ui/Badge'
 import { Button } from '../ui/Button'
@@ -76,60 +75,6 @@ function outcomeName(
 
 function canonicalOutcomeKey(outcome: Pick<GameOutcomeRef, 'kind' | 'item_id'>): string {
   return `${outcome.kind}:${outcome.item_id}`
-}
-
-/** Dedupes exact server refs: repeated canonical stack ids carry summed qty;
- * unique instances remain individual qty-1 refs. */
-function outcomeRefsFor(outcomes: GameOutcomeRef[]): GameResultItemRef[] {
-  const refs = new Map<string, GameResultItemRef>()
-  for (const outcome of outcomes) {
-    const key = canonicalOutcomeKey(outcome)
-    const existing = refs.get(key)
-    if (existing) {
-      if (outcome.kind === 'stack') {
-        existing.qty = (existing.qty ?? 1) + 1
-      }
-      continue
-    }
-    refs.set(key, {
-      kind: outcome.kind,
-      item_id: outcome.item_id,
-      qty: 1,
-    })
-  }
-  return [...refs.values()]
-}
-
-function commonBlockReasons(outcome: GameOutcomeRef): string[] {
-  const reasons: string[] = []
-  if (outcome.promo) {
-    reasons.push('Promo purchase cannot be sold through game result actions')
-  }
-  if (outcome.available === false) {
-    reasons.push(outcome.unavailable_reason || 'Unavailable result item')
-  }
-  if (!outcome.sku?.trim()) {
-    reasons.push('Missing SKU')
-  }
-  return reasons
-}
-
-/** Vault sell / batch sell is Platform 2: only Vault/Trade locks block it. */
-function sellBlockReasons(outcome: GameOutcomeRef, nowMs?: number | null): string[] {
-  const reasons = commonBlockReasons(outcome)
-  if (isLockedForNonMarket(outcome, nowMs)) {
-    reasons.push(lockBlockedReason(outcome, 'non_market', nowMs) ?? 'Locked on Vault/Trade')
-  }
-  return reasons
-}
-
-/** Market listing is Platform 1: only Market locks block it. */
-function marketBlockReasons(outcome: GameOutcomeRef, nowMs?: number | null): string[] {
-  const reasons = commonBlockReasons(outcome)
-  if (isLockedForMarket(outcome, nowMs)) {
-    reasons.push(lockBlockedReason(outcome, 'market', nowMs) ?? 'Locked on Market')
-  }
-  return reasons
 }
 
 interface PreviewLineGroup {
@@ -186,7 +131,6 @@ export function GameResultActions({
   const [autoSubmitting, setAutoSubmitting] = useState(false)
   const [autoExecuteError, setAutoExecuteError] = useState<unknown>(null)
   const [autoSaved, setAutoSaved] = useState(false)
-  const [reloadNonce, setReloadNonce] = useState(0)
   const [marketListOpen, setMarketListOpen] = useState(false)
 
   const activeOutcomes = useMemo(
@@ -308,9 +252,9 @@ export function GameResultActions({
 
   const singlePreviewKey =
     dialog?.kind === 'single' && !singleResult && singleRequest.length > 0
-      ? `${singleRequestKey}:${reloadNonce}`
+      ? singleRequestKey
       : null
-  const singlePreview = useKeyedAsync(
+  const singlePreview = useKeyedPreview(
     singlePreviewKey,
     singleRequest.length > 0
       ? () => vaultApi.buybackPreview({ items: singleRequest })
@@ -363,9 +307,9 @@ export function GameResultActions({
     (dialog?.kind === 'batch' || dialog?.kind === 'auto') &&
     batchBody &&
     !(dialog.kind === 'batch' && batchResult)
-      ? `${batchBodyKey}:${reloadNonce}`
+      ? batchBodyKey
       : null
-  const batchPreview = useKeyedAsync(
+  const batchPreview = useKeyedPreview(
     batchPreviewKey,
     batchBody ? () => gamesApi.sellResultsPreview(batchBody) : null,
   )
@@ -383,7 +327,8 @@ export function GameResultActions({
     setDialog({ kind: 'single' })
     setSingleExecuteError(null)
     setSingleResult(null)
-    setReloadNonce(0)
+    singlePreview.resetReload()
+    batchPreview.resetReload()
   }
 
   const openBatch = (mode: 'all' | 'below', scopeSku?: string) => {
@@ -404,7 +349,8 @@ export function GameResultActions({
     setBatchPending(null)
     setBatchExecuteError(null)
     setBatchResult(null)
-    setReloadNonce(0)
+    singlePreview.resetReload()
+    batchPreview.resetReload()
   }
 
   const openAuto = () => {
@@ -413,7 +359,8 @@ export function GameResultActions({
     setAutoPending(null)
     setAutoExecuteError(null)
     setAutoSaved(false)
-    setReloadNonce(0)
+    singlePreview.resetReload()
+    batchPreview.resetReload()
   }
 
   const closeDialog = () => {
@@ -880,7 +827,7 @@ export function GameResultActions({
           ) : singlePreview.error ? (
             <InlineError
               error={singlePreview.error}
-              onRetry={() => setReloadNonce((value) => value + 1)}
+              onRetry={singlePreview.reload}
             />
           ) : singlePreview.data ? (
             <div className="space-y-2 rounded-card border border-line bg-bg/40 p-3">
@@ -1035,7 +982,7 @@ export function GameResultActions({
               {batchError != null ? (
                 <InlineError
                   error={batchError}
-                  onRetry={() => setReloadNonce((value) => value + 1)}
+                  onRetry={batchPreview.reload}
                 />
               ) : batchPreview.loading && !batchPreviewData ? (
                 <p className="text-text3">Loading batch preview…</p>
@@ -1198,7 +1145,7 @@ export function GameResultActions({
               {batchError != null ? (
                 <InlineError
                   error={batchError}
-                  onRetry={() => setReloadNonce((value) => value + 1)}
+                  onRetry={batchPreview.reload}
                 />
               ) : thresholdCents != null && !Number.isNaN(thresholdCents) ? (
                 batchPreview.loading && !batchPreviewData ? (

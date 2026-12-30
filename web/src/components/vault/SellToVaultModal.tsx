@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useMemo, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 
 import { errorMessage, isApiError, formatApiError } from '../../api/client'
@@ -9,7 +9,9 @@ import type {
   BuybackResultResponse,
   VaultOfferLevel,
 } from '../../api/types'
-import { useKeyedAsync } from '../../hooks/useKeyedAsync'
+import { useBulkPresetController } from '../../hooks/useBulkPresetController'
+import { useCtrlEnterConfirm } from '../../hooks/useCtrlEnterConfirm'
+import { useKeyedPreview } from '../../hooks/useKeyedPreview'
 import { useResetOnChange } from '../../hooks/useResetOnChange'
 import { useSkuLookup } from '../../hooks/useSkuLookup'
 import { useVaultIntakeForSkus } from '../../hooks/vaultQueries'
@@ -18,9 +20,9 @@ import { useWorldNow } from '../../hooks/useWorldNow'
 
 import {
   filterBySkuFilters,
+  parseFilterTerms,
+  parseQtyCap,
   sortBulkGroups,
-  type BulkPreset,
-  type BulkSortDir,
 } from '../../lib/bulkPresets'
 import { formatUsd } from '../../lib/format'
 import { itemDisplayName } from '../../lib/skuDisplay'
@@ -50,29 +52,14 @@ import {
   isLimitedIntake,
 } from '../../lib/vault'
 import { BulkImportExport } from '../inventory/BulkImportExport'
-import { BulkPresetBar, type BulkPresetConfig, type BulkSortOption } from '../inventory/BulkPresetBar'
+import { BulkPresetBar } from '../inventory/BulkPresetBar'
 import { Button } from '../ui/Button'
 import { Modal } from '../ui/Modal'
 import { useToast } from '../ui/ToastContext'
 import { SellCandidateList } from './SellCandidateList'
 import { SellPreviewSection } from './SellPreviewSection'
-import { SellSuccessView, type SellReceiptLine } from './SellSuccessView'
-
-function parseFilterTerms(text: string): string[] {
-  return text
-    .split(/[,\n]/)
-    .map((value) => value.trim())
-    .filter((value) => value.length > 0)
-}
-
-function parseQtyCap(text: string): number | null {
-  const trimmed = text.trim()
-  if (!/^\d+$/.test(trimmed)) {
-    return null
-  }
-  const value = Number(trimmed)
-  return Number.isInteger(value) && value >= 1 && value <= 10_000 ? value : null
-}
+import { SellSuccessView } from './SellSuccessView'
+import { buildReceiptLines, type SellReceiptLine } from '../../lib/sellReceipt'
 
 export interface SellToVaultModalProps {
   open: boolean
@@ -85,74 +72,6 @@ export interface SellToVaultModalProps {
   offerGeneration?: number
   offerExpiresAtMs?: number
   worldTimeMs?: number
-}
-
-function buildReceiptLines(
-  result: BuybackResultResponse,
-  candidates: SellCandidate[],
-  preview: BuybackPreviewResponse | null,
-): SellReceiptLine[] {
-  const nameBySku = new Map<string, string>()
-  for (const candidate of candidates) {
-    if (candidate.name) {
-      nameBySku.set(candidate.sku, candidate.name)
-    }
-  }
-  const previewByInstance = new Map<
-    string,
-    { sku: string; name: string | null | undefined; totalCents: number }
-  >()
-  for (const line of preview?.lines ?? []) {
-    if (line.display_name) {
-      nameBySku.set(line.sku, line.display_name)
-    }
-    if (line.instance_id) {
-      previewByInstance.set(line.instance_id, {
-        sku: line.sku,
-        name: line.display_name,
-        totalCents: line.line_total_cents,
-      })
-    }
-  }
-  const entries = new Map<string, { name: string; qty: number; totalCents: number | null }>()
-  for (const instanceId of result.sold_instances) {
-    const candidate = candidates.find(
-      (item) => item.kind === 'instance' && item.id === instanceId,
-    )
-    const previewLine = previewByInstance.get(instanceId)
-    const sku = candidate?.sku ?? previewLine?.sku ?? ''
-    if (!sku) {
-      continue
-    }
-    const name =
-      previewLine?.name ??
-      candidate?.name ??
-      nameBySku.get(sku) ??
-      itemDisplayName({ sku })
-    const existing = entries.get(sku) ?? { name, qty: 0, totalCents: 0 }
-    existing.qty += 1
-    if (previewLine) {
-      existing.totalCents =
-        existing.totalCents == null ? null : existing.totalCents + previewLine.totalCents
-    } else {
-      existing.totalCents = null
-    }
-    entries.set(sku, existing)
-  }
-  for (const stack of result.sold_stacks) {
-    const name =
-      nameBySku.get(stack.sku) ?? itemDisplayName({ sku: stack.sku })
-    const existing = entries.get(stack.sku) ?? { name, qty: 0, totalCents: 0 }
-    existing.qty += stack.qty
-    existing.totalCents =
-      existing.totalCents == null ? null : existing.totalCents + stack.total_cents
-    entries.set(stack.sku, existing)
-  }
-  return [...entries.values()].map((entry) => ({
-    name: entry.name,
-    qty: entry.qty,
-    totalCents: entry.totalCents,
-  }))
 }
 
 /**
@@ -188,56 +107,11 @@ export function SellToVaultModal({
 
   const [selection, setSelection] = useState<Record<string, number>>({})
   const [search, setSearch] = useState('')
-  const [reloadNonce, setReloadNonce] = useState(0)
   const [submitting, setSubmitting] = useState(false)
   const [executeError, setExecuteError] = useState<unknown>(null)
   const [success, setSuccess] = useState<BuybackResultResponse | null>(null)
   const [receiptLines, setReceiptLines] = useState<SellReceiptLine[]>([])
   const [selectedBidOfferId, setSelectedBidOfferId] = useState<number | null>(null)
-  const [skuFilterText, setSkuFilterText] = useState('')
-  const [groupQtyCapText, setGroupQtyCapText] = useState('')
-  const [sortBy, setSortBy] = useState<BulkSortOption>('original')
-  const [sortDir, setSortDir] = useState<BulkSortDir>('desc')
-
-  useResetOnChange(open, () => {
-    if (open) {
-      const next: Record<string, number> = {}
-      for (const entry of initialSelection ?? []) {
-        const candidate = candidates.find((item) => item.key === entry.key)
-        if (
-          !candidate ||
-          !isAvailableForNonMarket(candidate, now) ||
-          !isItemTradable(candidate)
-        ) {
-          continue
-        }
-        next[candidate.key] =
-          candidate.kind === 'stack'
-            ? Math.min(candidate.available, Math.max(1, entry.qty ?? candidate.available))
-            : 1
-      }
-      setSelection(next)
-      setSearch('')
-      setSuccess(null)
-      setReceiptLines([])
-      setExecuteError(null)
-      setSelectedBidOfferId(null)
-      setSkuFilterText('')
-      setGroupQtyCapText('')
-      setSortBy('original')
-      setSortDir('desc')
-    } else {
-      setSuccess(null)
-      setReceiptLines([])
-      setSelection({})
-      setExecuteError(null)
-      setSelectedBidOfferId(null)
-      setSkuFilterText('')
-      setGroupQtyCapText('')
-      setSortBy('original')
-      setSortDir('desc')
-    }
-  })
 
   const intakeBySku = useMemo<SellIntakeMap>(() => {
     const map = new Map<string, { intake_state: string; category_state: string }>()
@@ -295,6 +169,68 @@ export function SellToVaultModal({
     }
     return next
   }
+
+  const {
+    presetConfig,
+    changePresetConfig,
+    applyPreset,
+    resetPresetConfig,
+  } = useBulkPresetController({
+    includePriceOffset: false,
+    onConfigChange: (patch) => {
+      const nextFilterText = patch.skuFilter ?? presetConfig.skuFilter
+      const nextCapText = patch.groupQtyCapText ?? presetConfig.groupQtyCapText
+      if (patch.skuFilter !== undefined || patch.groupQtyCapText !== undefined) {
+        const terms = parseFilterTerms(nextFilterText)
+        const keepGroups = terms.length > 0 ? filterBySkuFilters(groups, terms) : groups
+        const cap = parseQtyCap(nextCapText)
+        setSelection((current) => pruneSelectionToGroups(current, keepGroups, cap))
+      }
+      setExecuteError(null)
+    },
+    onApplyPreset: (preset) => {
+      // Rebuilds selection strictly from matching eligible groups only; hidden
+      // groups are cleared. Buyback still requires server preview and explicit
+      // confirm click.
+      const matching = filterBySkuFilters(groups, preset.sku_filters)
+      setSelection(buildSelectionForGroups(matching, preset.group_qty_cap))
+      setExecuteError(null)
+    },
+  })
+
+  useResetOnChange(open, () => {
+    if (open) {
+      const next: Record<string, number> = {}
+      for (const entry of initialSelection ?? []) {
+        const candidate = candidates.find((item) => item.key === entry.key)
+        if (
+          !candidate ||
+          !isAvailableForNonMarket(candidate, now) ||
+          !isItemTradable(candidate)
+        ) {
+          continue
+        }
+        next[candidate.key] =
+          candidate.kind === 'stack'
+            ? Math.min(candidate.available, Math.max(1, entry.qty ?? candidate.available))
+            : 1
+      }
+      setSelection(next)
+      setSearch('')
+      setSuccess(null)
+      setReceiptLines([])
+      setExecuteError(null)
+      setSelectedBidOfferId(null)
+      resetPresetConfig()
+    } else {
+      setSuccess(null)
+      setReceiptLines([])
+      setSelection({})
+      setExecuteError(null)
+      setSelectedBidOfferId(null)
+      resetPresetConfig()
+    }
+  })
 
   const selectedLines = useMemo(
     () =>
@@ -393,13 +329,14 @@ export function SellToVaultModal({
 
   const previewKey =
     open && !success && selectedLines.length > 0 && intakeBlockReason == null
-      ? `${requestSignature}:${reloadNonce}`
+      ? requestSignature
       : null
   const {
     data: preview,
     error: previewError,
     loading: previewLoading,
-  } = useKeyedAsync<BuybackPreviewResponse>(previewKey, () =>
+    reload: reloadPreview,
+  } = useKeyedPreview<BuybackPreviewResponse>(previewKey, () =>
     vaultApi.buybackPreview({ items: requestItems }),
   )
 
@@ -421,7 +358,7 @@ export function SellToVaultModal({
       : null)
 
   const visibleGroups = useMemo(() => {
-    const presetTerms = parseFilterTerms(skuFilterText)
+    const presetTerms = parseFilterTerms(presetConfig.skuFilter)
     let list = presetTerms.length > 0 ? filterBySkuFilters(groups, presetTerms) : groups
     const term = search.trim().toLowerCase()
     if (term) {
@@ -437,10 +374,10 @@ export function SellToVaultModal({
           ),
       )
     }
-    if (sortBy === 'original') {
+    if (presetConfig.sortBy === 'original') {
       return list
     }
-    return sortBulkGroups(list, sortBy, sortDir, (group) => ({
+    return sortBulkGroups(list, presetConfig.sortBy, presetConfig.sortDir, (group) => ({
       valueCents: group.totalValueCents,
       floatMicro: group.candidates.reduce<number | null>((min, candidate) => {
         if (candidate.floatMicro == null) {
@@ -451,8 +388,16 @@ export function SellToVaultModal({
       rarityRank: group.candidates[0]?.rarity ?? null,
       liquidityRank: skuLookup.get(group.sku)?.liquidity_tier ?? null,
     }))
-  }, [groups, search, skuFilterText, skuLookup, sortBy, sortDir])
-  const selectionFilterActive = search.trim().length > 0 || skuFilterText.trim().length > 0
+  }, [
+    groups,
+    presetConfig.skuFilter,
+    presetConfig.sortBy,
+    presetConfig.sortDir,
+    search,
+    skuLookup,
+  ])
+  const selectionFilterActive =
+    search.trim().length > 0 || presetConfig.skuFilter.trim().length > 0
   const selectTarget = selectionFilterActive ? visibleGroups : groups
   const selectableTargetCount = selectTarget.reduce(
     (sum, group) => sum + sellGroupAvailableQty(group, groupOptions),
@@ -517,7 +462,7 @@ export function SellToVaultModal({
   }
 
   const selectAllAvailable = () => {
-    const cap = parseQtyCap(groupQtyCapText)
+    const cap = parseQtyCap(presetConfig.groupQtyCapText)
     let next: Record<string, number> = {}
     for (const group of selectTarget) {
       const availableQty = sellGroupAvailableQty(group, groupOptions)
@@ -532,43 +477,6 @@ export function SellToVaultModal({
       )
     }
     setSelection(next)
-  }
-
-  const presetConfig: BulkPresetConfig = {
-    priceOffsetPercent: '',
-    skuFilter: skuFilterText,
-    groupQtyCapText,
-    sortBy,
-    sortDir,
-  }
-
-  const changePresetConfig = (patch: Partial<BulkPresetConfig>) => {
-    const nextFilterText = patch.skuFilter ?? skuFilterText
-    const nextCapText = patch.groupQtyCapText ?? groupQtyCapText
-    if (patch.skuFilter !== undefined) setSkuFilterText(patch.skuFilter)
-    if (patch.groupQtyCapText !== undefined) setGroupQtyCapText(patch.groupQtyCapText)
-    if (patch.sortBy !== undefined) setSortBy(patch.sortBy)
-    if (patch.sortDir !== undefined) setSortDir(patch.sortDir)
-    if (patch.skuFilter !== undefined || patch.groupQtyCapText !== undefined) {
-      const terms = parseFilterTerms(nextFilterText)
-      const keepGroups = terms.length > 0 ? filterBySkuFilters(groups, terms) : groups
-      const cap = parseQtyCap(nextCapText)
-      setSelection((current) => pruneSelectionToGroups(current, keepGroups, cap))
-    }
-    setExecuteError(null)
-  }
-
-  const applyPreset = (preset: BulkPreset) => {
-    // Rebuilds selection strictly from matching eligible groups only; hidden
-    // groups are cleared. Buyback still requires server preview and explicit
-    // confirm click.
-    setSkuFilterText(preset.sku_filters.join(', '))
-    setGroupQtyCapText(String(preset.group_qty_cap))
-    setSortBy(preset.sort_by)
-    setSortDir(preset.sort_dir)
-    const matching = filterBySkuFilters(groups, preset.sku_filters)
-    setSelection(buildSelectionForGroups(matching, preset.group_qty_cap))
-    setExecuteError(null)
   }
 
   const csvExportRows = selectedLines
@@ -653,34 +561,27 @@ export function SellToVaultModal({
         formatApiError(error),
         'Buyback rejected',
       )
-      setReloadNonce((value) => value + 1)
+      reloadPreview()
     } finally {
       setSubmitting(false)
     }
-  }, [blocked, candidates, preview, queryClient, requestItems, selectedLines, submitting, toast])
+  }, [
+    blocked,
+    candidates,
+    preview,
+    queryClient,
+    reloadPreview,
+    requestItems,
+    selectedLines,
+    submitting,
+    toast,
+  ])
 
   const canConfirm = Boolean(
     preview && !blocked && !previewLoading && selectedLines.length > 0 && !submitting,
   )
 
-  useEffect(() => {
-    if (!open || success != null || submitting) {
-      return
-    }
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (
-        (event.ctrlKey || event.metaKey) &&
-        !event.altKey &&
-        event.key === 'Enter' &&
-        canConfirm
-      ) {
-        event.preventDefault()
-        void execute()
-      }
-    }
-    window.addEventListener('keydown', onKeyDown)
-    return () => window.removeEventListener('keydown', onKeyDown)
-  }, [canConfirm, execute, open, submitting, success])
+  useCtrlEnterConfirm(open && success == null && !submitting && canConfirm, execute)
 
   return (
     <Modal
@@ -875,7 +776,7 @@ export function SellToVaultModal({
             shownTierMultiplierBps={shownTierMultiplierBps}
             shownReserveMultiplierBps={shownReserveMultiplierBps}
             now={now}
-            onRetryPreview={() => setReloadNonce((value) => value + 1)}
+            onRetryPreview={reloadPreview}
             nameForSku={(sku, instanceId) =>
               (instanceId ? candidateNames.get(instanceId) : undefined) ??
               candidateNames.get(sku)

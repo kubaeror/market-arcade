@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useMemo, useState } from 'react'
 import { AlertTriangle, ListChecks, RefreshCw, Store } from 'lucide-react'
 import { useQueries, useQueryClient } from '@tanstack/react-query'
 
@@ -15,7 +15,9 @@ import type {
   OrderView,
   TradeView,
 } from '../../api/types'
-import { useKeyedAsync } from '../../hooks/useKeyedAsync'
+import { useBulkPresetController } from '../../hooks/useBulkPresetController'
+import { useCtrlEnterConfirm } from '../../hooks/useCtrlEnterConfirm'
+import { useKeyedPreview } from '../../hooks/useKeyedPreview'
 import { useResetOnChange } from '../../hooks/useResetOnChange'
 import { useProfilePreferencesState, useUpdateProfilePreferences } from '../../hooks/profilePreferences'
 import { useWorldNow } from '../../hooks/useWorldNow'
@@ -24,14 +26,13 @@ import {
   capGroupQty,
   createPreferenceId,
   filterBySkuFilters,
-  formatPriceOffsetPercent,
+  parseFilterTerms,
   parsePriceOffsetPercent,
+  parseQtyCap,
   sortBulkGroups,
   validateProfilePreferences,
   type BasketTemplate,
   type BasketTemplateLeg,
-  type BulkPreset,
-  type BulkSortDir,
 } from '../../lib/bulkPresets'
 import { centsToInput, formatQty, formatUsd, parseUsdToCents, pluralize } from '../../lib/format'
 import { invalidateItemSystems } from '../../lib/invalidation'
@@ -46,7 +47,7 @@ import {
   type BulkListingRow,
 } from '../../lib/marketListing'
 import { BulkImportExport, type TemplateRunSummary } from '../inventory/BulkImportExport'
-import { BulkPresetBar, type BulkPresetConfig, type BulkSortOption } from '../inventory/BulkPresetBar'
+import { BulkPresetBar } from '../inventory/BulkPresetBar'
 import { Badge } from '../ui/Badge'
 import { Button } from '../ui/Button'
 import { Modal } from '../ui/Modal'
@@ -117,17 +118,25 @@ export function BulkListMarketModal({
   const queryClient = useQueryClient()
   const toast = useToast()
   const [prices, setPrices] = useState<Record<string, string>>({})
-  const [reloadNonce, setReloadNonce] = useState(0)
   const [results, setResults] = useState<Record<string, BulkRowResult>>({})
   const [submitting, setSubmitting] = useState(false)
   const [submitted, setSubmitted] = useState(false)
   const [executeError, setExecuteError] = useState<unknown>(null)
-  const [priceOffsetPercent, setPriceOffsetPercent] = useState('')
-  const [skuFilterText, setSkuFilterText] = useState('')
-  const [groupQtyCapText, setGroupQtyCapText] = useState('')
-  const [sortBy, setSortBy] = useState<BulkSortOption>('original')
-  const [sortDir, setSortDir] = useState<BulkSortDir>('desc')
   const [rowQtyOverrides, setRowQtyOverrides] = useState<Record<string, number>>({})
+  const {
+    presetConfig,
+    changePresetConfig,
+    applyPreset,
+    resetPresetConfig,
+  } = useBulkPresetController({
+    includePriceOffset: true,
+    onApplyPreset: () => {
+      setRowQtyOverrides({})
+      setResults({})
+      setSubmitted(false)
+      setExecuteError(null)
+    },
+  })
   const { preferences, usable: preferencesUsable } = useProfilePreferencesState(open)
   const updatePreferences = useUpdateProfilePreferences()
 
@@ -136,21 +145,6 @@ export function BulkListMarketModal({
   const rowSignature = rows
     .map((row) => `${row.sku}:${row.qty}:${row.instanceIds.join(',')}`)
     .join('|')
-
-  useResetOnChange(`${open}:${rowSignature}`, () => {
-    setPrices({})
-    setReloadNonce(0)
-    setResults({})
-    setSubmitting(false)
-    setSubmitted(false)
-    setExecuteError(null)
-    setPriceOffsetPercent('')
-    setSkuFilterText('')
-    setGroupQtyCapText('')
-    setSortBy('original')
-    setSortDir('desc')
-    setRowQtyOverrides({})
-  })
 
   const detailQueries = useQueries({
     queries: rows.map((row) => ({
@@ -161,18 +155,10 @@ export function BulkListMarketModal({
     })),
   })
 
-  const offsetBps = parsePriceOffsetPercent(priceOffsetPercent)
+  const offsetBps = parsePriceOffsetPercent(presetConfig.priceOffsetPercent)
   const offsetInvalid = offsetBps == null
-  const capTextTrimmed = groupQtyCapText.trim()
-  const parsedCap =
-    capTextTrimmed === '' ? null : Number(capTextTrimmed)
-  const capInvalid =
-    capTextTrimmed !== '' &&
-    (!/^\d+$/.test(capTextTrimmed) ||
-      !Number.isInteger(parsedCap) ||
-      parsedCap == null ||
-      parsedCap < 1 ||
-      parsedCap > 10_000)
+  const parsedCap = parseQtyCap(presetConfig.groupQtyCapText)
+  const capInvalid = presetConfig.groupQtyCapText.trim() !== '' && parsedCap == null
   const qtyCap = capInvalid ? null : parsedCap
 
   const pricingAll = rows.map((row, index) => {
@@ -228,10 +214,7 @@ export function BulkListMarketModal({
     }
   })
 
-  const presetFilters = skuFilterText
-    .split(/[,\n]/)
-    .map((value) => value.trim())
-    .filter((value) => value.length > 0)
+  const presetFilters = parseFilterTerms(presetConfig.skuFilter)
   const filteredPricing = filterBySkuFilters(
     pricingAll.map((entry) => ({
       ...entry,
@@ -241,9 +224,9 @@ export function BulkListMarketModal({
     presetFilters,
   )
   const pricing =
-    sortBy === 'original'
+    presetConfig.sortBy === 'original'
       ? filteredPricing
-      : sortBulkGroups(filteredPricing, sortBy, sortDir, (entry) => ({
+      : sortBulkGroups(filteredPricing, presetConfig.sortBy, presetConfig.sortDir, (entry) => ({
           valueCents: entry.row.entries.reduce((sum, item) => sum + item.value_cents, 0),
           floatMicro:
             entry.row.entries.reduce<number | null>((min, item) => {
@@ -276,12 +259,14 @@ export function BulkListMarketModal({
   }, [allPricesValid, pricing])
   const requestSignature = requests.length > 0 ? JSON.stringify(requests.map((entry) => entry.request)) : ''
   const previewKey =
-    open && !submitted && requests.length > 0 ? `${requestSignature}:${reloadNonce}` : null
+    open && !submitted && requests.length > 0 ? requestSignature : null
   const {
     data: previewData,
     error: previewError,
     loading: previewLoading,
-  } = useKeyedAsync<BulkListPreviewResult>(
+    reload: reloadPreview,
+    resetReload: resetPreviewReload,
+  } = useKeyedPreview<BulkListPreviewResult>(
     previewKey,
     requestSignature !== ''
       ? async () => {
@@ -292,8 +277,19 @@ export function BulkListMarketModal({
           return mergePreviewResponses(chunks, requests)
         }
       : null,
-    120,
+    { delayMs: 120 },
   )
+
+  useResetOnChange(`${open}:${rowSignature}`, () => {
+    setPrices({})
+    resetPreviewReload()
+    setResults({})
+    setSubmitting(false)
+    setSubmitted(false)
+    setExecuteError(null)
+    resetPresetConfig()
+    setRowQtyOverrides({})
+  })
 
   const activePreview = previewKey != null ? previewData : null
   const validPreviewLegs = activePreview
@@ -379,54 +375,7 @@ export function BulkListMarketModal({
     }
   }, [activePreview, canExecute, queryClient, requests, toast])
 
-  useEffect(() => {
-    if (!open || submitted || submitting) {
-      return
-    }
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (
-        (event.ctrlKey || event.metaKey) &&
-        !event.altKey &&
-        event.key === 'Enter' &&
-        canExecute
-      ) {
-        event.preventDefault()
-        void execute()
-      }
-    }
-    window.addEventListener('keydown', onKeyDown)
-    return () => window.removeEventListener('keydown', onKeyDown)
-  }, [canExecute, execute, open, submitted, submitting])
-
-  const presetConfig: BulkPresetConfig = {
-    priceOffsetPercent,
-    skuFilter: skuFilterText,
-    groupQtyCapText,
-    sortBy,
-    sortDir,
-  }
-
-  const changePresetConfig = (patch: Partial<BulkPresetConfig>) => {
-    if (patch.priceOffsetPercent !== undefined) setPriceOffsetPercent(patch.priceOffsetPercent)
-    if (patch.skuFilter !== undefined) setSkuFilterText(patch.skuFilter)
-    if (patch.groupQtyCapText !== undefined) setGroupQtyCapText(patch.groupQtyCapText)
-    if (patch.sortBy !== undefined) setSortBy(patch.sortBy)
-    if (patch.sortDir !== undefined) setSortDir(patch.sortDir)
-  }
-
-  const applyPreset = (preset: BulkPreset) => {
-    // Fills modal fields only; preview runs automatically but execution still
-    // requires the explicit primary confirm button.
-    setPriceOffsetPercent(formatPriceOffsetPercent(preset.price_offset_bps))
-    setSkuFilterText(preset.sku_filters.join(', '))
-    setGroupQtyCapText(String(preset.group_qty_cap))
-    setSortBy(preset.sort_by)
-    setSortDir(preset.sort_dir)
-    setRowQtyOverrides({})
-    setResults({})
-    setSubmitted(false)
-    setExecuteError(null)
-  }
+  useCtrlEnterConfirm(open && !submitted && !submitting && canExecute, execute)
 
   const currentTemplateLegs: BasketTemplateLeg[] = pricing
     .filter((entry) => entry.priceCents != null && entry.priceError == null && entry.effectiveQty > 0)
@@ -495,9 +444,7 @@ export function BulkListMarketModal({
       overrides[leg.sku] = leg.qty
     }
     setRowQtyOverrides(overrides)
-    setPriceOffsetPercent('')
-    setSkuFilterText('')
-    setGroupQtyCapText('')
+    changePresetConfig({ priceOffsetPercent: '', skuFilter: '', groupQtyCapText: '' })
     setResults({})
     setSubmitted(false)
     setExecuteError(null)
@@ -735,7 +682,7 @@ export function BulkListMarketModal({
                 <Button
                   variant="secondary"
                   size="sm"
-                  onClick={() => setReloadNonce((value) => value + 1)}
+                  onClick={reloadPreview}
                   leftIcon={<RefreshCw className="size-3.5" />}
                 >
                   Retry preview
