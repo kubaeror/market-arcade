@@ -534,10 +534,101 @@ fn clearance_skips_containers_without_a_safe_promo_discount() {
         ..SkuVaultState::default()
     };
     world.vault.skus.insert(sku.to_string(), state);
+    // Keep only the blocked ceiling container eligible so the test proves it
+    // is skipped rather than letting an unrelated seeded candidate promote.
+    let now = world.world_time_ms;
+    for candidate in world.vault_clearance_candidates() {
+        if candidate.sku != sku {
+            world
+                .vault
+                .skus
+                .entry(candidate.sku)
+                .or_default()
+                .last_promo_at_ms = Some(now);
+        }
+    }
     let serial = world.vault.next_promo_serial;
     assert!(world.refresh_vault_promos_tick().is_none());
     assert_eq!(world.vault.next_promo_serial, serial);
     assert!(!world.vault.promos.iter().any(|promo| promo.sku == sku));
+}
+
+#[test]
+fn clearance_skips_blocked_top_ranked_ceiling_container_and_promotes_next() {
+    let mut world = full_world_with_pricebook();
+    world.bots.regime.current = "calm".to_string();
+    world.vault.promos.clear();
+    world.vault.promo_campaigns.clear();
+    world.vault.promo_overhangs.clear();
+
+    let blocked_container = "crate-5181_stack";
+    let eligible_second = "sticker-34_stack";
+    for (sku, stock) in [(blocked_container, 100_000_u64), (eligible_second, 100_u64)] {
+        world.vault.stock_units.insert(sku.to_string(), stock);
+        world.vault.skus.insert(
+            sku.to_string(),
+            SkuVaultState {
+                target_units_micro: 1_000_000,
+                intake_state: IntakeState::Open,
+                ..SkuVaultState::default()
+            },
+        );
+    }
+
+    let floor = world
+        .container_sale_floor_cents(blocked_container)
+        .expect("ceiling container floor");
+    let reference = world
+        .market_reference_price(blocked_container)
+        .expect("ceiling container reference");
+    assert!(
+        floor >= reference,
+        "fixture needs zero container promo discount (floor {floor} >= reference {reference})"
+    );
+    assert!(!world.vault_finite_or_scarce_supply(blocked_container));
+    assert!(world.vault_purchasable_stock_units(blocked_container) > 0);
+    assert!(!world.vault_finite_or_scarce_supply(eligible_second));
+    assert!(world.vault_purchasable_stock_units(eligible_second) > 0);
+
+    let candidates = world.vault_clearance_candidates();
+    assert!(
+        candidates
+            .iter()
+            .any(|candidate| candidate.sku == blocked_container)
+    );
+    assert!(
+        candidates
+            .iter()
+            .any(|candidate| candidate.sku == eligible_second)
+    );
+    let blocked_weight = candidates
+        .iter()
+        .find(|candidate| candidate.sku == blocked_container)
+        .map(|candidate| world.vault_promo_regime_weight_bps(candidate, "calm"))
+        .expect("blocked candidate");
+    let eligible_weight = candidates
+        .iter()
+        .find(|candidate| candidate.sku == eligible_second)
+        .map(|candidate| world.vault_promo_regime_weight_bps(candidate, "calm"))
+        .expect("eligible candidate");
+    assert!(
+        blocked_weight > eligible_weight,
+        "blocked ceiling container must be top-ranked: blocked {blocked_weight}, eligible {eligible_weight}"
+    );
+
+    let promo = world
+        .refresh_vault_promos_tick()
+        .expect("eligible second candidate must be promoted past blocked container");
+    assert_eq!(promo.kind, "clearance");
+    assert_eq!(promo.sku, eligible_second);
+    assert!(promo.discount_bps > 0);
+    assert!(
+        !world
+            .vault
+            .promos
+            .iter()
+            .any(|promo| promo.sku == blocked_container)
+    );
 }
 
 #[test]

@@ -217,22 +217,32 @@ impl crate::world::World {
         let candidate = candidates
             .iter()
             .filter(|candidate| {
-                self.vault_promo_cooldown_elapsed(
+                if !self.vault_promo_cooldown_elapsed(
                     self.vault
                         .skus
                         .get(&candidate.sku)
                         .and_then(|state| state.last_promo_at_ms),
                     now,
-                )
+                ) {
+                    return false;
+                }
+                if self.vault_finite_or_scarce_supply(&candidate.sku)
+                    || self.vault_purchasable_stock_units(&candidate.sku) == 0
+                {
+                    return false;
+                }
+                if self.catalog.container_by_sku(&candidate.sku).is_some()
+                    && self.container_promo_max_discount_bps(&candidate.sku) == 0
+                {
+                    return false;
+                }
+                true
             })
             .max_by(|a, b| {
                 let wa = self.vault_promo_regime_weight_bps(a, &sim_regime);
                 let wb = self.vault_promo_regime_weight_bps(b, &sim_regime);
                 wa.cmp(&wb).then_with(|| b.sku.cmp(&a.sku))
             })?;
-        if self.vault_finite_or_scarce_supply(&candidate.sku) {
-            return None;
-        }
         let regime_discount = self.vault_promo_regime_discount_bps(
             i64::try_from(candidate.suggested_discount_bps).unwrap_or(9_000),
             &sim_regime,
@@ -265,9 +275,10 @@ impl crate::world::World {
         .unwrap_or(qty_limit)
         .clamp(min_qty, max_qty);
         let purchasable = self.vault_purchasable_stock_units(&candidate.sku);
-        if purchasable == 0 {
-            return None;
-        }
+        debug_assert!(
+            purchasable > 0,
+            "clearance candidate filter requires purchasable stock"
+        );
         qty_limit = qty_limit.min(purchasable).max(1);
         let requested_discount = u64::try_from(regime_discount)
             .unwrap_or(self.rules.promos.min_discount_bps)
@@ -275,9 +286,10 @@ impl crate::world::World {
             .min(9_000);
         let discount_bps = if self.catalog.container_by_sku(&candidate.sku).is_some() {
             let max_discount = self.container_promo_max_discount_bps(&candidate.sku);
-            if max_discount == 0 {
-                return None;
-            }
+            debug_assert!(
+                max_discount > 0,
+                "clearance candidate filter requires a safe container promo discount"
+            );
             requested_discount.min(max_discount)
         } else {
             requested_discount

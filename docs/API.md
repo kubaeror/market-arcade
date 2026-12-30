@@ -4358,6 +4358,12 @@ are not Upgrader stakes/targets or game favorites.
   campaign/clearance promo records; clearance fills remaining capacity using
   the live count, bounded by `promos.max_clearance_concurrent` (8), with deeper
   discounts (`clearance_discount_bps` 5000) from overstock/flood candidates.
+  Candidate filtering runs before deterministic regime-weight ranking: SKUs in
+  promo cooldown, finite/scarce supplies, zero-purchasable-stock SKUs and
+  containers whose current EV ceiling leaves no safe positive promo discount
+  are skipped, so a blocked top-ranked overstock SKU cannot starve other
+  eligible clearance candidates; `None` is returned only when no eligible
+  candidate remains.
   **Promo-aware bot pricing:** one shared per-SKU helper
   (`promo_aware_max_buy_price_at`) caps every bot/venue buy price paid to a
   user: Market bids/takes/market-maker asks, Wanted ads, all Lot House bot
