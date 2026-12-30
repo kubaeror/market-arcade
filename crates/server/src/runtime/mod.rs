@@ -6,10 +6,12 @@ pub mod clock;
 pub mod error;
 pub mod events;
 pub mod mutations;
+pub mod perf;
 pub mod persist;
 pub mod read_models;
 pub mod sse;
 pub mod state;
+pub mod trace_util;
 pub mod types;
 
 pub use error::RuntimeError;
