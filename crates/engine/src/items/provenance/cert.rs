@@ -44,10 +44,15 @@ impl crate::world::World {
     }
 
     /// Certification fee in cents aligned with the premium uplift granted by
-    /// a certificate: `max(base fee, premium_base × premium_bps / 10 000)`
-    /// where callers that use the reference-aware premium base pass
-    /// [`Self::certification_premium_base_cents`]. The no-argument variant
-    /// below uses `fvm_cents` for both components for API compatibility.
+    /// a certificate: `max(base fee, premium_base × premium_bps / 10 000)`.
+    ///
+    /// **Deprecated — FVM-only premium base:** this helper passes `fvm_cents`
+    /// for both fee and premium components, which undercharges whenever the
+    /// market reference exceeds FVM while Vault buyback still realizes the
+    /// reference-based premium. All live callers must use
+    /// [`Self::certification_fee_cents_for_premium_base`] with
+    /// [`Self::certification_premium_base_cents`] (reference-aware base)
+    /// instead.
     ///
     /// The fee is at least the full premium the certificate adds on the
     /// reference/FVM basis; cash realization through Vault buyback is lower
@@ -55,6 +60,9 @@ impl crate::world::World {
     /// exclude provenance premiums, so certifying cannot create net positive
     /// realized value.
     #[must_use]
+    #[deprecated(
+        note = "FVM-only premium base can undercharge when market reference exceeds FVM; use certification_fee_cents_for_premium_base with certification_premium_base_cents"
+    )]
     pub fn certification_fee_cents_for_premium(&self, fvm_cents: i64, premium_bps: i64) -> i64 {
         self.certification_fee_cents_for_premium_base(fvm_cents, fvm_cents, premium_bps)
     }
@@ -75,10 +83,19 @@ impl crate::world::World {
     }
 
     /// Certification fee in cents for the premium granted by `tier`.
+    ///
+    /// **Deprecated — FVM-only premium base:** use
+    /// [`Self::certification_fee_cents_for_premium_base`] with
+    /// [`Self::certification_premium_base_cents`] so the fee covers the
+    /// reference-based premium buyers can actually realize through Vault
+    /// buyback.
     #[must_use]
+    #[deprecated(
+        note = "FVM-only premium base can undercharge when market reference exceeds FVM; compute premium_bps and use certification_fee_cents_for_premium_base with certification_premium_base_cents"
+    )]
     pub fn certification_fee_cents_for_tier(&self, fvm_cents: i64, tier: CertificateTier) -> i64 {
         let premium_bps = self.certificate_premium_bps(tier);
-        self.certification_fee_cents_for_premium(fvm_cents, premium_bps)
+        self.certification_fee_cents_for_premium_base(fvm_cents, fvm_cents, premium_bps)
     }
 
     /// Deterministic curator score and tier for an instance.

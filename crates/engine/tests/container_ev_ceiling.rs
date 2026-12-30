@@ -3,6 +3,8 @@
 
 mod common;
 
+use std::sync::Arc;
+
 use domain::enums::Difficulty;
 use domain::pricebook::parse_pricebook;
 use engine::items::{
@@ -328,8 +330,9 @@ fn normal_sale_paths_hold_container_ev_floor_under_pressure() {
 }
 
 #[test]
+#[allow(clippy::too_many_lines)]
 fn container_floor_cache_reuses_and_invalidates_with_rules_epoch() {
-    let mut world = full_world_with_pricebook();
+    let world = full_world_with_pricebook();
     let sku = "crate-5181_stack";
     let first = world
         .container_sale_floor_cents(sku)
@@ -339,15 +342,18 @@ fn container_floor_cache_reuses_and_invalidates_with_rules_epoch() {
         Some(first),
         "repeated floor reads share the same cached value"
     );
-    // Rules are part of the transient cache epoch; a stricter edge must
-    // recompute a higher acquisition floor instead of serving a stale entry.
-    world.rules.crafting.containers.ev_house_edge_bps = 5_000;
-    let stricter = world
-        .container_sale_floor_cents(sku)
-        .expect("stricter container floor");
-    assert!(
-        stricter > first,
-        "raised EV edge must invalidate cache: first {first}, stricter {stricter}"
+    // The transient cache is excluded from equality and clone semantics:
+    // clones compare equal to the warmed world, do not serialize cache state,
+    // and recompute the same floor from scratch.
+    let clone = world.clone();
+    assert_eq!(
+        world, clone,
+        "warmed container floor cache must not affect World equality"
+    );
+    assert_eq!(
+        clone.container_sale_floor_cents(sku),
+        Some(first),
+        "clone resets the cache and recomputes the same floor"
     );
     assert!(
         world
@@ -356,6 +362,98 @@ fn container_floor_cache_reuses_and_invalidates_with_rules_epoch() {
             .get("transient_caches")
             .is_none(),
         "container floor cache must never serialize into snapshots"
+    );
+
+    // Rules are part of the transient cache epoch; a stricter edge must
+    // recompute a higher acquisition floor instead of serving a stale entry.
+    let mut rules_world = world.clone();
+    let _ = rules_world.container_sale_floor_cents(sku);
+    rules_world.rules.crafting.containers.ev_house_edge_bps = 5_000;
+    let stricter = rules_world
+        .container_sale_floor_cents(sku)
+        .expect("stricter container floor");
+    assert!(
+        stricter > first,
+        "raised EV edge must invalidate cache: first {first}, stricter {stricter}"
+    );
+
+    let container = world.catalog.container_by_sku(sku).expect("container");
+    let target = container
+        .drop_table
+        .iter()
+        .filter(|row| row.probability_bps > 0 && world.is_sku_tradable(&row.target_sku))
+        .max_by_key(|row| row.probability_bps)
+        .map(|row| row.target_sku.clone())
+        .expect("tradable best-probability drop target");
+
+    // FVM mutation above the reference price raises the EV basis and floor.
+    let mut fvm_world = world.clone();
+    let _ = fvm_world.container_sale_floor_cents(sku);
+    {
+        let state = fvm_world
+            .market
+            .ensure_state(&target)
+            .expect("materialize drop target state");
+        state.fvm_cents = 10_000_000;
+        state.fvm_tick_start_cents = 10_000_000;
+    }
+    let fvm_floor = fvm_world
+        .container_sale_floor_cents(sku)
+        .expect("fvm-mutated container floor");
+    assert!(
+        fvm_floor > first,
+        "FVM mutation must invalidate cache: first {first}, after {fvm_floor}"
+    );
+
+    // Reference mutation above FVM raises the EV basis and floor.
+    let mut reference_world = world.clone();
+    let _ = reference_world.container_sale_floor_cents(sku);
+    {
+        let state = reference_world
+            .market
+            .ensure_state(&target)
+            .expect("materialize drop target state");
+        state.fvm_cents = 1;
+        state.fvm_tick_start_cents = 1;
+        state.seed_price_cents = 10_000_000;
+        state.reference_price_cents = 10_000_000;
+        state.reference_anchor_cents = 10_000_000;
+    }
+    let reference_floor = reference_world
+        .container_sale_floor_cents(sku)
+        .expect("reference-mutated container floor");
+    assert!(
+        reference_floor > first,
+        "reference mutation must invalidate cache: first {first}, after {reference_floor}"
+    );
+
+    // Market slot, world seed and catalog identity mutations all invalidate
+    // the epoch; the cached read must match a cold clone recomputation.
+    let mut market_world = world.clone();
+    let _ = market_world.container_sale_floor_cents(sku);
+    market_world.market.make_mut().dynamics_speed_time_ms += 1;
+    assert_eq!(
+        market_world.container_sale_floor_cents(sku),
+        world.clone().container_sale_floor_cents(sku),
+        "market mutation must recompute the floor"
+    );
+
+    let mut seed_world = world.clone();
+    let _ = seed_world.container_sale_floor_cents(sku);
+    seed_world.seed = seed_world.seed.wrapping_add(1);
+    assert_eq!(
+        seed_world.container_sale_floor_cents(sku),
+        world.clone().container_sale_floor_cents(sku),
+        "world seed mutation must recompute the floor"
+    );
+
+    let mut catalog_world = world.clone();
+    let _ = catalog_world.container_sale_floor_cents(sku);
+    catalog_world.catalog = Arc::new((*catalog_world.catalog).clone());
+    assert_eq!(
+        catalog_world.container_sale_floor_cents(sku),
+        world.clone().container_sale_floor_cents(sku),
+        "catalog identity mutation must recompute the floor"
     );
 }
 
