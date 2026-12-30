@@ -37,7 +37,7 @@ export function useRivalProfile(firmId: string | null) {
 
 export function invalidateRivalState(queryClient: ReturnType<typeof useQueryClient>) {
   void queryClient.invalidateQueries({ queryKey: queryKeys.rivals })
-  void queryClient.invalidateQueries({ queryKey: ['rivals'] })
+  void queryClient.invalidateQueries({ queryKey: queryKeys.rivals })
   void queryClient.invalidateQueries({ queryKey: queryKeys.me })
   void queryClient.invalidateQueries({ queryKey: queryKeys.status })
   void queryClient.invalidateQueries({ queryKey: queryKeys.quests })
@@ -76,7 +76,7 @@ export function useLeagueJoin() {
     mutationFn: () => leagueApi.join(),
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: queryKeys.league })
-      void queryClient.invalidateQueries({ queryKey: ['leaderboard'] })
+      void queryClient.invalidateQueries({ queryKey: queryKeys.leaderboardRoot })
       void queryClient.invalidateQueries({ queryKey: queryKeys.me })
       void queryClient.invalidateQueries({ queryKey: queryKeys.quests })
     },
@@ -89,7 +89,7 @@ export function useLeagueLeave() {
     mutationFn: () => leagueApi.leave(),
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: queryKeys.league })
-      void queryClient.invalidateQueries({ queryKey: ['leaderboard'] })
+      void queryClient.invalidateQueries({ queryKey: queryKeys.leaderboardRoot })
       void queryClient.invalidateQueries({ queryKey: queryKeys.me })
     },
   })

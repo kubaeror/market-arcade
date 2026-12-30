@@ -14,9 +14,9 @@ export function invalidateCreditQueries(queryClient: ReturnType<typeof useQueryC
   void queryClient.invalidateQueries({ queryKey: queryKeys.me })
   void queryClient.invalidateQueries({ queryKey: queryKeys.inventoryRoot })
   void queryClient.invalidateQueries({ queryKey: queryKeys.status })
-  void queryClient.invalidateQueries({ queryKey: ['leaderboard'] })
+  void queryClient.invalidateQueries({ queryKey: queryKeys.leaderboardRoot })
   void queryClient.invalidateQueries({ queryKey: queryKeys.league })
-  void queryClient.invalidateQueries({ queryKey: ['predictions'] })
+  void queryClient.invalidateQueries({ queryKey: queryKeys.predictions })
 }
 
 export function useCreditSummary(enabled = true) {

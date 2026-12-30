@@ -350,7 +350,7 @@ export function useToggleFavoriteGameTarget() {
     onSuccess: (data) => {
       queryClient.setQueryData(queryKeys.games.preferences, data)
       void queryClient.invalidateQueries({
-        queryKey: ['games', 'upgrader', 'targets'],
+        queryKey: queryKeys.games.upgraderTargetsRoot,
       })
     },
   })

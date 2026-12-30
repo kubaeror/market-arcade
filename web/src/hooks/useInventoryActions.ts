@@ -282,8 +282,8 @@ export function useInventoryActions() {
         'Orders cancelled',
       )
       void queryClient.invalidateQueries({ queryKey: queryKeys.market.myOrdersPrefix })
-      void queryClient.invalidateQueries({ queryKey: ['tape'] })
-      void queryClient.invalidateQueries({ queryKey: ['market', 'items'] })
+      void queryClient.invalidateQueries({ queryKey: queryKeys.tapeRoot })
+      void queryClient.invalidateQueries({ queryKey: queryKeys.market.itemsRoot })
       invalidateInventoryState(queryClient)
       setCancelOpen(false)
       setCancelEntries([])

@@ -122,7 +122,7 @@ export function useToggleWatchlist() {
       portfolioApi.toggleWatchlist(sku, watched),
     onSuccess: (data) => {
       queryClient.setQueryData(queryKeys.watchlist, data)
-      void queryClient.invalidateQueries({ queryKey: ['market'] })
+      void queryClient.invalidateQueries({ queryKey: queryKeys.market.all })
     },
   })
 }
@@ -189,7 +189,7 @@ export function useMarketItems(params: MarketItemsQuery, enabled = true) {
 
 export function useMarketOrderProfile() {
   return useQuery({
-    queryKey: ['market', 'order-profile'],
+    queryKey: queryKeys.market.orderProfile,
     queryFn: () => marketApi.orderProfile(),
     staleTime: 60_000,
     retry: false,
