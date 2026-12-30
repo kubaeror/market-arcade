@@ -5,6 +5,30 @@ use super::{ArticleDraft, BTreeMap, World, WorldEvent, sanitize_plain, tier_cred
 use crate::progression::time::day_index;
 use domain::rng::StreamRng;
 
+fn is_rumor_sku(meta: &crate::catalog_index::SkuMeta) -> bool {
+    !meta.stackable || meta.category == "cases_capsules"
+}
+
+fn rumor_sku_candidate_count(catalog: &crate::catalog_index::CatalogIndex) -> usize {
+    catalog
+        .skus
+        .values()
+        .filter(|meta| is_rumor_sku(meta))
+        .count()
+}
+
+fn rumor_sku_candidate_at(
+    catalog: &crate::catalog_index::CatalogIndex,
+    idx: usize,
+) -> Option<String> {
+    catalog
+        .skus
+        .iter()
+        .filter(|(_, meta)| is_rumor_sku(meta))
+        .nth(idx)
+        .map(|(id, _)| id.clone())
+}
+
 impl World {
     /// Creates a persisted rumor with weighted credibility and a newsroom
     /// article. Used by the daily rumor mill and tests.
@@ -49,22 +73,12 @@ impl World {
                 (chosen.tier, bps)
             }
         };
-        let sku_candidates: Vec<String> = {
-            let mut list: Vec<String> = self
-                .catalog
-                .skus
-                .iter()
-                .filter(|(_, meta)| !meta.stackable || meta.category == "cases_capsules")
-                .map(|(id, _)| id.clone())
-                .collect();
-            list.sort();
-            list
-        };
-        let target_sku = if sku_candidates.is_empty() {
+        let sku_candidate_count = rumor_sku_candidate_count(&self.catalog);
+        let target_sku = if sku_candidate_count == 0 {
             None
         } else {
-            let idx = usize::try_from(rng.below(sku_candidates.len() as u64)).unwrap_or(0);
-            Some(sku_candidates[idx].clone())
+            let idx = usize::try_from(rng.below(sku_candidate_count as u64)).unwrap_or(0);
+            rumor_sku_candidate_at(&self.catalog, idx)
         };
         let target_category = target_sku
             .as_deref()
@@ -226,5 +240,50 @@ impl World {
         {
             stored.article_id = Some(article.id);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rumor_sku_candidate_selection_matches_legacy_sorted_pool() {
+        let (catalog, content) = crate::test_support::load_curated_catalog_and_content();
+        let config = content.config.clone();
+        let world =
+            crate::world::initialize_new_world(&catalog, &content, &config, 730, 1_700_006_400_000)
+                .expect("world");
+        let mut legacy: Vec<String> = world
+            .catalog
+            .skus
+            .iter()
+            .filter(|(_, meta)| !meta.stackable || meta.category == "cases_capsules")
+            .map(|(id, _)| id.clone())
+            .collect();
+        legacy.sort();
+        let count = rumor_sku_candidate_count(&world.catalog);
+        assert_eq!(count, legacy.len());
+        assert!(count > 0);
+        let mut indices = vec![
+            0,
+            1,
+            count / 4,
+            count / 2,
+            count.saturating_sub(2),
+            count - 1,
+        ];
+        let step = (count / 17).max(1);
+        indices.extend((0..count).step_by(step));
+        indices.sort_unstable();
+        indices.dedup();
+        for idx in indices {
+            assert_eq!(
+                rumor_sku_candidate_at(&world.catalog, idx).as_deref(),
+                Some(legacy[idx].as_str()),
+                "candidate mismatch at {idx}"
+            );
+        }
+        assert_eq!(rumor_sku_candidate_at(&world.catalog, count), None);
     }
 }

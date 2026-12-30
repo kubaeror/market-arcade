@@ -297,7 +297,13 @@ impl World {
         Some(seed.id)
     }
 
-    fn archive_former_bot(&mut self, firm_id: &str, status: AgentStatus, now_ms: i64) -> bool {
+    fn archive_former_bot(
+        &mut self,
+        firm_id: &str,
+        status: AgentStatus,
+        now_ms: i64,
+        rebuild_alias_indexes: bool,
+    ) -> bool {
         let Some(bot) = self.bots.bots.remove(firm_id) else {
             return false;
         };
@@ -331,7 +337,9 @@ impl World {
             let overflow = self.bots.pending_replenishes.len() - 8_192;
             self.bots.pending_replenishes.drain(0..overflow);
         }
-        self.rebuild_agent_alias_indexes();
+        if rebuild_alias_indexes {
+            self.rebuild_agent_alias_indexes();
+        }
         self.rebuild_liquidity_index();
         // Reassign any profile rivals that pointed at this archived agent.
         let profile_ids: Vec<String> = self
@@ -671,6 +679,15 @@ impl World {
     /// freezes trading and archives a compact tombstone. Returns `false` for
     /// unknown/already-inactive firms.
     pub fn retire_agent(&mut self, firm_id: &str, now_ms: i64) -> bool {
+        self.retire_agent_with_index_rebuild(firm_id, now_ms, true)
+    }
+
+    fn retire_agent_with_index_rebuild(
+        &mut self,
+        firm_id: &str,
+        now_ms: i64,
+        rebuild_alias_indexes: bool,
+    ) -> bool {
         let firm_id = firm_id.trim();
         let Some(bot) = self.bots.bots.get(firm_id).cloned() else {
             return false;
@@ -679,7 +696,7 @@ impl World {
             return false;
         }
         self.settle_agent_obligations(firm_id, &bot.actor_id, now_ms);
-        self.archive_former_bot(firm_id, AgentStatus::Retired, now_ms)
+        self.archive_former_bot(firm_id, AgentStatus::Retired, now_ms, rebuild_alias_indexes)
     }
 
     /// Bankrupts one active agent: settles/releases obligations, runs bounded
@@ -764,7 +781,7 @@ impl World {
         }
         self.record_firm_bankruptcy(&bot.id, lots_pending, now_ms);
         self.bots.total_bankruptcies = self.bots.total_bankruptcies.saturating_add(1);
-        self.archive_former_bot(firm_id, AgentStatus::Bankrupt, now_ms)
+        self.archive_former_bot(firm_id, AgentStatus::Bankrupt, now_ms, true)
     }
 
     /// Replenishes due deferred slots and restores archetype bands up to the
@@ -1300,8 +1317,12 @@ impl World {
                 .collect();
             candidates.sort_by_key(|a| a.0);
             candidates.truncate(cap);
+            let mut retired_any = false;
             for (_, firm_id) in candidates {
-                let _ = self.retire_agent(&firm_id, tick_end_ms);
+                retired_any |= self.retire_agent_with_index_rebuild(&firm_id, tick_end_ms, false);
+            }
+            if retired_any {
+                self.rebuild_agent_alias_indexes();
             }
         }
     }
@@ -1418,6 +1439,57 @@ mod tests {
                     && actor.starts_with("bot_firm_")
                     && !before_accounts.contains_key(actor))
         );
+    }
+
+    #[test]
+    fn batch_retire_reindex_matches_per_retire_rebuild() {
+        let mut batch_world = enabled_world();
+        let mut reference_world = enabled_world();
+        assert_eq!(batch_world, reference_world);
+        let now = T0;
+        batch_world.on_agent_lifecycle_tick(now);
+
+        let tick_index = reference_world.lifecycle_tick_index(now);
+        let config = reference_world.rules.simulation.population.clone();
+        if config.birth_cadence_ticks > 0
+            && tick_index.is_multiple_of(config.birth_cadence_ticks)
+            && reference_world.bots.last_lifecycle_birth_tick != Some(tick_index)
+        {
+            reference_world.bots.last_lifecycle_birth_tick = Some(tick_index);
+            let _ = reference_world.replenish_population(now);
+        }
+        if config.retire_cadence_ticks > 0
+            && tick_index.is_multiple_of(config.retire_cadence_ticks)
+            && reference_world.bots.last_lifecycle_retire_tick != Some(tick_index)
+        {
+            reference_world.bots.last_lifecycle_retire_tick = Some(tick_index);
+            let cap = usize::try_from(config.max_retirements_per_tick).unwrap_or(1);
+            let retire_salt = reference_world.seed
+                ^ fnv1a(b"agent_retire_pick")
+                ^ tick_index.wrapping_mul(0x9E37_79B9_7F4A_7C15);
+            let mut candidates: Vec<(u64, String)> = reference_world
+                .bots
+                .bots
+                .values()
+                .filter(|bot| bot.is_active() && bot.id.starts_with("firm_"))
+                .map(|bot| {
+                    (
+                        domain::rng::splitmix64(retire_salt ^ fnv1a(bot.id.as_bytes())),
+                        bot.id.clone(),
+                    )
+                })
+                .collect();
+            candidates.sort_by_key(|candidate| candidate.0);
+            candidates.truncate(cap);
+            for (_, firm_id) in candidates {
+                let _ = reference_world.retire_agent(&firm_id, now);
+            }
+        }
+        assert!(
+            batch_world.bots.lifecycle_deaths_total > 0,
+            "test must exercise at least one retirement"
+        );
+        assert_eq!(batch_world, reference_world);
     }
 
     #[test]
