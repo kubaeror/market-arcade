@@ -923,6 +923,32 @@ pub fn production() {
 }
 
 #[test]
+fn runtime_module_is_axum_error_dto_free() {
+    let runtime_root = repo_root().join("crates/server/src/runtime");
+    let mut sources = BTreeMap::new();
+    collect_rs_files(&runtime_root, &runtime_root, &mut sources);
+    assert!(
+        !sources.is_empty(),
+        "runtime source directory {} yielded no Rust files",
+        runtime_root.display()
+    );
+    let needles = [
+        "axum::",
+        "ApiError",
+        "StatusCode",
+        "crate::dto",
+        "crate::session",
+        "crate::views",
+        "crate::error",
+    ];
+    let violations = count_occurrences(&sources, &needles);
+    assert!(
+        violations.is_empty(),
+        "runtime module must stay transport-neutral:\n{violations:#?}"
+    );
+}
+
+#[test]
 fn cfg_test_stripper_handles_attributes_fields_and_functions() {
     let source = r"
 #[derive(Debug)]
