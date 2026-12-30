@@ -51,7 +51,7 @@ impl World {
                     .is_some_and(|meta| meta.stackable);
             if stack_path {
                 let mut stacks: Vec<(String, u64)> =
-                    if let Some(ids) = self.indexed_owned_stack_ids(&firm.actor_id) {
+                    if let Some(ids) = self.visible_indexed_owned_stack_ids(&firm.actor_id) {
                         ids.take(WANTED_OWNED_SCAN_LIMIT)
                             .filter_map(|id| self.inventory.stacks.get(id))
                             .filter(|stack| {
@@ -98,23 +98,24 @@ impl World {
                     return BotActionOutcome::Success;
                 }
             } else {
-                let mut ids: Vec<String> =
-                    if let Some(index_ids) = self.indexed_owned_instance_ids(&firm.actor_id) {
-                        index_ids
-                            .take(WANTED_OWNED_SCAN_LIMIT)
-                            .filter_map(|id| self.inventory.instances.get(id))
-                            .filter(|instance| {
-                                instance.owner_id == firm.actor_id
-                                    && !instance.is_escrowed()
-                                    && !instance
-                                        .is_locked_for(self.world_time_ms, TradePlatform::NonMarket)
-                                    && instance_matches_criteria(self, instance, &ad.criteria)
-                            })
-                            .map(|instance| instance.id.clone())
-                            .collect()
-                    } else {
-                        Vec::new()
-                    };
+                let mut ids: Vec<String> = if let Some(index_ids) =
+                    self.visible_indexed_owned_instance_ids(&firm.actor_id)
+                {
+                    index_ids
+                        .take(WANTED_OWNED_SCAN_LIMIT)
+                        .filter_map(|id| self.inventory.instances.get(id))
+                        .filter(|instance| {
+                            instance.owner_id == firm.actor_id
+                                && !instance.is_escrowed()
+                                && !instance
+                                    .is_locked_for(self.world_time_ms, TradePlatform::NonMarket)
+                                && instance_matches_criteria(self, instance, &ad.criteria)
+                        })
+                        .map(|instance| instance.id.clone())
+                        .collect()
+                } else {
+                    Vec::new()
+                };
                 ids.sort();
                 let available = u64::try_from(ids.len()).unwrap_or(0);
                 let needed = if ad.partial_fill {
@@ -311,6 +312,7 @@ mod tests {
     use domain::content::{CONTENT_FILES, parse_content};
 
     use super::*;
+    use crate::wanted::WantedAdRequest;
     use crate::world::initialize_new_world;
 
     const T0: i64 = 1_700_006_400_000;
@@ -435,5 +437,74 @@ mod tests {
             vault_before,
             "cancel must return the Vault escrow to the original balance"
         );
+    }
+
+    #[test]
+    fn wanted_fulfill_honors_hidden_owner_index_until_cleared() {
+        let mut world = load_enabled_world();
+        let active: Vec<BotFirm> = world
+            .bots
+            .bots
+            .values()
+            .filter(|bot| bot.is_active())
+            .cloned()
+            .collect();
+        assert!(active.len() >= 2, "need two active firms");
+        let seller = active[0].clone();
+        let poster = active
+            .iter()
+            .find(|bot| bot.actor_id != seller.actor_id)
+            .cloned()
+            .expect("distinct poster firm");
+        let sku = world
+            .catalog
+            .skus
+            .iter()
+            .filter(|(sku, meta)| meta.stackable && world.is_sku_tradable(sku))
+            .min_by_key(|(_, meta)| meta.seed_price_cents)
+            .map(|(sku, _)| sku.clone())
+            .expect("stackable sku");
+        world
+            .mint_stack(&seller.actor_id, &sku, 1, 100, "test", None, None)
+            .expect("mint wanted stack");
+        let ad = world
+            .create_actor_wanted_ad(
+                &poster.actor_id,
+                &WantedAdRequest {
+                    criteria: WantedCriteria {
+                        sku: Some(sku),
+                        ..WantedCriteria::default()
+                    },
+                    quantity: 1,
+                    price_per_unit_cents: 1,
+                    ..WantedAdRequest::default()
+                },
+                T0,
+            )
+            .expect("poster wanted ad");
+        world.inventory.ensure_owner_index();
+        world.inventory.owner_index_hidden = true;
+        let opp = BotOpportunityQueues {
+            wanted_open_ads: vec![ad.clone()],
+            ..BotOpportunityQueues::default()
+        };
+        assert_eq!(
+            world.bot_wanted_fulfill(&seller, &opp, T0),
+            BotActionOutcome::Skipped,
+            "hidden index must make the legacy index-presence branch skip fulfillment"
+        );
+        assert_eq!(
+            world.wanted.ads.get(&ad.id).expect("ad").remaining,
+            1,
+            "hidden-index skip must not consume the wanted ad"
+        );
+
+        world.inventory.ensure_owner_index();
+        assert_eq!(
+            world.bot_wanted_fulfill(&seller, &opp, T0),
+            BotActionOutcome::Success,
+            "cleared index must allow fulfillment as legacy indexed state"
+        );
+        assert_eq!(world.wanted.ads.get(&ad.id).expect("ad").remaining, 0);
     }
 }

@@ -265,7 +265,7 @@ impl World {
             return;
         }
         let mut owned_instances: Vec<&crate::inventory::ItemInstance> =
-            if let Some(ids) = self.indexed_owned_instance_ids(&firm.actor_id) {
+            if let Some(ids) = self.visible_indexed_owned_instance_ids(&firm.actor_id) {
                 ids.filter_map(|id| self.inventory.instances.get(id))
                     .collect()
             } else {
@@ -288,7 +288,7 @@ impl World {
         }
         if instance_ids.is_empty() {
             let mut owned_stacks: Vec<&crate::inventory::ItemStack> =
-                if let Some(ids) = self.indexed_owned_stack_ids(&firm.actor_id) {
+                if let Some(ids) = self.visible_indexed_owned_stack_ids(&firm.actor_id) {
                     ids.filter_map(|id| self.inventory.stacks.get(id)).collect()
                 } else {
                     self.inventory
@@ -451,7 +451,7 @@ impl World {
         // List unlocked supplies slightly under FVM.
         let stamp = u64::try_from(now_ms / self.rules.tick_ms.max(1)).unwrap_or(0);
         let mut owned_stack_refs: Vec<&crate::inventory::ItemStack> =
-            if let Some(ids) = self.indexed_owned_stack_ids(&firm.actor_id) {
+            if let Some(ids) = self.visible_indexed_owned_stack_ids(&firm.actor_id) {
                 ids.filter_map(|id| self.inventory.stacks.get(id)).collect()
             } else {
                 self.inventory

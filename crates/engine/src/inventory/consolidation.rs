@@ -33,6 +33,7 @@ impl crate::world::World {
     pub fn consolidate_stacks(&mut self) -> usize {
         let revision = self.revision;
         let had_owner_index = self.inventory.owner_index.is_some();
+        let owner_index_hidden = self.inventory.owner_index_hidden;
         let mut groups: BTreeMap<StackMergeKey, Vec<String>> = BTreeMap::new();
         for (id, stack) in &self.inventory.stacks {
             let key = StackMergeKey {
@@ -107,7 +108,35 @@ impl crate::world::World {
         if had_owner_index {
             self.inventory.ensure_owner_index();
         }
+        self.inventory.owner_index_hidden = owner_index_hidden;
         self.revision = revision;
         merged
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::world::initialize_new_world;
+
+    const T0: i64 = 1_700_006_400_000;
+
+    #[test]
+    fn consolidate_stacks_preserves_hidden_owner_index_visibility() {
+        let (catalog, content) = crate::test_support::load_curated_catalog_and_content();
+        let config = content.config.clone();
+        let mut world = initialize_new_world(&catalog, &content, &config, 730, T0).expect("world");
+        world.inventory.ensure_owner_index();
+        world.inventory.owner_index_hidden = true;
+        assert!(world.inventory.visible_owner_index().is_none());
+
+        world.consolidate_stacks();
+        assert!(world.inventory.owner_index.is_some());
+        assert!(
+            world.inventory.visible_owner_index().is_none(),
+            "consolidate_stacks must preserve the hidden owner-index state"
+        );
+
+        world.inventory.ensure_owner_index();
+        assert!(world.inventory.visible_owner_index().is_some());
     }
 }

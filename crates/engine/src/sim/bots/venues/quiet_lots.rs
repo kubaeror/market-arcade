@@ -65,7 +65,7 @@ impl World {
                     request.give_stacks = vec![StackLine { sku, qty }];
                 } else {
                     let Some((id, _sku)) = self
-                        .indexed_owned_instance_ids(&firm.actor_id)
+                        .visible_indexed_owned_instance_ids(&firm.actor_id)
                         .and_then(|ids| {
                             ids.take(64)
                                 .filter_map(|id| self.inventory.instances.get(id))

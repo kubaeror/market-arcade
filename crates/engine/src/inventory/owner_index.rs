@@ -22,7 +22,9 @@ impl InventoryState {
     /// Index visible to bot decision helpers and order-sensitive legacy
     /// fallback paths. A trial commit may keep a rebuilt index for
     /// read/accounting helpers while these consumers must keep observing the
-    /// clone-default absence until the next tick boundary.
+    /// clone-default absence until the next explicit `ensure_owner_index()`
+    /// call (normally the next tick boundary), which also clears the hidden
+    /// flag.
     pub(crate) fn visible_owner_index(&self) -> Option<&OwnerIndex> {
         if self.owner_index_hidden {
             None
