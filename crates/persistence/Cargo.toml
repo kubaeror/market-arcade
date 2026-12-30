@@ -11,6 +11,7 @@ async-trait = "0.1.92"
 engine = { path = "../engine" }
 serde.workspace = true
 serde_json.workspace = true
+snapshot-codec = { path = "../snapshot-codec" }
 sqlx = { workspace = true, features = ["migrate", "macros", "json"] }
 thiserror.workspace = true
 tokio = { workspace = true }
