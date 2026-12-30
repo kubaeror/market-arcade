@@ -377,7 +377,7 @@ async fn expired_offer_accept_returns_409_persists_expired_and_bumps_revision() 
         .await
         .expect("store load")
         .expect("stored world");
-    let persisted = snapshot.decoded_world().expect("decode");
+    let persisted = runtime::snapshot::decoded_world(&snapshot).expect("decode");
     assert_eq!(
         persisted
             .exchange

@@ -95,11 +95,11 @@ fn report_snapshot(world: &World, ticks: usize) {
     let fingerprint_ms = to_ms(fingerprint_start.elapsed());
 
     let encode_start = Instant::now();
-    let encoded = persistence::encode_world_snapshot(world).expect("encode world snapshot");
+    let encoded = engine::snapshot::encode_world_snapshot(world).expect("encode world snapshot");
     let encode_ms = to_ms(encode_start.elapsed());
 
     let decode_start = Instant::now();
-    let decoded = persistence::decode_world_snapshot(&encoded).expect("decode world snapshot");
+    let decoded = engine::snapshot::decode_world_snapshot(&encoded).expect("decode world snapshot");
     let decode_ms = to_ms(decode_start.elapsed());
 
     assert_eq!(

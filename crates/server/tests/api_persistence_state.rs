@@ -152,7 +152,7 @@ fn assert_persisted_sub_tick_snapshot(
         value["active_session"]["last_heartbeat_ms"],
         json!(expected_heartbeat)
     );
-    let decoded = stored.decoded_world().expect("snapshot decodes");
+    let decoded = runtime::snapshot::decoded_world(stored).expect("snapshot decodes");
     assert_eq!(decoded.world_time_ms, expected_time);
     assert_eq!(decoded.last_clock_real_ms, target_real);
     assert_eq!(

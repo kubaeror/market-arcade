@@ -390,13 +390,13 @@ fn check_deep_invariants_inner(
     let snapshot_value = world
         .to_snapshot_value()
         .map_err(|err| format!("{context}: snapshot_serialize: {err}"))?;
-    let encoded = persistence::encode_world_snapshot(world)
+    let encoded = engine::snapshot::encode_world_snapshot(world)
         .map_err(|err| format!("{context}: snapshot_encode: {err}"))?;
-    let encoded_again = persistence::encode_world_snapshot(world)
+    let encoded_again = engine::snapshot::encode_world_snapshot(world)
         .map_err(|err| format!("{context}: snapshot_encode_repeat: {err}"))?;
     let meta = persistence::inspect_snapshot(&encoded)
         .map_err(|err| format!("{context}: snapshot_inspect: {err}"))?;
-    let reloaded = persistence::decode_world_snapshot(&encoded)
+    let reloaded = engine::snapshot::decode_world_snapshot(&encoded)
         .map_err(|err| format!("{context}: snapshot_decode: {err}"))?;
     let reloaded_value = reloaded
         .to_snapshot_value()

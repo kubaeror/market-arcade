@@ -186,7 +186,10 @@ pub fn load_content_data(content_dir: &Path) -> Result<ContentBundle, DomainErro
 }
 
 fn snapshot_from_world(world: &World, saved_at_ms: i64) -> Result<StoredWorld, BootstrapError> {
-    Ok(StoredWorld::from_world(world, saved_at_ms)?)
+    Ok(runtime::snapshot::stored_world_from_world(
+        world,
+        saved_at_ms,
+    )?)
 }
 
 /// Connects to PostgreSQL when configured, runs migrations, then boots with

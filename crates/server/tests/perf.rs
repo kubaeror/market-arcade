@@ -81,7 +81,8 @@ fn perf_snapshot_catchup_and_x1000_ticks() {
     let codec_start = Instant::now();
     let mut compressed = Vec::new();
     for _ in 0..5 {
-        compressed = persistence::encode_world_snapshot(&catchup_world).expect("encode snapshot");
+        compressed =
+            engine::snapshot::encode_world_snapshot(&catchup_world).expect("encode snapshot");
     }
     let codec_avg_ms = codec_start.elapsed().as_millis() / 5;
     println!(
@@ -95,14 +96,14 @@ fn perf_snapshot_catchup_and_x1000_ticks() {
         compressed.len()
     );
     let decode_start = Instant::now();
-    let decoded = persistence::decode_world_snapshot(&compressed).expect("decode world");
+    let decoded = engine::snapshot::decode_world_snapshot(&compressed).expect("decode world");
     let decode_ms = decode_start.elapsed().as_millis();
     println!("perf: snapshot_decode_ms={decode_ms}");
     assert_eq!(decoded.revision, catchup_world.revision);
     assert_eq!(decoded.world_time_ms, catchup_world.world_time_ms);
     let persisted_start = Instant::now();
     let store = std::sync::Arc::new(persistence::MemoryWorldStore::new());
-    let snapshot = persistence::StoredWorld::from_world(&catchup_world, T0 + 7 * DAY_MS)
+    let snapshot = runtime::snapshot::stored_world_from_world(&catchup_world, T0 + 7 * DAY_MS)
         .expect("stored snapshot");
     assert_eq!(snapshot.state, compressed);
     println!(

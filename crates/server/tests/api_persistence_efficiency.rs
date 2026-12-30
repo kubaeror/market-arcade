@@ -306,7 +306,7 @@ async fn assert_store_matches_live(state: &AppState, store: &ControlledStore) ->
         stored_value,
         live.to_snapshot_value().expect("live snapshot")
     );
-    let decoded = stored.decoded_world().expect("stored snapshot decodes");
+    let decoded = runtime::snapshot::decoded_world(&stored).expect("stored snapshot decodes");
     assert_eq!(
         decoded.to_snapshot_value().expect("decoded snapshot"),
         stored_value,

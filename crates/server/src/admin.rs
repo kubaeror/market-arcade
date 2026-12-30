@@ -159,7 +159,7 @@ pub async fn reset_database(options: &ResetOptions) -> anyhow::Result<ResetSumma
             }
             None => None,
         };
-        let snapshot = StoredWorld::from_world(&world, now)
+        let snapshot = runtime::snapshot::stored_world_from_world(&world, now)
             .map_err(|err| anyhow::anyhow!("snapshot: {err}"))?;
         let revision = snapshot.revision;
         write_reset_snapshot(store.as_ref(), writer_guard.as_ref(), snapshot).await?;
