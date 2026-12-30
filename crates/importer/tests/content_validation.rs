@@ -1081,8 +1081,14 @@ fn generic_loot_value_bounds_are_validated() {
     let pricebook_text =
         std::fs::read_to_string(dir.join("pricebook.json")).expect("read pricebook");
     let pricebook = domain::pricebook::parse_pricebook(&pricebook_text).expect("parse pricebook");
-    validate_loot_value_bounds(&catalog, &bundle.quests.payload, Some(&pricebook))
-        .expect("committed generic loot stays inside value bounds");
+    let crafting = domain::content::CraftingConfig::default();
+    validate_loot_value_bounds(
+        &catalog,
+        &bundle.quests.payload,
+        Some(&pricebook),
+        &crafting,
+    )
+    .expect("committed generic loot stays inside value bounds");
     let mut over_cap = bundle.clone();
     {
         let quest = over_cap
@@ -1099,9 +1105,41 @@ fn generic_loot_value_bounds_are_validated() {
             .expect("generic loot")
             .quantity = 100;
     }
-    let err = validate_loot_value_bounds(&catalog, &over_cap.quests.payload, Some(&pricebook))
-        .unwrap_err();
+    let err = validate_loot_value_bounds(
+        &catalog,
+        &over_cap.quests.payload,
+        Some(&pricebook),
+        &crafting,
+    )
+    .unwrap_err();
     assert!(format!("{err:#}").contains("generic loot"), "{err:#}");
+
+    // Unique generic pools include the maximum float/pattern premium: this
+    // base's only in-range variant (484c) exceeds the 500c unit bound once the
+    // 30% maximum attribute premium is included.
+    let (catalog, mut bundle) = committed();
+    {
+        let quest = bundle
+            .quests
+            .payload
+            .quests
+            .iter_mut()
+            .find(|quest| quest.id == "camp_3_4")
+            .expect("camp_3_4");
+        let loot = quest
+            .rewards
+            .iter_mut()
+            .find_map(|reward| reward.loot.as_mut())
+            .expect("generic loot");
+        loot.sku = None;
+        loot.category = None;
+        loot.rarity = None;
+        loot.base_id = Some("skin-e30d23329629".to_owned());
+        loot.quantity = 1;
+    }
+    let err =
+        validate_loot_value_bounds(&catalog, &bundle.quests.payload, None, &crafting).unwrap_err();
+    assert!(format!("{err:#}").contains("inside value band"), "{err:#}");
 }
 
 #[test]

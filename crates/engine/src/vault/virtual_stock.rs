@@ -43,6 +43,7 @@ struct VirtualReconcilePlan {
     sku: String,
     stock_override: VirtualStockOverride,
     affected: bool,
+    discontinued: bool,
     base_target_micro: i64,
     persist_sold_units: Option<u64>,
 }
@@ -689,6 +690,7 @@ impl World {
         let concrete = self.vault_concrete_house_stock();
         let mut touched: BTreeSet<String> = self.vault.stock_units.keys().cloned().collect();
         touched.extend(self.vault.skus.keys().cloned());
+        touched.extend(self.world_events.discontinued_containers.iter().cloned());
         // Include materialized/planned Vault house supply even when no sparse
         // Vault state entry exists yet (lazy materialization alone must stay
         // synchronized across PriceBook rotations).
@@ -756,6 +758,7 @@ impl World {
                 let affected = old_supply_tier != new_supply_tier
                     || old_price != new_price
                     || old_baseline != new_baseline;
+                let discontinued = self.vault_discontinued_supply(sku);
                 let old_stock = self
                     .vault
                     .stock_units
@@ -767,7 +770,7 @@ impl World {
                     .skus
                     .get(sku)
                     .and_then(|state| state.virtual_sold_units);
-                let (sold_units, persist_sold_units) = if meta.stackable {
+                let (sold_units, persist_sold_units) = if meta.stackable && !discontinued {
                     if let Some(sold) = stored_sold_units {
                         (sold, None)
                     } else {
@@ -778,7 +781,11 @@ impl World {
                 } else {
                     (0, None)
                 };
-                let stock_override = if affected {
+                let stock_override = if discontinued {
+                    // Permanently removed supply never resurrects on PriceBook
+                    // rotations regardless of baseline tier/price changes.
+                    VirtualStockOverride::Set(0)
+                } else if affected {
                     let virtual_remaining = if meta.stackable {
                         new_baseline.saturating_sub(sold_units)
                     } else {
@@ -800,6 +807,7 @@ impl World {
                     sku: sku.clone(),
                     stock_override,
                     affected,
+                    discontinued,
                     base_target_micro,
                     persist_sold_units,
                 });
@@ -828,7 +836,7 @@ impl World {
             }
         }
         for plan in &plans {
-            if !plan.affected {
+            if !plan.affected || plan.discontinued {
                 continue;
             }
             let materialized = self.vault_total_house_qty(&plan.sku) > 0

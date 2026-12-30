@@ -651,9 +651,12 @@ implement them — see "Engine requirements").
 `quantity`; engine mints deterministically), `xp`, `trust` (contact +
 `trust_amount`), `armory_credits`, `title` (`title_id` from events.json),
 `unlock_contact` (contact id). Explicit `sku` loot is fixed; generic loot
-pools are filtered to unit FVM in `10..=500¢` and sampled deterministically
-from the sorted eligible pool. Content validation checks generic loot bounds:
-expected total ≤ 500¢ and `quantity × max unit FVM` ≤ 1,000¢.
+pools are filtered to unit value in `10..=500¢` and sampled deterministically
+from the sorted eligible pool. Non-stackable uniques include the maximum
+configurable float/pattern attribute premium in that bound and are re-checked
+against the total cost-basis cap at mint time. Content validation checks
+generic loot bounds: expected total ≤ 500¢ and `quantity × max unit value` ≤
+1,000¢.
 
 ### Content families and counts
 
@@ -665,7 +668,7 @@ expected total ≤ 500¢ and `quantity × max unit FVM` ≤ 1,000¢.
 | Daily contracts | 30 | 24 | `reset_group` daily, 24 h `time_limit_ms` |
 | Path jobs | 32 | 24 (6/path) | 8 per path, `requires_active_path` |
 | Armory challenges | 14 | 12 | `reset_group` `armory_rotation`, one set per 4-week rotation |
-| Legacy contracts | 10 | 8 | repeatable, endgame |
+| Legacy contracts | 10 | 8 | mixed repeatable/one-time, endgame |
 | **Total** | **271** | **200** | |
 
 System coverage: quiet trades (chapter 7, Syndicate path, Cipher questline,
@@ -1026,8 +1029,9 @@ compares them byte-for-byte with the committed JSON.
    craft_commissions, capsule_circle, showcase_brokerage, masterpiece.
    Perks never change container/trade-up probabilities (design §12.4).
 3. **Generic loot rewards**: `loot` with a category/rarity or `base_id` pool
-   mints a deterministic eligible item at claim time, filtered to unit FVM
-   `10..=500¢` with validated expected/worst-case total bounds (≤ 500¢ expected,
+   mints a deterministic eligible item at claim time, filtered to unit value
+   `10..=500¢` (including maximum unique float/pattern premium for non-stackable
+   candidates) with validated expected/worst-case total bounds (≤ 500¢ expected,
    ≤ 1,000¢ worst case); explicit `sku` references are fixed.
 4. **Event kind mapping**: Task 9's director consumes the fixed world/flash/
    macro kind vocabulary above; wire-template triggers and prediction

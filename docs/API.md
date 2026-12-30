@@ -7198,7 +7198,7 @@ and league membership. Difficulty scaling multiplies `count` and
 `min_value_cents` via `difficulty_scale_micro`; cash rewards multiply by
 `quest_cash_reward_multiplier_micro` (half-up) and are recorded as external
 inflows (`LedgerKind::QuestCashReward`). Claims mint loot deterministically
-with a Market-scoped reward lock (6h × multiplier) and cost basis = FVM at receipt; generic loot pools are filtered to unit FVM 10..=500¢ with validated expected total ≤ 500¢ and worst-case `quantity × max unit` ≤ 1,000¢ (explicit `sku` loot stays fixed); XP grants
+with a Market-scoped reward lock (6h × multiplier) and cost basis = FVM at receipt; generic loot pools are filtered to unit value 10..=500¢ (including maximum unique float/pattern premium for non-stackable candidates) with validated expected total ≤ 500¢ and worst-case `quantity × max unit` ≤ 1,000¢, re-checked at mint time (explicit `sku` loot stays fixed); XP grants
 also progress active Armory passes. Quest claim and choice mutations are
 atomic transactional clones (failed reward/effect application leaves world
 state unchanged, and retries cannot duplicate rewards).

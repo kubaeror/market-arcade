@@ -138,6 +138,31 @@ fn synthetic_virtual_fixture_with_caps(seed: u64, relax_category_caps: bool) -> 
     })
 }
 
+fn synthetic_virtual_fixture_relaxed_caps_named_cases(seed: u64) -> VirtualFixture {
+    synthetic_virtual_fixture_with_catalog(
+        seed,
+        |content| {
+            for cap in content.config.vault.intake.category_caps.values_mut() {
+                cap.max_units = u64::MAX / 4;
+                cap.max_fvm_cents = i64::MAX / 4;
+                cap.max_share_house_bps = 20_000;
+            }
+        },
+        |catalog| {
+            let mut index = 0usize;
+            for sku in &mut catalog.skus {
+                if sku.category == "cases_capsules"
+                    && sku.stackable
+                    && sku.market_hash_name.is_none()
+                {
+                    sku.market_hash_name = Some(format!("Named Virtual Case {index}"));
+                    index += 1;
+                }
+            }
+        },
+    )
+}
+
 fn synthetic_virtual_fixture_with_config(
     seed: u64,
     mutate_content: impl FnOnce(&mut domain::content::ContentBundle),
@@ -2517,6 +2542,68 @@ fn pricebook_supply_tiers_keep_default_caps_headroom() {
     }
     let quote = sku_quote(world, &stack_sku, None).expect("quote");
     assert!(quote.sale_cents > 0 && quote.stock_units == 0);
+}
+
+#[test]
+fn pricebook_reconcile_does_not_resurrect_discontinued_container() {
+    let mut fixture = synthetic_virtual_fixture_relaxed_caps_named_cases(790);
+    let world = &mut fixture.world;
+    let event = world
+        .trigger_event_template("evt_case_discontinued", "test", T0)
+        .expect("case discontinued");
+    assert_eq!(event.targets.len(), 1);
+    let sku = event.targets[0].clone();
+    let fallback_baseline = world
+        .vault_virtual_base_stock_for(&sku)
+        .expect("fallback baseline");
+    assert!(fallback_baseline <= 60);
+    assert!(world.vault_discontinued_supply(&sku));
+    assert_eq!(world.vault_stock_units(&sku), 0);
+    assert_eq!(world.vault_purchasable_stock_units(&sku), 0);
+    assert_eq!(world.vault_concrete_house_qty(&sku), 0);
+
+    let name = sku_market_hash_name(&fixture.catalog, &sku);
+    // Abundant (<$1 uncapped) baseline is 80, above the unmapped fallback
+    // baseline range (10..=60); an old reconcile would resurrect 80-old units.
+    let high_book = pb_book(vec![pb_live(&name, 501, 50)]);
+    world
+        .apply_pricebook(&high_book, &"f".repeat(64))
+        .expect("apply raised baseline PriceBook");
+    assert!(
+        world.applied_supply_tier(&sku) == Some(SupplyTier::Abundant),
+        "regression needs a higher baseline tier after rotation"
+    );
+    assert_eq!(
+        world.vault_virtual_base_stock_for(&sku),
+        Some(80),
+        "raised baseline must exceed the old fallback baseline"
+    );
+    assert!(world.vault_discontinued_supply(&sku));
+    assert_eq!(
+        world.vault_stock_units(&sku),
+        0,
+        "discontinued container must not resurrect after PriceBook reconcile"
+    );
+    assert_eq!(world.vault_purchasable_stock_units(&sku), 0);
+    assert_eq!(world.vault_concrete_house_qty(&sku), 0);
+    assert_eq!(
+        world
+            .inventory
+            .stacks
+            .values()
+            .filter(|stack| stack.owner_id == HOUSE_RETAIL_ACTOR
+                && stack.sku == sku
+                && stack.qty > 0)
+            .count(),
+        0,
+        "reconcile must not materialize house supply for a discontinued SKU"
+    );
+    assert_eq!(
+        sku_quote(world, &sku, None)
+            .expect("discontinued quote")
+            .stock_units,
+        0
+    );
 }
 
 #[test]

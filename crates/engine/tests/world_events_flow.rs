@@ -257,6 +257,15 @@ fn weapon_balance_patch_applies_signed_metadata_and_meta_deltas() {
         .expect("nerf shift metadata");
     assert!(shift > 0);
     assert_eq!(nerf_shift, -shift);
+    assert_eq!(event.effects.reference_shock_bps, 150);
+    assert_eq!(
+        event.effects.extra_ints.get("buff_reference_shock_bps"),
+        Some(&150)
+    );
+    assert_eq!(
+        event.effects.extra_ints.get("nerf_reference_shock_bps"),
+        Some(&-150)
+    );
     assert_eq!(event.effects.extra_ints.get("buff_category"), Some(&0));
     assert_eq!(event.effects.extra_ints.get("nerf_category"), Some(&1));
     let buff_count = usize::try_from(

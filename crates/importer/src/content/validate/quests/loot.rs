@@ -1,9 +1,9 @@
 //! Quest loot specification validation, including generic loot value bounds.
 
 use anyhow::{Result, bail};
-use domain::catalog::{Catalog, is_base_item_tradable};
+use domain::catalog::Catalog;
 use domain::content::{
-    GENERIC_LOOT_MAX_EXPECTED_TOTAL_FVM_CENTS, GENERIC_LOOT_MAX_UNIT_FVM_CENTS,
+    CraftingConfig, GENERIC_LOOT_MAX_EXPECTED_TOTAL_FVM_CENTS, GENERIC_LOOT_MAX_UNIT_FVM_CENTS,
     GENERIC_LOOT_MAX_WORST_CASE_TOTAL_FVM_CENTS, GENERIC_LOOT_MIN_UNIT_FVM_CENTS,
 };
 use domain::pricebook::PriceBook;
@@ -34,8 +34,11 @@ fn generic_loot_pool_values(
     catalog: &Catalog,
     loot: &LootSpec,
     pricebook: Option<&PriceBook>,
+    crafting: &CraftingConfig,
 ) -> Vec<i64> {
     let index = CatalogIndex::from_catalog(catalog);
+    let max_premium_bps =
+        i64::try_from(crafting.unique_pricing.max_attribute_premium_bps()).unwrap_or(0);
     let mut values = Vec::new();
     for meta in index.skus.values() {
         let matches = if let Some(base_id) = loot.base_id.as_deref() {
@@ -49,23 +52,20 @@ fn generic_loot_pool_values(
                     .as_deref()
                     .is_none_or(|rarity| meta.rarity == rarity)
         };
-        if !matches {
-            continue;
-        }
-        let tradable = catalog
-            .base_items
-            .iter()
-            .find(|base| base.id == meta.base_id)
-            .is_some_and(is_base_item_tradable);
-        if !tradable {
+        if !matches || !index.sku_meta_is_tradable(meta) {
             continue;
         }
         let reference = pricebook
             .and_then(|book| usable_pricebook_reference_cents(book, meta))
             .unwrap_or_else(|| meta.seed_price_cents.max(1));
-        if (GENERIC_LOOT_MIN_UNIT_FVM_CENTS..=GENERIC_LOOT_MAX_UNIT_FVM_CENTS).contains(&reference)
+        let unit_bound = if meta.stackable {
+            reference
+        } else {
+            engine::vault::unique::apply_premium(reference, max_premium_bps)
+        };
+        if (GENERIC_LOOT_MIN_UNIT_FVM_CENTS..=GENERIC_LOOT_MAX_UNIT_FVM_CENTS).contains(&unit_bound)
         {
-            values.push(reference);
+            values.push(unit_bound);
         }
     }
     values
@@ -76,8 +76,9 @@ fn validate_generic_loot_bounds(
     loot: &LootSpec,
     owner: &str,
     pricebook: Option<&PriceBook>,
+    crafting: &CraftingConfig,
 ) -> Result<()> {
-    let values = generic_loot_pool_values(catalog, loot, pricebook);
+    let values = generic_loot_pool_values(catalog, loot, pricebook, crafting);
     if values.is_empty() {
         bail!(
             "quest `{owner}` generic loot pool has no reward-eligible items inside value band {GENERIC_LOOT_MIN_UNIT_FVM_CENTS}..={GENERIC_LOOT_MAX_UNIT_FVM_CENTS}c"
@@ -108,7 +109,8 @@ fn validate_generic_loot_bounds(
 
 /// Validates generic quest loot pools against bounded expected and worst-case
 /// value caps using catalog seed prices and, when supplied, the committed
-/// `PriceBook` live/fallback references.
+/// `PriceBook` live/fallback references. Non-stackable candidates include the
+/// maximum configurable float/pattern attribute premium in their value bound.
 ///
 /// # Errors
 ///
@@ -118,13 +120,14 @@ pub fn validate_loot_value_bounds(
     catalog: &Catalog,
     quests: &Quests,
     pricebook: Option<&PriceBook>,
+    crafting: &CraftingConfig,
 ) -> Result<()> {
     for quest in &quests.quests {
         for reward in &quest.rewards {
             if let Some(loot) = reward.loot.as_ref().filter(|_| reward.kind == "loot")
                 && loot.sku.is_none()
             {
-                validate_generic_loot_bounds(catalog, loot, &quest.id, pricebook)?;
+                validate_generic_loot_bounds(catalog, loot, &quest.id, pricebook, crafting)?;
             }
         }
         for choice in &quest.choices {
@@ -133,7 +136,7 @@ pub fn validate_loot_value_bounds(
                     && reward.kind == "loot"
                     && let Some(loot) = reward.loot.as_ref().filter(|loot| loot.sku.is_none())
                 {
-                    validate_generic_loot_bounds(catalog, loot, &quest.id, pricebook)?;
+                    validate_generic_loot_bounds(catalog, loot, &quest.id, pricebook, crafting)?;
                 }
             }
         }

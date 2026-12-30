@@ -15,7 +15,7 @@ use engine::items::containers::{container_ev_per_open_for_catalog, container_ev_
 
 use crate::content::config::{Config, CraftingRules};
 
-fn domain_crafting(rules: &CraftingRules) -> CraftingConfig {
+pub(super) fn domain_crafting(rules: &CraftingRules) -> CraftingConfig {
     CraftingConfig {
         containers: ContainerCraftConfig {
             max_bulk_open: rules.containers.max_bulk_open,

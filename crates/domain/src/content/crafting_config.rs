@@ -162,6 +162,17 @@ impl Default for UniquePricingConfig {
     }
 }
 
+impl UniquePricingConfig {
+    /// Maximum combined float + pattern attribute premium in bps after the
+    /// total premium cap.
+    #[must_use]
+    pub fn max_attribute_premium_bps(&self) -> u64 {
+        self.float_premium_max_bps
+            .saturating_add(self.pattern_premium_max_bps)
+            .min(self.total_premium_cap_bps)
+    }
+}
+
 impl CraftingConfig {
     /// Validates container, trade-up and sticker-craft anchors.
     pub(crate) fn validate(&self) -> Result<(), DomainError> {

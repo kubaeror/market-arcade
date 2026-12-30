@@ -148,7 +148,13 @@ pub fn validate_content_dir(data_dir: &Path) -> Result<ContentSummary> {
             &bundle.config.payload,
             Some(&pricebook),
         )?;
-        quests::validate_loot_value_bounds(&catalog, &bundle.quests.payload, Some(&pricebook))?;
+        let domain_crafting = containers::domain_crafting(&bundle.config.payload.crafting);
+        quests::validate_loot_value_bounds(
+            &catalog,
+            &bundle.quests.payload,
+            Some(&pricebook),
+            &domain_crafting,
+        )?;
     }
     Ok(summary)
 }
@@ -171,7 +177,8 @@ pub fn validate_bundle(catalog: &Catalog, bundle: &ContentBundle) -> Result<Cont
         &bundle.config.payload,
     )?;
     let quest_ctx = quests::validate(catalog, &bundle.quests, &contact_ids, &events_ctx)?;
-    quests::validate_loot_value_bounds(catalog, &bundle.quests.payload, None)?;
+    let domain_crafting = containers::domain_crafting(&bundle.config.payload.crafting);
+    quests::validate_loot_value_bounds(catalog, &bundle.quests.payload, None, &domain_crafting)?;
     office::validate(&bundle.office, &contact_ids, &events_ctx)?;
     firms::validate(catalog, &bundle.firms, &bundle.config)?;
     check_placeholder_coverage(bundle)?;

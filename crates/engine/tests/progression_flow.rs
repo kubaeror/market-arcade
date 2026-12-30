@@ -1399,6 +1399,59 @@ fn reward_loot_minting_is_deterministic_with_reward_lock() {
     assert_eq!(stack.unlock_at_ms, Some(T0 + 21_600_000));
     assert_eq!(stack.lock_kind, Some(LockKind::Reward));
     assert_eq!(stack.lock_scope, LockScope::Market);
+
+    // Generic unique loot includes the maximum float/pattern premium in its
+    // unit bound and still stays inside the bounded cost-basis caps.
+    let unique_spec = domain::content::LootSpec {
+        base_id: Some("skin-f09be63883f9".to_string()),
+        quantity: 1,
+        ..Default::default()
+    };
+    let unique_grant = rewards::mint_loot(
+        &mut world,
+        &alice,
+        &unique_spec,
+        "unique_loot",
+        9,
+        "quest_reward",
+        T0,
+    )
+    .expect("unique generic loot");
+    let base_fvm = world.sku_fvm_cents(&unique_grant.sku);
+    let max_premium_bps = i64::try_from(
+        world
+            .rules
+            .crafting
+            .unique_pricing
+            .max_attribute_premium_bps(),
+    )
+    .expect("premium bps");
+    let bound_cents = engine::vault::unique::apply_premium(base_fvm, max_premium_bps);
+    assert!(unique_grant.cost_basis_cents >= base_fvm);
+    assert!(
+        unique_grant.cost_basis_cents <= bound_cents,
+        "unique loot basis {} exceeds premium-aware bound {bound_cents}",
+        unique_grant.cost_basis_cents
+    );
+    assert!(unique_grant.cost_basis_cents <= domain::content::GENERIC_LOOT_MAX_UNIT_FVM_CENTS);
+    let over_cap_unique = domain::content::LootSpec {
+        base_id: Some("skin-e30d23329629".to_string()),
+        quantity: 1,
+        ..Default::default()
+    };
+    assert!(
+        rewards::mint_loot(
+            &mut world,
+            &alice,
+            &over_cap_unique,
+            "unique_loot",
+            10,
+            "quest_reward",
+            T0,
+        )
+        .is_err(),
+        "unique base whose premium-adjusted bound exceeds 500c must be rejected"
+    );
     let _ = (Wallet::Market, T0);
 }
 
