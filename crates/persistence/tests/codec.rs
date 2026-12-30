@@ -211,6 +211,10 @@ fn full_and_curated_worlds_reencode_deterministically_after_hydration() {
     let value_bytes = serde_json::to_vec(&value).expect("legacy value bytes");
     assert_eq!(canonical.bytes, value_bytes);
     assert_eq!(canonical.fingerprint, fnv1a(&value_bytes));
+    assert!(
+        value.get("armory_offer_cache").is_some(),
+        "fresh full world snapshot must carry armory_offer_cache"
+    );
     let encoded = encode_world_snapshot(&world).expect("encode full world");
     let stored = StoredWorld::from_world(&world, T0).expect("stored full world");
     assert_eq!(stored.state, encoded);
@@ -222,6 +226,7 @@ fn full_and_curated_worlds_reencode_deterministically_after_hydration() {
     let decoded = decode_world_snapshot(&encoded).expect("decode full world");
     assert_eq!(decoded.revision, world.revision);
     assert_eq!(decoded.world_time_ms, world.world_time_ms);
+    assert_eq!(decoded.armory_offer_cache, world.armory_offer_cache);
     assert_eq!(decoded.to_snapshot_value().expect("decoded value"), value);
     let reencoded = encode_world_snapshot(&decoded).expect("re-encode full world");
     assert_eq!(reencoded, encoded);

@@ -9,24 +9,30 @@ mod common;
 use domain::catalog::Catalog;
 use domain::content::ContentBundle;
 use domain::enums::Difficulty;
-use domain::pricebook::parse_pricebook;
+use domain::pricebook::{PriceBook, parse_pricebook};
 use engine::WorldError;
 use engine::progression::armory::{
     self, ArmoryOffer, armory_offers, grant_armory_credits, redeem_armory_offer,
 };
-use engine::progression::time::{DAY_MS, rotation_start_ms};
+use engine::progression::time::{DAY_MS, rotation_end_ms, rotation_start_ms};
 use engine::world::{World, initialize_new_world, initialize_new_world_with_pricebook};
+use serde_json::json;
 
 const SEED: u64 = 730;
 const ROTATION_743: u32 = 743;
 const T0: i64 = 7 * DAY_MS * 1_000;
 
+fn load_full_pricebook() -> PriceBook {
+    let dir = common::repository_data_dir();
+    let pricebook_text =
+        std::fs::read_to_string(dir.join("pricebook.json")).expect("read pricebook.json");
+    parse_pricebook(&pricebook_text).expect("pricebook parses")
+}
+
 fn full_pricebook_world(now_ms: i64) -> (World, Catalog, ContentBundle) {
     let dir = common::repository_data_dir();
     let (catalog, content) = common::load_catalog_and_content(&dir);
-    let pricebook_text =
-        std::fs::read_to_string(dir.join("pricebook.json")).expect("read pricebook.json");
-    let book = parse_pricebook(&pricebook_text).expect("pricebook parses");
+    let book = load_full_pricebook();
     let sha = "b".repeat(64);
     let (world, outcome) = initialize_new_world_with_pricebook(
         &catalog,
@@ -43,6 +49,26 @@ fn full_pricebook_world(now_ms: i64) -> (World, Catalog, ContentBundle) {
 
 fn ceil_div_i128(value: i128, divisor: i128) -> i128 {
     (value + divisor - 1) / divisor
+}
+
+fn offer_value_cap_for_test(world: &World, offer: &ArmoryOffer) -> i64 {
+    let rules = &world.rules.armory;
+    let cost = i128::from(offer.cost_credits.max(1));
+    let target = i128::from(rules.offer_target_value_per_credit_cents.max(1));
+    let profile_limit = i128::from(offer.profile_limit.max(1));
+    let credits_per_pass = i128::from(rules.credits_per_pass.max(1));
+    let pass_price = i128::from(rules.pass_price_cents.max(1));
+    let max_ev_bps = i128::from(rules.offer_max_ev_bps_per_pass.max(1));
+    let cap = [
+        i128::from(rules.offer_max_fvm_cents.max(1)),
+        cost * target,
+        i128::from(rules.offer_max_profile_redeemable_fvm_cents.max(1)) / profile_limit,
+        (pass_price * max_ev_bps * cost) / (credits_per_pass * 10_000),
+    ]
+    .into_iter()
+    .min()
+    .unwrap_or(0);
+    i64::try_from(cap.max(0)).unwrap_or(i64::MAX)
 }
 
 fn best_basket_fvm(world: &World, offers: &[ArmoryOffer], budget_credits: u64) -> i64 {
@@ -328,4 +354,159 @@ fn armory_profile_redemption_limits_respect_offer_limits_and_cap() {
         redeem_armory_offer(&mut world, &alice, &offer.id, T0),
         Err(WorldError::ArmoryRedeemLimit { .. })
     ));
+}
+
+#[test]
+fn armory_redemption_rejects_mid_rotation_fvm_spike_above_caps() {
+    let data_dir = common::curated_data_dir();
+    let (catalog, content) = common::load_catalog_and_content(&data_dir);
+    let config = content.config.clone();
+    let mut world = initialize_new_world(&catalog, &content, &config, SEED, T0).expect("world");
+    let alice = world
+        .create_profile("ArmorySpike", Difficulty::Standard, None, T0)
+        .expect("profile")
+        .id;
+    let rotation = armory::current_rotation_index(&world);
+    let offer = armory_offers(&world, rotation)
+        .into_iter()
+        .next()
+        .expect("armory offer");
+    grant_armory_credits(&mut world, &alice, 1_000, "test", T0);
+    assert!(world.armory_offer_views(&alice)[0].can_redeem);
+    let cap = offer_value_cap_for_test(&world, &offer);
+    for _ in 0..20 {
+        if world.sku_fvm_cents(&offer.sku) > cap {
+            break;
+        }
+        let _ = world.apply_reference_shock(&offer.sku, 5_000);
+        world.advance_ticks(1);
+    }
+    let spiked_fvm = world.sku_fvm_cents(&offer.sku);
+    assert!(
+        spiked_fvm > cap,
+        "spike must exceed current offer cap {cap}, got {spiked_fvm}"
+    );
+    let view = world
+        .armory_offer_views(&alice)
+        .into_iter()
+        .find(|view| view.offer.id == offer.id)
+        .expect("offer view");
+    assert!(!view.can_redeem, "view hides over-cap offer redemption");
+    let credits_before = world.armory_credits_for(&alice);
+    let ledger_before = world.supply_ledger.clone();
+    let inventory_before = world.inventory.clone();
+    let now = world.world_time_ms;
+    match redeem_armory_offer(&mut world, &alice, &offer.id, now) {
+        Err(WorldError::ArmoryOfferValueLimit {
+            offer: rejected,
+            fvm_cents,
+            max_fvm_cents,
+        }) => {
+            assert_eq!(rejected, offer.id);
+            assert_eq!(fvm_cents, spiked_fvm);
+            assert_eq!(max_fvm_cents, cap);
+        }
+        other => panic!("expected armory offer value limit, got {other:?}"),
+    }
+    assert_eq!(world.armory_credits_for(&alice), credits_before);
+    assert_eq!(world.supply_ledger, ledger_before);
+    assert_eq!(world.inventory, inventory_before);
+}
+
+#[test]
+fn armory_cache_hydration_refreshes_absent_stale_or_mismatched_caches() {
+    let now = rotation_start_ms(ROTATION_743, 4);
+    let (world, catalog, content) = full_pricebook_world(now);
+    let expected = armory_offers(&world, ROTATION_743);
+
+    let mut absent_value = world.to_snapshot_value().expect("snapshot");
+    absent_value
+        .as_object_mut()
+        .expect("snapshot object")
+        .remove("armory_offer_cache");
+    let mut absent = World::from_snapshot_value(absent_value).expect("decode absent cache");
+    assert!(absent.armory_offer_cache.is_empty());
+    absent
+        .hydrate_loaded_snapshot(&catalog, &content)
+        .expect("hydrate absent cache");
+    assert!(absent.armory_offer_cache.matches(&absent));
+    assert_eq!(armory_offers(&absent, ROTATION_743), expected);
+
+    let mut stale_value = world.to_snapshot_value().expect("snapshot");
+    let first_sku = stale_value["armory_offer_cache"]["offers"][0]["sku"]
+        .as_str()
+        .expect("offer sku")
+        .to_string();
+    let old_cost = stale_value["armory_offer_cache"]["cost_credits_by_sku"][&first_sku]
+        .as_u64()
+        .expect("cached cost");
+    stale_value["armory_offer_cache"]["cost_credits_by_sku"][&first_sku] = json!(old_cost + 1);
+    let mut stale = World::from_snapshot_value(stale_value).expect("decode stale cache");
+    stale
+        .hydrate_loaded_snapshot(&catalog, &content)
+        .expect("hydrate stale cache");
+    assert!(stale.armory_offer_cache.matches(&stale));
+    assert_eq!(armory_offers(&stale, ROTATION_743), expected);
+
+    let mut metadata_value = world.to_snapshot_value().expect("snapshot");
+    metadata_value["armory_offer_cache"]["offers"][0]["category"] = json!("__invalid__");
+    let mut metadata = World::from_snapshot_value(metadata_value).expect("decode bad metadata");
+    metadata
+        .hydrate_loaded_snapshot(&catalog, &content)
+        .expect("hydrate bad metadata cache");
+    assert!(metadata.armory_offer_cache.matches(&metadata));
+    assert_eq!(armory_offers(&metadata, ROTATION_743), expected);
+}
+
+#[test]
+fn armory_offer_cache_delta_tracks_rotation_rollover_and_pricebook_apply() {
+    let now = rotation_start_ms(ROTATION_743, 4);
+    let (mut world, _catalog, _content) = full_pricebook_world(now);
+
+    let base_before_rollover = world.to_snapshot_value().expect("snapshot");
+    let marker = world.persistence_marker();
+    let saved_revision = world.revision;
+    let tick_ms = world.rules.tick_ms.max(1);
+    world.world_time_ms = rotation_end_ms(ROTATION_743, 4) - tick_ms;
+    world.advance_ticks(1);
+    assert_eq!(
+        armory::current_rotation_index(&world),
+        ROTATION_743 + 1,
+        "tick crosses rotation boundary"
+    );
+    let delta = world
+        .delta_since(&marker, saved_revision)
+        .expect("rollover delta")
+        .expect("rollover changes world");
+    assert!(
+        delta.sets.contains_key("armory_offer_cache"),
+        "rotation rollover delta must carry refreshed armory_offer_cache: {:?}",
+        delta.sets.keys().collect::<Vec<_>>()
+    );
+    let mut rollover_base = base_before_rollover;
+    World::apply_delta_value(&mut rollover_base, &delta).expect("apply rollover delta");
+    let rolled = World::from_snapshot_value(rollover_base).expect("decode rollover delta");
+    assert_eq!(rolled.armory_offer_cache, world.armory_offer_cache);
+    assert_eq!(rolled.armory_offer_cache.rotation_index, ROTATION_743 + 1);
+
+    let base_before_pricebook = world.to_snapshot_value().expect("snapshot");
+    let marker = world.persistence_marker();
+    let saved_revision = world.revision;
+    let book = load_full_pricebook();
+    world
+        .apply_pricebook(&book, &"d".repeat(64))
+        .expect("apply pricebook refresh");
+    let delta = world
+        .delta_since(&marker, saved_revision)
+        .expect("pricebook delta")
+        .expect("pricebook apply changes world");
+    assert!(
+        delta.sets.contains_key("armory_offer_cache"),
+        "pricebook apply delta must carry refreshed armory_offer_cache: {:?}",
+        delta.sets.keys().collect::<Vec<_>>()
+    );
+    let mut pricebook_base = base_before_pricebook;
+    World::apply_delta_value(&mut pricebook_base, &delta).expect("apply pricebook delta");
+    let repriced = World::from_snapshot_value(pricebook_base).expect("decode pricebook delta");
+    assert_eq!(repriced.armory_offer_cache, world.armory_offer_cache);
 }

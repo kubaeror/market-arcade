@@ -189,6 +189,7 @@ impl From<WorldError> for ApiError {
             WorldError::TrackerFull { max } => CONFLICT { "max": max };
             WorldError::ArmoryInsufficientCredits { required, available } => CONFLICT { "required": required, "available": available };
             WorldError::ArmoryRedeemLimit { offer, max } => CONFLICT { "offer": offer, "max": max };
+            WorldError::ArmoryOfferValueLimit { offer, fvm_cents, max_fvm_cents } => CONFLICT { "offer": offer, "fvm_cents": fvm_cents, "max_fvm_cents": max_fvm_cents };
             WorldError::ArmoryPassLimit { max } => CONFLICT { "max": max };
             WorldError::AlreadyCertified { instance_id } => CONFLICT { "instance_id": instance_id };
             WorldError::CertificationLimit { max } => CONFLICT { "max": max };

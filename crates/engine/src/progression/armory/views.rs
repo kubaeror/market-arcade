@@ -169,6 +169,7 @@ impl World {
                 let offer_limit = super::actor_offer_limit(self, &offer, is_profile);
                 let remaining_limit = offer_limit.saturating_sub(redeemed).min(rotation_remaining);
                 let affordable = credits >= i64::try_from(offer.cost_credits).unwrap_or(i64::MAX);
+                let value_allowed = super::offers::check_offer_current_value(self, &offer).is_ok();
                 ArmoryOfferView {
                     estimated_fvm_cents: self
                         .sku_fvm_cents(&offer.sku)
@@ -176,7 +177,7 @@ impl World {
                     redeemed,
                     remaining_limit,
                     affordable,
-                    can_redeem: affordable && remaining_limit >= offer.qty,
+                    can_redeem: affordable && remaining_limit >= offer.qty && value_allowed,
                     offer,
                 }
             })

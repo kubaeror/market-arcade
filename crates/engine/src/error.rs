@@ -415,6 +415,19 @@ pub enum WorldError {
         /// Limit.
         max: u64,
     },
+    /// Current live/reference FVM would exceed the configured Armory EV or
+    /// per-profile redemption value cap for this offer.
+    #[error(
+        "armory offer `{offer}` current value {fvm_cents} exceeds redemption cap {max_fvm_cents}"
+    )]
+    ArmoryOfferValueLimit {
+        /// Offer id.
+        offer: String,
+        /// Current total FVM value of one redemption in cents.
+        fvm_cents: i64,
+        /// Maximum allowed total FVM value in cents.
+        max_fvm_cents: i64,
+    },
     /// Maximum concurrent active Armory Passes reached.
     #[error("armory pass limit reached (maximum {max} active passes)")]
     ArmoryPassLimit {
@@ -870,6 +883,7 @@ impl WorldError {
             Self::ArmoryOfferExpired(_) => "armory_offer_expired",
             Self::ArmoryInsufficientCredits { .. } => "armory_insufficient_credits",
             Self::ArmoryRedeemLimit { .. } => "armory_redeem_limit",
+            Self::ArmoryOfferValueLimit { .. } => "armory_offer_value_limit",
             Self::ArmoryPassLimit { .. } => "armory_pass_limit",
             Self::InvalidTradeUp(_) => "invalid_trade_up",
             Self::InvalidStickerCraft(_) => "invalid_sticker_craft",

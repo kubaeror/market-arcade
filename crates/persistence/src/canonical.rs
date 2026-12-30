@@ -1167,6 +1167,10 @@ fn include_market_events(world: &World, filters: WorldEncodingFilters) -> bool {
     filters.market_events && !world.market_events.is_empty()
 }
 
+fn include_armory_offer_cache(world: &World, _filters: WorldEncodingFilters) -> bool {
+    !world.armory_offer_cache.is_empty()
+}
+
 fn include_economy(world: &World, _filters: WorldEncodingFilters) -> bool {
     !world.economy.is_default()
 }
@@ -1269,6 +1273,11 @@ static WORLD_FIELDS: &[WorldField] = &[
     world_field!("instruments", instruments, include_instruments),
     world_field!("realism", realism, include_realism),
     world_field!("market_events", market_events, include_market_events),
+    world_field!(
+        "armory_offer_cache",
+        armory_offer_cache,
+        include_armory_offer_cache
+    ),
     world_field!("mib", mib, include_always),
     world_field!(
         "active_trade_lock_multiplier_bps",
@@ -1939,6 +1948,9 @@ mod tests {
             .replace(engine::auto_buy::AutoBuyState::default());
         world.rfq.replace(engine::market::rfq::RfqState::default());
         world.games.replace(engine::games::GamesState::default());
+        world
+            .armory_offer_cache
+            .replace(engine::progression::armory::offers::ArmoryOfferMembership::default());
         assert_descriptor_keys_match_serialization(&world, "all optional empty");
 
         let mut toggled = world.clone();
@@ -2085,5 +2097,13 @@ mod tests {
         let mut toggled = world.clone();
         toggled.games.make_mut().next_serial = 2;
         assert_descriptor_keys_match_serialization(&toggled, "games");
+
+        let mut toggled = world.clone();
+        toggled
+            .armory_offer_cache
+            .make_mut()
+            .cost_credits_by_sku
+            .insert("offer-sku".to_string(), 5);
+        assert_descriptor_keys_match_serialization(&toggled, "armory_offer_cache");
     }
 }

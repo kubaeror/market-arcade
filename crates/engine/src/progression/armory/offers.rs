@@ -123,12 +123,30 @@ impl ArmoryOfferMembership {
         self.offers.is_empty() && self.cost_credits_by_sku.is_empty()
     }
 
-    /// Whether this cache matches the world's current seed/rotation.
+    /// Whether this cache matches the world's current seed/rotation and still
+    /// describes valid retail-sellable offers with a consistent cost map.
     #[must_use]
     pub fn matches(&self, world: &World) -> bool {
-        self.seed == world.seed
-            && self.rotation_index == super::current_rotation_index(world)
-            && !self.cost_credits_by_sku.is_empty()
+        if self.seed != world.seed
+            || self.rotation_index != super::current_rotation_index(world)
+            || self.offers.is_empty()
+            || self.cost_credits_by_sku.is_empty()
+            || self.offers.len() != self.cost_credits_by_sku.len()
+        {
+            return false;
+        }
+        let (min_credit, max_credit) = offer_credit_bounds(world);
+        let (min_limit, max_limit) = offer_profile_limit_bounds(world);
+        self.offers.iter().all(|offer| {
+            offer.rotation_index == self.rotation_index
+                && offer.qty >= 1
+                && offer.cost_credits >= min_credit
+                && offer.cost_credits <= max_credit
+                && offer.profile_limit >= min_limit
+                && offer.profile_limit <= max_limit
+                && self.cost_credits_by_sku.get(&offer.sku) == Some(&offer.cost_credits)
+                && offer_matches_catalog(world, offer)
+        })
     }
 
     /// Offered credit cost for `sku` when this cache matches the world.
@@ -223,6 +241,64 @@ fn offer_pricing(world: &World, sku: &str) -> Option<(i64, u64)> {
     Some((fvm, cost))
 }
 
+/// Current effective redemption value cap for `offer` in cents, accounting for
+/// the per-offer FVM cap, per-credit target, per-pass EV multiple and
+/// per-profile redeemable FVM cap against current live/reference FVM.
+pub(crate) fn offer_current_value_cap_cents(world: &World, offer: &ArmoryOffer) -> i64 {
+    let rules = &world.rules.armory;
+    let cost = i128::from(offer.cost_credits.max(1));
+    let target = i128::from(rules.offer_target_value_per_credit_cents.max(1));
+    let profile_limit = i128::from(offer.profile_limit.max(1));
+    let credits_per_pass = i128::from(rules.credits_per_pass.max(1));
+    let pass_price = i128::from(rules.pass_price_cents.max(1));
+    let max_ev_bps = i128::from(rules.offer_max_ev_bps_per_pass.max(1));
+    let per_offer = i128::from(rules.offer_max_fvm_cents.max(1));
+    let per_credit = cost * target;
+    let per_profile =
+        i128::from(rules.offer_max_profile_redeemable_fvm_cents.max(1)) / profile_limit;
+    let per_pass = (pass_price * max_ev_bps * cost) / (credits_per_pass * 10_000);
+    let cap = per_offer.min(per_credit).min(per_profile).min(per_pass);
+    i64::try_from(cap.max(0)).unwrap_or(i64::MAX)
+}
+
+/// Current total FVM value of one redemption of `offer` (unit FVM × qty).
+pub(crate) fn offer_current_total_fvm_cents(world: &World, offer: &ArmoryOffer) -> i64 {
+    let unit_fvm = i128::from(world.sku_fvm_cents(&offer.sku).max(1));
+    let qty = i128::from(offer.qty.max(1));
+    i64::try_from(unit_fvm * qty).unwrap_or(i64::MAX)
+}
+
+/// Validates that redeeming `offer` now still respects the configured EV and
+/// per-profile value caps under current live/reference FVM.
+pub(crate) fn check_offer_current_value(
+    world: &World,
+    offer: &ArmoryOffer,
+) -> Result<(), (i64, i64)> {
+    let fvm = offer_current_total_fvm_cents(world, offer);
+    let cap = offer_current_value_cap_cents(world, offer);
+    if fvm > cap { Err((fvm, cap)) } else { Ok(()) }
+}
+
+fn offer_matches_catalog(world: &World, offer: &ArmoryOffer) -> bool {
+    let Some(meta) = world.catalog.sku(&offer.sku) else {
+        return false;
+    };
+    if !world.catalog.sku_meta_is_retail_sellable(meta) || !world.is_sku_retail_sellable(&offer.sku)
+    {
+        return false;
+    }
+    let Some(base) = world.catalog.base(&meta.base_id) else {
+        return false;
+    };
+    offer.base_id == meta.base_id
+        && offer.name == base.name
+        && offer.category == meta.category
+        && offer.rarity == meta.rarity
+        && offer.collection == meta.collection
+        && offer.item_type == base.item_type
+        && offer.stackable == meta.stackable
+}
+
 fn merge_sorted_sku_lists<'a>(lists: &[Vec<&'a String>]) -> Vec<&'a String> {
     let total: usize = lists.iter().map(Vec::len).sum();
     let mut merged = Vec::with_capacity(total);
@@ -264,11 +340,7 @@ fn take_random(rng: &mut StreamRng, pool: &mut Vec<&String>) -> Option<String> {
 #[must_use]
 pub fn armory_offers(world: &World, rotation_index: u32) -> Vec<ArmoryOffer> {
     let cache = &world.armory_offer_cache;
-    if cache.rotation_index == rotation_index
-        && cache.seed == world.seed
-        && super::current_rotation_index(world) == rotation_index
-        && !cache.offers.is_empty()
-    {
+    if cache.rotation_index == rotation_index && cache.matches(world) {
         return cache.offers.clone();
     }
     generate_armory_offers(world, rotation_index)

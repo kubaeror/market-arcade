@@ -19,6 +19,7 @@ const TICKS: u64 = 12;
 const EXPECTED_TOP_LEVEL_KEYS: &[&str] = &[
     "active_session",
     "active_trade_lock_multiplier_bps",
+    "armory_offer_cache",
     "bots",
     "catalog_schema_version",
     "catalog_version",

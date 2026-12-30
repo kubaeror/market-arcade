@@ -136,7 +136,8 @@ fn mint_offer_reward(
 /// Returns [`WorldError::ArmoryOfferNotFound`],
 /// [`WorldError::ArmoryOfferExpired`],
 /// [`WorldError::ArmoryInsufficientCredits`],
-/// [`WorldError::ArmoryRedeemLimit`] or actor/profile errors.
+/// [`WorldError::ArmoryRedeemLimit`],
+/// [`WorldError::ArmoryOfferValueLimit`] or actor/profile errors.
 #[allow(clippy::too_many_lines)]
 pub fn redeem_armory_offer(
     world: &mut World,
@@ -206,6 +207,14 @@ pub fn redeem_armory_offer(
         return Err(WorldError::ArmoryInsufficientCredits {
             required: i64::try_from(cost).unwrap_or(i64::MAX),
             available: credits_available,
+        });
+    }
+    if let Err((fvm_cents, max_fvm_cents)) = super::offers::check_offer_current_value(world, &offer)
+    {
+        return Err(WorldError::ArmoryOfferValueLimit {
+            offer: offer.id.clone(),
+            fvm_cents,
+            max_fvm_cents,
         });
     }
     let redemption_serial = world

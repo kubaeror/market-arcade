@@ -125,6 +125,10 @@ fn skip_market_events(value: &crate::market_events::MarketEventsState) -> bool {
     value.is_empty()
 }
 
+fn skip_armory_offer_cache(value: &crate::progression::armory::ArmoryOfferMembership) -> bool {
+    value.is_empty()
+}
+
 fn skip_rfq(value: &crate::market::rfq::RfqState) -> bool {
     value.is_empty()
 }
@@ -168,6 +172,7 @@ macro_rules! with_persisted_cow_partitions {
             (instruments, skip_instruments),
             (realism, skip_realism),
             (market_events, skip_market_events),
+            (armory_offer_cache, skip_armory_offer_cache),
             (mib, always_skip),
             (exchange, always_skip),
             (otc, always_skip),
@@ -735,6 +740,79 @@ mod tests {
         assert!(decoded.rfq.is_empty());
     }
 
+    fn fresh_curated_world() -> World {
+        use std::collections::BTreeMap;
+
+        let data_dir =
+            std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../testdata/curated");
+        let catalog_text =
+            std::fs::read_to_string(data_dir.join("catalog.json")).expect("curated catalog");
+        let catalog = domain::catalog::parse_catalog(&catalog_text).expect("catalog parses");
+        let documents = domain::content::CONTENT_FILES
+            .into_iter()
+            .map(|stem| {
+                let path = data_dir.join("content").join(format!("{stem}.json"));
+                let text = std::fs::read_to_string(&path)
+                    .unwrap_or_else(|err| panic!("read {}: {err}", path.display()));
+                (stem.to_string(), text)
+            })
+            .collect::<BTreeMap<_, _>>();
+        let content = domain::content::parse_content(&documents).expect("content parses");
+        crate::world::initialize_new_world(
+            &catalog,
+            &content,
+            &content.config,
+            730,
+            crate::progression::time::DAY_MS * 7 * 1_000,
+        )
+        .expect("fresh curated world")
+    }
+
+    #[test]
+    fn armory_offer_cache_delta_roundtrip_sets_and_removes() {
+        let mut world = fresh_curated_world();
+        assert!(!world.armory_offer_cache.is_empty());
+        let mut base = world.to_snapshot_value().expect("fresh snapshot");
+        let marker = world.persistence_marker();
+        let saved_revision = world.revision;
+        world
+            .armory_offer_cache
+            .replace(crate::progression::armory::ArmoryOfferMembership::default());
+        world.revision = world.revision.saturating_add(1);
+        let clear = world
+            .delta_since(&marker, saved_revision)
+            .expect("clear delta")
+            .expect("cache removal delta");
+        assert!(
+            clear
+                .removes
+                .iter()
+                .any(|name| name == "armory_offer_cache"),
+            "cache clear must emit remove: {clear:?}"
+        );
+        assert!(!clear.sets.contains_key("armory_offer_cache"));
+        World::apply_delta_value(&mut base, &clear).expect("apply clear delta");
+        let cleared = World::from_snapshot_value(base.clone()).expect("decode cleared");
+        assert!(cleared.armory_offer_cache.is_empty());
+
+        let marker = cleared.persistence_marker();
+        let saved_revision = cleared.revision;
+        world.refresh_armory_offer_cache();
+        world.revision = cleared.revision.saturating_add(1);
+        let set = world
+            .delta_since(&marker, saved_revision)
+            .expect("set delta")
+            .expect("cache set delta");
+        assert!(
+            set.sets.contains_key("armory_offer_cache"),
+            "cache restore must emit set: {set:?}"
+        );
+        assert!(!set.removes.iter().any(|name| name == "armory_offer_cache"));
+        World::apply_delta_value(&mut base, &set).expect("apply set delta");
+        let restored = World::from_snapshot_value(base).expect("decode restored");
+        assert_eq!(restored.armory_offer_cache, world.armory_offer_cache);
+    }
+
     #[test]
     fn persisted_field_inventory_covers_fixture_and_skipped_fields() {
         let value: Value = serde_json::from_str(include_str!(
@@ -746,6 +824,18 @@ mod tests {
             assert!(
                 declared.contains(&key.as_str()),
                 "fixture key `{key}` missing from persisted field inventory"
+            );
+        }
+        let fresh = fresh_curated_world();
+        let fresh_value = fresh.to_snapshot_value().expect("fresh snapshot");
+        assert!(
+            fresh_value.get("armory_offer_cache").is_some(),
+            "fresh world snapshot must include armory_offer_cache"
+        );
+        for key in fresh_value.as_object().expect("fresh object").keys() {
+            assert!(
+                declared.contains(&key.as_str()),
+                "fresh key `{key}` missing from persisted field inventory"
             );
         }
         for skipped in [
@@ -761,6 +851,7 @@ mod tests {
             "economy",
             "auto_buy",
             "games",
+            "armory_offer_cache",
             "snapshot_meta",
             "speed_epoch",
             "operator_paused",

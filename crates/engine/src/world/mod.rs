@@ -233,7 +233,7 @@ pub struct World {
         default,
         skip_serializing_if = "crate::progression::armory::ArmoryOfferMembership::is_empty"
     )]
-    pub(crate) armory_offer_cache: CowSlot<crate::progression::armory::ArmoryOfferMembership>,
+    pub armory_offer_cache: CowSlot<crate::progression::armory::ArmoryOfferMembership>,
     /// Market Impact Bus buffers and collected signals.
     #[serde(default)]
     pub mib: CowSlot<MibState>,
