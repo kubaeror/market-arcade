@@ -173,7 +173,8 @@ fn golden_snapshot_envelope_matches_b4_1_literals() {
     assert_eq!(encoded.len(), SNAPSHOT_ENVELOPE_LEN);
     assert_eq!(
         encoded.len(),
-        SNAPSHOT_HEADER_LEN + SNAPSHOT_COMPRESSED_LEN as usize
+        SNAPSHOT_HEADER_LEN
+            + usize::try_from(SNAPSHOT_COMPRESSED_LEN).expect("compressed len fits usize")
     );
     assert!(snapshot_within_size_target(&encoded));
 
@@ -246,7 +247,8 @@ fn golden_delta_envelope_and_applied_snapshot_match_b4_1_literals() {
     assert_eq!(state.len(), DELTA_ENVELOPE_LEN);
     assert_eq!(
         state.len(),
-        DELTA_HEADER_LEN + DELTA_COMPRESSED_LEN as usize
+        DELTA_HEADER_LEN
+            + usize::try_from(DELTA_COMPRESSED_LEN).expect("compressed len fits usize")
     );
     assert_eq!(meta.uncompressed_len, DELTA_UNCOMPRESSED_BYTES);
     assert_eq!(meta.compressed_len, DELTA_COMPRESSED_LEN);
@@ -336,6 +338,7 @@ fn golden_delta_envelope_and_applied_snapshot_match_b4_1_literals() {
 }
 
 #[test]
+#[allow(clippy::too_many_lines)]
 fn schema_bounds_are_passed_through_and_pinned() {
     let value = json!({"schema_version": 2, "revision": 1, "payload": "x"});
     let encoded = encode_snapshot_value(&value, BOUNDS).expect("encode");

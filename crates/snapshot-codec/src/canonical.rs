@@ -69,6 +69,12 @@ struct ScratchPoolInner {
     map_records: Vec<Vec<MapRecord>>,
 }
 
+impl Default for ScratchPool {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl ScratchPool {
     /// Creates an empty scratch pool.
     #[must_use]
@@ -1301,7 +1307,7 @@ mod tests {
         assert!(buffer.capacity() >= 16);
         pool.return_buffer(buffer);
         let buffer = pool.take_buffer(100);
-        assert!(buffer.is_empty());
+        assert_eq!(buffer.len(), 0);
         assert!(
             buffer.capacity() >= 100,
             "buffer capacity {} < requested 100",
