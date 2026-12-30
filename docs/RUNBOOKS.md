@@ -21,7 +21,8 @@ production or the external network.
 
 The 14-day tier runs nightly; the 30-day tier is a manual dispatch option to
 keep the daily budget bounded. Debug builds use an 8x headroom multiplier for
-the fast one-day smoke test in `cargo test --workspace`; nightly release soaks
+the fast one-day smoke test in the workspace tests (`cargo test --workspace
+--exclude server` plus the server suite with `--features test-helpers`); nightly release soaks
 assert the tighter 45 s/day release budget and print a JSON metrics line with
 `elapsed_ms`, `budget_ms`, `snapshot_uncompressed_bytes`,
 `max_daily_supply_growth_abs_bps` (maximum absolute signed daily supply-change

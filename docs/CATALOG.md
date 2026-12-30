@@ -762,7 +762,7 @@ probabilities sum to exactly 10000 bps, are positive, group-uniform within 1 bps
 obey kind/edition/StatTrak rules; at least one keyless container and one key-required case.
 Negative tests mutate a valid catalog to prove each corruption fails
 (`crates/importer/tests/catalog_validation.rs`). CI runs the validator as a dedicated step;
-`cargo test --workspace` also validates the committed catalog.
+`cargo test --workspace --exclude server` (part of `make test`) also validates the committed catalog.
 
 Minimum per-category counts enforced: `knives` ≥ 10, `gloves` ≥ 6, `rifles` ≥ 20, `pistols` ≥ 12, `smgs` ≥ 10, `heavy` ≥ 8, `stickers` ≥ 15, `cases_capsules` ≥ 8, `keys` ≥ 5, `collectibles` ≥ 5, `charms` ≥ 12, `agents` ≥ 10, `music_kits` ≥ 10, `pins` ≥ 12, `patches` ≥ 10, `graffiti` ≥ 10.
 

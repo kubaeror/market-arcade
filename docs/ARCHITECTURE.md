@@ -1680,7 +1680,9 @@ The implementation plan §0.3 and SDD ledger rulings apply across all tasks:
   `crates/server/tests/api_scenario_t52.rs` and the importer scenario unit
   test.
 - CI/Makefile: `cargo fmt --all -- --check`, `cargo clippy --workspace
-  --all-targets -- -D warnings`, `cargo test --workspace`, `importer validate`,
+  --all-targets -- -D warnings`, `cargo clippy -p server --all-features
+  --all-targets -- -D warnings`, `cargo test -p server --features test-helpers`,
+  `cargo test --workspace --exclude server`, `importer validate`,
   `importer validate-content`, deterministic `gen-content` diff, short harness
   suite, route inventory test (within server tests), web typecheck/Vitest/lint/
   build, Playwright E2E (Chromium, axe responsive) and `docker compose config

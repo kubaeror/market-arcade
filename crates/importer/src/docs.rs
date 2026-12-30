@@ -368,7 +368,7 @@ fn push_images_and_validation(out: &mut String) {
          obey kind/edition/StatTrak rules; at least one keyless container and one key-required case.\n\
          Negative tests mutate a valid catalog to prove each corruption fails\n\
          (`crates/importer/tests/catalog_validation.rs`). CI runs the validator as a dedicated step;\n\
-         `cargo test --workspace` also validates the committed catalog.\n\n\
+         `cargo test --workspace --exclude server` (part of `make test`) also validates the committed catalog.\n\n\
          Minimum per-category counts enforced: {}.\n\n\
          ## Offline audit and drift report\n\n\
          ```sh\n\

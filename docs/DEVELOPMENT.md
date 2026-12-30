@@ -180,11 +180,14 @@ make dev-web   # Vite on localhost:5173, proxies /api and /images to :8080
 Run `dev-db` first, then `dev-api`, then `dev-web` (each in its own terminal).
 `make dev-api` sets local-dev `OPERATOR_KEY`/`SESSION_SECRET` defaults only
 when unset; export your own values to override. A clean database initializes
-a new world using `WORLD_SEED` or a random seed. `/api/test/*` stays disabled
-unless you export `TEST_HELPERS=1` before `make dev-api` (disposable local API
-only). The compose stack (`make dev-up`) does not forward `TEST_HELPERS` from
-`.env`/shell, so test helpers are always 404 there; use the host `make dev-api`
-flow or E2E's isolated API to exercise them.
+a new world using `WORLD_SEED` or a random seed. `/api/test/*` routes are
+compiled only with the `test-helpers` Cargo feature and still require
+`TEST_HELPERS=1`; `make dev-api` builds the default server without the feature,
+so helpers are unavailable there. To exercise them locally run
+`cargo run -p server --features test-helpers` with `TEST_HELPERS=1`
+(disposable local API only). The compose stack (`make dev-up`) does not
+forward `TEST_HELPERS` from `.env`/shell, so test helpers are always 404
+there; E2E's isolated API builds with the feature and enables them.
 
 > The full compose stack and `make dev-api` both bind host port `8080` (compose
 > `web` and the API respectively). Use one at a time: `make dev-down` before
@@ -198,9 +201,9 @@ From the repository root:
 
 | Command | Scope |
 | --- | --- |
-| `make test` | Rust workspace tests, catalog/content/games validators, games generation determinism check, short harness, web typecheck/lint/Vitest/build. Excludes Rust fmt/clippy (`make lint`), content determinism, E2E, long harness/perf and compose configs. |
+| `make test` | Rust tests (`cargo test -p server --features test-helpers` + `cargo test --workspace --exclude server`), catalog/content/games validators, games generation determinism check, short harness, web typecheck/lint/Vitest/build. Excludes Rust fmt/clippy (`make lint`), content determinism, E2E, long harness/perf and compose configs. |
 | `make check` | **Fast CI parity (excludes E2E):** `lint` + `test` + `gen-content-check` + `gen-games-check` (byte-for-byte content and `data/games.json`/`docs/GAMES.md` determinism diffs) + `docker compose config -q` for both `compose.yaml` and `compose.coolify.yaml`. |
-| `make lint` | `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets -- -D warnings`, web typecheck + oxlint (`--deny-warnings`). |
+| `make lint` | `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo clippy -p server --all-features --all-targets -- -D warnings`, web typecheck + oxlint (`--deny-warnings`). |
 | `make validate-data` | Runs `validate`, `validate-content` and `validate-games` over `data/`. |
 | `make gen-content-check` | Regenerates content and asserts no diff under `data/content`. |
 | `make gen-games-check` | Regenerates `data/games.json` + `docs/GAMES.md` and asserts no diff. |
@@ -214,7 +217,7 @@ Useful targeted commands:
 ```sh
 # Rust
 cargo test -p engine
-cargo test -p server --test api_journey_core
+cargo test -p server --features test-helpers --test api_journey_core
 cargo test -p importer
 cargo run --locked -p importer -- validate --data-dir data
 cargo run --locked -p importer -- validate-content --data-dir data

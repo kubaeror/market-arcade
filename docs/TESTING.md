@@ -9,7 +9,7 @@ and how to run/update them locally. For dependency/action pins see
 
 | Gate | Where | Trigger | Notes |
 | --- | --- | --- | --- |
-| Rust fmt, clippy, workspace tests, catalog/content/games validators, content/games determinism, short balance harness (release), full-sim invariant matrix (release) | `ci.yml` → `rust` | PR, push `main`/`feat/*`, dispatch | Required PR gate; full-sim release step timeout 10m |
+| Rust fmt, clippy (workspace + server all-features), tests (server with `test-helpers`, rest of workspace), catalog/content/games validators, content/games determinism, short balance harness (release), full-sim invariant matrix (release) | `ci.yml` → `rust` | PR, push `main`/`feat/*`, dispatch | Required PR gate; full-sim release step timeout 10m |
 | PostgreSQL integration (`postgres_store`, `postgres_bootstrap`) | `ci.yml` → `postgres` | same | Pinned Postgres 18 service, throwaway creds |
 | `cargo audit` + `npm audit --omit=dev --audit-level=high` | `ci.yml` → `audit`, `web` | same | See `DEPENDENCIES.md` for audit ignores |
 | Web typecheck, Vitest, **coverage thresholds**, lint, build, **bundle budget** | `ci.yml` → `web` | same | Coverage artifact `web-coverage` + job summary |
@@ -21,6 +21,27 @@ and how to run/update them locally. For dependency/action pins see
 All workflows use `permissions: contents: read` (images adds
 `packages: write` for pushes), action SHAs pinned to the versions in
 `DEPENDENCIES.md`, and explicit job/step timeouts.
+
+### Server test helpers feature gate
+
+`crates/server` has a non-default `test-helpers` Cargo feature that compiles
+the `/api/test/*` route handlers; runtime `TEST_HELPERS=1` is still required.
+The default build excludes them entirely (requests fall through to the
+unknown-route `404`), and feature-on with `TEST_HELPERS=0` returns the same
+`404`. Run the server suite, or any test that uses `/api/test/*`
+(`api_atomicity`, `api_auto_buy`, `api_immersion`, `api_journey_core`,
+`api_journey_inventory_items`, `api_journey_progression_world`,
+`api_journey_special`, `api_journey_venues`, `api_noop_paths`, `api_trade`,
+`api_test_helpers`, and `tests/common/mod.rs`), with the feature enabled:
+
+```sh
+cargo test -p server --features test-helpers
+cargo test --workspace --exclude server
+cargo check -p server                     # default build, feature off
+cargo test -p server --test arch_guards   # default build
+```
+
+`web/e2e/start-api.sh` builds the server with `--features test-helpers`.
 
 ## Nightly workflow (`nightly.yml`)
 
@@ -188,8 +209,9 @@ reports coverage/check samples/timing. `sim_flow` throughput benchmarks are
 shared-runner baseline at BASE `a4705dbb` and HEAD (x1000 day 8.1 s vs 15 s
 budget, 7-day catch-up 51 s vs 90 s, 30-day catch-up 233 s vs 420 s), keeping
 ~1.8x headroom while preserving tick/invariant assertions.
-`cargo test --workspace` contains no unmarked multi-day soak/1k/2k or
-wall-clock benchmark assertions: all heavy soak/scale/snapshot-budget/
+`cargo test -p server --features test-helpers` and
+`cargo test --workspace --exclude server` contain no unmarked multi-day
+soak/1k/2k or wall-clock benchmark assertions: all heavy soak/scale/snapshot-budget/
 full-catalog boom/all-tradable/JSON harness probes and throughput benchmarks
 are `#[ignore]` and run only in the bounded 60-minute `rust-harness` /
 `rust-slow` release jobs above (and the 45-minute `harness-long` job).
@@ -268,12 +290,14 @@ npm --prefix web run e2e -- e2e/09-games.spec.ts
 Gate wiring:
 
 - `make validate-data` runs `validate`, `validate-content` and `validate-games`;
-  `make test` also runs `cargo test --workspace` and `gen-games-check`
+  `make test` also runs `cargo test -p server --features test-helpers`,
+  `cargo test --workspace --exclude server` and `gen-games-check`
   (regenerates and asserts byte-identical `data/games.json` + `docs/GAMES.md`);
   `make check` adds `lint`, `gen-content-check`, `gen-games-check` and both
   compose config validations.
-- `.github/workflows/ci.yml` `rust` job runs fmt/clippy/workspace tests,
-  `validate`, `validate-content`, `validate-games`, content and games
+- `.github/workflows/ci.yml` `rust` job runs fmt, workspace clippy, server
+  all-features clippy, the split test commands above, `validate`,
+  `validate-content`, `validate-games`, content and games
   generation determinism diffs and the short balance harness. The `web` job
   runs typecheck/Vitest/coverage/lint/build/bundle-size; `e2e` runs Playwright.
 - `Dockerfile` builds `vault730-importer` in the build stage and runs
@@ -517,15 +541,18 @@ Measured next step (after the nightly workflow has run green for a few days):
 
 ## Long-gate execution guidance
 
-Full Rust workspace tests/clippy, web coverage/build/bundle checks and the
+Full Rust workspace tests (server with `test-helpers`, rest of workspace) and
+clippy, web coverage/build/bundle checks and the
 Playwright E2E suite can exceed a 10-minute foreground shell/tool wait. Run
 each long gate in background mode (or with an explicit timeout longer than 10
 minutes where the tool supports it), redirect full output to a log file, wait
 for process exit, and inspect the exit code and log before marking the gate
 passed. Never treat a timeout, interruption or truncated foreground wait as
 success. Split long gates into separate jobs when useful (for example
-`cargo test --workspace --no-fail-fast`, clippy, web coverage/build/bundle and
-E2E separately), use the focused fast subsets above while iterating, and if a
+`cargo test -p server --features test-helpers --no-fail-fast`,
+`cargo test --workspace --exclude server --no-fail-fast`, clippy, web
+coverage/build/bundle and E2E separately), use the focused fast subsets above
+while iterating, and if a
 gate truly cannot run in the environment record exactly what could not run and
 why.
 

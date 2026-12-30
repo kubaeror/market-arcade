@@ -268,10 +268,13 @@ operator lot cancel. Operator routes require `Authorization: Bearer
 
 ### Test helpers (non-production)
 
-For frontend E2E tests (Task 17) and integration tests, start the API with
-env `TEST_HELPERS=1` to enable `/api/test/*` routes; when unset/0 every
-`/api/test/*` path is a standard `404 not_found` and no handlers are
-registered. Never enable in production. Helpers: `GET /api/test/status`,
+For frontend E2E tests (Task 17) and integration tests, build the server with
+the `test-helpers` Cargo feature (`cargo build -p server --features test-helpers`)
+and start it with env `TEST_HELPERS=1` to enable `/api/test/*` routes. The
+default build compiles no helper handlers, so `/api/test/*` falls through to
+the standard `404 not_found`; with the feature compiled in but `TEST_HELPERS`
+unset/0 the helpers are still disabled and return the same `404 not_found`.
+Never enable in production. Helpers: `GET /api/test/status`,
 `POST /api/test/funds`, `/api/test/items`, `/api/test/ticks`,
 `/api/test/contacts`, `/api/test/events`, `/api/test/armory`,
 `/api/test/campaign`, `/api/test/quests`, `/api/test/fast-forward` (backdates
@@ -285,7 +288,8 @@ examples are in `docs/API.md`.
 # both compose configs (Playwright E2E stays in make e2e)
 make check
 
-# Workspace tests, validators, short harness, web typecheck/lint/Vitest/build
+# Rust tests (server with test-helpers, other crates without), validators,
+# short harness, web typecheck/lint/Vitest/build
 # (excludes fmt/clippy lint, content determinism, E2E, long harness/perf; see
 # DEVELOPMENT.md: make lint / make gen-content-check / make e2e / make harness-long / make perf)
 make test
@@ -294,7 +298,9 @@ make test
 make lint
 cargo fmt --all -- --check
 cargo clippy --workspace --all-targets -- -D warnings
-cargo test --workspace
+cargo clippy -p server --all-features --all-targets -- -D warnings
+cargo test -p server --features test-helpers
+cargo test --workspace --exclude server
 
 # Catalog/content/games validation and deterministic generation checks
 cargo run --locked -p importer -- validate --data-dir data
