@@ -1316,8 +1316,6 @@ name = "persistence"
 version = "0.1.0"
 dependencies = [
  "async-trait",
- "domain",
- "engine",
  "serde",
  "serde_json",
  "snapshot-codec",

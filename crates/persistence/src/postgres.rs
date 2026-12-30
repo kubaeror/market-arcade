@@ -3,7 +3,7 @@
 use async_trait::async_trait;
 use sqlx::PgPool;
 
-use crate::codec::{CodecError, inspect_snapshot_header};
+use crate::codec::{CodecError, inspect_snapshot_header_structural};
 use crate::delta::{StoredDelta, apply_delta_value, decode_delta_envelope, inspect_delta};
 use crate::error::StoreError;
 use crate::store::{StoredWorld, WorldStore};
@@ -97,7 +97,7 @@ async fn checkpoint_schema_tx(
             .fetch_optional(&mut **tx)
             .await?;
     header
-        .map(|bytes| inspect_snapshot_header(&bytes).map(|meta| meta.schema_version))
+        .map(|bytes| inspect_snapshot_header_structural(&bytes).map(|meta| meta.schema_version))
         .transpose()
 }
 
@@ -247,7 +247,7 @@ impl WorldStore for PgWorldStore {
             current_revision = delta.revision;
             saved_at = row_saved_at;
         }
-        let materialized = StoredWorld::from_world_value(value, saved_at)?;
+        let materialized = StoredWorld::from_raw_value(value, saved_at, stored.schema_version)?;
         if materialized.revision != current_revision {
             return Err(StoreError::Journal(format!(
                 "materialized revision {} disagrees with chain revision {current_revision}",

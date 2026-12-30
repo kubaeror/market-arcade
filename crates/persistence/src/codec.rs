@@ -2,12 +2,14 @@
 //!
 //! The generic `V730SNAP` envelope implementation (constants, zstd
 //! compression, CRC-32/FNV-1a, header/bounds validation, raw `Value`
-//! encode/decode) lives in the pure `snapshot-codec` crate. Persistence is
-//! engine-state-free: it stores and returns raw envelope bytes/values and
-//! delegates engine-aware snapshot encoding/decoding to `engine::snapshot`
-//! through the runtime bridge. Schema bounds are temporarily supplied by
-//! `engine::snapshot::engine_schema_bounds()` until B4-4 moves bounds ownership
-//! to persistence/runtime constructors.
+//! encode/decode) lives in the pure `snapshot-codec` crate. Persistence treats
+//! snapshot envelopes as opaque bytes/values: it validates envelope structure,
+//! format/codec/flags, checksum, lengths, revision and positive schema versions
+//! with structural bounds (`1..=u32::MAX`), but never enforces the engine's
+//! supported schema range. Supported-schema-range rejection happens at the
+//! `runtime::snapshot` and engine snapshot decode boundary
+//! (`decode_snapshot_value`/`decoded_world`), which preserves the
+//! `StoreError::SnapshotCodec` mapping.
 //!
 //! # Envelope format (format version 1)
 //!
@@ -38,64 +40,48 @@ pub use snapshot_codec::{
 
 use crate::error::StoreError;
 
-/// Engine schema bounds supplied to the generic snapshot-codec until bounds
-/// ownership moves to runtime/persistence constructors in B4-3b/B4-4.
-pub(crate) fn schema_bounds() -> SchemaBounds {
-    engine::snapshot::engine_schema_bounds()
+/// Structural schema bounds applied to opaque persistence envelopes: schema
+/// version `0` is rejected while any positive schema version is carried
+/// through untouched. Engine-supported range validation belongs to the
+/// `runtime::snapshot` and engine snapshot decode paths.
+pub(crate) const fn structural_schema_bounds() -> SchemaBounds {
+    SchemaBounds::new(1, u32::MAX)
 }
 
-/// Parses and validates an envelope header (including schema range, lengths
-/// and compressed-payload checksum) without decompressing the payload.
-///
-/// # Errors
-///
-/// Returns a structured [`StoreError::SnapshotCodec`] for corrupt/truncated/
-/// unknown envelopes.
-pub fn inspect_snapshot(bytes: &[u8]) -> Result<SnapshotEnvelopeMeta, StoreError> {
-    snapshot_codec::inspect_snapshot(bytes, schema_bounds()).map_err(StoreError::from)
+/// Parses and validates an opaque envelope header structurally (format/codec/
+/// flags/lengths/checksum/revision/positive schema) without enforcing the
+/// engine schema range or decompressing the payload.
+pub(crate) fn inspect_snapshot_structural(
+    bytes: &[u8],
+) -> Result<SnapshotEnvelopeMeta, StoreError> {
+    snapshot_codec::inspect_snapshot(bytes, structural_schema_bounds()).map_err(StoreError::from)
 }
 
-/// Parses and validates only the fixed 52-byte snapshot envelope header
-/// prefix (used by PostgreSQL journal append to read the checkpoint schema
-/// without transferring the compressed payload).
-///
-/// # Errors
-///
-/// Returns a structured [`StoreError::SnapshotCodec`] for a truncated or
-/// invalid header prefix.
-pub fn inspect_snapshot_header(bytes: &[u8]) -> Result<SnapshotEnvelopeMeta, StoreError> {
-    snapshot_codec::inspect_snapshot_header(bytes, schema_bounds()).map_err(StoreError::from)
+/// Parses and validates only the fixed 52-byte opaque snapshot header prefix
+/// structurally (used by PostgreSQL journal append to read the checkpoint
+/// schema without transferring the compressed payload).
+pub(crate) fn inspect_snapshot_header_structural(
+    bytes: &[u8],
+) -> Result<SnapshotEnvelopeMeta, StoreError> {
+    snapshot_codec::inspect_snapshot_header(bytes, structural_schema_bounds())
+        .map_err(StoreError::from)
 }
 
-/// Encodes a snapshot JSON value into the deterministic compressed envelope,
-/// returning both bytes and header metadata.
-///
-/// Schema versions newer than this build are permitted at encode time only so
-/// tests can construct future-schema fixtures; decoding rejects them.
+/// Encodes a raw snapshot JSON value structurally into its compressed
+/// envelope, returning bytes and header metadata. The value's own
+/// `schema_version` is used when present; `default_schema_version` is only the
+/// fallback for raw values that omit the field.
 pub(crate) fn encode_snapshot_envelope(
     value: &Value,
+    default_schema_version: u32,
 ) -> Result<(Vec<u8>, SnapshotEnvelopeMeta), StoreError> {
-    snapshot_codec::encode_snapshot_envelope(value, schema_bounds()).map_err(StoreError::from)
+    snapshot_codec::encode_snapshot_envelope(value, SchemaBounds::new(1, default_schema_version))
+        .map_err(StoreError::from)
 }
 
-/// Encodes a snapshot JSON value into the deterministic compressed envelope.
-///
-/// # Errors
-///
-/// Returns a structured [`StoreError::SnapshotCodec`] when the value is not a
-/// JSON object with a positive `revision`, exceeds size bounds, or fails
-/// serialization/compression.
-pub fn encode_snapshot_value(value: &Value) -> Result<Vec<u8>, StoreError> {
-    snapshot_codec::encode_snapshot_value(value, schema_bounds()).map_err(StoreError::from)
-}
-
-/// Decodes an envelope into its raw snapshot JSON value without applying
-/// engine schema migrations.
-///
-/// # Errors
-///
-/// Returns a structured [`StoreError::SnapshotCodec`] for corrupted,
-/// truncated, unknown or inconsistent envelopes.
-pub fn decode_snapshot_value(bytes: &[u8]) -> Result<Value, StoreError> {
-    snapshot_codec::decode_snapshot_value(bytes, schema_bounds()).map_err(StoreError::from)
+/// Decodes an opaque snapshot envelope into its raw JSON value structurally,
+/// applying no engine schema migrations or engine schema-range rejection.
+pub(crate) fn decode_snapshot_value_structural(bytes: &[u8]) -> Result<Value, StoreError> {
+    snapshot_codec::decode_snapshot_value(bytes, structural_schema_bounds())
+        .map_err(StoreError::from)
 }

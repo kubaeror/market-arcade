@@ -6,7 +6,10 @@ use async_trait::async_trait;
 use serde_json::Value;
 use tokio::sync::Mutex;
 
-use crate::codec::{CodecError, decode_snapshot_value, encode_snapshot_envelope, inspect_snapshot};
+use crate::codec::{
+    CodecError, decode_snapshot_value_structural, encode_snapshot_envelope,
+    inspect_snapshot_structural,
+};
 use crate::delta::{StoredDelta, apply_delta_value, decode_delta_envelope, inspect_delta};
 use crate::error::StoreError;
 use crate::writer_lock::WriterGuard;
@@ -40,9 +43,11 @@ pub struct StoredWorld {
 }
 
 impl StoredWorld {
-    /// Builds a stored snapshot from a serialized world value, reading the
-    /// optimistic revision from the snapshot itself and encoding the compact
-    /// deterministic envelope.
+    /// Builds a stored snapshot from a raw serialized world value using purely
+    /// structural envelope rules: it reads the optimistic revision from the
+    /// snapshot itself, encodes the deterministic envelope with the value's own
+    /// `schema_version`, and falls back to `default_schema_version` only when
+    /// the value omits the field. It never enforces an engine schema range.
     ///
     /// # Errors
     ///
@@ -50,7 +55,11 @@ impl StoredWorld {
     /// integer `revision`, or a structured [`StoreError::SnapshotCodec`] error
     /// when the value cannot be encoded.
     #[allow(clippy::needless_pass_by_value)]
-    pub fn from_world_value(state: Value, saved_at_ms: i64) -> Result<Self, StoreError> {
+    pub(crate) fn from_raw_value(
+        state: Value,
+        saved_at_ms: i64,
+        default_schema_version: u32,
+    ) -> Result<Self, StoreError> {
         let revision = state
             .get("revision")
             .and_then(Value::as_u64)
@@ -58,7 +67,7 @@ impl StoredWorld {
             .ok_or_else(|| {
                 StoreError::InvalidSnapshot("snapshot has no positive integer revision".into())
             })?;
-        let (encoded, meta) = encode_snapshot_envelope(&state)?;
+        let (encoded, meta) = encode_snapshot_envelope(&state, default_schema_version)?;
         Ok(Self {
             revision,
             saved_at_ms,
@@ -73,14 +82,15 @@ impl StoredWorld {
     }
 
     /// Rebuilds a stored snapshot from persisted envelope bytes, validating
-    /// header format/codec/schema/size/length/checksum metadata.
+    /// header format/codec/positive-schema/size/length/checksum metadata
+    /// structurally (without enforcing an engine schema range).
     ///
     /// # Errors
     ///
     /// Returns a structured [`StoreError::SnapshotCodec`] error when the
-    /// envelope is corrupt, truncated or uses an unsupported format/schema.
+    /// envelope is corrupt, truncated or uses an unsupported format/codec.
     pub fn from_encoded(state: Vec<u8>, saved_at_ms: i64) -> Result<Self, StoreError> {
-        let meta = inspect_snapshot(&state)?;
+        let meta = inspect_snapshot_structural(&state)?;
         Ok(Self {
             revision: meta.revision,
             saved_at_ms,
@@ -94,13 +104,16 @@ impl StoredWorld {
         })
     }
 
-    /// Decodes this snapshot into its raw JSON value (no schema migration).
+    /// Decodes this opaque snapshot into its raw JSON value structurally (no
+    /// engine schema migration or engine schema-range enforcement; supported
+    /// schema range is validated by the `runtime::snapshot` and engine snapshot
+    /// decode paths).
     ///
     /// # Errors
     ///
     /// Returns a structured codec error when the envelope/payload is corrupt.
     pub fn decoded_value(&self) -> Result<Value, StoreError> {
-        decode_snapshot_value(&self.state)
+        decode_snapshot_value_structural(&self.state)
     }
 
     /// Compressed stored payload bytes (including envelope header).
@@ -257,7 +270,7 @@ impl MemoryStoreState {
             revision = delta.revision;
             saved_at_ms = row.saved_at_ms;
         }
-        let materialized = StoredWorld::from_world_value(value, saved_at_ms)?;
+        let materialized = StoredWorld::from_raw_value(value, saved_at_ms, base.schema_version)?;
         if materialized.revision != revision {
             return Err(StoreError::Journal(format!(
                 "materialized revision {} disagrees with chain revision {revision}",
@@ -433,9 +446,10 @@ mod tests {
     const OLDEST_SCHEMA_VERSION: u32 = 1;
 
     fn snapshot(revision: u64) -> StoredWorld {
-        StoredWorld::from_world_value(
+        StoredWorld::from_raw_value(
             json!({ "schema_version": SCHEMA_VERSION, "revision": revision }),
             1000,
+            SCHEMA_VERSION,
         )
         .unwrap()
     }
@@ -469,15 +483,17 @@ mod tests {
     #[tokio::test]
     async fn checkpoint_save_allows_equal_revision_without_weakening_save() {
         let store = MemoryWorldStore::new();
-        let first = StoredWorld::from_world_value(
+        let first = StoredWorld::from_raw_value(
             json!({ "schema_version": SCHEMA_VERSION, "revision": 5, "progress": 1 }),
             1000,
+            SCHEMA_VERSION,
         )
         .unwrap();
         store.save(first).await.unwrap();
-        let checkpoint = StoredWorld::from_world_value(
+        let checkpoint = StoredWorld::from_raw_value(
             json!({ "schema_version": SCHEMA_VERSION, "revision": 5, "progress": 2 }),
             1000,
+            SCHEMA_VERSION,
         )
         .unwrap();
         store.save_checkpoint(checkpoint.clone()).await.unwrap();
@@ -540,13 +556,14 @@ mod tests {
     async fn journal_appends_materialize_and_prune_on_checkpoint_replace_clear() {
         let store = MemoryWorldStore::new();
         assert!(store.supports_journal());
-        let base = StoredWorld::from_world_value(
+        let base = StoredWorld::from_raw_value(
             json!({
                 "schema_version": SCHEMA_VERSION,
                 "revision": 1,
                 "value": 1
             }),
             1000,
+            SCHEMA_VERSION,
         )
         .unwrap();
         store.save(base).await.unwrap();
@@ -576,9 +593,10 @@ mod tests {
         // the tip writes a full row and prunes the journal atomically.
         let stale_save = store
             .save(
-                StoredWorld::from_world_value(
+                StoredWorld::from_raw_value(
                     json!({"schema_version": SCHEMA_VERSION, "revision": 3}),
                     1000,
+                    SCHEMA_VERSION,
                 )
                 .unwrap(),
             )
@@ -591,13 +609,14 @@ mod tests {
                 ..
             }
         ));
-        let checkpoint = StoredWorld::from_world_value(
+        let checkpoint = StoredWorld::from_raw_value(
             json!({
                 "schema_version": SCHEMA_VERSION,
                 "revision": 3,
                 "value": 3
             }),
             2000,
+            SCHEMA_VERSION,
         )
         .unwrap();
         store.save_checkpoint(checkpoint).await.unwrap();
@@ -606,13 +625,14 @@ mod tests {
 
         store.append_delta(journal_delta(3, 4, 4)).await.unwrap();
         assert_eq!(store.load_journal().await.unwrap().len(), 1);
-        let replacement = StoredWorld::from_world_value(
+        let replacement = StoredWorld::from_raw_value(
             json!({
                 "schema_version": SCHEMA_VERSION,
                 "revision": 1,
                 "value": 99
             }),
             3000,
+            SCHEMA_VERSION,
         )
         .unwrap();
         store.replace(replacement).await.unwrap();
@@ -638,13 +658,14 @@ mod tests {
     #[tokio::test]
     async fn corrupt_or_discontinuous_journal_errors_without_advancing() {
         let store = MemoryWorldStore::new();
-        let base = StoredWorld::from_world_value(
+        let base = StoredWorld::from_raw_value(
             json!({
                 "schema_version": SCHEMA_VERSION,
                 "revision": 1,
                 "value": 1
             }),
             1000,
+            SCHEMA_VERSION,
         )
         .unwrap();
         store.save(base).await.unwrap();
@@ -726,8 +747,10 @@ mod tests {
 
     #[test]
     fn snapshot_requires_positive_revision() {
-        assert!(StoredWorld::from_world_value(json!({}), 0).is_err());
-        assert!(StoredWorld::from_world_value(json!({ "revision": 0 }), 0).is_err());
-        assert!(StoredWorld::from_world_value(json!({ "revision": "x" }), 0).is_err());
+        assert!(StoredWorld::from_raw_value(json!({}), 0, SCHEMA_VERSION).is_err());
+        assert!(StoredWorld::from_raw_value(json!({ "revision": 0 }), 0, SCHEMA_VERSION).is_err());
+        assert!(
+            StoredWorld::from_raw_value(json!({ "revision": "x" }), 0, SCHEMA_VERSION).is_err()
+        );
     }
 }

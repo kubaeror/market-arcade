@@ -2,10 +2,11 @@
 //!
 //! The generic `V730DLTA` envelope, zstd/CRC/FNV framing, schema validation
 //! and raw JSON patch/apply implementation live in the pure `snapshot-codec`
-//! crate; engine delta adaptation, codec wrappers and raw patch application
-//! moved to `engine::snapshot` in B4-3a. Persistence keeps the engine-free
-//! envelope row (`StoredDelta`) and raw journal decode/apply helpers used by
-//! store replay; engine-aware conversion lives in `runtime::snapshot`.
+//! crate; engine delta adaptation and codec wrappers live in the engine
+//! snapshot module. Persistence keeps opaque envelope rows (`StoredDelta`)
+//! plus structural raw journal decode/apply helpers used by store replay;
+//! engine schema-range validation and World-aware conversion live in
+//! `runtime::snapshot`.
 //!
 //! | Offset | Size | Field |
 //! | ---: | ---: | --- |
@@ -27,7 +28,7 @@ use snapshot_codec::RawDelta;
 
 pub use snapshot_codec::{DELTA_FORMAT_VERSION, DELTA_HEADER_LEN, DELTA_MAGIC, DeltaEnvelopeMeta};
 
-use crate::codec::schema_bounds;
+use crate::codec::structural_schema_bounds;
 use crate::error::StoreError;
 
 /// One durable delta journal row.
@@ -53,7 +54,7 @@ pub struct StoredDelta {
 
 impl StoredDelta {
     /// Rebuilds a journal row from persisted envelope bytes, validating the
-    /// header format/codec/schema/size/checksum.
+    /// header format/codec/positive-schema/size/checksum structurally.
     ///
     /// # Errors
     ///
@@ -92,23 +93,22 @@ impl StoredDelta {
     }
 }
 
-/// Parses and validates a delta envelope header without decompressing.
-///
-/// # Errors
-///
-/// Returns a structured codec error for corrupt/truncated/unsupported headers.
-pub fn inspect_delta(bytes: &[u8]) -> Result<DeltaEnvelopeMeta, StoreError> {
-    snapshot_codec::inspect_delta(bytes, schema_bounds()).map_err(StoreError::from)
+/// Parses and validates a delta envelope header structurally (format/codec/
+/// positive schema/revisions/lengths/checksum) without enforcing the engine
+/// schema range or decompressing.
+pub(crate) fn inspect_delta(bytes: &[u8]) -> Result<DeltaEnvelopeMeta, StoreError> {
+    snapshot_codec::inspect_delta(bytes, structural_schema_bounds()).map_err(StoreError::from)
 }
 
 /// Decodes a delta envelope into its validated raw payload for journal replay.
 ///
 /// # Errors
 ///
-/// Returns a structured codec error for corrupt envelopes, schema bounds
-/// violations, mismatched embedded revisions, or invalid payload schema.
+/// Returns a structured codec error for corrupt envelopes, mismatched
+/// embedded revisions, or invalid payload schema.
 pub(crate) fn decode_delta_envelope(bytes: &[u8]) -> Result<RawDelta, StoreError> {
-    snapshot_codec::decode_delta_envelope(bytes, schema_bounds()).map_err(StoreError::from)
+    snapshot_codec::decode_delta_envelope(bytes, structural_schema_bounds())
+        .map_err(StoreError::from)
 }
 
 /// Applies a decoded raw delta to a full snapshot JSON value.
