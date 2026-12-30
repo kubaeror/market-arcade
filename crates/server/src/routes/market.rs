@@ -24,7 +24,7 @@ use crate::state::AppState;
 /// Public Market sub-router (paths relative to `/api`).
 pub fn router() -> Router<AppState> {
     Router::new()
-        .route("/market/items", get(read_list::list_items))
+        .route("/market/items", get(read::list_items))
         .route("/market/facets", get(read::facets))
         .route("/market/movers", get(read::movers))
         .route("/market/order-profile", get(read::order_profile))
