@@ -928,35 +928,30 @@ pub fn production() {
 fn test_helpers_module_and_merge_are_feature_gated() {
     let routes_mod = fs::read_to_string(repo_root().join("crates/server/src/routes/mod.rs"))
         .expect("read routes/mod.rs");
-    let compact: String = routes_mod
-        .chars()
-        .filter(|ch| !ch.is_whitespace())
-        .collect();
+    let routes_lines: Vec<&str> = routes_mod.lines().map(str::trim).collect();
+    let mod_index = routes_lines
+        .iter()
+        .position(|line| *line == "pub mod test_helpers;")
+        .expect("routes/mod.rs must declare `pub mod test_helpers;`");
     assert!(
-        compact.contains("#[cfg(feature=\"test-helpers\")]pubmodtest_helpers;"),
-        "routes::test_helpers must be compiled only under the `test-helpers` feature"
+        mod_index > 0 && routes_lines[mod_index - 1] == "#[cfg(feature = \"test-helpers\")]",
+        "routes::test_helpers must be immediately preceded by `#[cfg(feature = \"test-helpers\")]`"
     );
 
     let app_source =
         fs::read_to_string(repo_root().join("crates/server/src/app.rs")).expect("read app.rs");
-    let lines: Vec<&str> = app_source.lines().collect();
-    let merge_index = lines
+    let app_lines: Vec<&str> = app_source.lines().map(str::trim).collect();
+    let merge_index = app_lines
         .iter()
         .position(|line| line.contains("routes::test_helpers::router()"))
         .expect("app.rs must merge routes::test_helpers::router()");
-    let start = merge_index.saturating_sub(4);
-    let window = &lines[start..=merge_index];
     assert!(
-        window
-            .iter()
-            .any(|line| line.contains("#[cfg(feature = \"test-helpers\")]")),
-        "app.rs test_helpers merge must be cfg-gated by the `test-helpers` feature"
+        merge_index > 0 && app_lines[merge_index - 1] == "let api = if state.test_helpers {",
+        "app.rs test_helpers merge must be inside `if state.test_helpers`"
     );
     assert!(
-        window
-            .iter()
-            .any(|line| line.contains("state.test_helpers")),
-        "app.rs test_helpers merge must be gated by the runtime `TEST_HELPERS` flag"
+        merge_index > 1 && app_lines[merge_index - 2] == "#[cfg(feature = \"test-helpers\")]",
+        "app.rs test_helpers merge must be immediately preceded by `#[cfg(feature = \"test-helpers\")]`"
     );
 }
 

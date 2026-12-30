@@ -108,17 +108,17 @@ pub fn build_router(state: AppState) -> Router {
         .merge(routes::trade_journal::router())
         .merge(routes::auto_buy::router())
         .merge(routes::portfolio::router());
-    let api = api
-        .merge(client_errors)
-        .merge(operator)
-        .fallback(api_not_found)
-        .layer(DefaultBodyLimit::max(MAX_JSON_BODY_BYTES));
     #[cfg(feature = "test-helpers")]
     let api = if state.test_helpers {
         api.merge(routes::test_helpers::router())
     } else {
         api
     };
+    let api = api
+        .merge(client_errors)
+        .merge(operator)
+        .fallback(api_not_found)
+        .layer(DefaultBodyLimit::max(MAX_JSON_BODY_BYTES));
     let api = crate::hardening::apply_hardening_layers(api, &state);
 
     Router::new()
