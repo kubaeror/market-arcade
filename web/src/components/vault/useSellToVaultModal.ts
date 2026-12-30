@@ -1,0 +1,705 @@
+import { useCallback, useMemo, useState } from 'react'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
+
+import { errorMessage, isApiError, formatApiError } from '../../api/client'
+import { vaultApi } from '../../api/endpoints'
+import { queryKeys } from '../../api/queryKeys'
+import type {
+  BuybackPreviewResponse,
+  BuybackResultResponse,
+  VaultOfferLevel,
+} from '../../api/types'
+import { useBulkPresetController } from '../../hooks/useBulkPresetController'
+import { useCtrlEnterConfirm } from '../../hooks/useCtrlEnterConfirm'
+import { useKeyedPreview } from '../../hooks/useKeyedPreview'
+import { useResetOnChange } from '../../hooks/useResetOnChange'
+import { useSkuLookup } from '../../hooks/useSkuLookup'
+import { useVaultIntakeForSkus } from '../../hooks/vaultQueries'
+import { useToggleWatchlist, useWatchlist } from '../../hooks/queries'
+import { useWorldNow } from '../../hooks/useWorldNow'
+
+import type { BulkCsvRow } from '../../lib/bulkCsv'
+import {
+  filterBySkuFilters,
+  parseFilterTerms,
+  parseQtyCap,
+  sortBulkGroups,
+  type BulkPreset,
+} from '../../lib/bulkPresets'
+import { formatUsd } from '../../lib/format'
+import { itemDisplayName } from '../../lib/skuDisplay'
+import { isAvailableForNonMarket } from '../../lib/locks'
+import { isItemTradable } from '../../lib/tradability'
+import { invalidateVaultCommerce } from '../../lib/invalidation'
+import {
+  buildBuybackItems,
+  BUYBACK_BLOCKING_ERROR_CODES,
+  type SellCandidate,
+} from '../../lib/sell'
+import {
+  groupSellCandidates,
+  selectSellGroupSelection,
+  sellCandidateBlockedReason,
+  sellCandidateSelectedQty,
+  sellGroupAvailableQty,
+  sellGroupSelectedQty,
+  withSellGroupSelection,
+  type SellIntakeMap,
+  type SellGroup,
+} from '../../lib/sellGroups'
+import {
+  buybackBlockedReason,
+  isBuybackBlocked,
+  isLimitedIntake,
+} from '../../lib/vault'
+import { type BulkPresetConfig } from '../inventory/BulkPresetBar'
+import { useToast } from '../ui/ToastContext'
+import { buildReceiptLines, type SellReceiptLine } from '../../lib/sellReceipt'
+
+export interface UseSellToVaultModalOptions {
+  open: boolean
+  candidates: SellCandidate[]
+  initialSelection?: Array<{ key: string; qty?: number }>
+  tierMultiplierBps?: number | null
+  reserveMultiplierBps?: number | null
+  bidLevels?: VaultOfferLevel[]
+  offerGeneration?: number
+  worldTimeMs?: number
+}
+
+export interface SellToVaultModalModel {
+  now: number
+  intakeError: boolean
+  intakeBySku: SellIntakeMap
+  selection: Record<string, number>
+  search: string
+  setSearch: (value: string) => void
+  submitting: boolean
+  executeError: unknown
+  success: BuybackResultResponse | null
+  receiptLines: SellReceiptLine[]
+  selectedBidOfferId: number | null
+  selectBidOffer: (offerId: number | null) => void
+  selectedBidLevel: VaultOfferLevel | null
+  groups: SellGroup[]
+  visibleGroups: SellGroup[]
+  selectionFilterActive: boolean
+  selectableTargetCount: number
+  selectedLines: Array<{ candidate: SellCandidate; qty: number }>
+  selectedUnits: number
+  selectedValueCents: number
+  preview: BuybackPreviewResponse | null
+  previewError: unknown
+  previewLoading: boolean
+  previewBlockingError: { code: string } | null
+  reloadPreview: () => void
+  blocked: boolean
+  blockedMessage: string | null
+  limitedIntake: boolean
+  canConfirm: boolean
+  primaryCandidate: SellCandidate | null
+  primaryWatched: boolean
+  toggleWatchPending: boolean
+  toggleNotify: () => void
+  shownTierMultiplierBps: number | null
+  shownReserveMultiplierBps: number | null
+  presetConfig: BulkPresetConfig
+  changePresetConfig: (patch: Partial<BulkPresetConfig>) => void
+  applyPreset: (preset: BulkPreset) => void
+  csvExportRows: Array<{ sku: string; name: string; qty: number; priceCents: number }>
+  importNames: Map<string, string>
+  knownSkus: Set<string>
+  previewQuoteBySku: Map<string, number>
+  toggleGroup: (group: SellGroup) => void
+  changeGroupQty: (group: SellGroup, qty: number) => void
+  toggleCandidate: (candidate: SellCandidate) => void
+  clearSelection: () => void
+  selectAllAvailable: () => void
+  applyCsvImport: (importedRows: BulkCsvRow[]) => void
+  execute: () => Promise<void>
+  nameForSku: (sku: string, instanceId?: string | null) => string | undefined
+}
+
+/**
+ * Owns all Sell-to-VAULT730 modal state, derived quotes, handlers and
+ * Ctrl/Cmd+Enter wiring. Pure extraction of the logic previously inline in
+ * SellToVaultModal.
+ */
+export function useSellToVaultModal({
+  open,
+  candidates,
+  initialSelection,
+  tierMultiplierBps,
+  reserveMultiplierBps,
+  bidLevels,
+  offerGeneration,
+  worldTimeMs,
+}: UseSellToVaultModalOptions): SellToVaultModalModel {
+  const liveNow = useWorldNow()
+  const now = worldTimeMs ?? liveNow
+  const queryClient = useQueryClient()
+  const toast = useToast()
+  const candidateSkus = useMemo(
+    () => candidates.map((candidate) => candidate.sku),
+    [candidates],
+  )
+  const intakeQuery = useVaultIntakeForSkus(candidateSkus, open)
+  const skuLookup = useSkuLookup(candidateSkus, undefined, open)
+  const watchlist = useWatchlist(open)
+  const toggleWatch = useToggleWatchlist()
+
+  const [selection, setSelection] = useState<Record<string, number>>({})
+  const [search, setSearch] = useState('')
+  const [submitting, setSubmitting] = useState(false)
+  const [executeError, setExecuteError] = useState<unknown>(null)
+  const [success, setSuccess] = useState<BuybackResultResponse | null>(null)
+  const [receiptLines, setReceiptLines] = useState<SellReceiptLine[]>([])
+  const [selectedBidOfferId, setSelectedBidOfferId] = useState<number | null>(null)
+
+  const intakeBySku = useMemo<SellIntakeMap>(() => {
+    const map = new Map<string, { intake_state: string; category_state: string }>()
+    for (const item of intakeQuery.data?.items ?? []) {
+      map.set(item.sku, { intake_state: item.intake_state, category_state: item.category_state })
+    }
+    return map
+  }, [intakeQuery.data])
+  const groupOptions = useMemo(
+    () => ({ nowMs: now, intakeBySku }),
+    [intakeBySku, now],
+  )
+  const groups = useMemo(
+    () => groupSellCandidates(candidates, groupOptions),
+    [candidates, groupOptions],
+  )
+
+  const buildSelectionForGroups = (
+    targetGroups: SellGroup[],
+    cap: number | null,
+  ): Record<string, number> => {
+    let next: Record<string, number> = {}
+    for (const group of targetGroups) {
+      const availableQty = sellGroupAvailableQty(group, groupOptions)
+      if (availableQty <= 0) {
+        continue
+      }
+      const targetQty = cap == null ? availableQty : Math.min(availableQty, cap)
+      next = withSellGroupSelection(
+        next,
+        group,
+        selectSellGroupSelection(group, targetQty, groupOptions),
+      )
+    }
+    return next
+  }
+
+  const pruneSelectionToGroups = (
+    current: Record<string, number>,
+    keepGroups: SellGroup[],
+    cap: number | null,
+  ): Record<string, number> => {
+    let next: Record<string, number> = {}
+    for (const group of keepGroups) {
+      const selectedQty = sellGroupSelectedQty(group, current, groupOptions)
+      if (selectedQty <= 0) {
+        continue
+      }
+      const targetQty = cap == null ? selectedQty : Math.min(selectedQty, cap)
+      next = withSellGroupSelection(
+        next,
+        group,
+        selectSellGroupSelection(group, targetQty, groupOptions),
+      )
+    }
+    return next
+  }
+
+  const {
+    presetConfig,
+    changePresetConfig,
+    applyPreset,
+    resetPresetConfig,
+  } = useBulkPresetController({
+    includePriceOffset: false,
+    onConfigChange: (patch) => {
+      const nextFilterText = patch.skuFilter ?? presetConfig.skuFilter
+      const nextCapText = patch.groupQtyCapText ?? presetConfig.groupQtyCapText
+      if (patch.skuFilter !== undefined || patch.groupQtyCapText !== undefined) {
+        const terms = parseFilterTerms(nextFilterText)
+        const keepGroups = terms.length > 0 ? filterBySkuFilters(groups, terms) : groups
+        const cap = parseQtyCap(nextCapText)
+        setSelection((current) => pruneSelectionToGroups(current, keepGroups, cap))
+      }
+      setExecuteError(null)
+    },
+    onApplyPreset: (preset) => {
+      // Rebuilds selection strictly from matching eligible groups only; hidden
+      // groups are cleared. Buyback still requires server preview and explicit
+      // confirm click.
+      const matching = filterBySkuFilters(groups, preset.sku_filters)
+      setSelection(buildSelectionForGroups(matching, preset.group_qty_cap))
+      setExecuteError(null)
+    },
+  })
+
+  useResetOnChange(open, () => {
+    if (open) {
+      const next: Record<string, number> = {}
+      for (const entry of initialSelection ?? []) {
+        const candidate = candidates.find((item) => item.key === entry.key)
+        if (
+          !candidate ||
+          !isAvailableForNonMarket(candidate, now) ||
+          !isItemTradable(candidate)
+        ) {
+          continue
+        }
+        next[candidate.key] =
+          candidate.kind === 'stack'
+            ? Math.min(candidate.available, Math.max(1, entry.qty ?? candidate.available))
+            : 1
+      }
+      setSelection(next)
+      setSearch('')
+      setSuccess(null)
+      setReceiptLines([])
+      setExecuteError(null)
+      setSelectedBidOfferId(null)
+      resetPresetConfig()
+    } else {
+      setSuccess(null)
+      setReceiptLines([])
+      setSelection({})
+      setExecuteError(null)
+      setSelectedBidOfferId(null)
+      resetPresetConfig()
+    }
+  })
+
+  const selectedLines = useMemo(
+    () =>
+      candidates
+        .map((candidate) => ({
+          candidate,
+          qty: sellCandidateSelectedQty(candidate, selection, groupOptions),
+        }))
+        .filter((line) => line.qty > 0),
+    [candidates, groupOptions, selection],
+  )
+  const selectedUnits = useMemo(
+    () => selectedLines.reduce((sum, line) => sum + line.qty, 0),
+    [selectedLines],
+  )
+  const selectedValueCents = useMemo(
+    () =>
+      selectedLines.reduce(
+        (sum, line) => sum + line.qty * line.candidate.unitValueCents,
+        0,
+      ),
+    [selectedLines],
+  )
+
+  const selectedBidLevel = useMemo(
+    () =>
+      selectedBidOfferId == null
+        ? null
+        : (bidLevels ?? []).find((level) => level.offer_id === selectedBidOfferId) ?? null,
+    [bidLevels, selectedBidOfferId],
+  )
+  const requestItems = useMemo(() => {
+    const items = buildBuybackItems(
+      selectedLines.map((line) => ({
+        kind: line.candidate.kind,
+        id: line.candidate.id,
+        sku: line.candidate.sku,
+        qty: line.qty,
+      })),
+    )
+    if (!selectedBidLevel) {
+      return items
+    }
+    return items.map((item) => ({
+      ...item,
+      offer_id: selectedBidLevel.offer_id,
+      ...(offerGeneration != null ? { expected_generation: offerGeneration } : {}),
+      min_price_cents: selectedBidLevel.price_cents,
+    }))
+  }, [selectedLines, selectedBidLevel, offerGeneration])
+  const requestSignature = useMemo(() => JSON.stringify(requestItems), [requestItems])
+  const primarySku = selectedLines[0]?.candidate.sku ?? ''
+  const quoteQuery = useQuery({
+    queryKey: queryKeys.vault.detail(primarySku),
+    queryFn: () => vaultApi.detail(primarySku),
+    enabled: open && !success && tierMultiplierBps == null && Boolean(primarySku),
+    staleTime: 3_000,
+  })
+  const shownTierMultiplierBps =
+    tierMultiplierBps ?? (quoteQuery.data?.quote.tier_multiplier_bps ?? null)
+  const shownReserveMultiplierBps =
+    reserveMultiplierBps ?? (quoteQuery.data?.quote.reserve_multiplier_bps ?? null)
+
+  const selectedBySku = useMemo(() => {
+    const map = new Map<string, SellCandidate>()
+    for (const line of selectedLines) {
+      if (!map.has(line.candidate.sku)) {
+        map.set(line.candidate.sku, line.candidate)
+      }
+    }
+    return map
+  }, [selectedLines])
+
+  const intakeBlockReason = useMemo(() => {
+    for (const [sku] of selectedBySku) {
+      const status = intakeBySku.get(sku)
+      if (!status) {
+        continue
+      }
+      if (isBuybackBlocked(status.intake_state, status.category_state)) {
+        return buybackBlockedReason(status.intake_state, status.category_state)
+      }
+    }
+    return null
+  }, [intakeBySku, selectedBySku])
+
+  const limitedIntake = useMemo(() => {
+    for (const [sku] of selectedBySku) {
+      const status = intakeBySku.get(sku)
+      if (status && isLimitedIntake(status.intake_state, status.category_state)) {
+        return true
+      }
+    }
+    return false
+  }, [intakeBySku, selectedBySku])
+
+  const previewKey =
+    open && !success && selectedLines.length > 0 && intakeBlockReason == null
+      ? requestSignature
+      : null
+  const {
+    data: preview,
+    error: previewError,
+    loading: previewLoading,
+    reload: reloadPreview,
+  } = useKeyedPreview<BuybackPreviewResponse>(previewKey, () =>
+    vaultApi.buybackPreview({ items: requestItems }),
+  )
+
+  const previewBlockingError = useMemo(() => {
+    if (previewError && isApiError(previewError) && BUYBACK_BLOCKING_ERROR_CODES.includes(previewError.code)) {
+      return previewError
+    }
+    return null
+  }, [previewError])
+
+  const blocked =
+    selectedLines.length > 0 &&
+    (intakeBlockReason != null || previewBlockingError != null)
+
+  const blockedMessage =
+    intakeBlockReason ??
+    (previewBlockingError
+      ? formatApiError(previewBlockingError)
+      : null)
+
+  const visibleGroups = useMemo(() => {
+    const presetTerms = parseFilterTerms(presetConfig.skuFilter)
+    let list = presetTerms.length > 0 ? filterBySkuFilters(groups, presetTerms) : groups
+    const term = search.trim().toLowerCase()
+    if (term) {
+      list = list.filter(
+        (group) =>
+          group.displayName.toLowerCase().includes(term) ||
+          group.sku.toLowerCase().includes(term) ||
+          group.candidates.some(
+            (candidate) =>
+              candidate.name.toLowerCase().includes(term) ||
+              candidate.sku.toLowerCase().includes(term) ||
+              candidate.variantLine.toLowerCase().includes(term),
+          ),
+      )
+    }
+    if (presetConfig.sortBy === 'original') {
+      return list
+    }
+    return sortBulkGroups(list, presetConfig.sortBy, presetConfig.sortDir, (group) => ({
+      valueCents: group.totalValueCents,
+      floatMicro: group.candidates.reduce<number | null>((min, candidate) => {
+        if (candidate.floatMicro == null) {
+          return min
+        }
+        return min == null ? candidate.floatMicro : Math.min(min, candidate.floatMicro)
+      }, null),
+      rarityRank: group.candidates[0]?.rarity ?? null,
+      liquidityRank: skuLookup.get(group.sku)?.liquidity_tier ?? null,
+    }))
+  }, [
+    groups,
+    presetConfig.skuFilter,
+    presetConfig.sortBy,
+    presetConfig.sortDir,
+    search,
+    skuLookup,
+  ])
+  const selectionFilterActive =
+    search.trim().length > 0 || presetConfig.skuFilter.trim().length > 0
+  const selectTarget = selectionFilterActive ? visibleGroups : groups
+  const selectableTargetCount = selectTarget.reduce(
+    (sum, group) => sum + sellGroupAvailableQty(group, groupOptions),
+    0,
+  )
+
+  const toggleGroup = (group: SellGroup) => {
+    if (submitting || success) {
+      return
+    }
+    const selectedQty = sellGroupSelectedQty(group, selection, groupOptions)
+    if (selectedQty > 0) {
+      setSelection((current) => withSellGroupSelection(current, group, {}))
+      return
+    }
+    const availableQty = sellGroupAvailableQty(group, groupOptions)
+    if (availableQty <= 0) {
+      return
+    }
+    setSelection((current) =>
+      withSellGroupSelection(
+        current,
+        group,
+        selectSellGroupSelection(group, availableQty, groupOptions),
+      ),
+    )
+  }
+
+  const changeGroupQty = (group: SellGroup, qty: number) => {
+    if (submitting || success) {
+      return
+    }
+    const availableQty = sellGroupAvailableQty(group, groupOptions)
+    const targetQty = Math.max(0, Math.min(availableQty, Math.floor(qty)))
+    setSelection((current) =>
+      withSellGroupSelection(
+        current,
+        group,
+        selectSellGroupSelection(group, targetQty, groupOptions),
+      ),
+    )
+  }
+
+  const toggleCandidate = (candidate: SellCandidate) => {
+    if (
+      submitting ||
+      success ||
+      sellCandidateBlockedReason(candidate, intakeBySku.get(candidate.sku), now) != null
+    ) {
+      return
+    }
+    setSelection((current) => {
+      const next = { ...current }
+      if (sellCandidateSelectedQty(candidate, current, groupOptions) > 0) {
+        delete next[candidate.key]
+      } else {
+        next[candidate.key] =
+          candidate.kind === 'stack' ? Math.max(1, Math.floor(candidate.available)) : 1
+      }
+      return next
+    })
+  }
+
+  const selectAllAvailable = () => {
+    const cap = parseQtyCap(presetConfig.groupQtyCapText)
+    let next: Record<string, number> = {}
+    for (const group of selectTarget) {
+      const availableQty = sellGroupAvailableQty(group, groupOptions)
+      if (availableQty <= 0) {
+        continue
+      }
+      const targetQty = cap == null ? availableQty : Math.min(availableQty, cap)
+      next = withSellGroupSelection(
+        next,
+        group,
+        selectSellGroupSelection(group, targetQty, groupOptions),
+      )
+    }
+    setSelection(next)
+  }
+
+  const csvExportRows = selectedLines
+    .map((line) => ({
+      sku: line.candidate.sku,
+      name: line.candidate.name,
+      qty: line.qty,
+      priceCents: line.candidate.buybackCents ?? line.candidate.unitValueCents,
+    }))
+    .filter((row) => row.priceCents > 0)
+
+  const applyCsvImport = (importedRows: BulkCsvRow[]) => {
+    let next: Record<string, number> = {}
+    for (const row of importedRows) {
+      const group = groups.find((entry) => entry.sku === row.sku)
+      if (!group) {
+        continue
+      }
+      const availableQty = sellGroupAvailableQty(group, groupOptions)
+      if (availableQty <= 0) {
+        continue
+      }
+      const targetQty = Math.min(availableQty, row.qty)
+      next = withSellGroupSelection(
+        next,
+        group,
+        selectSellGroupSelection(group, targetQty, groupOptions),
+      )
+    }
+    setSelection(next)
+    setExecuteError(null)
+  }
+
+  const previewQuoteBySku = useMemo(() => {
+    const map = new Map<string, number>()
+    for (const line of preview?.lines ?? []) {
+      map.set(line.sku, (map.get(line.sku) ?? 0) + line.line_total_cents)
+    }
+    return map
+  }, [preview])
+
+  const candidateNames = useMemo(() => {
+    const map = new Map<string, string>()
+    for (const candidate of candidates) {
+      if (candidate.name) {
+        map.set(candidate.sku, candidate.name)
+        map.set(candidate.id, candidate.name)
+      }
+    }
+    return map
+  }, [candidates])
+
+  const primaryCandidate = selectedLines[0]?.candidate ?? null
+  const primaryName = primaryCandidate
+    ? itemDisplayName({ name: primaryCandidate.name, sku: primaryCandidate.sku })
+    : null
+  const watchedSkus = useMemo(() => new Set(watchlist.data?.items ?? []), [watchlist.data?.items])
+  const primaryWatched = primaryCandidate ? watchedSkus.has(primaryCandidate.sku) : false
+
+  const toggleNotify = () => {
+    if (!primaryCandidate || toggleWatch.isPending) {
+      return
+    }
+    const next = !primaryWatched
+    toggleWatch.mutate(
+      { sku: primaryCandidate.sku, watched: next },
+      {
+        onSuccess: () =>
+          toast.success(
+            next
+              ? `You'll be alerted when VAULT730 buys ${primaryName} again.`
+              : `Removed ${primaryName} from your watchlist.`,
+            'Watchlist',
+          ),
+        onError: (error) => toast.error(errorMessage(error), 'Watchlist update failed'),
+      },
+    )
+  }
+
+  const execute = useCallback(async () => {
+    if (
+      submitting ||
+      !preview ||
+      blocked ||
+      selectedLines.length === 0 ||
+      selectedLines.some((line) => !isItemTradable(line.candidate))
+    ) {
+      return
+    }
+    setSubmitting(true)
+    setExecuteError(null)
+    try {
+      const result = await vaultApi.buyback({ items: requestItems })
+      setReceiptLines(buildReceiptLines(result, candidates, preview))
+      setSuccess(result)
+      toast.success(
+        result.message || `${formatUsd(result.total_cents)} credited to Vault Balance.`,
+        'Sold to VAULT730',
+      )
+      invalidateVaultCommerce(queryClient)
+    } catch (error) {
+      setExecuteError(error)
+      toast.error(
+        formatApiError(error),
+        'Buyback rejected',
+      )
+      reloadPreview()
+    } finally {
+      setSubmitting(false)
+    }
+  }, [
+    blocked,
+    candidates,
+    preview,
+    queryClient,
+    reloadPreview,
+    requestItems,
+    selectedLines,
+    submitting,
+    toast,
+  ])
+
+  const canConfirm = Boolean(
+    preview && !blocked && !previewLoading && selectedLines.length > 0 && !submitting,
+  )
+
+  useCtrlEnterConfirm(open && success == null && !submitting && canConfirm, execute)
+
+  return {
+    now,
+    intakeError: intakeQuery.isError,
+    intakeBySku,
+    selection,
+    search,
+    setSearch,
+    submitting,
+    executeError,
+    success,
+    receiptLines,
+    selectedBidOfferId,
+    selectBidOffer: setSelectedBidOfferId,
+    selectedBidLevel,
+    groups,
+    visibleGroups,
+    selectionFilterActive,
+    selectableTargetCount,
+    selectedLines,
+    selectedUnits,
+    selectedValueCents,
+    preview,
+    previewError,
+    previewLoading,
+    previewBlockingError,
+    reloadPreview,
+    blocked,
+    blockedMessage,
+    limitedIntake,
+    canConfirm,
+    primaryCandidate,
+    primaryWatched,
+    toggleWatchPending: toggleWatch.isPending,
+    toggleNotify,
+    shownTierMultiplierBps,
+    shownReserveMultiplierBps,
+    presetConfig,
+    changePresetConfig,
+    applyPreset,
+    csvExportRows,
+    importNames: new Map(candidates.map((candidate) => [candidate.sku, candidate.name])),
+    knownSkus: new Set(candidates.map((candidate) => candidate.sku)),
+    previewQuoteBySku,
+    toggleGroup,
+    changeGroupQty,
+    toggleCandidate,
+    clearSelection: () => setSelection({}),
+    selectAllAvailable,
+    applyCsvImport,
+    execute,
+    nameForSku: (sku, instanceId) =>
+      (instanceId ? candidateNames.get(instanceId) : undefined) ??
+      candidateNames.get(sku),
+  }
+}
