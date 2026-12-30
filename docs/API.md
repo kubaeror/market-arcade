@@ -4186,12 +4186,14 @@ are not Upgrader stakes/targets or game favorites.
 
 - **Books:** `vault_retail` owns the Retail Book inventory, `vault_trade_desk`
   owns the Exchange Trade Desk assortment, and `vault_treasury` accounts for
-  the shared house reserve. Seeded initial stock is deterministic from the
-  world seed: 1–6 unique instances per skin variant and 10–60 units per
-  stackable tradable SKU, plus the rich deterministic Trade Desk assortment (288
-  total positions: 232 stackables + 56 unique variants; 284 immediately
-  available and 4 trade-locked showcase instances; legacy worlds backfilled
-  idempotently).
+  the shared house reserve. Curated/fallback seeded initial stock is
+  deterministic from the world seed: 1–6 unique instances per skin variant and
+  10–60 units per stackable tradable SKU (mapped `PriceBook` tiers and
+  price/rarity caps below override this scale; the 10 classified limited
+  unmapped containers always get deterministic stock `1`), plus the rich
+  deterministic Trade Desk assortment (288 total positions: 232 stackables +
+  56 unique variants; 284 immediately available and 4 trade-locked showcase
+  instances; legacy worlds backfilled idempotently).
   The initial category caps in `config.json` are calibrated to the curated catalog
   variant counts so the storefront starts open rather than immediately FULL. In
   virtual/large-catalog mode unit caps scale with category SKU growth, FVM caps
@@ -4207,7 +4209,13 @@ are not Upgrader stakes/targets or game favorites.
   campaign/event restock. Unmapped rows use deterministic fallback ranges
   (`1..=6` unique, `10..=60` stackable/sticker), the same caps and target
   `effective + 1`; `S* = max(1, effective + 1)` everywhere so initial derived
-  intake stays `Open`. Curated worlds below the 6,000-SKU threshold use the
+  intake stays `Open`. The 10 unmapped/limited event/operation containers are
+  classified deterministically in the catalog as finite limited supply: stock
+  `1`, target `2`, soft `2`, hard `4`, tradable/listed/openable but excluded
+  from restock, boom/capsule-flood/event supply, campaigns, clearance and
+  promos. Discontinued containers (`case_discontinued`) also have stock
+  withdrawn to zero and reject Vault buyback while held copies stay tradable
+  and openable. Curated worlds below the 6,000-SKU threshold use the
   same eager fallback/cap/target rules; sticker category caps are calibrated to
   the new scale (`5000` units, `800,000` cents FVM, `4000` bps share defaults,
   scaling virtually to a ~727k-unit cap, ~$2.24M reference-FVM cap and 80%
@@ -4249,7 +4257,17 @@ are not Upgrader stakes/targets or game favorites.
   instances add shared float/pattern/sticker premiums (computed from the
   instance and current sticker reference values) plus the bounded provenance
   premium, capped by `crafting.unique_pricing.total_premium_cap_bps` and
-  provenance `total_cap`.
+  provenance `total_cap`. **Container EV floor:** every Vault sale path for a
+  container clamps the quote/sale price up to
+  `container_sale_floor_cents = max(1, container_open_required_acquisition_cents(
+  current_preview_ev, ev_house_edge_bps) − key_reference)` (key reference only
+  when `requires_key`), where current EV uses `max(sku_fvm_cents,
+  market_reference_price)` per drop target and includes unique wear resolution
+  + conservative float/pattern premium. Promo creation clamps container
+  discount so the promo sale cannot undercut the floor; campaign deals/views
+  apply the same floor. The floor and EV validation use the 10% default
+  house edge (`ev_house_edge_bps` 1000) at both committed PriceBook references
+  and catalog seed fallbacks.
 - **Buyback:** `normal = reference × clamp(1 − base_margin − overstock − buyback_pressure, 0..1)`,
   then
   multiplied by the `LIMITED` tiered multiplier and the house-reserve step-down
@@ -7028,7 +7046,10 @@ commission (`bundle_commission_bps` 300 or `auction_seller_commission_bps`
 hammer). Each unique instance enters buyer inventory with basis = allocated
 price, a 30m Market-scoped purchase lock and public `Lot` pedigree at the venue
 (`bundle|auction|liquidation`); stack lines mint with allocated total basis
-and 30m lock. **Prints:** exactly one tape print per lot position with the
+and 30m lock. **Liquidation acquisitions** are the deliberate exception: they
+write `LockScope::Both` purchase locks so a below-market liquidation hammer
+cannot be instantly resold to Vault buyback/Exchange/Market until the lock
+expires. **Prints:** exactly one tape print per lot position with the
 venue `bundle|auction|liquidation`, qty = position units, gross = allocated
 price, `related_ids=[lot_id]`; prints sum to the hammer/bundle price. Unsold,
 expired or cancelled lots emit no prints. Reserve not met / no bids on expiry
@@ -7325,8 +7346,17 @@ for Task 11 bots: `World::armory_state_for`, `armory_credits_for`,
 profile whose progression entry is missing auto-initializes on first Armory
 action. Rotations last
 `config.armory.rotation_weeks` (4 weeks/28 game days); offers are generated
-deterministically from the catalog for each rotation (12 themed offers,
-credit cost 5–40, per-profile limit 5–20, ids `armory_<rotation>_<idx>`).
+deterministically from the catalog for each rotation (12 themed offers, ids
+`armory_<rotation>_<idx>`). Offer pricing is live/reference-FVM based:
+eligible retail-sellable SKUs must have live FVM in
+`offer_min_fvm_cents..=offer_max_fvm_cents` ($1–$8); cost credits =
+`clamp(ceil(FVM / offer_target_value_per_credit_cents), credit min, credit max)`
+(target $0.20/credit, configured cost range 5–40); per-profile limits 5–20
+are clamped so `FVM × profile_limit ≤
+offer_max_profile_redeemable_fvm_cents` ($100); total gross offer EV per pass
+stays below `offer_max_ev_bps_per_pass` (9000 bps = 90% of pass price) and
+current-rotation membership/costs are cached and refreshed at init, PriceBook
+apply, rotation rollover and hydration.
 Redemptions mint reward-locked items (6h × trade-lock multiplier, FVM-at-
 receipt cost basis), emit public supply/demand/attention MIB signals for the
 actual minted quantity and update `armory_redeem` progress; old-rotation

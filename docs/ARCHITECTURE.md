@@ -668,9 +668,13 @@ synthetic baseline only for genuinely unmaterialized SKUs.
   drive deterministic virtual baseline stock/targets (`max(1, effective + 1)`;
   tier 0 is zero-stock finite floor with no campaign/event restock), unique
   offer counts, intake states, caps accounting and quotes (unmapped rows keep
-  deterministic `1..=6`/`10..=60` fallback ranges with the same caps; curated
-  worlds use the same eager fallback/cap/target rules without lazy virtual
-  stock). Re-applying a rotated artifact captures old reference prices before
+  deterministic `1..=6`/`10..=60` fallback ranges with the same caps; the 10
+  classified limited unmapped containers are finite stock `1` with no
+  restock/events/campaigns/promos, and curated worlds use the same eager
+  fallback/cap/target rules without lazy virtual stock). Container Vault sales
+  also clamp to the shared EV house-edge acquisition floor
+  (`crafting.containers.ev_house_edge_bps`, preview-consistent unique
+  premium), including promo/campaign paths and promo creation clamps. Re-applying a rotated artifact captures old reference prices before
   overwriting seeds, rebuilds both maps and reconciles touched virtual stock
   overrides,
   unique sold slots, cumulative stackable virtual sold units (legacy snapshots

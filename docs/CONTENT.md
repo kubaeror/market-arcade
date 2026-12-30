@@ -219,7 +219,12 @@ default 10000 bps that macro events temporarily change.
 
 - `cut_tiers_bps` [400, 350, 300, 250, 200] by trust level 1–5.
 - `buy_premium_range_bps` [10200, 12500] / `sell_discount_range_bps`
-  [8000, 9800] — quiet prices are percentages of FVM.
+  [8000, 9800] — quiet prices are percentages of FVM. Indication prices use
+  these bounded ranges; general builder deals derive one leg percentage from
+  the counterparty archetype's bounded defaults (give 8600..9800, receive
+  10400..12000) server-side. Client-supplied `give_pct_bps`/`receive_pct_bps`
+  request fields are not part of the contract and are ignored; preview/deal
+  responses expose the effective values read-only.
 - `depth`: per-day unit limits and max ticket float share by trust.
 - `exposure`: max 100, cooling-off 85, resume 70, decay 4/day, base increment
   6/trade, counterparty risk +2, trust reductions.
@@ -236,10 +241,20 @@ durations 6 h / 24 h / 3 d / 7 d; min bid increment `max($0.50, 2%)`.
 ### `armory` / `credit` / `predictions` / `leagues`
 
 - Armory: pass 999¢, max 5 active passes, 40 credits per pass, 1 credit per
-  100 XP, 4-week rotation, offer cost 5–40 credits, per-profile limits 5–20,
-  6 h redemption lock, and `xp_event_caps_per_day` (Task 8 extension: daily
-  XP caps per event type `trade` 1000, `quest` 5000, `contract` 3000,
-  `opening` 1000, `trade_up` 1000, `craft` 1000). XP earned after pass
+  100 XP, 4-week rotation, configured offer credit range 5–40, per-profile
+  limits 5–20, 6 h redemption lock, and `xp_event_caps_per_day` (Task 8
+  extension: daily XP caps per event type `trade` 1000, `quest` 5000,
+  `contract` 3000, `opening` 1000, `trade_up` 1000, `craft` 1000). Offers are
+  priced from live/reference FVM, not stale catalog seed prices: candidate
+  SKUs must be retail-sellable with live FVM in `offer_min_fvm_cents` ($1)
+  ..=`offer_max_fvm_cents` ($8); cost credits =
+  `clamp(ceil(FVM / offer_target_value_per_credit_cents), credit min, credit max)`
+  with `offer_target_value_per_credit_cents` $0.20; profile limits are
+  additionally clamped so `FVM × profile_limit ≤
+  offer_max_profile_redeemable_fvm_cents` ($100); total gross offer EV per pass
+  is bounded by `offer_max_ev_bps_per_pass` (9000 bps = 90% of the $9.99 pass,
+  $8.99). Redemption re-checks current FVM and all caps (`can_redeem`,
+  `value_limit_reached`, `409 armory_offer_value_limit`). XP earned after pass
   activation progresses every active pass in parallel and is capped per game
   day by event type. It also carries `bot_redemption_limit_per_offer` (10)
   and `bot_redemption_limit_per_rotation` (40 units) quotas for non-profile
@@ -265,7 +280,12 @@ durations 6 h / 24 h / 3 d / 7 d; min bid increment `max($0.50, 2%)`.
   ticks / 20% of positive realized PnL capped at 50,000¢, max 8 shareholders
   and 1,000,000¢ explicit external-investor contribution/buyback caps.
 - Predictions: 100 bps fee, 3–6 active markets, 1–7 day durations, prices
-  1–99¢, 50¢ void payout, per-profile position and self-market caps.
+  1–99¢, 50¢ void payout, per-profile position and self-market caps. Market
+  creation escrows the funded `house_bankroll_cents` out of the liquid
+  Treasury reserve above its operating floor; settlement pays winners from the
+  full escrow and returns unused bankroll/residual pool cash to Treasury (no
+  new persisted config/World field; legacy pre-escrow active markets are kept
+  as-is and the fresh seed-730 reset is the approved rollout).
 - Leagues: 8-week seasons, 20–30 cohorts, promote top 25%, demote bottom 20%,
   tiebreak order `liquidation_value` → `lower_drawdown` → `achieved_earlier`,
   six divisions (`bronze` … `vault_elite`; display metadata in firms.json).
@@ -293,8 +313,15 @@ durations 6 h / 24 h / 3 d / 7 d; min bid increment `max($0.50, 2%)`.
 ### `crafting` / `vault` Task 6 extensions
 
 - `crafting.containers`: `max_bulk_open` 500 (maximum containers per open
-  request; `all_possible` is capped by it) and `big_pull_threshold_cents`
-  50000 ($500 estimated outcome value flags BIG PULL and emits Attention).
+  request; `all_possible` is capped by it), `big_pull_threshold_cents`
+  50000 ($500 estimated outcome value flags BIG PULL and emits Attention) and
+  `ev_house_edge_bps` 1000 (10% house edge, validated 1000..=5000): container
+  opening EV (preview-consistent, including unique wear resolution and
+  conservative float/pattern premium) must stay at or below acquisition
+  reference × `(1 − edge/10000)`, with acquisition = container reference +
+  matching key reference when `requires_key`. The floor is enforced across
+  Vault sale/quote/promo/campaign paths and promo creation clamps discounts to
+  stay above it.
 - `crafting.trade_up`: `standard_inputs` 10 (Consumer..Classified) and
   `covert_inputs` 5 (Covert knife/glove contracts).
 - `crafting.stickers`: `max_slots` 5, `apply_rate_bps` 3000 (fraction of
@@ -315,7 +342,10 @@ durations 6 h / 24 h / 3 d / 7 d; min bid increment `max($0.50, 2%)`.
   calibrated values.
 - `provenance`: eligibility rarities/classes + `min_fvm_cents` 5000, premium
   caps, certification flat/percent/min fee and 3/day cap. Curator certificate
-  fee is `max(flat, max(round(FVM × percent), min))`.
+  fee is `max(flat, max(round(FVM × percent), min),
+  round(max(FVM, market_reference) × premium_bps))` so the fee covers the full
+  tier premium uplift on the item's reference/FVM basis (legacy FVM-only
+  helpers are deprecated).
 - `lockers`: four default lockers (Main Shelf first), `max_lockers` 12,
   `max_auto_file_rules` 20; auto-file rules are profile state, not content.
 

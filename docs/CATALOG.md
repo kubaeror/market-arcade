@@ -18,7 +18,7 @@ private, non-commercial fan project with no affiliation to Valve or CS.MONEY.
 | Data base URL | `https://raw.githubusercontent.com/ByMykel/CSGO-API/8e67bdd5dde05ed70ff3d00b2683685a5ace21a7/public/api/en/` |
 | Source files | `agents.json`, `collectibles.json`, `collections.json`, `crates.json`, `graffiti.json`, `keychains.json`, `keys.json`, `music_kits.json`, `patches.json`, `skins.json`, `skins_not_grouped.json`, `stickers.json` |
 | Source snapshot SHA-256 | `0077f91ccddd09d845b08ce98e76319521f4df305114ee339e22a4c53ad6d7b2` |
-| Committed `catalog.json` | 52567761 bytes |
+| Committed `catalog.json` | 52567773 bytes |
 | Committed `data/images/` | 17970 files, 244199154 bytes |
 
 Attribution: CS2 item names, rarities, categories and images are the property of Valve Corporation. Catalog data by ByMykel/CSGO-API (MIT license). Private, non-commercial fan project; not affiliated with Valve or CS.MONEY. All prices, odds and balances are simulated.
@@ -661,6 +661,37 @@ Key requirements come from `keys.json` reverse mappings (`crates[].id`):
 | Sealed Dead Hand Terminal (`crate-5181`) | `source_pack` | false | — | 39 | 0 | 10000 |
 | Sealed Genesis Terminal (`crate-5176`) | `source_pack` | false | — | 17 | 0 | 10000 |
 | X-Ray P250 Package (`crate-4668`) | `source_pack` | false | — | 1 | 0 | 10000 |
+
+### Limited/unmapped containers (balance policy)
+
+Ten `cases_capsules` containers have no `PriceBook` row (9 with
+`market_hash_name: null` plus `Austin 2025 Ancient Souvenir Highlight Package`):
+the Broken Fang, Operation Riptide, Recoil, Riptide Surf Shop and Shattered Web
+sticker collections; `Rio 2022 Storage Unit with Glitter Stickers` and
+`Rio 2022 Storage Unit with Paper Stickers`; `Metal Skill Group Patch
+Collection` and `Operation Riptide Patch Collection`; and
+`Austin 2025 Ancient Souvenir Highlight Package` (SKUs `crate-4600_stack`,
+`crate-4614_stack`, `crate-4719_stack`, `crate-4729_stack`,
+`crate-4779_stack`, `crate-4783_stack`, `crate-4795_stack`,
+`crate-4871_stack`, `crate-4872_stack`, `crate-5124_highlight_stack`).
+They remain in the catalog and are tradable/listed/openable, but the engine
+classifies them deterministically as finite limited containers: Vault stock
+`1`, target `2`, soft `2`, hard `4`, with no restock, boom/capsule-flood/event
+supply, campaign top-up or promo/clearance selection. The engine keeps the
+canonical list in `engine::vault::supply::LIMITED_CONTAINER_SKUS`; adding a
+new limited container to the catalog requires updating that list.
+
+### Container EV repricing (balance)
+
+To enforce the container opening EV house-edge ceiling
+(`crafting.containers.ev_house_edge_bps` 1000), committed container seed
+prices (`seed_price_cents`) were updated for 40 container SKUs in
+`data/catalog.json` (29 fallback-only + 11 live-mapped fallbacks) and 122
+live-mapped container `median_price_cents` (plus `max_price_cents` where
+needed for ordering) entries were raised synthetically in
+`data/pricebook.json`. The heuristic table below still describes initial
+catalog generation defaults; those committed containers intentionally carry
+the repriced seeds/references documented in `docs/PRICEBOOK.md`.
 
 ## Seed price heuristics (placeholder until snapshot prices)
 

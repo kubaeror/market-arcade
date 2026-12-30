@@ -308,7 +308,12 @@ for non-stickers, rarity `R`:
   (`1..=6` unique / `10..=60` other stackable and sticker stackables), apply
   the same price and rarity caps, and use target `effective + 1` so they stay
   `Open`. A rotated artifact that drops rows reverts those SKUs to the same
-  deterministic fallback.
+  deterministic fallback. The 10 catalog containers classified as
+  limited/unmapped event-operation containers are a deterministic finite
+  exception (`engine::vault::supply::LIMITED_CONTAINER_SKUS`): they get stock
+  `1`, target `2`, soft `2`, hard `4`, remain listed/tradable/openable, and
+  are excluded from restock, boom/capsule-flood/event supply, campaigns,
+  clearance and promos (never the fallback range).
 - **Curated:** worlds below the 6,000-SKU threshold do not use lazy virtual
   stock, but their eager seeding uses the same heuristic fallback ranges,
   price/rarity caps and `effective + 1` targets; tier metadata may still be

@@ -86,6 +86,104 @@ values are integer cents/bps/micros.
   `409 armory_offer_value_limit`) until FVM returns or the rotation refreshes;
   the strict EV cap is never weakened for drift.
 
+## Balance verification metrics & rollout (BAL1–BAL12)
+
+Final deterministic metrics were collected on seed 730 with the committed
+`data/` catalog, `data/pricebook.json` and `data/content/config.json`
+(temporary verification harness removed after the run; integer cents / bps).
+Supply is summed over retail-sellable SKUs as `vault_stock_units × effective
+reference`; container EV uses the shared preview-consistent helper at committed
+PriceBook references and at catalog seed fallbacks; Armory EV uses the live-FVM
+offer generator. Long 14-day performance/behavior tables above remain the last
+full-simulation evidence; no new full-catalog 900-tick soak was re-run for this
+final rollup (a 1-day seed-730 money/wealth observation is recorded under bot
+economy below).
+
+### Supply (seed 730 + committed PriceBook)
+
+| Metric | Final value |
+| --- | ---: |
+| Retail-sellable SKUs | 36,802 |
+| Total stock / reference FVM | **462,127 units / $4,818,946.76** |
+| Stickers | 321,318 units / $1,074,429.00 |
+| Cases & capsules | 7,148 units / $184,950.58 |
+| Graffiti | 64,915 units / $34,124.70 |
+| Agents | 458 units / $10,866.14 |
+| Zero-stock SKUs (all tier-0 finite) | 7,686 |
+| Limited containers (deterministic stock 1) | 10 |
+| SKUs ≥ $1,000 holding ≥ 100 units | **0** |
+| Category caps at/near cap | none (all `Open`) |
+
+Sticker category usage is 321,318 units / $1,074,429.00 FVM / 2,141 bps
+house share against effective caps 727,256 units / $2,244,835.92 FVM / 8,000
+bps. Named examples verified end-to-end: `sticker-80_stack` (Vox Eminor Holo)
+stock 1 / target 2 / soft 2 / hard 4; `crate-4273_stack` (Autograph Capsule
+Dignitas Cologne 2016) stock 1 / target 2; `skin-4f8d99d09ded_fn_normal` (AWP
+Dragon Lore FN) stock 1 / target 2; `'Blueberries' Buckshot | NSWC SEAL`
+stock 8 / target 9; `Kilowatt Case` stock 80 / target 81; cheap sticker
+`sticker-7193_stack` stock 400 / target 401; `graffiti-2435_stack`
+(Sealed Graffiti | Zombie Hop, $15.02) stock 8. Tier-0 SKUs start at stock 0,
+target 1 / soft 1 / hard 2 and accept buybacks back toward zero.
+
+### Container opening EV, Armory rotation, Quiet/quest/event/invariant checks
+
+- **Container EV (473 containers):** committed PriceBook references **0**
+  violations at the 9,000-bps ceiling (0 positive vs raw acquisition, max
+  EV/acquisition **9,000 bps**, aggregate positive gap 0); seed fallback
+  references **0** violations (max 9,000 bps, gap 0). Before the BAL5 reprice
+  the preview-consistent formula had 151/473 violations (max 43.19×,
+  unweighted gap $1,777.69). Synthetic data edits are limited to 122
+  PriceBook container `median`/`max` entries and 40 catalog container seeds
+  (162 field updates / 156 unique SKUs).
+- **Armory rotation EV (seed 730):** rotation 743 offers 12 SKUs with max
+  offer FVM $7.07; total redeemable to profile limits $500.37 (2,585 credits,
+  65 passes, $649.35 cost) = **7,705 bps**; best 5-pass basket $39.74 vs
+  $49.95 = **7,955 bps**. Worst over sampled rotations 743–766: redeemable
+  **7,835 bps**, 5-pass basket **8,008 bps**, all below the 9,000-bps cap;
+  Vox Eminor Holo (FVM > $8) is excluded from every sampled rotation.
+- **Quiet Desk pct exploit:** `give_pct_bps`/`receive_pct_bps` request fields
+  are ignored; builder pcts derive from counterparty archetype defaults
+  (buy receive ≥ FVM, sell give ≤ FVM). The 1/30000 both-legs exploit and an
+  actual buy-then-return cycle lose money on every archetype (engine and HTTP
+  regression tests).
+- **Legacy quests/loot/events:** live-state Legacy contracts are one-time and
+  re-claim is rejected with unchanged balances/XP; `legacy_4` is achievable at
+  the $50 threshold within the $100 Armory cap; generic loot is bounded to
+  premium-adjusted unit value 10..=500¢ (expected total ≤ 500¢, worst case
+  ≤ 1,000¢; `camp_3_4` mean ~$1.48/unit, max $5, EV ~$2.95, worst $10);
+  `case_discontinued` stops supply/buyback while held copies stay tradable/
+  openable; `weapon_balance_patch` applies signed buff/nerf deltas;
+  `pick_skus`/`collect_skus` sample the full filtered pool.
+- **Venue invariants:** certification fee uses the reference-aware premium
+  base so cash realization is fee-neutral/negative; prediction bankroll is
+  escrowed from Treasury reserve and pays winners without haircut; liquidation
+  acquisitions carry `LockScope::Both`; automated buy caps use the minimum
+  configured (Casual 1,000 bps) retail ask across Exchange/Wanted/OTC/Quiet/
+  Market/bots; Exchange commission applies to items + `partner_topup_cents`;
+  backed MM is retired. These are covered by targeted engine/server suites
+  (`riskless_loops`, `items_provenance`, `predictions_flow`, `lots_flow`,
+  `exchange_flow`, `quiet_flow`, `progression_flow`, `world_events_flow`,
+  `container_ev_ceiling`, `armory_pricing`, `virtual_stock`, `money_supply`).
+- **Bot economy (BAL7 observation, seed-730 full catalog, 1 day / 288 ticks):**
+  money supply $16,671,775.71 → $16,831,747.01 (+$159,971.30, ~+0.96%);
+  cumulative issuance 1,692,911,585¢ of which entrant capital 1,545,164,455¢
+  (91.7%), venue seeds 107,750,000¢ (6.4%), house capital 39,997,130¢ (2.4%);
+  fees $36,556.02 (22.9% of net external inflow); 996 participants, Gini
+  0.6307, top-10% share 55.03%, top-1% 0.91%; conservation residual 0.
+  Recommendation (no code change in this PR): add a small configured recurring
+  bot operating-cost/payroll sink or reduce entrant capital/birth cadence, then
+  re-measure multi-day operator money/fees/wealth metrics before changing
+  balance values.
+
+### Rollout requirement
+
+Production deployment requires a **fresh seed-730 world reset**. Legacy
+snapshots are intentionally not migrated: they may hold old high stock
+baselines / oversold virtual state, pre-reprice container promos, pre-escrow
+active prediction markets, and old content/config fingerprints. After reset,
+verify `/api/health` (38,330 SKUs / 473 containers), `/api/market-data/status`
+(supply tiers applied), and read-only Vault/market smoke + operator metrics.
+
 ## Backed Market Maker venue (MM-2, retired)
 
 - **Status:** the legacy single-actor backed venue (`market_maker_core`) is
@@ -127,12 +225,19 @@ values are integer cents/bps/micros.
   tier 0 is a zero-stock finite floor (`target 1`, `soft 1`, `hard 2`).
   Unmapped/curated fallback ranges are `1..=6` unique and `10..=60`
   stackable/sticker with the same caps and target `max(1, effective + 1)`.
-  Full-catalog seed-730 production scale is ~462.6k units / ~$4.81M reference
+  Full-catalog seed-730 production scale is ~462.1k units / ~$4.82M reference
   FVM (~321.3k sticker units / ~$1.07M), replacing the old 10.2M-unit /
-  $168M sticker-heavy stock. Sticker category caps are recalibrated to `5000`
-  units / `800,000` cents FVM / `4000` bps share defaults (virtual scaling
-  raises them to ~727k units, ~$2.24M FVM and the 80% share ceiling). Rollout
-  uses a fresh seed-730 world reset; legacy snapshots are not migrated.
+  $168M sticker-heavy stock. The 10 unmapped/limited containers are classified
+  finite with deterministic stock `1` (target 2/soft 2/hard 4, no
+  restock/events/campaigns/promos) and discontinued containers are withdrawn
+  to zero with Vault buyback suspended. Container opening EV is bounded by the
+  `crafting.containers.ev_house_edge_bps` (1000 bps) house-edge floor across
+  every Vault sale/quote/promo/campaign path, with preview EV including unique
+  wear resolution and conservative float/pattern premium. Sticker category
+  caps are recalibrated to `5000` units / `800,000` cents FVM / `4000` bps
+  share defaults (virtual scaling raises them to ~727k units, ~$2.24M FVM and
+  the 80% share ceiling). Rollout requires a fresh seed-730 world reset;
+  legacy snapshots are not migrated.
 - Unboxer/alchemist specialist paths open only inside EV thresholds adjusted
   by `PriceBook` supply tier/confidence (tier-0 finite supply raises the bar,
   caps opens and demands deeper specialist discounts; Scarce/Thin tiers add
