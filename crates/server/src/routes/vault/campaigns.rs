@@ -1,16 +1,62 @@
 //! Public VAULT730 promotions, hero campaign and deals reads evaluated at
 //! the effective (idle-projected) world time without mutating state.
 
-use std::collections::BTreeMap;
-
 use axum::Json;
-use axum::extract::{Query, State};
+use axum::extract::State;
 use axum::http::HeaderMap;
+use serde::Deserialize;
 
 use crate::dto::vault::{VaultCampaignsResponse, VaultDealsResponse, VaultPromosResponse};
 use crate::error::ApiError;
+use crate::extract::ApiQuery;
 use crate::routes::market::{optional_viewer, query_bool, query_u64};
+use crate::routes::pagination::QueryParamSource;
 use crate::state::{AppState, now_ms};
+
+#[derive(Debug, Deserialize)]
+pub struct VaultPromosQuery {
+    #[serde(default)]
+    include_history: Option<String>,
+}
+
+impl QueryParamSource for VaultPromosQuery {
+    fn query_param(&self, key: &str) -> Option<&str> {
+        match key {
+            "include_history" => self.include_history.as_deref(),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Debug, Deserialize)]
+pub struct VaultCampaignsQuery {
+    #[serde(default)]
+    include_ended: Option<String>,
+}
+
+impl QueryParamSource for VaultCampaignsQuery {
+    fn query_param(&self, key: &str) -> Option<&str> {
+        match key {
+            "include_ended" => self.include_ended.as_deref(),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Debug, Deserialize)]
+pub struct VaultDealsQuery {
+    #[serde(default)]
+    limit: Option<String>,
+}
+
+impl QueryParamSource for VaultDealsQuery {
+    fn query_param(&self, key: &str) -> Option<&str> {
+        match key {
+            "limit" => self.limit.as_deref(),
+            _ => None,
+        }
+    }
+}
 
 /// `GET /api/vault/promos` — active promos (or bounded history with
 /// `include_history=true`), evaluated at effective projected world time.
@@ -20,7 +66,7 @@ use crate::state::{AppState, now_ms};
 /// Returns `400 invalid_request` for malformed query flags.
 pub async fn promos(
     State(state): State<AppState>,
-    Query(query): Query<BTreeMap<String, String>>,
+    ApiQuery(query): ApiQuery<VaultPromosQuery>,
 ) -> Result<Json<VaultPromosResponse>, ApiError> {
     let include_history = query_bool(&query, "include_history")?;
     let world = state.world.lock().await;
@@ -48,7 +94,7 @@ pub async fn promos(
 pub async fn campaigns(
     State(state): State<AppState>,
     headers: HeaderMap,
-    Query(query): Query<BTreeMap<String, String>>,
+    ApiQuery(query): ApiQuery<VaultCampaignsQuery>,
 ) -> Result<Json<VaultCampaignsResponse>, ApiError> {
     let include_ended = query_bool(&query, "include_ended")?;
     let world = state.world.lock().await;
@@ -84,7 +130,7 @@ pub async fn campaigns(
 pub async fn deals(
     State(state): State<AppState>,
     headers: HeaderMap,
-    Query(query): Query<BTreeMap<String, String>>,
+    ApiQuery(query): ApiQuery<VaultDealsQuery>,
 ) -> Result<Json<VaultDealsResponse>, ApiError> {
     let limit = usize::try_from(query_u64(&query, "limit")?.unwrap_or(8).clamp(1, 20)).unwrap_or(8);
     let world = state.world.lock().await;

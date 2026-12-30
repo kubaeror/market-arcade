@@ -594,23 +594,13 @@ fn load_crate_sources(crate_name: &str) -> BTreeMap<String, String> {
     sources
 }
 
-const ROUTE_QUERY_BTREEMAP_ALLOWLIST: &[(&str, usize)] = &[
-    ("vault/campaigns.rs", 3),
-    ("vault/read/intake.rs", 1),
-    ("vault/read/list.rs", 1),
-    ("wanted.rs", 2),
-    ("world.rs", 1),
-];
-
 #[test]
-fn query_btreemap_allowlist_is_frozen() {
+fn route_query_btreemap_maps_are_forbidden() {
     let sources = load_route_sources();
-    assert_route_allowlist(
-        &sources,
-        ROUTE_QUERY_BTREEMAP_ALLOWLIST,
-        &["Query<BTreeMap<String, String>>"],
-        "untyped `Query<BTreeMap<String, String>>`",
-        "New route query maps are forbidden; introduce typed query DTOs instead and ratchet this allowlist down.",
+    let occurrences = count_occurrences(&sources, &["Query<BTreeMap<String, String>>"]);
+    assert!(
+        occurrences.is_empty(),
+        "untyped `Query<BTreeMap<String, String>>` maps are forbidden; introduce typed query DTOs instead: {occurrences:?}"
     );
 }
 

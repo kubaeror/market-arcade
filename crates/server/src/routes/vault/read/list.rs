@@ -1,7 +1,5 @@
-use std::collections::BTreeMap;
-
 use axum::Json;
-use axum::extract::{Query, State};
+use axum::extract::State;
 use axum::http::HeaderMap;
 use axum::response::{IntoResponse, Response};
 use engine::valuation::{TopOfBookSnapshot, mul_div_sat};
@@ -9,11 +7,12 @@ use engine::vault::vault_list_key;
 
 use crate::dto::vault::VaultItemsResponse;
 use crate::error::ApiError;
+use crate::extract::ApiQuery;
 use crate::http_cache::{CacheMeta, not_modified, with_cache_headers};
 use crate::routes::market::optional_viewer;
 use crate::state::AppState;
 
-use super::filters::parse_filters;
+use super::filters::{VaultListQuery, parse_filters};
 use super::shared::{VaultListRow, list_etag, preview_instances_by_sku, summary_for};
 
 /// `GET /api/vault/items` — public storefront list with filters, sorting and
@@ -26,7 +25,7 @@ use super::shared::{VaultListRow, list_etag, preview_instances_by_sku, summary_f
 pub async fn list_items(
     State(state): State<AppState>,
     headers: HeaderMap,
-    Query(query): Query<BTreeMap<String, String>>,
+    ApiQuery(query): ApiQuery<VaultListQuery>,
 ) -> Result<Response, ApiError> {
     let filters = parse_filters(&query)?;
     if let Some(categories) = &filters.categories {

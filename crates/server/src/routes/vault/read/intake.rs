@@ -1,16 +1,47 @@
-use std::collections::BTreeMap;
-
 use axum::Json;
-use axum::extract::{Query, State};
+use axum::extract::State;
 use axum::http::HeaderMap;
 use domain::catalog::Sku;
 use engine::vault::IntakeState;
 use engine::world::World;
+use serde::Deserialize;
 
 use crate::dto::vault::{VaultCategorySummary, VaultIntakeResponse, VaultIntakeSkuSummary};
 use crate::error::ApiError;
+use crate::extract::ApiQuery;
 use crate::routes::market::optional_viewer;
+use crate::routes::pagination::QueryParamSource;
 use crate::state::AppState;
+
+#[derive(Debug, Deserialize)]
+pub struct VaultIntakeQuery {
+    #[serde(default)]
+    category: Option<String>,
+    #[serde(default)]
+    skus: Option<String>,
+    #[serde(default)]
+    limit: Option<String>,
+    #[serde(default)]
+    per_page: Option<String>,
+    #[serde(default)]
+    page: Option<String>,
+    #[serde(default)]
+    cursor: Option<String>,
+}
+
+impl QueryParamSource for VaultIntakeQuery {
+    fn query_param(&self, key: &str) -> Option<&str> {
+        match key {
+            "category" => self.category.as_deref(),
+            "skus" => self.skus.as_deref(),
+            "limit" => self.limit.as_deref(),
+            "per_page" => self.per_page.as_deref(),
+            "page" => self.page.as_deref(),
+            "cursor" => self.cursor.as_deref(),
+            _ => None,
+        }
+    }
+}
 
 /// `GET /api/vault/intake` — public category/SKU intake summaries plus the
 /// viewer's rolling quota reset time when authenticated. SKU rows are
@@ -25,16 +56,17 @@ use crate::state::AppState;
 pub async fn intake(
     State(state): State<AppState>,
     headers: HeaderMap,
-    Query(query): Query<BTreeMap<String, String>>,
+    ApiQuery(query): ApiQuery<VaultIntakeQuery>,
 ) -> Result<Json<VaultIntakeResponse>, ApiError> {
     let page_request = crate::routes::pagination::parse_page_request(&query, 100, 500)?;
     let page = page_request.page;
     let per_page = page_request.limit;
     let category = query
-        .get("category")
+        .category
+        .as_deref()
         .map(|value| value.trim().to_string())
         .filter(|value| !value.is_empty());
-    let sku_filter = match query.get("skus") {
+    let sku_filter = match query.skus.as_deref() {
         Some(raw) => Some(
             crate::routes::catalog::parse_sku_list(raw)?
                 .into_iter()
