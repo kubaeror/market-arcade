@@ -1549,6 +1549,7 @@ dependencies = [
  "persistence",
  "serde",
  "serde_json",
+ "snapshot-codec",
  "tokio",
  "tracing",
 ]

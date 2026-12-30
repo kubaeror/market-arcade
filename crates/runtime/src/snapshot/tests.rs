@@ -8,7 +8,7 @@ use serde_json::json;
 
 use super::{
     PersistenceStats, PreparedSnapshot, patch_idempotency_snapshot, snapshot_fingerprint,
-    snapshot_fingerprint_with_len,
+    snapshot_fingerprint_with_len, stored_world_from_world,
 };
 
 fn load_catalog_for_test(data_dir: &Path) -> Catalog {
@@ -202,8 +202,8 @@ async fn checkpoint_prepare_matches_direct_encode_and_tracks_unchanged_payloads(
     .await
     .expect("checkpoint prepare")
     .expect("newer revision checkpoint");
-    let direct = persistence::StoredWorld::from_world(&world, prepared.snapshot.saved_at_ms)
-        .expect("direct encode");
+    let direct =
+        stored_world_from_world(&world, prepared.snapshot.saved_at_ms).expect("direct encode");
     assert_eq!(prepared.revision, revision);
     assert_eq!(prepared.snapshot.revision, revision);
     assert!(!prepared.bumped_revision);
@@ -233,9 +233,8 @@ async fn checkpoint_prepare_matches_direct_encode_and_tracks_unchanged_payloads(
     .expect("same-revision changed payload");
     assert_eq!(changed_prepared.revision, revision);
     assert!(!changed_prepared.bumped_revision);
-    let changed_direct =
-        persistence::StoredWorld::from_world(&changed, changed_prepared.snapshot.saved_at_ms)
-            .expect("changed direct encode");
+    let changed_direct = stored_world_from_world(&changed, changed_prepared.snapshot.saved_at_ms)
+        .expect("changed direct encode");
     assert_eq!(changed_prepared.fingerprint, changed_direct.fingerprint);
     assert_ne!(changed_prepared.fingerprint, prepared.fingerprint);
     assert_eq!(changed_prepared.snapshot.state, changed_direct.state);

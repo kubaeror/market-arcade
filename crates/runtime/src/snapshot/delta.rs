@@ -3,6 +3,7 @@
 use engine::world::{World, WorldDelta, WorldMarker};
 use persistence::StoredDelta;
 
+use super::bridge::stored_delta_from_world_delta;
 use crate::types::now_ms;
 
 /// Encoded delta ready for a durable journal append.
@@ -65,7 +66,7 @@ fn prepare_delta_blocking(
         .filter(|name| cow_partition_names.contains(&name.as_str()))
         .count();
     let raw_fields_written = total_patch_ops.saturating_sub(changed_cow_partitions);
-    let stored = StoredDelta::from_world_delta(&delta, schema_version, now_ms())
+    let stored = stored_delta_from_world_delta(&delta, schema_version, now_ms())
         .map_err(|err| err.to_string())?;
     let uncompressed_bytes = stored.uncompressed_bytes;
     let stored_bytes = stored.stored_bytes();

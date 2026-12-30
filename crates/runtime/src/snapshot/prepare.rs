@@ -1,9 +1,11 @@
 //! Snapshot preparation, checkpoint and idempotency patching helpers.
 
+use engine::snapshot::canonical_world_snapshot;
 use engine::world::World;
-use persistence::{StoredWorld, canonical_world_snapshot};
+use persistence::StoredWorld;
 use serde_json::Value;
 
+use super::bridge::{stored_world_from_canonical, stored_world_from_canonical_json};
 use super::fingerprint::snapshot_fingerprint_with_len;
 use crate::types::now_ms;
 
@@ -86,8 +88,8 @@ where
         // bytes directly from the world without building a `Value` tree or
         // running the streaming fingerprint pass. Fingerprinting overlaps
         // zstd compression inside the envelope encoder.
-        let snapshot = StoredWorld::from_world_canonical(&world, saved_at_ms)
-            .map_err(|err| err.to_string())?;
+        let snapshot =
+            stored_world_from_canonical(&world, saved_at_ms).map_err(|err| err.to_string())?;
         return Ok(SnapshotPrepOutcome {
             prepared: Some(prepared_from_snapshot(snapshot, serialize_start, false)),
             world,
@@ -166,8 +168,8 @@ pub async fn prepare_checkpoint_snapshot_off_executor(
             // A newer revision always persists: encode canonical bytes
             // directly and overlap FNV fingerprinting with zstd compression
             // inside the envelope encoder.
-            let snapshot = StoredWorld::from_world_canonical(&world, now_ms())
-                .map_err(|err| err.to_string())?;
+            let snapshot =
+                stored_world_from_canonical(&world, now_ms()).map_err(|err| err.to_string())?;
             return Ok(Some(prepared_from_snapshot(
                 snapshot,
                 serialize_start,
@@ -178,7 +180,7 @@ pub async fn prepare_checkpoint_snapshot_off_executor(
         if last_fingerprint == Some(canonical.fingerprint) {
             return Ok(None);
         }
-        let snapshot = StoredWorld::from_world_canonical_json(&world, &canonical, now_ms())
+        let snapshot = stored_world_from_canonical_json(&world, &canonical, now_ms())
             .map_err(|err| err.to_string())?;
         Ok(Some(prepared_from_snapshot(
             snapshot,
