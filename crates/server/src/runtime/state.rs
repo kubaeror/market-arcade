@@ -10,9 +10,9 @@ use persistence::{WorldStore, WriterGuard};
 use serde_json::Value;
 use tokio::sync::{Mutex, broadcast};
 
-use crate::hardening::HardeningState;
-use crate::observability::Observability;
 use crate::runtime::error::RuntimeError;
+use crate::runtime::hardening::HardeningState;
+use crate::runtime::observability::Observability;
 use crate::runtime::persist::TickPersistControl;
 use crate::runtime::read_models::{MarketListCoreCache, ProjectionCacheCore, ProjectionSnapshot};
 use crate::runtime::sse::SseHub;
@@ -118,8 +118,8 @@ pub struct RuntimeState {
     /// head; a mismatch (external tick/clock/catch-up mutation) triggers a
     /// deterministic rebase before the next logged command.
     pub(crate) event_log_marker: Arc<StdMutex<Option<WorldMarker>>>,
-    /// Runtime hardening state: trusted-proxy/session/lifetime config,
-    /// bounded rate limiters and active SSE subscriber counter.
+    /// Runtime hardening state: bounded rate limiters and active SSE
+    /// subscriber counter.
     pub hardening: Arc<HardeningState>,
     /// Process observability: metrics counters, request-id/access-log state,
     /// client-error rate limiter and process start time.

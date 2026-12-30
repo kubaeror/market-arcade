@@ -100,11 +100,11 @@ pub async fn select_session(
         issued_at_ms: now,
     };
     let cookie_value = encode_cookie(&state.session_secret, &claims)?;
-    let secure = is_secure_request(state.hardening.config.trust_proxy_headers, &headers, &uri);
+    let secure = is_secure_request(state.hardening_config.trust_proxy_headers, &headers, &uri);
     let cookie = session_cookie_header(
         &cookie_value,
         secure,
-        state.hardening.config.session_max_age_secs,
+        state.hardening_config.session_max_age_secs,
     );
     let header_value = HeaderValue::from_str(&cookie).map_err(|_| {
         ApiError::new(
@@ -171,7 +171,7 @@ pub async fn leave_session(
         "speed": 1,
         "world_time_ms": world_time_ms,
     }));
-    let secure = is_secure_request(state.hardening.config.trust_proxy_headers, &headers, &uri);
+    let secure = is_secure_request(state.hardening_config.trust_proxy_headers, &headers, &uri);
     let cookie = clear_cookie_header(secure);
     let header_value = HeaderValue::from_str(&cookie).map_err(|_| {
         ApiError::new(
@@ -218,7 +218,7 @@ pub async fn heartbeat(
         server_time_ms: now,
     };
     let mut response = Json(body).into_response();
-    let max_age_ms = i64::try_from(state.hardening.config.session_max_age_secs)
+    let max_age_ms = i64::try_from(state.hardening_config.session_max_age_secs)
         .unwrap_or(i64::MAX)
         .saturating_mul(1_000);
     let refresh_threshold = (max_age_ms / 2).max(1);
@@ -229,11 +229,11 @@ pub async fn heartbeat(
             issued_at_ms: now,
         };
         let cookie_value = encode_cookie(&state.session_secret, &refreshed)?;
-        let secure = is_secure_request(state.hardening.config.trust_proxy_headers, &headers, &uri);
+        let secure = is_secure_request(state.hardening_config.trust_proxy_headers, &headers, &uri);
         let cookie = session_cookie_header(
             &cookie_value,
             secure,
-            state.hardening.config.session_max_age_secs,
+            state.hardening_config.session_max_age_secs,
         );
         let header_value = HeaderValue::from_str(&cookie).map_err(|_| {
             ApiError::new(

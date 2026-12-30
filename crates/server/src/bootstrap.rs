@@ -545,11 +545,12 @@ async fn bootstrap_inner(
         projections: Arc::new(ProjectionCacheCore::new()),
         event_log: Arc::new(std::sync::Mutex::new(event_log)),
         event_log_marker: Arc::new(std::sync::Mutex::new(event_log_marker)),
-        hardening: Arc::new(HardeningState::new(config.hardening.clone())),
+        hardening: Arc::new(HardeningState::new(config.hardening.limits.clone())),
         observability,
     };
     let state = AppState {
         runtime: Arc::new(runtime),
+        hardening_config: Arc::new(config.hardening.clone()),
         catalog,
         catalog_index,
         content: Arc::new(content),

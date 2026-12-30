@@ -501,7 +501,7 @@ async fn secure_cookie_flag_respects_trusted_proxy_headers_setting() {
         let set_cookie = header_text(&selected.headers, "set-cookie").expect("Set-Cookie");
         assert!(set_cookie.contains(&format!(
             "Max-Age={}",
-            state.hardening.config.session_max_age_secs
+            state.hardening_config.session_max_age_secs
         )));
         assert_eq!(
             set_cookie.contains("; Secure"),
@@ -523,7 +523,7 @@ async fn session_cookie_lifetime_is_enforced_and_heartbeat_refreshes_old_cookie(
     };
     let now = now_ms();
     let max_age_ms =
-        i64::try_from(state.hardening.config.session_max_age_secs).expect("fits") * 1_000;
+        i64::try_from(state.hardening_config.session_max_age_secs).expect("fits") * 1_000;
 
     // Older than half-life but still valid: heartbeat succeeds and rolls the
     // cookie forward with a fresh issued_at_ms.

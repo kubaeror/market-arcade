@@ -19,7 +19,7 @@ use crate::hardening::{
     DEFAULT_MUTATIONS_PER_MINUTE, DEFAULT_OPERATOR_AUTH_GLOBAL_MAX_FAILURES,
     DEFAULT_OPERATOR_AUTH_MAX_FAILURES, DEFAULT_OPERATOR_AUTH_WINDOW_SECS,
     DEFAULT_READS_PER_MINUTE, DEFAULT_REQUEST_TIMEOUT_SECS, DEFAULT_SESSION_MAX_AGE_HOURS,
-    DEFAULT_SSE_MAX_SUBSCRIBERS, HardeningConfig,
+    DEFAULT_SSE_MAX_SUBSCRIBERS, HardeningConfig, HardeningLimitsConfig,
 };
 
 /// Default HTTP listen port when `PORT` is unset or empty.
@@ -504,13 +504,15 @@ where
         trust_proxy_headers,
         session_max_age_secs: session_max_age_hours.saturating_mul(3_600),
         request_timeout: Some(Duration::from_secs(request_timeout_secs)),
-        mutation_rate_limit_per_minute,
-        read_rate_limit_per_minute,
-        mutation_rate_limit_window: Duration::from_secs(60),
-        operator_auth_max_failures,
-        operator_auth_global_max_failures,
-        operator_auth_window: Duration::from_secs(operator_auth_window_secs),
-        sse_max_subscribers,
+        limits: HardeningLimitsConfig {
+            mutation_rate_limit_per_minute,
+            read_rate_limit_per_minute,
+            mutation_rate_limit_window: Duration::from_secs(60),
+            operator_auth_max_failures,
+            operator_auth_global_max_failures,
+            operator_auth_window: Duration::from_secs(operator_auth_window_secs),
+            sse_max_subscribers,
+        },
     };
 
     Ok(ServeEnv {

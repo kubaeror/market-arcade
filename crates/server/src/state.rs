@@ -23,6 +23,7 @@ use sqlx::PgPool;
 use crate::catalog_index::CatalogIndex;
 use crate::dto::SessionInfo;
 use crate::error::ApiError;
+use crate::hardening::HardeningConfig;
 pub use crate::runtime::error::RuntimeError;
 use crate::runtime::types::{PreparedWorld, persistence_error};
 use crate::session::{SessionClaims, verify_session};
@@ -176,6 +177,9 @@ impl EconomyMetricsCache {
 pub struct AppState {
     /// Core runtime state (world, persistence, event log, caches, services).
     pub runtime: Arc<RuntimeState>,
+    /// Server hardening configuration (proxy trust, session lifetime,
+    /// request timeout and runtime rate-limit limits).
+    pub hardening_config: Arc<HardeningConfig>,
     /// Parsed catalog (`data/catalog.json`).
     pub catalog: Arc<Catalog>,
     /// Precomputed lookup index over the immutable catalog.
