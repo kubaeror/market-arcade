@@ -146,7 +146,9 @@ fn manual_wallet_total(world: &World) -> i64 {
         }
     }
     for market in world.predictions.markets.values() {
-        total = total.saturating_add(market.pool_cash_cents.max(0));
+        total = total
+            .saturating_add(market.pool_cash_cents.max(0))
+            .saturating_add(market.house_bankroll_cents.max(0));
     }
     total
 }

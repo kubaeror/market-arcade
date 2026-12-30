@@ -360,15 +360,13 @@ for non-stickers, rarity `R`:
   effective baseline quantities to the display-only `indicative_book` on Market
   detail and `/book` (unmapped/curated SKUs use the same price/rarity-capped
   fallback); no tier metadata is mutated by indicative reads.
-- **Backed MM venue (MM-2):** in large virtual-stock worlds the backed
-  `market_maker_core` venue uses the same indicative spread/tier/confidence/
-  volatility anchor for its real resting limit quotes. Applying or rotating a
-  PriceBook cancels stale MM-owned quotes and requotes around the new
-  references/tiers while preserving the persisted venue cash and real
-  inventory (no re-mint, no duplicate escrow); re-applying the identical
-  artifact remains a no-op. `/api/market-data/status` exposes the backed venue
-  summary under `market_maker.backed` (active SKUs, open orders, cash/reserve,
-  inventory/exposure/drawdown/status).
+- **Backed MM venue (MM-2, retired):** the legacy `market_maker_core` venue is
+  permanently disabled and never seeds, quotes or consumes backed config
+  anchors; executable liquidity comes from account-backed sharded desks.
+  Applying or rotating a PriceBook refreshes the display-only indicative ladder
+  and ordinary desk quotes around the new references/tiers. `/api/market-data/status`
+  keeps the `market_maker.backed` summary shape for compatibility and reports
+  `enabled:false`, `seeded:false`, `status:"disabled"` with zeroed counters.
 
 ### Status endpoint
 

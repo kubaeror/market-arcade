@@ -2767,16 +2767,13 @@ current world). No secrets are returned.
 ```
 
 `market_maker.executable` always refers to the display-only indicative ladder
-and stays `false`. `market_maker.backed` summarizes the Phase MM-2 backed
-executable venue: `enabled` is true only in full/large virtual-stock worlds
-(>= 6,000 SKUs) with `backed_enabled`; in curated worlds it reports
-`enabled:false`, `status:"disabled"` and zeroed counters. When seeded it
-exposes the fixed actor id `market_maker_core`, bounded `active_skus`,
-`open_orders`, available and escrowed Market cash, configured reserve, marked
-inventory/basis, total and max per-category exposure, drawdown/high-water/
-equity, one-time initial capital, requote/TTL settings and lifecycle status
-(`active`, `halted_drawdown`, `reserve_breach`, `insolvent`, `disabled`).
-The summary contains no secrets or per-SKU quote maps.
+and stays `false`. `market_maker.backed` summarizes the retired legacy
+single-actor MM-2 venue (`market_maker_core`): it always reports
+`enabled:false`, `seeded:false`, `status:"disabled"`, `actor_id:null` and
+zeroed order/inventory counters (the former `backed_enabled` config flag and
+backed anchors are retained for schema compatibility only and never activate
+the venue). The summary shape is unchanged and contains no secrets or per-SKU
+quote maps.
 
 When no artifact exists, `available` is `false`, `source`/`fetched_at`/
 `coverage`/`applied_*` are `null` unless a snapshot previously persisted an
@@ -5343,7 +5340,9 @@ certification fee fields (`fee_flat_cents`, `fee_percent_cents`,
 `can_certify`, `reason` (`provenance_ineligible`, `already_certified`,
 `contact_locked`, `trust_too_low`, `certification_limit`,
 `insufficient_funds`) and `vault_balance_cents`. Fee is
-`max(flat, max(round(fvm × 1.5%), min))` ($5 flat, min $2). Execute deducts the
+`max(flat, max(round(fvm × 1.5%), min), round(fvm × premium_bps))` ($5 flat,
+min $2; the tier premium component is at least the full FVM premium granted,
+so certification cannot create net positive value uplift beyond fee). Execute deducts the
 fee from Vault Balance as a `Fee` ledger sink (credited to house fee/P&L
 metrics, not the reserve), writes a `certified` pedigree entry, activates
 provenance if needed, updates the bounded provenance premium hook on the SKU
@@ -6528,8 +6527,11 @@ collectibles and souvenir-only stickers are excluded; see
 Realized P&L = `Vg − cost basis of given items`. Received items cost pool =
 `Vg + profile_topup + commission − partner_topup` (clamped at 0; excess is
 `cash_income_cents`), allocated across received lines proportionally to
-partner valuation. Commission = `exchange_commission_bps × received-side
-item gross`, debited from profile Vault Balance to house fees. Settlement
+partner valuation. Commission = `exchange_commission_bps × (received-side
+item gross + partner_topup_cents)` (all partner-given value, so item→cash
+cash-outs pay the same 300 bps as item purchases; trade suggestions have no
+partner cash leg and use the same helper with zero top-up), debited from
+profile Vault Balance to house fees. Settlement
 credits the partner's incoming top-up to the profile first, then debits the
 profile top-up and commission (all validated upfront); top-ups settle in
 Vault Balance both directions with ledger entries (`ExchangeSettlement`,
@@ -7983,15 +7985,16 @@ window end, exact Armory rotation index, league week index for league/profile
 markets, sku/threshold pairs, event kind, expected regime with
 `regime_source = "sim_regime"` (resolved against live simulation
 `RegimeState`), and weekly kinds resolve at the next weekly reset. House-backed
-solvency is real accounting: market creation earmarks `house_bankroll_cents`
-up to available Treasury reserve above the operating floor and active
-commitments (without debiting the reserve on creation, preserving Task 6
-Treasury reserve dynamics); buys enforce worst-case side/void payout against
-`pool_cash + house_bankroll` plus config payout caps; settlement pays from pool
-cash then available Treasury reserve capped by the bankroll, pays pro-rata
-within available funds and records any shortfall in `total_unpaid_cents`
-instead of minting/negative balances, books residual pool cash to House
-Treasury and releases the unused bankroll earmark. Close checks use the
+solvency is real accounting: market creation escrows `house_bankroll_cents`
+out of the liquid Treasury reserve (bounded by reserve above the operating
+floor and remaining market slots, so active commitments are physically
+reserved and reported in `prediction_pools_cents`/escrow metrics); buys
+enforce worst-case side/void payout against `pool_cash + house_bankroll` plus
+config payout caps; settlement uses the full escrowed `house_bankroll_cents`
+(never haircut by concurrent expenses/resolutions), pays pro-rata within
+available funds and records any shortfall in `total_unpaid_cents` instead of
+minting/negative balances, books residual pool cash to House Treasury and
+releases unused escrowed bankroll back to the reserve. Close checks use the
 explicit effective operation time consistently for preview and execute.
 
 Engine modules: `crates/engine/src/predictions/{mod,state,cpmm,resolve,trade,tick}.rs`;

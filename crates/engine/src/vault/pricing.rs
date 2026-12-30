@@ -605,9 +605,53 @@ pub fn instance_quote(
     })
 }
 
-/// Effective Vault retail sale price (cents) for `sku` under Standard
-/// difficulty using the same price path as [`sku_quote`] without computing
-/// buyback/quota side data. Used by cross-venue automated buy caps.
+/// Minimum and maximum configured Vault retail markup across every difficulty
+/// profile (Standard 1,600 bps fallback when no profiles are configured).
+fn retail_markup_bounds_bps(world: &crate::world::World) -> (i64, i64) {
+    let mut min_bps: Option<i64> = None;
+    let mut max_bps: Option<i64> = None;
+    for profile in world.rules.difficulties.values() {
+        let markup = profile.vault_base_markup_bps.max(0);
+        min_bps = Some(min_bps.map_or(markup, |current| current.min(markup)));
+        max_bps = Some(max_bps.map_or(markup, |current| current.max(markup)));
+    }
+    (min_bps.unwrap_or(1_600), max_bps.unwrap_or(1_600))
+}
+
+/// Conservative, viewer-independent Vault retail ask cap (cents) for `sku`.
+///
+/// Automated venues value/bid against the cheapest configured difficulty ask
+/// so a buyer on any difficulty (notably Casual) can never buy Vault stock
+/// below an automated cash-out/bid cap. Promo discounts are already
+/// difficulty-independent and still flow through this path.
+#[must_use]
+pub fn min_effective_retail_ask_cents(world: &crate::world::World, sku: &str) -> Option<i64> {
+    let meta = world.catalog.sku(sku)?;
+    if !world.catalog.sku_meta_is_retail_sellable(meta) {
+        return None;
+    }
+    let promo_discount_bps = world.vault_active_promo_discount_bps_at(sku, world.world_time_ms);
+    min_effective_retail_ask_cents_with_meta(world, sku, meta, promo_discount_bps)
+}
+
+/// Maximum configured-difficulty Vault retail ask (cents) for `sku`.
+///
+/// Diagnostic/upper-bound helper; automated caps deliberately use the
+/// conservative [`min_effective_retail_ask_cents`] because a cap above the
+/// cheapest difficulty ask would re-open cross-difficulty arbitrage.
+#[must_use]
+pub fn max_effective_retail_ask_cents(world: &crate::world::World, sku: &str) -> Option<i64> {
+    let meta = world.catalog.sku(sku)?;
+    if !world.catalog.sku_meta_is_retail_sellable(meta) {
+        return None;
+    }
+    let promo_discount_bps = world.vault_active_promo_discount_bps_at(sku, world.world_time_ms);
+    max_effective_retail_ask_cents_with_meta(world, sku, meta, promo_discount_bps)
+}
+
+/// Standard/anonymous Vault retail ask (cents) for `sku` (existing market
+/// desk/quote path); cross-venue automated bid caps use the conservative
+/// [`min_effective_retail_ask_cents`] helper.
 #[must_use]
 pub fn effective_retail_ask_cents(world: &crate::world::World, sku: &str) -> Option<i64> {
     let meta = world.catalog.sku(sku)?;
@@ -618,7 +662,7 @@ pub fn effective_retail_ask_cents(world: &crate::world::World, sku: &str) -> Opt
     effective_retail_ask_cents_with_meta(world, sku, meta, promo_discount_bps)
 }
 
-/// Effective retail ask from catalog metadata already in hand and a
+/// Standard-difficulty retail ask from catalog metadata already in hand and a
 /// caller-supplied active promo discount for `sku`.
 #[must_use]
 pub(crate) fn effective_retail_ask_cents_with_meta(
@@ -627,11 +671,71 @@ pub(crate) fn effective_retail_ask_cents_with_meta(
     meta: &crate::catalog_index::SkuMeta,
     promo_discount_bps: Option<u64>,
 ) -> Option<i64> {
+    let standard_markup = difficulty_for(world, None).markup_bps;
+    effective_retail_ask_cents_with_meta_and_markup(
+        world,
+        sku,
+        meta,
+        promo_discount_bps,
+        standard_markup,
+    )
+}
+
+/// Conservative automated cap from catalog metadata and active promo
+/// discount.
+#[must_use]
+pub(crate) fn min_effective_retail_ask_cents_with_meta(
+    world: &crate::world::World,
+    sku: &str,
+    meta: &crate::catalog_index::SkuMeta,
+    promo_discount_bps: Option<u64>,
+) -> Option<i64> {
+    let (min_markup, _) = retail_markup_bounds_bps(world);
+    effective_retail_ask_cents_with_meta_and_markup(
+        world,
+        sku,
+        meta,
+        promo_discount_bps,
+        min_markup,
+    )
+}
+
+/// Maximum-difficulty retail ask from catalog metadata and active promo
+/// discount (diagnostic/test upper bound only).
+#[must_use]
+pub(crate) fn max_effective_retail_ask_cents_with_meta(
+    world: &crate::world::World,
+    sku: &str,
+    meta: &crate::catalog_index::SkuMeta,
+    promo_discount_bps: Option<u64>,
+) -> Option<i64> {
+    let (_, max_markup) = retail_markup_bounds_bps(world);
+    effective_retail_ask_cents_with_meta_and_markup(
+        world,
+        sku,
+        meta,
+        promo_discount_bps,
+        max_markup,
+    )
+}
+
+fn effective_retail_ask_cents_with_meta_and_markup(
+    world: &crate::world::World,
+    sku: &str,
+    meta: &crate::catalog_index::SkuMeta,
+    promo_discount_bps: Option<u64>,
+    markup_bps: i64,
+) -> Option<i64> {
     if !world.catalog.sku_meta_is_retail_sellable(meta) {
         return None;
     }
     let reference = world.market_reference_price(sku).ok()?.max(1);
-    let difficulty = difficulty_for(world, None);
+    let difficulty = VaultDifficulty {
+        markup_bps: markup_bps.max(0),
+        margin_bps: 0,
+        intake_capacity_micro: 1_000_000,
+        promo_stock_multiplier_micro: 1_000_000,
+    };
     let (target_units_micro, demand_bps, buyback_pressure_bps) =
         world.vault_effective_sale_inputs(sku);
     let stock = world.vault_stock_units_for_meta(sku, meta);
@@ -663,7 +767,7 @@ pub(crate) fn automated_buy_caps(
         automated_buy_caps_with_promo_discount(world, sku, now_ms, discount)
     } else {
         (
-            effective_retail_ask_cents(world, sku),
+            min_effective_retail_ask_cents(world, sku),
             crate::vault::promos::PromoBuyCap::for_sku(world, sku, now_ms),
         )
     }
@@ -680,7 +784,7 @@ pub(crate) fn automated_buy_caps_with_promo_discount(
 ) -> (Option<i64>, crate::vault::promos::PromoBuyCap) {
     let meta = world.catalog.sku(sku);
     let retail_ask =
-        meta.and_then(|meta| effective_retail_ask_cents_with_meta(world, sku, meta, discount));
+        meta.and_then(|meta| min_effective_retail_ask_cents_with_meta(world, sku, meta, discount));
     let promo_cap = if meta.is_some_and(|meta| world.catalog.sku_meta_is_tradable(meta)) {
         crate::vault::promos::PromoBuyCap::for_eligible_sku_with_active_discount(
             world, sku, now_ms, discount,

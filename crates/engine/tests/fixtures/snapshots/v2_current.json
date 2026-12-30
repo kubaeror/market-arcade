@@ -1939,7 +1939,7 @@
       "tick_candle_history_ticks": 500
     },
     "market_maker": {
-      "backed_enabled": true,
+      "backed_enabled": false,
       "base_spread_bps": {
         "high": 80,
         "low": 300,
@@ -2589,8 +2589,8 @@
     "catalog_fingerprint": "04d946c0e6642fc2",
     "catalog_structure_fingerprint": "d7e32dcc165fc709",
     "catalog_version": "1.0.0",
-    "config_fingerprint": "d92f1d4a2eb1445c",
-    "content_fingerprint": "a75931daeb11fb4c",
+    "config_fingerprint": "a0f5789817f2f565",
+    "content_fingerprint": "886d6224c6010b98",
     "content_version": "1.0.0"
   },
   "speed": 1,

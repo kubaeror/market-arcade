@@ -40,45 +40,59 @@ values are integer cents/bps/micros.
   Final Trade+Catalog+perf integration harness metrics are refreshed in the
   tables below (short + long, seed 730).
 
-## Backed Market Maker venue (MM-2)
+## Balance-audit hardening (BL11)
 
-- **Activation and funding:** only full/large virtual-stock worlds (`>= 6,000`
-  catalog SKUs) with `market_maker.backed_enabled`; curated worlds seed no MM
-  actor, inventory, orders or snapshot field. The dedicated
-  `market_maker_core` account is funded exactly once with configured
-  `capital_cents` (default $500,000) and receives bounded concrete inventory
-  (stackables up to `stack_units`, normal-edition uniques up to
-  `unique_units_per_side`) inside total and per-category exposure caps.
-  Inventory/cash persist across restart; hydration/PriceBook rotation never
-  re-mint or re-faucet.
-- **Quotes:** bounded deterministic active SKU list (default 32, hard cap 128,
-  interleaved liquid stackables + normal unique variants; fresh full
-  boot/reset applies a loaded PriceBook before selection so live-reference
-  liquid SKUs are chosen) is quoted via ordinary Market limit orders with real
-  escrow on both sides using the shared indicative spread/tier/confidence/
-  volatility anchor (no duplicate formula), clamped to avoid crossing the
-  external book, and bids are capped by the shared promo-aware max buy price
-  (with a fill-time/preview guard skipping overpriced MM bids and all
-  `promo_purchase`-tagged stack lots/instances even after promo/overhang
-  expiry, so promo/clearance purchases cannot extract riskless profit while
-  normal non-promo sells still fill; sell planning also prefers non-promo
-  lots). Requotes cancel/replace only MM-owned quotes on
-  `requote_interval_ticks`, after PriceBook apply/rotation, after promo
-  changes, after MM-touched trades and on quote TTL; cash above
-  `min_reserve_cents`, inventory/category headroom and per-SKU owned caps
-  (`2*stack_units` units / `2*unique_units_per_side` instances including
-  escrowed inventory) bound bid size; free stack lots are consolidated on
-  requote; available units bound asks; insufficient side reduces or pulls.
-  Inactive/stray MM orders are cancelled/rejected, no self-trade, and normal
-  matching allows players/bots to hit MM bids/asks with standard fees, tape,
-  candles, MIB, locks, provenance and wallet/inventory accounting.
-- **Circuit breakers:** drawdown from high-water equity (`max_drawdown_bps`),
-  minimum reserve breach or insolvency latches a non-active status, cancels
-  all MM quotes and stops quoting; `/api/market-data/status` exposes status,
-  cash/reserve, inventory/exposure/drawdown and open order counts.
-- **Boundedness:** active SKU/order/inventory caps keep full-production
-  snapshots well under 32 MB; per-tick work scans only MM-materialized SKU
-  state and bounded order/inventory maps, not the 38k catalog.
+- **Cross-difficulty automated cap:** `effective_retail_ask_cents` (and the
+  shared promo-aware `automated_max_buy_price` used by Exchange partners,
+  Market/desk quotes, Wanted, OTC, Quiet and bots) now uses the **minimum**
+  configured-difficulty Vault ask (`min_effective_retail_ask_cents`; Casual
+  markup 1,000 bps currently) rather than Standard-only. This is the
+  conservative viewer-independent cap: Hardcore/Standard pay more than Casual,
+  and any cap above Casual’s ask would let a Casual buyer purchase Vault stock
+  and cash out to an automated venue for a riskless spread. In virtual/full
+  worlds, promo discounts still cap at the promo sale; `max_effective_retail_ask_cents`
+  is retained as a diagnostic upper bound (min ≤ each viewer ask ≤ max).
+- **Exchange commission base:** `exchange_commission_bps` (300 bps) applies to
+  total partner-given value = partner-given items + `partner_topup_cents`;
+  item→cash trades no longer pay zero commission. The shared helper is used by
+  offer preview/settlement and trade suggestions (zero cash leg).
+- **Certification fee vs premium:** fee is
+  `max($5 flat, 1.5% FVM min $2, premium_bps × FVM)`, so the fee covers the
+  full tier premium uplift granted on the item's FVM (and exceeds the ~82%
+  buyback realization).
+- **Prediction bankroll escrow:** market creation moves `house_bankroll_cents`
+  from the liquid Treasury reserve into market escrow (reported as prediction
+  escrow in money-supply metrics); settlement pays from the full escrow so
+  concurrent resolutions/Treasury spends cannot haircut winners, returning
+  unused escrow and residual pool cash to Treasury. CPMM math/fees unchanged;
+  no new persisted World field.
+- **Liquidation lot lock:** liquidation lot acquisitions write
+  `LockScope::Both` purchase locks instead of Market-only, removing the
+  instant Vault buyback/Exchange/Market resale edge until the standard
+  purchase lock expires.
+- **Retired backed MM config/docs:** see the MM-2 retired note below.
+
+## Backed Market Maker venue (MM-2, retired)
+
+- **Status:** the legacy single-actor backed venue (`market_maker_core`) is
+  retired (T35). `World::market_maker_backed_enabled()` returns `false`
+  unconditionally and executable Market Maker liquidity comes from the
+  account-backed sharded desks (`market::liquidity`). Fresh worlds never seed
+  `market_maker_core`, inventory or orders; any legacy persisted open state is
+  disabled and its orders are cancelled during hydration.
+- **Config compatibility:** `market_maker.backed_enabled` defaults to `false`
+  and every `market_maker.backed_*`-era anchor (`capital_cents`,
+  `max_active_skus`, `levels_per_side`, `unique_units_per_side`, `stack_units`,
+  `requote_interval_ticks`, `quote_ttl_ticks`, `max_inventory_value_cents`,
+  `category_exposure_cents`, `max_drawdown_bps`, `min_reserve_cents`) is
+  retained only so existing config files and snapshots deserialize/validate
+  unchanged; none of them activates or funds a venue. The indicative `enabled`
+  ladder and its spread/tier/confidence/volatility anchors remain live and
+  display-only.
+- **Status API:** `/api/market-data/status` reports
+  `market_maker.backed.enabled: false`, `seeded: false`, `status: "disabled"`
+  with zero order/inventory counters and no actor id. Legacy stray orders are
+  cancelled/rejected by invariants and never match.
 
 ## Deeper finite-capital bot behavior (MM-3)
 

@@ -440,7 +440,7 @@ pub fn build() -> ContentEnvelope<Config> {
             },
             market_maker: MarketMakerRules {
                 enabled: true,
-                backed_enabled: true,
+                backed_enabled: false,
                 capital_cents: 50_000_000,
                 max_active_skus: 32,
                 levels_per_side: 2,

@@ -6,9 +6,12 @@
 
 mod common;
 
-use domain::enums::{ContactId, Difficulty, Venue};
+use domain::enums::{ContactId, Difficulty, Venue, Wallet};
 use engine::WorldError;
 use engine::credit::{CreditBorrowRequest, CreditCollateralRequest, CreditRepayRequest};
+use engine::exchange::{
+    ExchangeOfferRequest, PartnerDecision, PartnerItemSide, PartnerModel, partner_line_value_cents,
+};
 use engine::items::{ContainerOpenRequest, TradeUpRequest};
 use engine::lots::{CreateAuctionRequest, CreateBundleRequest, LotStatus};
 use engine::market::requests::OrderRequest;
@@ -219,8 +222,10 @@ fn quiet_cut_and_disposal_routes_cannot_form_instant_profit_loops() {
         )
         .expect("resting public bid fixture");
 
-    // Wait out the 30-minute lock and check every immediate exit route.
-    world.advance_ticks(7);
+    // Wait out the 30-minute lock and check every immediate exit route. Advance
+    // only world time so the fixture's raised reference mark stays at 50k
+    // instead of drifting through market ticks.
+    world.world_time_ms += 7 * world.rules.tick_ms.max(1);
     let received_instance = (!ask.stackable).then(|| {
         world
             .inventory
@@ -832,4 +837,233 @@ fn containers_and_tradeups_have_finite_ev_and_consume_inputs() {
             .filter(|instance| instance.owner_id == alice)
             .count();
     assert!(owned < 11, "consumed inputs cannot be reused infinitely");
+}
+
+fn fund_vault(world: &mut World, profile: &str, target_cents: i64) {
+    let current = world
+        .profile(profile)
+        .expect("profile")
+        .balances
+        .vault_cents;
+    if current < target_cents {
+        engine::economy::fund_external_contribution(
+            world,
+            profile,
+            Wallet::Vault,
+            target_cents - current,
+            engine::economy::ExternalFundingKind::EntrantCapital,
+            Some(format!("test_fund:{profile}")),
+            "test funding",
+            T0,
+        )
+        .expect("fund profile");
+    }
+}
+
+fn pressure_sku(world: &World, profile: &str) -> String {
+    world
+        .catalog
+        .skus
+        .iter()
+        .filter(|(_, meta)| meta.stackable)
+        .find_map(|(sku, _)| {
+            if !world.is_sku_retail_sellable(sku) || world.vault_stock_units(sku) == 0 {
+                return None;
+            }
+            let quote = engine::vault::sku_quote(world, sku, Some(profile)).ok()?;
+            (quote.sale_cents > 0 && quote.buyback_cents.is_some()).then(|| sku.clone())
+        })
+        .expect("stackable retail sku with stock and buyback")
+}
+
+#[test]
+fn vault_buy_then_exchange_cashout_is_unprofitable_on_every_difficulty() {
+    for difficulty in [
+        Difficulty::Casual,
+        Difficulty::Standard,
+        Difficulty::Hardcore,
+    ] {
+        for with_promo in [false, true] {
+            let (mut world, _) = common::market_world(T0);
+            let profile = world
+                .create_profile(
+                    &format!("{}-{}", difficulty.as_str(), with_promo),
+                    difficulty,
+                    None,
+                    T0,
+                )
+                .expect("profile")
+                .id;
+            fund_vault(&mut world, &profile, 5_000_000);
+            let sku = pressure_sku(&world, &profile);
+            // Drive Vault retail ask below FVM via buyback pressure; the
+            // promo variant additionally exercises difficulty-independent
+            // promo pricing.
+            world.vault_ensure_sku_state(&sku).buyback_pressure_bps = 5_000;
+            if with_promo {
+                world
+                    .create_vault_promo(&sku, "scheduled", 4_000, 1, T0, T0 + 3_600_000)
+                    .expect("promo");
+            }
+            let quote = engine::vault::sku_quote(&world, &sku, Some(&profile)).expect("quote");
+            assert!(quote.sale_cents > 0);
+            let min_cap =
+                engine::vault::pricing::min_effective_retail_ask_cents(&world, &sku).unwrap();
+            let max_cap =
+                engine::vault::pricing::max_effective_retail_ask_cents(&world, &sku).unwrap();
+            let standard_cap =
+                engine::vault::pricing::effective_retail_ask_cents(&world, &sku).unwrap();
+            assert!(min_cap <= standard_cap && standard_cap <= max_cap);
+            assert!(min_cap <= quote.sale_cents && quote.sale_cents <= max_cap);
+            let automated_cap = world.automated_max_buy_price(&sku, i64::MAX / 4);
+            assert!(
+                automated_cap <= quote.sale_cents,
+                "{} (promo={with_promo}): automated cap {automated_cap} exceeds viewer ask {}",
+                difficulty.as_str(),
+                quote.sale_cents
+            );
+            let balance_before = world
+                .profile(&profile)
+                .expect("profile")
+                .balances
+                .vault_cents;
+            let purchased = world
+                .execute_checkout(
+                    &profile,
+                    &CheckoutRequest {
+                        items: vec![CheckoutLineRequest {
+                            instance_id: None,
+                            sku: Some(sku.clone()),
+                            qty: Some(1),
+                            expected_unit_price_cents: Some(quote.sale_cents),
+                        }],
+                        expected_total_cents: Some(quote.sale_cents),
+                        accept_changed: false,
+                    },
+                    T0,
+                )
+                .expect("vault checkout");
+            assert_eq!(purchased.total_cents, quote.sale_cents);
+            let give_value = partner_line_value_cents(
+                &world,
+                PartnerModel::TradeDesk,
+                &sku,
+                None,
+                1,
+                PartnerItemSide::PartnerReceives,
+            );
+            let current_cap =
+                engine::vault::pricing::min_effective_retail_ask_cents(&world, &sku).unwrap();
+            assert!(give_value <= current_cap);
+            let margin = PartnerModel::TradeDesk.margin_bps().max(0);
+            let mut partner_topup =
+                engine::valuation::mul_div_sat(give_value, 10_000, 10_000 + margin);
+            let mut request = ExchangeOfferRequest {
+                partner_id: "trade_desk".to_string(),
+                give_stacks: vec![StackLine {
+                    sku: sku.clone(),
+                    qty: 1,
+                }],
+                partner_topup_cents: partner_topup,
+                ..ExchangeOfferRequest::default()
+            };
+            let mut preview = world
+                .preview_exchange_offer(&profile, &request)
+                .expect("exchange preview");
+            while preview.decision != PartnerDecision::Accept && partner_topup > 0 {
+                partner_topup -= 1;
+                request.partner_topup_cents = partner_topup;
+                preview = world
+                    .preview_exchange_offer(&profile, &request)
+                    .expect("exchange preview");
+            }
+            assert_eq!(
+                preview.decision,
+                PartnerDecision::Accept,
+                "item->cash Exchange route must exist for fixture"
+            );
+            assert_eq!(
+                preview.commission_cents,
+                engine::valuation::mul_div_sat(partner_topup, 300, 10_000),
+                "item->cash commission must include partner_topup"
+            );
+            let offer = world
+                .create_exchange_offer(&profile, &request, T0)
+                .expect("exchange cash-out");
+            assert_eq!(offer.status, engine::exchange::OfferStatus::Accepted);
+            let balance_after = world
+                .profile(&profile)
+                .expect("profile")
+                .balances
+                .vault_cents;
+            assert!(
+                balance_after <= balance_before,
+                "{} (promo={with_promo}): vault buy {} + exchange cash-out must not profit (before {balance_before}, after {balance_after}, topup {partner_topup}, commission {})",
+                difficulty.as_str(),
+                purchased.total_cents,
+                preview.commission_cents
+            );
+            if partner_topup > 0 && preview.commission_cents > 0 {
+                assert!(balance_after < balance_before);
+            }
+        }
+    }
+}
+
+#[test]
+fn exchange_item_for_cash_charges_commission_on_partner_topup() {
+    let (mut world, alice) = setup("ItemToCash");
+    world
+        .mint_stack(&alice, STICKER, 1, 600, "test", None, None)
+        .expect("mint");
+    let give_value = partner_line_value_cents(
+        &world,
+        PartnerModel::TradeDesk,
+        STICKER,
+        None,
+        1,
+        PartnerItemSide::PartnerReceives,
+    );
+    let margin = PartnerModel::TradeDesk.margin_bps().max(0);
+    let mut partner_topup = engine::valuation::mul_div_sat(give_value, 10_000, 10_000 + margin);
+    let mut request = ExchangeOfferRequest {
+        partner_id: "trade_desk".to_string(),
+        give_stacks: vec![StackLine {
+            sku: STICKER.to_string(),
+            qty: 1,
+        }],
+        partner_topup_cents: partner_topup,
+        ..ExchangeOfferRequest::default()
+    };
+    let mut preview = world
+        .preview_exchange_offer(&alice, &request)
+        .expect("preview");
+    while preview.decision != PartnerDecision::Accept && partner_topup > 0 {
+        partner_topup -= 1;
+        request.partner_topup_cents = partner_topup;
+        preview = world
+            .preview_exchange_offer(&alice, &request)
+            .expect("preview");
+    }
+    assert_eq!(preview.decision, PartnerDecision::Accept);
+    let expected_commission = engine::valuation::mul_div_sat(partner_topup, 300, 10_000);
+    assert!(expected_commission > 0);
+    assert_eq!(preview.commission_cents, expected_commission);
+    let balance_before = world.profile(&alice).expect("profile").balances.vault_cents;
+    let fees_before = world.vault.house.treasury.fees_cents;
+    let offer = world
+        .create_exchange_offer(&alice, &request, T0)
+        .expect("item to cash offer");
+    assert_eq!(offer.status, engine::exchange::OfferStatus::Accepted);
+    let settlement = offer.settlement.expect("settlement");
+    assert_eq!(settlement.commission_cents, expected_commission);
+    assert_eq!(
+        world.profile(&alice).expect("profile").balances.vault_cents,
+        balance_before + partner_topup - expected_commission
+    );
+    assert_eq!(
+        world.vault.house.treasury.fees_cents,
+        fees_before + expected_commission
+    );
+    assert!(partner_topup - expected_commission < give_value);
 }

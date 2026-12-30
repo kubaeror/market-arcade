@@ -143,29 +143,18 @@ from serialized defaults; `simulation.realism` and
   on-demand `IndicativeBook` depth (`executable: false`, source
   `indicative_market_maker`) without persisting quotes, touching orders,
   matching, escrow or cash; see `docs/API.md` Market detail/book.
-  Phase MM-2 extends the same validated section with the bounded backed venue:
-  `backed_enabled` true (activates only in large virtual-stock worlds with at
-  least 6,000 SKUs; curated worlds stay unchanged), `capital_cents` 50000000
-  one-time Market cash funding, `max_active_skus` 32 (validated 1–128),
-  `levels_per_side` 2 (1–5), `unique_units_per_side` 2 (1–100), `stack_units`
-  12 (1–1000), `requote_interval_ticks` 1, `quote_ttl_ticks` 5 (must be >=
-  requote interval and <= 10000), `max_inventory_value_cents` 25000000,
-  `category_exposure_cents` 10000000 (both positive),
-  `max_drawdown_bps` 2500 (1–10000) and `min_reserve_cents` 5000000 (0 <=
-  reserve < capital). The backed engine actor `market_maker_core` holds real
-  cash in `venue_accounts` and real `ItemInstance`/`ItemStack` inventory seeded
-  within the configured caps, and posts ordinary escrowed limit bids/asks
-  through existing Market placement/matching/settlement; no unbacked offers
-  or full-catalog quote maps are persisted. Per-SKU owned caps
-  (`2*stack_units` stack units / `2*unique_units_per_side` instances including
-  escrowed inventory) stop bidding/reduce at the cap and free stack lots are
-  consolidated each requote; bids are clamped to the shared promo-aware max
-  buy price (with a fill-time/preview guard skipping overpriced stale MM bids
-  and persistent `promo_purchase`-tagged lots/instances even after promo
-  overhang expiry) and never cross resting external orders. Inactive/stray MM orders are cancelled
-  and rejected by invariants. Fresh server boot/reset applies the loaded
-  `PriceBook` before backed venue selection/seeding so live-reference liquid
-  SKUs are chosen; rotation preserves persisted cash/inventory and requotes.
+  The former Phase MM-2 backed venue fields are retained for config/snapshot
+  schema compatibility but are retired: `backed_enabled` defaults to `false`
+  (the engine helper `market_maker_backed_enabled()` is unconditionally
+  `false`), and the legacy anchors `capital_cents` 50000000,
+  `max_active_skus` 32 (validated 1–128), `levels_per_side` 2 (1–5),
+  `unique_units_per_side` 2 (1–100), `stack_units` 12 (1–1000),
+  `requote_interval_ticks` 1, `quote_ttl_ticks` 5 (must be >= requote interval
+  and <= 10000), `max_inventory_value_cents` 25000000,
+  `category_exposure_cents` 10000000 (both positive), `max_drawdown_bps` 2500
+  (1–10000) and `min_reserve_cents` 5000000 (0 <= reserve < capital) are still
+  validated but fund/seed nothing. `market_maker_core` never seeds or quotes;
+  executable liquidity comes from account-backed sharded Market Maker desks.
 - `risk_caps` also bounds market engine inputs: `max_order_units` (1000 per
   order/ladder step), `max_basket_legs` (10), `max_pending_orders` (200 per
   owner); `locks.purchase_lock_ms` (1800000) is multiplied by the active macro
@@ -287,11 +276,15 @@ durations 6 h / 24 h / 3 d / 7 d; min bid increment `max($0.50, 2%)`.
   `rarity_ancient_weapon`, `rarity_contraband_weapon` plus an FVM threshold of
   $50 (`min_fvm_cents` 5000); premium caps (Curator Choice +800, Masterwork
   +1200, Featured +500, Craft Seal +800, total cap +1500 bps); certification
-  fees ($5 flat / 1.5% min $2, 3/day).
+  fee is `max($5 flat, 1.5% FVM min $2, premium_bps × FVM)` (3/day), so the
+  fee always covers the full tier premium uplift granted on the item's FVM
+  and certification cannot create net positive value beyond fee/realization
+  (Vault buyback uplift ≈ 82% of the premium before state multipliers).
 - Lockers: 4 defaults, max 12, max 20 auto-file rules.
 - Bots: per-difficulty active counts per archetype; capital tiers 1–4 with
   difficulty multipliers (×0.75 / ×1.0 / ×1.35).
-- Fees: Exchange 300 bps, Wanted 0, OTC 100–500 bps.
+- Fees: Exchange 300 bps on total partner-given value (received items +
+  `partner_topup_cents`), Wanted 0, OTC 100–500 bps.
 - Risk caps: 90% max position share of float, 1000 max order units, 10 basket
   legs, 200 pending orders, bankruptcy hysteresis.
 
@@ -762,7 +755,8 @@ template when generation fails, natural upcoming→active activation sets
 `last_promo_at_ms` and emits MIB signals, and one shared promo-aware helper caps
 all bot/venue buy prices paid to users (Market, Wanted, Lot House bundle/
 auction/liquidation component-wise, OTC desk, Quiet Bid/general valuations and
-Exchange partner receipts) at the active promo sale and then linearly back to
+Exchange partner receipts) at the active promo sale or the conservative
+minimum configured-difficulty Vault retail ask, and then linearly back to
 normal over `promo_overhang_ms` after expiry/early exhaustion (persisted
 `vault.promo_overhangs` with serde default; over-cap bot wanted ads/orders are
 cancelled on activation and each tick).
@@ -1147,7 +1141,9 @@ event-director macro/flash weights, Vault clearance promo selection/discounts
 and newsroom tone without adding content fields; Armory redemption supply
 signals feed existing meta popularity/demand and market reference/FVM hooks
 without adding content fields; prediction markets snapshot resolver targets at
-creation and use funded House bankroll accounting.
+creation and escrow their funded House bankroll out of the liquid Treasury
+reserve (counted as prediction escrow in money-supply metrics; unused bankroll
+and residual pool cash return to Treasury at settlement).
 
 
 ### Task 12 consumption note
@@ -1226,27 +1222,13 @@ optional `indicative_book` (omitted when disabled) and
 `/api/market-data/status` adds a display-only `market_maker` summary plus the
 same deterministic game-time age/staleness clock.
 
-Phase MM-2 adds the backed venue (`engine::market::backed`): only in full
-virtual-stock worlds (at least 6,000 SKUs) and when `backed_enabled` is true,
-world initialization/hydration seeds the dedicated `market_maker_core` actor
-once with configured capital and bounded concrete stack/unique inventory
-(deterministic active SKUs split between stackables and normal-edition unique
-variants) and posts real two-sided limit orders using the shared indicative
-spread/tier/confidence/volatility anchor and ladder math. Requotes cancel and
-replace only MM-owned resting orders on the configured tick interval (plus
-PriceBook apply/rotation, trade-driven inventory/cash changes and expired
-quotes), respect cash reserve, inventory/category exposure, pending-order and
-unit caps, and never self-trade; a drawdown/reserve/insolvency breaker pulls
-quotes and exposes status. State is stored sparsely in additive
-`World.market_maker` (`MarketMakerVenueState`: seeded flag, actor id, bounded
-active SKU list, current quote order ids, tick/high-water/drawdown/status
-bookkeeping; omitted when unseeded so curated snapshots stay unchanged).
-Backed orders are ordinary Market orders: fills update the venue wallet and
-inventory, pay/earn fees, print tape/candles/MIB volume, apply purchase locks
-and provenance, and honor existing price-time matching. Market book levels
-and order views expose additive `market_maker_qty`/`market_maker_order_count`
-and `owner_kind`/`is_market_maker` markers for UI badges without altering
-normal player/bot order sorting or fills.
+The legacy Phase MM-2 backed venue (`engine::market::backed`) is retired: the
+single-actor `market_maker_core` venue never seeds, funds or quotes again
+regardless of `backed_enabled` (default `false`). Hydration disables/cleans
+persisted legacy state and cancels any stray open orders; `World.market_maker`
+retains only that migration/status bookkeeping for compatibility. Executable
+liquidity is provided exclusively by account-backed sharded Market Maker desks
+and the display-only indicative ladder above.
 
 ### T13/T14 config consumption note
 

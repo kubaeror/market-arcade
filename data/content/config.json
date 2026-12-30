@@ -762,7 +762,7 @@
   },
   "market_maker": {
     "enabled": true,
-    "backed_enabled": true,
+    "backed_enabled": false,
     "capital_cents": 50000000,
     "max_active_skus": 32,
     "levels_per_side": 2,

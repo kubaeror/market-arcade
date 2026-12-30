@@ -201,6 +201,70 @@ fn quiet_desk_transfers_never_appear_in_public_pedigree() {
 }
 
 #[test]
+fn certification_fee_covers_premium_and_buyback_uplift_for_every_tier() {
+    let (mut world, profile) = setup("PremiumInvariant");
+    unlock_iris(&mut world, &profile, 3);
+    // Masterwork (ruby pattern + low float), Choice (low float), Verified.
+    let master = mint(&mut world, &profile, KNIFE, 50_000);
+    if let Some(instance) = world.inventory.instances.get_mut(&master) {
+        instance.pattern_tier = Some("ruby".into());
+        instance.pattern_label = Some("Ruby".into());
+    }
+    let choice = mint(&mut world, &profile, KNIFE, 150_000);
+    let verified = mint(&mut world, &profile, KNIFE, 500_000);
+    for id in [master, choice, verified] {
+        let instance = world
+            .inventory
+            .instances
+            .get(&id)
+            .expect("instance")
+            .clone();
+        let quote_before =
+            engine::vault::instance_quote(&world, &instance, Some(&profile)).expect("quote before");
+        let preview = world
+            .preview_curator_certification(&profile, &id)
+            .expect("preview");
+        assert!(preview.can_certify, "{:?}: {preview:?}", preview.reason);
+        let fvm_uplift =
+            engine::vault::pricing::apply_premium(preview.fvm_cents, preview.premium_bps)
+                - preview.fvm_cents;
+        assert!(
+            preview.fee_cents >= fvm_uplift,
+            "{:?}: fee {} below FVM premium uplift {}",
+            preview.tier,
+            preview.fee_cents,
+            fvm_uplift
+        );
+        assert_eq!(
+            preview.fee_cents,
+            world.certification_fee_cents_for_tier(preview.fvm_cents, preview.tier)
+        );
+        let result = world
+            .curator_certify(&profile, &id, T0)
+            .expect("certification succeeds");
+        assert_eq!(result.fee_cents, preview.fee_cents);
+        let certified = world
+            .inventory
+            .instances
+            .get(&id)
+            .expect("certified")
+            .clone();
+        let quote_after =
+            engine::vault::instance_quote(&world, &certified, Some(&profile)).expect("quote after");
+        if let (Some(before), Some(after)) = (quote_before.buyback_cents, quote_after.buyback_cents)
+        {
+            assert!(
+                after.saturating_sub(before) <= preview.fee_cents,
+                "{:?}: buyback uplift {} exceeds fee {}",
+                preview.tier,
+                after - before,
+                preview.fee_cents
+            );
+        }
+    }
+}
+
+#[test]
 fn curator_certification_fees_tiers_caps_gating_and_daily_limit() {
     let (mut world, profile) = setup("Collector");
     // Build three instances with different deterministic tiers.
@@ -249,7 +313,12 @@ fn curator_certification_fees_tiers_caps_gating_and_daily_limit() {
     assert!(fee >= 500);
     let fvm = preview.fvm_cents;
     let percent = engine::valuation::mul_div_sat(fvm, 150, 10_000);
-    assert_eq!(fee, 500.max(percent.max(200)));
+    let premium_fee = engine::valuation::mul_div_sat(fvm, preview.premium_bps, 10_000);
+    assert_eq!(fee, 500.max(percent.max(200)).max(premium_fee));
+    assert!(
+        fee >= premium_fee,
+        "certification fee must cover the premium uplift granted on FVM"
+    );
     let balance_before = world
         .profile(&profile)
         .expect("profile")

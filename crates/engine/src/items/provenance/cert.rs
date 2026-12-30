@@ -14,7 +14,8 @@ use domain::format_usd_cents;
 use domain::money::mul_div_half_up;
 
 impl crate::world::World {
-    /// Certification fee in cents for `fvm_cents`.
+    /// Base certification fee in cents for `fvm_cents` before the tier
+    /// premium component.
     #[must_use]
     pub fn certification_fee_cents(&self, fvm_cents: i64) -> i64 {
         let rules = &self.rules.provenance;
@@ -27,6 +28,28 @@ impl crate::world::World {
         .unwrap_or(0);
         let percent_floor = percent.max(rules.certification_fee_min_cents.max(0));
         flat.max(percent_floor)
+    }
+
+    /// Certification fee in cents aligned with the premium uplift granted by
+    /// a certificate: `max(base fee, fvm × premium_bps / 10 000)`.
+    ///
+    /// The fee is at least the full FVM premium the certificate adds; cash
+    /// realization through Vault buyback is lower (~82% before state
+    /// multipliers) and partner/Quiet venue valuations exclude provenance
+    /// premiums, so certifying cannot create net positive realized value.
+    #[must_use]
+    pub fn certification_fee_cents_for_premium(&self, fvm_cents: i64, premium_bps: i64) -> i64 {
+        let base = self.certification_fee_cents(fvm_cents);
+        let premium_fee =
+            mul_div_half_up(fvm_cents.max(0), premium_bps.max(0), 10_000).unwrap_or(0);
+        base.max(premium_fee)
+    }
+
+    /// Certification fee in cents for the premium granted by `tier`.
+    #[must_use]
+    pub fn certification_fee_cents_for_tier(&self, fvm_cents: i64, tier: CertificateTier) -> i64 {
+        let premium_bps = self.certificate_premium_bps(tier);
+        self.certification_fee_cents_for_premium(fvm_cents, premium_bps)
     }
 
     /// Deterministic curator score and tier for an instance.
@@ -131,7 +154,7 @@ impl crate::world::World {
             .evaluate_certification_tier(instance_id)
             .unwrap_or((0, CertificateTier::Verified));
         let premium_bps = self.certificate_premium_bps(tier);
-        let fee_cents = self.certification_fee_cents(fvm_cents);
+        let fee_cents = self.certification_fee_cents_for_premium(fvm_cents, premium_bps);
         let day = u64::try_from(self.world_time_ms.div_euclid(86_400_000)).unwrap_or(0);
         let daily_used = if profile.certification_day == day {
             profile.certifications_today
@@ -416,7 +439,11 @@ impl crate::world::World {
             });
         }
         let fvm_cents = self.sku_fvm_cents(&instance.sku);
-        let fee_cents = self.certification_fee_cents(fvm_cents);
+        let (score, tier) = self
+            .evaluate_certification_tier(instance_id)
+            .unwrap_or((0, CertificateTier::Verified));
+        let premium_bps = self.certificate_premium_bps(tier);
+        let fee_cents = self.certification_fee_cents_for_premium(fvm_cents, premium_bps);
         let balance = self.venue_balance(actor_id, Wallet::Vault);
         if balance < fee_cents {
             return Err(WorldError::InsufficientFunds {
@@ -424,10 +451,6 @@ impl crate::world::World {
                 available_cents: balance,
             });
         }
-        let (score, tier) = self
-            .evaluate_certification_tier(instance_id)
-            .unwrap_or((0, CertificateTier::Verified));
-        let premium_bps = self.certificate_premium_bps(tier);
         self.ensure_instance_provenance(instance_id)?;
         let now_game = self.world_time_ms;
         let serial = self.vault.next_craft_serial;

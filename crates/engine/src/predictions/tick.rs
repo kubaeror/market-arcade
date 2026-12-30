@@ -384,28 +384,24 @@ impl World {
         let active_now = self.predictions.active_count();
         let target = config.target_active_markets().max(1);
         let slots = i64::try_from(target.saturating_sub(active_now).max(1)).unwrap_or(1);
-        let active_committed: i64 = self
-            .predictions
-            .markets
-            .values()
-            .filter(|market| {
-                matches!(
-                    market.status,
-                    PredictionMarketStatus::Open | PredictionMarketStatus::Closed
-                )
-            })
-            .map(|market| market.house_bankroll_cents.max(0))
-            .fold(0i64, i64::saturating_add);
+        // Active prediction bankrolls are physically escrowed out of the
+        // House Treasury reserve at creation, so only liquid reserve above the
+        // operating floor is available to fund a new market.
         let treasury = &self.vault.house.treasury;
         let available = treasury
             .reserve_cents
             .saturating_sub(treasury.min_operating_cents)
-            .saturating_sub(active_committed)
             .max(0);
         let funded_bankroll = max_payout.min(available / slots.max(1));
         if funded_bankroll <= 0 {
             return None;
         }
+        self.vault.house.treasury.reserve_cents = self
+            .vault
+            .house
+            .treasury
+            .reserve_cents
+            .saturating_sub(funded_bankroll);
         let reserve = max_payout.saturating_mul(10_000).max(1_000_000);
         let min_price = config.price_min_cents.max(1);
         let max_price = config.price_max_cents.max(min_price);

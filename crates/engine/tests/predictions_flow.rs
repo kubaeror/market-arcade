@@ -890,10 +890,14 @@ fn house_backed_bankroll_solvency_and_residual_pool_accounting() {
         .sum();
     assert!(funded > 0);
     assert_eq!(
-        world.vault.house.treasury.reserve_cents, reserve_initial,
-        "bankroll commitment must not break Task 6 Treasury reserve dynamics"
+        world.vault.house.treasury.reserve_cents,
+        reserve_initial - funded,
+        "active market bankrolls must be escrowed out of the liquid Treasury reserve"
     );
     assert!(funded <= reserve_initial - world.vault.house.treasury.min_operating_cents);
+    let supply = world.money_supply_snapshot();
+    assert_eq!(supply.conservation_residual_cents, 0);
+    assert!(supply.prediction_pools_cents >= funded);
 
     let market_id = world
         .predictions
@@ -980,9 +984,15 @@ fn house_backed_bankroll_solvency_and_residual_pool_accounting() {
         ..Default::default()
     };
     market.house_bankroll_cents = bankroll;
+    world.vault.house.treasury.reserve_cents = world
+        .vault
+        .house
+        .treasury
+        .reserve_cents
+        .saturating_sub(bankroll);
     world.predictions.markets.insert(market_id.clone(), market);
     let reserve_after_creation = world.vault.house.treasury.reserve_cents;
-    assert_eq!(reserve_after_creation, reserve_before);
+    assert_eq!(reserve_after_creation, reserve_before - bankroll);
     let result_yes = buy(&mut world, &alice, &market_id, OutcomeSide::Yes, 2_000);
     let result_no = buy(&mut world, &alice, &market_id, OutcomeSide::No, 2_000);
     let pool = world.predictions.markets[&market_id].pool_cash_cents;
@@ -1003,11 +1013,23 @@ fn house_backed_bankroll_solvency_and_residual_pool_accounting() {
     assert_eq!(world.predictions.total_pool_residual_cents, pool - payout);
     assert_eq!(world.predictions.total_bankroll_released_cents, bankroll);
     let trade_fees = result_yes.preview.fee_cents + result_no.preview.fee_cents;
+    let pool_residual = pool - from_pool;
+    let bankroll_released = bankroll - from_house;
+    assert_eq!(
+        world.predictions.total_pool_residual_cents, pool_residual,
+        "pool residual accounting must match pool cash less payouts"
+    );
+    assert_eq!(
+        world.predictions.total_bankroll_released_cents,
+        bankroll_released
+    );
     assert_eq!(
         world.vault.house.treasury.reserve_cents,
-        reserve_after_creation + trade_fees - from_house + (pool - payout),
-        "trade fees must be credited to the Treasury reserve while payouts/residual conserve"
+        reserve_after_creation + trade_fees + pool_residual + bankroll_released,
+        "escrowed unused bankroll + residual pool + fees return to the Treasury reserve"
     );
+    let supply = world.money_supply_snapshot();
+    assert_eq!(supply.conservation_residual_cents, 0);
 
     // Insufficient backing pays pro-rata within actual funds and records the
     // unpaid shortfall rather than minting/negative balances.
@@ -1071,6 +1093,12 @@ fn house_backed_bankroll_solvency_and_residual_pool_accounting() {
             realized_pnl_cents: 0,
         },
     );
+    world.vault.house.treasury.reserve_cents = world
+        .vault
+        .house
+        .treasury
+        .reserve_cents
+        .saturating_sub(short.house_bankroll_cents);
     world.predictions.markets.insert(short_id.clone(), short);
     let balance_before = world.venue_balance(&alice, Wallet::Vault);
     world.world_time_ms = T0;
@@ -1084,6 +1112,96 @@ fn house_backed_bankroll_solvency_and_residual_pool_accounting() {
         balance_before + 650
     );
     assert!(world.predictions.total_unpaid_cents > 0);
+}
+
+#[test]
+fn prediction_bankroll_is_escrowed_and_survives_spend_and_concurrent_resolutions() {
+    let (mut world, alice) = setup();
+    let reserve_before = world.vault.house.treasury.reserve_cents;
+    let created = world.ensure_prediction_markets(T0);
+    assert!(created >= 2);
+    let ids: Vec<String> = world
+        .predictions
+        .markets
+        .values()
+        .filter(|market| market.status == PredictionMarketStatus::Open)
+        .map(|market| market.id.clone())
+        .take(2)
+        .collect();
+    assert_eq!(ids.len(), 2);
+    let sku = world.market.seeds.keys().next().cloned().expect("sku");
+    world.market.ensure_state(&sku).expect("state");
+    let reference = world.market.skus[&sku].reference_price_cents;
+    let mut expected = Vec::new();
+    let mut trade_fees = 0i64;
+    for id in &ids {
+        let market = world.predictions.markets.get_mut(id).expect("market");
+        market.resolve_kind = "reference_price_above".to_string();
+        market.close_at_ms = T0 + DAY;
+        market.resolve_at_ms = T0 + DAY + TICK;
+        market.params = PredictionResolveParams {
+            sku: Some(sku.clone()),
+            threshold_cents: Some((reference - 1).max(1)),
+            ..Default::default()
+        };
+        let result = buy(&mut world, &alice, id, OutcomeSide::Yes, 2_000);
+        trade_fees = trade_fees.saturating_add(result.preview.fee_cents);
+        let raw_payout = engine::predictions::micro_to_cents(result.position.yes_micro, 100);
+        assert!(
+            raw_payout > 2_000,
+            "fixture must require house bankroll top-up"
+        );
+        expected.push((id.clone(), raw_payout));
+    }
+    let total_funded: i64 = world
+        .predictions
+        .markets
+        .values()
+        .map(|market| market.house_bankroll_cents)
+        .sum();
+    assert!(total_funded > 0);
+    assert_eq!(
+        world.vault.house.treasury.reserve_cents,
+        reserve_before - total_funded + trade_fees,
+        "all active market bankrolls are escrowed out of liquid Treasury"
+    );
+    // Simulate a concurrent Treasury expense draining all liquid reserve.
+    let liquid = world.vault.house.treasury.reserve_cents;
+    engine::economy::remit_to_external(
+        &mut world,
+        engine::vault::HOUSE_TREASURY_ACTOR,
+        Wallet::Vault,
+        liquid,
+        "test concurrent treasury spend",
+        T0,
+    )
+    .expect("drain liquid reserve");
+    assert_eq!(world.vault.house.treasury.reserve_cents, 0);
+    let unpaid_before = world.predictions.total_unpaid_cents;
+    let balance_before = world.profile(&alice).expect("alice").balances.vault_cents;
+    world.world_time_ms = T0 + DAY;
+    for (id, raw_payout) in &expected {
+        world.settle_prediction_market(id, T0 + DAY + TICK);
+        let settled = &world.predictions.markets[id];
+        assert_eq!(settled.status, PredictionMarketStatus::Resolved);
+        assert_eq!(settled.resolved_outcome, Some(true));
+        assert_eq!(
+            settled.total_payout_cents, *raw_payout,
+            "escrowed bankroll must pay winners in full without haircut"
+        );
+        assert_eq!(settled.house_bankroll_cents, 0);
+    }
+    assert_eq!(
+        world.predictions.total_unpaid_cents, unpaid_before,
+        "concurrent resolutions after Treasury spend must not create unpaid shortfall"
+    );
+    let total_raw: i64 = expected.iter().map(|(_, payout)| *payout).sum();
+    assert_eq!(
+        world.profile(&alice).expect("alice").balances.vault_cents,
+        balance_before + total_raw
+    );
+    let supply = world.money_supply_snapshot();
+    assert_eq!(supply.conservation_residual_cents, 0);
 }
 
 #[test]

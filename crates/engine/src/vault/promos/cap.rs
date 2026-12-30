@@ -240,7 +240,7 @@ impl crate::world::World {
         }
         Self::apply_retail_ask_cap(
             promo_capped,
-            crate::vault::pricing::effective_retail_ask_cents(self, sku),
+            crate::vault::pricing::min_effective_retail_ask_cents(self, sku),
         )
     }
 

@@ -277,7 +277,14 @@ fn build_suggestion(
     if partner_value_cents <= 0 {
         return None;
     }
-    let commission_cents = mul_div_sat(partner_value_cents, commission_bps, 10_000).max(0);
+    // Suggestions only receive partner items (no partner cash top-up leg);
+    // use the shared Exchange commission helper so the base rule stays in one
+    // place.
+    let commission_cents = crate::exchange::offer_quote::exchange_commission_cents(
+        partner_value_cents,
+        0,
+        commission_bps,
+    );
     let (profile_topup_cents, decision) = if partner_model == PartnerModel::Profile {
         (0i64, PartnerDecision::Manual)
     } else {

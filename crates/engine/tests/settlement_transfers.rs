@@ -2249,13 +2249,10 @@ fn non_profile_wanted_participants_credit_existing_accounts_without_mint() {
             T0,
         )
         .expect("actor ad");
-    let expected_actor_price = engine::vault::sku_quote(&world, STICKER, None)
-        .expect("sticker quote")
-        .sale_cents
-        .clamp(1, 100);
+    let expected_actor_price = world.automated_max_buy_price(STICKER, 100);
     assert_eq!(
         expiring.price_per_unit_cents, expected_actor_price,
-        "non-profile wanted ads cap their price at the current Vault retail ask"
+        "non-profile wanted ads cap their price at the conservative automated retail ask"
     );
     assert_eq!(
         world.venue_balance(poster, Wallet::Vault),
@@ -2307,10 +2304,7 @@ fn non_profile_wanted_participants_credit_existing_accounts_without_mint() {
             world.world_time_ms,
         )
         .expect("tick ad");
-    let expected_tick_price = engine::vault::sku_quote(&world, STICKER, None)
-        .expect("sticker quote")
-        .sale_cents
-        .clamp(1, 100);
+    let expected_tick_price = world.automated_max_buy_price(STICKER, 100);
     assert_eq!(tick_ad.price_per_unit_cents, expected_tick_price);
     assert_eq!(
         world.venue_balance(poster, Wallet::Vault),

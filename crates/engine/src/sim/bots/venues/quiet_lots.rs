@@ -635,7 +635,11 @@ impl World {
             .instances
             .get(&instance_id)
             .map_or_else(String::new, |instance| instance.sku.clone());
-        let fee = self.certification_fee_cents(self.sku_fvm_cents(&sku));
+        let tier = self.evaluate_certification_tier(&instance_id).map_or(
+            crate::items::provenance::CertificateTier::Verified,
+            |(_, tier)| tier,
+        );
+        let fee = self.certification_fee_cents_for_tier(self.sku_fvm_cents(&sku), tier);
         let remaining = self.bot_budget_remaining_fresh(&firm.id, now_ms);
         if fee > 0 && (remaining < fee || !self.bot_charge_budget(&firm.id, fee)) {
             return false;

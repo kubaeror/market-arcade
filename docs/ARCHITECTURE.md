@@ -540,7 +540,10 @@ synthetic baseline only for genuinely unmaterialized SKUs.
   `TradePlatform::acquisition_lock_scope()` write the opposite platform on
   acquisition/transfer: Market fills lock `non_market`; Platform 2
   acquisitions lock `market`; same-platform trades stay unlocked and
-  transfers re-lock the receiver without inheriting seller locks. Source
+  transfers re-lock the receiver without inheriting seller locks. Liquidation
+  lot buyers are the deliberate exception: liquidation acquisitions write
+  `LockScope::Both` so a below-market liquidation hammer cannot be instantly
+  resold to Vault buyback/Exchange/Market. Source
   durations remain purchase 30 game minutes and reward/container/trade-up/
   Armory 6 game hours, both scaled by the macro trade-lock multiplier. Seeds
   and partner/Quiet showcase locks stay `both`; Games prizes stay unlocked;

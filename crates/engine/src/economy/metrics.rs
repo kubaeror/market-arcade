@@ -27,7 +27,8 @@ pub struct MoneySupplySnapshot {
     /// Non-profile venue accounts + actor escrow (orders/wanted/lots) +
     /// prediction AMM pool cash.
     pub agents_cents: i64,
-    /// Prediction market AMM pool cash held on behalf of open positions.
+    /// Prediction market AMM pool cash held on behalf of open positions plus
+    /// escrowed house bankroll reserved at market creation.
     pub prediction_pools_cents: i64,
     /// Derivative instrument escrow (issuer collateral + pool cash, T45).
     #[serde(default)]
@@ -198,7 +199,12 @@ pub fn money_supply(world: &World) -> MoneySupplySnapshot {
 
     let mut prediction_pools_cents = 0i64;
     for market in world.predictions.markets.values() {
-        let pool = market.pool_cash_cents.max(0);
+        // Include the market's escrowed house bankroll (debited from Treasury
+        // at creation) alongside open-position pool cash.
+        let pool = market
+            .pool_cash_cents
+            .max(0)
+            .saturating_add(market.house_bankroll_cents.max(0));
         if pool > 0 {
             prediction_pools_cents = prediction_pools_cents.saturating_add(pool);
             vault_cents = vault_cents.saturating_add(pool);
