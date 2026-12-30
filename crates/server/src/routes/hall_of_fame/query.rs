@@ -1,18 +1,34 @@
-use std::collections::BTreeMap;
-
 use axum::Json;
-use axum::extract::{Query, State};
+use axum::extract::State;
 use axum::http::HeaderMap;
 use axum::response::{IntoResponse, Response};
+use serde::Deserialize;
 
 use crate::error::ApiError;
+use crate::extract::ApiQuery;
 use crate::http_cache::{CacheMeta, EtagBuilder, not_modified, with_cache_headers};
 use crate::routes::market::optional_viewer;
+use crate::routes::pagination::QueryParamSource;
 use crate::state::AppState;
 
 use super::actors::parse_limit;
 use super::assemble::assemble_response;
 use super::snapshots::collect_snapshot;
+
+#[derive(Debug, Deserialize)]
+pub struct HallOfFameQuery {
+    #[serde(default)]
+    limit: Option<String>,
+}
+
+impl QueryParamSource for HallOfFameQuery {
+    fn query_param(&self, key: &str) -> Option<&str> {
+        match key {
+            "limit" => self.limit.as_deref(),
+            _ => None,
+        }
+    }
+}
 
 /// `GET /api/hall-of-fame` — public Hall of Fame / Float Museum read model
 /// with optional active-session viewer standing.
@@ -27,7 +43,7 @@ use super::snapshots::collect_snapshot;
 pub async fn get_hall_of_fame(
     State(state): State<AppState>,
     headers: HeaderMap,
-    Query(query): Query<BTreeMap<String, String>>,
+    ApiQuery(query): ApiQuery<HallOfFameQuery>,
 ) -> Result<Response, ApiError> {
     let limit = parse_limit(&query)?;
     let index = state.catalog_lookup();

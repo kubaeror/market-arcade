@@ -7,6 +7,7 @@ use engine::world::World;
 
 use crate::dto::hall_of_fame::{HallOwner, HallTitle};
 use crate::error::ApiError;
+use crate::routes::pagination::QueryParamSource;
 
 use super::{DEFAULT_LIMIT, MAX_LIMIT};
 
@@ -179,8 +180,8 @@ pub(super) fn collector_score(
         .saturating_add(completed.saturating_mul(10))
 }
 
-pub(super) fn parse_limit(query: &BTreeMap<String, String>) -> Result<usize, ApiError> {
-    let Some(raw) = query.get("limit") else {
+pub(super) fn parse_limit<Q: QueryParamSource + ?Sized>(query: &Q) -> Result<usize, ApiError> {
+    let Some(raw) = query.query_param("limit") else {
         return Ok(DEFAULT_LIMIT);
     };
     let trimmed = raw.trim();

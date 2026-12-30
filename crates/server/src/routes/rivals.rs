@@ -1,20 +1,19 @@
 //! Rivals, Rivalry Ledger, challenges and rival inbox routes (Task 9).
 
-use std::collections::BTreeMap;
-
 use axum::Json;
-use axum::extract::{Path, Query, State};
+use axum::extract::{Path, State};
 use axum::http::HeaderMap;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::error::ApiError;
-use crate::extract::ApiJson;
+use crate::extract::{ApiJson, ApiQuery};
 use crate::routes::market::{
     broadcast_market_revision, mutation_claims, optional_viewer, verified_owner,
 };
 use crate::routes::pagination::{
-    MAX_CURSOR_BYTES, MAX_FILTER_QUERY_BYTES, parse_cursor, parse_filter_query, parse_limit,
+    MAX_CURSOR_BYTES, MAX_FILTER_QUERY_BYTES, PaginationQuery, QueryParamSource, parse_cursor,
+    parse_filter_query, parse_limit,
 };
 use crate::state::AppState;
 
@@ -45,16 +44,41 @@ pub struct RivalOfferBody {
     pub template_id: String,
 }
 
+#[derive(Debug, Deserialize)]
+struct RivalsListQuery {
+    #[serde(default)]
+    limit: Option<String>,
+    #[serde(default)]
+    query: Option<String>,
+    #[serde(default)]
+    status: Option<String>,
+    #[serde(default)]
+    cursor: Option<String>,
+}
+
+impl QueryParamSource for RivalsListQuery {
+    fn query_param(&self, key: &str) -> Option<&str> {
+        match key {
+            "limit" => self.limit.as_deref(),
+            "query" => self.query.as_deref(),
+            "status" => self.status.as_deref(),
+            "cursor" => self.cursor.as_deref(),
+            _ => None,
+        }
+    }
+}
+
 async fn list_rivals(
     State(state): State<AppState>,
     headers: HeaderMap,
-    Query(query): Query<BTreeMap<String, String>>,
+    ApiQuery(query): ApiQuery<RivalsListQuery>,
 ) -> Result<Json<Value>, ApiError> {
     let limit = parse_limit(&query, "limit", 50, 200)?;
     let search = parse_filter_query(&query, "query", MAX_FILTER_QUERY_BYTES)?
         .map(|value| value.to_ascii_lowercase());
     let status = query
-        .get("status")
+        .status
+        .as_deref()
         .map(|value| value.trim().to_ascii_lowercase())
         .filter(|value| !value.is_empty());
     if let Some(status) = &status
@@ -146,7 +170,7 @@ async fn rival_profile(
 async fn list_challenges(
     State(state): State<AppState>,
     headers: HeaderMap,
-    Query(query): Query<BTreeMap<String, String>>,
+    ApiQuery(query): ApiQuery<PaginationQuery>,
 ) -> Result<Json<Value>, ApiError> {
     let world = state.world.lock().await;
     let viewer = optional_viewer(&state, &headers, &world);
