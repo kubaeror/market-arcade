@@ -11,7 +11,8 @@ use crate::valuation::mul_div_sat;
 use crate::vault::state::SkuVaultState;
 use crate::vault::supply::SupplyTier;
 use crate::vault::virtual_stock::{
-    intake_state_for_target, target_units_micro_for_sku, virtual_base_stock_with_tier_for_category,
+    effective_reference_price_cents, intake_state_for_target, target_units_micro_for_sku,
+    virtual_base_stock_with_profile,
 };
 
 /// Committed curated catalog SKU count used as the reference for scaling
@@ -309,6 +310,8 @@ struct VaultVirtualBaselineKey {
     seeds_len: usize,
     supply_tiers_epoch: u64,
     seeds_epoch: u64,
+    catalog_skus_len: usize,
+    rarity_tiers_len: usize,
     min_price_cents: i64,
     collar_min_bps: u64,
     collar_max_bps: u64,
@@ -631,6 +634,7 @@ impl VaultVirtualBaseline {
 }
 
 fn virtual_baseline_key(
+    catalog: &crate::catalog_index::CatalogIndex,
     market: &crate::market::MarketState,
     rules: &crate::world::WorldRules,
     seed: u64,
@@ -656,6 +660,8 @@ fn virtual_baseline_key(
         seeds_len: market.seeds.len(),
         supply_tiers_epoch: market.supply_tiers.epoch(),
         seeds_epoch: market.seeds.epoch(),
+        catalog_skus_len: catalog.skus.len(),
+        rarity_tiers_len: catalog.rarity_tiers.len(),
         min_price_cents: rules.valuation.reference.min_price_cents,
         collar_min_bps: rules.simulation.volatility.collar_min_bps,
         collar_max_bps: rules.simulation.volatility.collar_max_bps,
@@ -699,12 +705,16 @@ fn build_vault_virtual_baseline(
             |(_, seed)| seed.liquidity_tier.clone(),
         );
         let supply_tier = market.supply_tiers.get(sku_str).copied();
-        let stock = virtual_base_stock_with_tier_for_category(
+        let reference_price = seed_price.unwrap_or(meta.seed_price_cents.max(1));
+        let rarity_tier = catalog.sku_rarity_tier(meta);
+        let stock = virtual_base_stock_with_profile(
             seed,
             &rules.vault,
             sku_str,
             meta.stackable,
             &meta.category,
+            reference_price,
+            rarity_tier,
             supply_tier,
         );
         let target_units_micro = target_units_micro_for_sku(
@@ -713,7 +723,8 @@ fn build_vault_virtual_baseline(
             sku_str,
             meta.stackable,
             &meta.category,
-            &meta.liquidity_tier,
+            reference_price,
+            rarity_tier,
             supply_tier,
         );
         let intake_state = crate::vault::virtual_stock::intake_state_for_target(
@@ -722,10 +733,10 @@ fn build_vault_virtual_baseline(
             stock,
         );
         let stock_i64 = i64::try_from(stock).unwrap_or(i64::MAX);
-        let unit_fvm = seed_price.unwrap_or(1);
+        let unit_fvm = reference_price;
         let fvm = stock_i64.saturating_mul(unit_fvm);
         let heuristic_unit = meta.seed_price_cents.max(1);
-        let reference_unit = seed_price.unwrap_or(heuristic_unit);
+        let reference_unit = reference_price;
         // Static untouched price-filter bounds matching derived dynamics
         // collars and neutral-demand sale pressure (keyed by pricing rules).
         let min_price = key.min_price_cents.max(1);
@@ -751,7 +762,7 @@ fn build_vault_virtual_baseline(
             sku: sku.clone(),
             state: intake_state,
             base_stock: stock,
-            seed_price_cents: seed_price.unwrap_or(1),
+            seed_price_cents: reference_price,
             seed_liquidity_tier,
             supply_tier,
             has_seed: seed_price.is_some(),
@@ -795,7 +806,7 @@ pub(crate) fn cached_vault_virtual_baseline(
     rules: &crate::world::WorldRules,
     seed: u64,
 ) -> std::sync::Arc<VaultVirtualBaseline> {
-    let key = virtual_baseline_key(market, rules, seed);
+    let key = virtual_baseline_key(catalog, market, rules, seed);
     {
         let guard = catalog
             .vault_virtual_baseline
@@ -917,12 +928,14 @@ fn compute_category_statuses_virtual<'a>(
         if !catalog.sku_meta_is_retail_sellable(meta) {
             continue;
         }
-        let base_stock = virtual_base_stock_with_tier_for_category(
+        let base_stock = virtual_base_stock_with_profile(
             seed,
             &rules.vault,
             sku,
             meta.stackable,
             &meta.category,
+            effective_reference_price_cents(market, sku, meta),
+            catalog.sku_rarity_tier(meta),
             market.supply_tiers.get(sku).copied(),
         );
         let stock = vault.stock_units.get(sku).copied().unwrap_or(base_stock);
@@ -980,12 +993,14 @@ impl crate::world::World {
             if let Some(base) = baseline.sku_baseline(sku) {
                 return base.base_stock;
             }
-            return virtual_base_stock_with_tier_for_category(
+            return virtual_base_stock_with_profile(
                 self.seed,
                 &self.rules.vault,
                 sku,
                 meta.stackable,
                 &meta.category,
+                effective_reference_price_cents(&self.market, sku, meta),
+                self.catalog.sku_rarity_tier(meta),
                 self.vault_supply_tier(sku),
             );
         }
@@ -1041,7 +1056,8 @@ impl crate::world::World {
             sku,
             meta.stackable,
             &meta.category,
-            &meta.liquidity_tier,
+            effective_reference_price_cents(&self.market, sku, meta),
+            self.catalog.sku_rarity_tier(meta),
             self.vault_supply_tier(sku),
         )
     }
@@ -1174,19 +1190,17 @@ impl crate::world::World {
                 if !self.catalog.sku_meta_is_retail_sellable(meta) {
                     continue;
                 }
-                let base_stock = virtual_base_stock_with_tier_for_category(
+                let seed_price = effective_reference_price_cents(&self.market, sku, meta);
+                let base_stock = virtual_base_stock_with_profile(
                     self.seed,
                     &self.rules.vault,
                     sku,
                     meta.stackable,
                     &meta.category,
+                    seed_price,
+                    self.catalog.sku_rarity_tier(meta),
                     self.vault_supply_tier(sku),
                 );
-                let seed_price = self
-                    .market
-                    .seeds
-                    .get(sku)
-                    .map_or(1, |seed| seed.seed_price_cents.max(1));
                 let base_fvm = i64::try_from(base_stock)
                     .unwrap_or(i64::MAX)
                     .saturating_mul(seed_price);
@@ -1481,25 +1495,27 @@ mod tests {
     }
 
     #[test]
-    fn sticker_category_caps_scale_and_keep_relaxed_share_cap() {
+    fn sticker_category_caps_scale_with_recalibrated_stock_and_activate_share_guard() {
         let configured = CategoryCapConfig {
-            max_units: 100_000,
-            max_fvm_cents: 80_000_000,
-            max_share_house_bps: 15_000,
+            max_units: 5_000,
+            max_fvm_cents: 800_000,
+            max_share_house_bps: 4_000,
         };
         let scaled =
             effective_virtual_category_cap(&configured, "stickers", 11_927, 38_330, 10_000);
-        assert_eq!(scaled.max_units, 14_545_121);
-        assert_eq!(scaled.max_fvm_cents, 80_000_000 * 11_927 / 82);
+        assert_eq!(scaled.max_units, 5_000 * 11_927 / 82);
+        assert_eq!(scaled.max_units, 727_256);
+        assert_eq!(scaled.max_fvm_cents, 800_000 * 11_927 / 82);
+        assert_eq!(scaled.max_fvm_cents, 116_360_975);
         assert_eq!(
-            scaled.max_share_house_bps, 15_000,
-            "explicitly relaxed >100% share cap stays relaxed"
+            scaled.max_share_house_bps, VIRTUAL_SHARE_HOUSE_BPS_CEILING,
+            "recalibrated sticker share cap scales to the active 80% ceiling instead of staying relaxed"
         );
         let priced =
-            effective_virtual_category_cap(&configured, "stickers", 11_927, 38_330, 63_700);
+            effective_virtual_category_cap(&configured, "stickers", 11_927, 38_330, 19_293);
         assert_eq!(priced.max_units, scaled.max_units);
-        assert_eq!(priced.max_fvm_cents, scaled.max_fvm_cents * 63_700 / 10_000);
-        assert_eq!(priced.max_share_house_bps, 15_000);
+        assert_eq!(priced.max_fvm_cents, scaled.max_fvm_cents * 19_293 / 10_000);
+        assert_eq!(priced.max_share_house_bps, VIRTUAL_SHARE_HOUSE_BPS_CEILING);
     }
 
     #[test]

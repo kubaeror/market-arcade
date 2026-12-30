@@ -225,10 +225,15 @@ pub struct World {
         skip_serializing_if = "crate::market_events::MarketEventsState::is_empty"
     )]
     pub market_events: CowSlot<crate::market_events::MarketEventsState>,
-    /// Transient sparse membership cache of the current Armory rotation offers
-    /// (never serialized; rebuilt at init/hydration and rotation rollover).
-    #[serde(skip, default)]
-    pub(crate) armory_offer_cache: CowSlot<crate::progression::armory::ArmoryOfferMembership>,
+    /// Sparse membership cache of the current Armory rotation offers.
+    /// Persisted with non-empty rotations so offer selection/costs stay fixed
+    /// across ticks and snapshot restarts; rebuilt at init, pricebook apply and
+    /// rotation rollover, and refreshed on hydration when absent/stale.
+    #[serde(
+        default,
+        skip_serializing_if = "crate::progression::armory::ArmoryOfferMembership::is_empty"
+    )]
+    pub armory_offer_cache: CowSlot<crate::progression::armory::ArmoryOfferMembership>,
     /// Market Impact Bus buffers and collected signals.
     #[serde(default)]
     pub mib: CowSlot<MibState>,

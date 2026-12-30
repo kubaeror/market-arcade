@@ -7,22 +7,19 @@ use crate::catalog_index::SkuMeta;
 use crate::market::state::SkuMarketState;
 use crate::util::{FastHashMap, FastHashSet};
 use crate::vault::state::SkuVaultState;
-use crate::vault::supply::{STICKER_CATEGORY, SupplyTier};
+use crate::vault::supply::SupplyTier;
 use crate::vault::virtual_stock::target_units_for_sku;
 
 use super::composite::{
-    base_target_units, composite_popularity_bps, mean_revert_popularity, next_demand_bps,
-    next_target_units_micro, sold_24h,
+    composite_popularity_bps, mean_revert_popularity, next_demand_bps, next_target_units_micro,
+    sold_24h,
 };
 use super::state::NEUTRAL_BPS;
 
 struct MetaTickContext<'b> {
     cutoff: i64,
-    base_high: u64,
-    base_medium: u64,
-    base_low: u64,
     /// Effective supply tiers in virtual mode; always `None` for curated
-    /// worlds so curated non-sticker target math is unchanged.
+    /// worlds so curated target math uses the shared fallback model.
     supply_tiers: Option<&'b BTreeMap<String, SupplyTier>>,
     seed: u64,
     vault_rules: &'b domain::content::config::VaultConfig,
@@ -33,29 +30,24 @@ fn next_sku_meta(
     sku: &str,
     state: &SkuVaultState,
     meta_sku: &SkuMeta,
+    rarity_tier: i64,
     seed_price: Option<i64>,
     market_state: Option<&SkuMarketState>,
     composite: i64,
     ctx: &MetaTickContext<'_>,
 ) -> (i64, i64) {
-    let base_units = match ctx.supply_tiers.and_then(|tiers| tiers.get(sku).copied()) {
-        Some(tier) => tier.target_units_for_category(meta_sku.stackable, &meta_sku.category),
-        None if meta_sku.category == STICKER_CATEGORY => target_units_for_sku(
-            ctx.vault_rules,
-            ctx.seed,
-            sku,
-            meta_sku.stackable,
-            &meta_sku.category,
-            meta_sku.liquidity_tier.as_str(),
-            None,
-        ),
-        None => base_target_units(
-            meta_sku.liquidity_tier.as_str(),
-            ctx.base_high,
-            ctx.base_medium,
-            ctx.base_low,
-        ),
-    };
+    let price_cents = seed_price.unwrap_or_else(|| meta_sku.seed_price_cents.max(1));
+    let supply_tier = ctx.supply_tiers.and_then(|tiers| tiers.get(sku).copied());
+    let base_units = target_units_for_sku(
+        ctx.vault_rules,
+        ctx.seed,
+        sku,
+        meta_sku.stackable,
+        &meta_sku.category,
+        price_cents,
+        rarity_tier,
+        supply_tier,
+    );
     let sold_24h = sold_24h(state, ctx.cutoff);
     let current_demand = state.demand_bps;
     let target_units = (state.target_units_micro / 1_000_000).max(1);
@@ -130,10 +122,6 @@ impl crate::world::World {
         };
         let now = self.world_time_ms;
         let cutoff = now.saturating_sub(crate::vault::intake::DAY_MS);
-        let configured = &self.rules.vault.intake.base_target_units;
-        let base_high = configured.get("high").copied().unwrap_or(6).max(1);
-        let base_medium = configured.get("medium").copied().unwrap_or(6).max(1);
-        let base_low = configured.get("low").copied().unwrap_or(6).max(1);
         let virtual_tiers = self.vault_virtual_stock_enabled();
         let dirty_categories_set: FastHashSet<&str> =
             dirty_categories.iter().map(String::as_str).collect();
@@ -152,9 +140,6 @@ impl crate::world::World {
         let meta = &vault.meta;
         let ctx = MetaTickContext {
             cutoff,
-            base_high,
-            base_medium,
-            base_low,
             supply_tiers: virtual_tiers.then_some(&market.supply_tiers),
             seed,
             vault_rules,
@@ -230,6 +215,7 @@ impl crate::world::World {
                 sku,
                 state,
                 meta_sku,
+                catalog.sku_rarity_tier(meta_sku),
                 seed_price,
                 market_state,
                 composite,
@@ -343,12 +329,8 @@ mod tests {
         let cutoff = world
             .world_time_ms
             .saturating_sub(crate::vault::intake::DAY_MS);
-        let configured = &world.rules.vault.intake.base_target_units;
         let ctx = MetaTickContext {
             cutoff,
-            base_high: configured.get("high").copied().unwrap_or(6).max(1),
-            base_medium: configured.get("medium").copied().unwrap_or(6).max(1),
-            base_low: configured.get("low").copied().unwrap_or(6).max(1),
             supply_tiers: world
                 .vault_virtual_stock_enabled()
                 .then_some(&world.market.supply_tiers),
@@ -375,6 +357,7 @@ mod tests {
                 sku,
                 old_state,
                 meta_sku,
+                world.catalog.sku_rarity_tier(meta_sku),
                 seed_price,
                 market_state,
                 composite,

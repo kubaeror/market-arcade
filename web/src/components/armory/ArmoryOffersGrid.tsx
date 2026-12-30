@@ -184,11 +184,13 @@ export function ArmoryOffersGrid({
                       )}
                     </div>
                     <p className="text-micro text-text2">
-                      {limitReached
-                        ? `Redemption limit reached (${formatQty(offer.profile_limit)} total).`
-                        : offer.affordable
-                          ? `${pluralize(offer.remaining_limit, 'unit')} still redeemable this rotation.`
-                          : `Need ${formatQty(shortfall)} more credit${shortfall === 1 ? '' : 's'}.`}
+                      {offer.value_limit_reached
+                        ? `Estimated value exceeds the current redemption cap (${formatUsd(offer.estimated_fvm_cents)}).`
+                        : limitReached
+                          ? `Redemption limit reached (${formatQty(offer.profile_limit)} total).`
+                          : offer.affordable
+                            ? `${pluralize(offer.remaining_limit, 'unit')} still redeemable this rotation.`
+                            : `Need ${formatQty(shortfall)} more credit${shortfall === 1 ? '' : 's'}.`}
                     </p>
                     <Button
                       fullWidth
@@ -201,7 +203,13 @@ export function ArmoryOffersGrid({
                         setTarget(offer)
                       }}
                     >
-                      {offer.can_redeem ? `Redeem · ${offer.cost_credits} credits` : offer.affordable ? 'Limit reached' : 'Not enough credits'}
+                      {offer.can_redeem
+                        ? `Redeem · ${offer.cost_credits} credits`
+                        : offer.value_limit_reached
+                          ? 'Value cap reached'
+                          : offer.affordable
+                            ? 'Limit reached'
+                            : 'Not enough credits'}
                     </Button>
                   </div>
                 </div>

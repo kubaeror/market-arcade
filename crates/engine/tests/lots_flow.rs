@@ -544,6 +544,50 @@ fn liquidation_lots_elias_gating_prints_operator_cancel_and_watchers() {
             .iter()
             .all(|p| p.venue == Venue::Liquidation && p.buyer_id == bob)
     );
+    // Liquidation acquisitions receive a Both-scope purchase lock: no instant
+    // NonMarket (Vault buyback/Exchange) or Market resale edge while locked.
+    let owned = world.owned_stacks(&bob);
+    assert!(!owned.is_empty());
+    for stack in &owned {
+        assert_eq!(stack.lock_scope, LockScope::Both);
+        assert_eq!(stack.lock_kind, Some(LockKind::Purchase));
+        assert!(stack.unlock_at_ms.unwrap_or(0) > T0);
+    }
+    let locked_sku = owned[0].sku.clone();
+    let err = world
+        .preview_buyback(
+            &bob,
+            &engine::vault::BuybackRequest {
+                items: vec![engine::vault::BuybackLineRequest {
+                    instance_id: None,
+                    sku: Some(locked_sku.clone()),
+                    qty: Some(1),
+                    stack_id: None,
+                }],
+            },
+        )
+        .expect_err("liquidation purchase must not be instantly resellable");
+    assert!(matches!(err, WorldError::ItemLocked { .. }));
+    world.advance_ticks(7);
+    let unlocked = world
+        .owned_stacks(&bob)
+        .into_iter()
+        .find(|stack| stack.sku == locked_sku && stack.qty > 0)
+        .expect("unlocked stack");
+    assert!(!unlocked.is_locked_for(world.world_time_ms, domain::enums::TradePlatform::NonMarket));
+    world
+        .preview_buyback(
+            &bob,
+            &engine::vault::BuybackRequest {
+                items: vec![engine::vault::BuybackLineRequest {
+                    instance_id: None,
+                    sku: Some(unlocked.sku.clone()),
+                    qty: Some(1),
+                    stack_id: None,
+                }],
+            },
+        )
+        .expect("buyback available after purchase lock");
 
     // Filters and watchers.
     world.set_lot_watch(&alice, &lot.id, true).expect("watch");

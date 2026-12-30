@@ -226,9 +226,9 @@
           "max_share_house_bps": 1500
         },
         "stickers": {
-          "max_units": 100000,
-          "max_fvm_cents": 80000000,
-          "max_share_house_bps": 15000
+          "max_units": 5000,
+          "max_fvm_cents": 800000,
+          "max_share_house_bps": 4000
         }
       },
       "quota": {
@@ -427,6 +427,11 @@
       5,
       20
     ],
+    "offer_min_fvm_cents": 100,
+    "offer_max_fvm_cents": 800,
+    "offer_target_value_per_credit_cents": 20,
+    "offer_max_ev_bps_per_pass": 9000,
+    "offer_max_profile_redeemable_fvm_cents": 10000,
     "redeem_lock_ms": 21600000,
     "xp_event_caps_per_day": {
       "contract": 3000,
@@ -757,7 +762,7 @@
   },
   "market_maker": {
     "enabled": true,
-    "backed_enabled": true,
+    "backed_enabled": false,
     "capital_cents": 50000000,
     "max_active_skus": 32,
     "levels_per_side": 2,
@@ -802,7 +807,8 @@
   "crafting": {
     "containers": {
       "max_bulk_open": 500,
-      "big_pull_threshold_cents": 50000
+      "big_pull_threshold_cents": 50000,
+      "ev_house_edge_bps": 1000
     },
     "trade_up": {
       "standard_inputs": 10,
@@ -1032,11 +1038,11 @@
     }
   },
   "comments": {
-    "armory": "Armory Pass price, credit math (1 credit / 100 XP, cap 40) and rotation cadence per design §12.5.",
+    "armory": "Armory Pass price, credit math (1 credit / 100 XP, cap 40), rotation cadence per design §12.5 and live-FVM offer pricing/EV caps (band $1-$8, $0.20 target value per credit, at most 90% pass EV, up to $100 max profile-redeemable FVM per offer).",
     "booms": "Deterministic category/collection boom scheduler: cadence, duration window, active cap, cooldown and correction/bust chance; booms drive meta, reference/FVM, bots and promo campaigns.",
     "bots": "Active bot counts per archetype and difficulty; capital tiers bound initial funding (scaled by difficulty multipliers).",
     "clock": "One tick equals 5 game minutes; speed presets multiply real elapsed time; offline catch-up always runs at x1.",
-    "crafting": "Container bulk-open limits and BIG PULL threshold, trade-up input counts, sticker craft slots/uplift rates and unique instance attribute premium caps.",
+    "crafting": "Container bulk-open limits, BIG PULL threshold and EV house-edge ceiling, trade-up input counts, sticker craft slots/uplift rates and unique instance attribute premium caps.",
     "credit": "Credit/Lombard LTV ladder, grace period, daily interest and per-category haircuts per design §22.2; credit.interbank configures the opt-in agent-to-agent deposit/lending market and credit.insurance configures the opt-in premium/claim guarantee pool and default-auction rules (both disabled by default).",
     "difficulty": "Seller fee tiers apply to the gross sale value and are ordered: the first tier whose below_gross_cents exceeds the gross wins.",
     "leagues": "Season length, cohort sizes, promotion/demotion ratios and tiebreak order per design §12.6.",

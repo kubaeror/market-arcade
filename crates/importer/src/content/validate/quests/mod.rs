@@ -29,6 +29,7 @@ use references::validate_quest_refs;
 use shared::{check_coverage, check_flags, check_minimums, check_paths, validate_campaign_meta};
 use structure::validate_quest_structure;
 
+pub use loot::validate_loot_value_bounds;
 pub(crate) use shared::QuestContext;
 
 /// Validates the quests payload against the catalog, contacts and events.

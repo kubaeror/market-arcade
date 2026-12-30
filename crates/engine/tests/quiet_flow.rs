@@ -418,6 +418,84 @@ fn quiet_builder_counter_accept_cancel_limits_and_cooling_off() {
     let _ = world.preview_quiet_deal(&alice, &request).expect("resumed");
 }
 
+#[test]
+fn quiet_builder_ignores_client_percentage_override_fields() {
+    let (mut world, alice) = setup("Alice");
+    unlock_cipher(&mut world, &alice, 1);
+    let _ = world.quiet_indications(&alice).expect("seed books");
+    let cp = world.quiet.counterparties.get("qc_1").expect("cp").clone();
+    let holdings = world.quiet_counterparty_holdings(&cp.id);
+    let (sku, _) = holdings
+        .iter()
+        .find(|(sku, qty)| sku.ends_with("_stack") && **qty >= 2)
+        .map(|(sku, qty)| (sku.clone(), *qty))
+        .expect("counterparty stack");
+    let expected_give_pct = cp.archetype.default_give_pct_bps();
+    let expected_receive_pct = cp.archetype.default_receive_pct_bps();
+    let receive_fvm = world.venue_unit_fvm_cents(&sku, None).max(1);
+
+    for exploit_pct in [1i64, 30_000] {
+        let request: QuietDealRequest = serde_json::from_value(serde_json::json!({
+            "counterparty_id": cp.id,
+            "receive_stacks": [{ "sku": sku, "qty": 1 }],
+            "give_pct_bps": exploit_pct,
+            "receive_pct_bps": exploit_pct
+        }))
+        .expect("client percentage fields are ignored");
+        assert_eq!(
+            request,
+            QuietDealRequest {
+                counterparty_id: Some(cp.id.clone()),
+                receive_stacks: vec![StackLine {
+                    sku: sku.clone(),
+                    qty: 1,
+                }],
+                ..QuietDealRequest::default()
+            }
+        );
+        let preview = world
+            .preview_quiet_deal(&alice, &request)
+            .expect("buy preview");
+        assert_eq!(preview.give_pct_bps, expected_give_pct);
+        assert_eq!(preview.receive_pct_bps, expected_receive_pct);
+        let expected_receive_value =
+            engine::valuation::mul_div_sat(receive_fvm, expected_receive_pct, 10_000).max(1);
+        assert_eq!(preview.receive_value_cents, expected_receive_value);
+        assert!(
+            preview.receive_value_cents >= receive_fvm,
+            "receive override {exploit_pct} must not buy below FVM ({} < {receive_fvm})",
+            preview.receive_value_cents
+        );
+    }
+
+    world
+        .mint_stack(&alice, &sku, 1, receive_fvm, "test", None, None)
+        .expect("mint give stack");
+    let give_fvm = world.venue_unit_fvm_cents(&sku, None).max(1);
+    for exploit_pct in [1i64, 30_000] {
+        let request: QuietDealRequest = serde_json::from_value(serde_json::json!({
+            "counterparty_id": cp.id,
+            "give_stacks": [{ "sku": sku, "qty": 1 }],
+            "give_pct_bps": exploit_pct,
+            "receive_pct_bps": exploit_pct
+        }))
+        .expect("client percentage fields are ignored");
+        let preview = world
+            .preview_quiet_deal(&alice, &request)
+            .expect("sell preview");
+        assert_eq!(preview.give_pct_bps, expected_give_pct);
+        assert_eq!(preview.receive_pct_bps, expected_receive_pct);
+        let expected_give_value =
+            engine::valuation::mul_div_sat(give_fvm, expected_give_pct, 10_000).max(1);
+        assert!(preview.give_value_cents <= expected_give_value);
+        assert!(
+            preview.give_value_cents <= give_fvm,
+            "give override {exploit_pct} must not return above FVM ({} > {give_fvm})",
+            preview.give_value_cents
+        );
+    }
+}
+
 fn fake_indication_trade(
     world: &mut World,
     profile: &str,
@@ -431,7 +509,6 @@ fn fake_indication_trade(
             sku: sku.to_string(),
             qty: 1,
         }],
-        give_pct_bps: Some(9_000),
         ..QuietDealRequest::default()
     };
     world
@@ -509,7 +586,6 @@ fn quiet_exposure_leak_tiers_deterministic_rng_privacy_and_terms_worsen() {
             sku: sku.clone(),
             qty: 1,
         }],
-        give_pct_bps: Some(9_000),
         ..QuietDealRequest::default()
     };
     let preview = world.preview_quiet_deal(&alice, &request).expect("preview");
@@ -638,7 +714,6 @@ fn quiet_counterparty_initiated_offer_cut_paid_by_counterparty_and_ticket_cap() 
             sku: sku.clone(),
             qty: 1,
         }],
-        give_pct_bps: Some(9_000),
         ..QuietDealRequest::default()
     };
     let incoming = world
@@ -979,7 +1054,6 @@ fn quiet_tick_leak_marks_entry_and_never_repeats_for_same_trade() {
                         sku: sku.clone(),
                         qty: 1,
                     }],
-                    give_pct_bps: Some(9_000),
                     ..QuietDealRequest::default()
                 },
                 T0,

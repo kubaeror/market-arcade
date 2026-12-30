@@ -102,7 +102,9 @@ impl World {
         let sale_price = match active_promo {
             Some(promo) => {
                 let bps = 10_000i64.saturating_sub(i64::try_from(promo.discount_bps).unwrap_or(0));
-                round_bps(reference, bps.max(1)).max(min_sale)
+                round_bps(reference, bps.max(1))
+                    .max(min_sale)
+                    .max(self.container_sale_floor_cents(sku).unwrap_or(0))
             }
             None => normal_sale,
         };

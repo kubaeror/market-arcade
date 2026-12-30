@@ -22,6 +22,7 @@ pub(crate) struct TransientCaches {
     derived_markets: Mutex<DerivedMarketCache>,
     derived_fast: Mutex<DerivedFastCache>,
     sku_fvm: Mutex<SkuFvmCache>,
+    container_floors: Mutex<ContainerFloorCache>,
     derived_history: Mutex<DerivedHistoryCache>,
     derived_noise_origins: Mutex<DerivedNoiseCache>,
     pub(crate) npc_tape: Mutex<crate::world_events::rivals::npc::RivalryTapeCache>,
@@ -104,6 +105,12 @@ struct SkuFvmEpoch {
 struct SkuFvmCache {
     epoch: Option<SkuFvmEpoch>,
     by_sku: FastHashMap<String, i64>,
+}
+
+#[derive(Default)]
+struct ContainerFloorCache {
+    epoch: Option<SkuFvmEpoch>,
+    by_sku: FastHashMap<String, Option<i64>>,
 }
 
 impl DerivedFastCache {
@@ -599,6 +606,49 @@ impl World {
             cache.epoch = Some(epoch);
         }
         if cache.by_sku.len() >= 16_384 && !cache.by_sku.contains_key(sku) {
+            cache.by_sku.clear();
+        }
+        cache.by_sku.insert(sku.to_string(), value);
+        value
+    }
+
+    /// Memoized container EV sale floor keyed by the same complete FVM/reference
+    /// epoch used for [`Self::cached_sku_fvm_cents`]. The floor depends only on
+    /// catalog container metadata/drop tables, config rules and drop-target FVM
+    /// and reference prices; all of those are part of [`SkuFvmEpoch`]. Clone
+    /// resets the cache and snapshot serialization excludes it.
+    pub(crate) fn cached_container_sale_floor_cents(
+        &self,
+        sku: &str,
+        compute: impl FnOnce() -> Option<i64>,
+    ) -> Option<i64> {
+        let epoch = SkuFvmEpoch {
+            base: DerivedFastCache::epoch_for(self),
+            market: self.market.identity(),
+        };
+        {
+            let cache = self
+                .transient_caches
+                .container_floors
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            if cache.epoch == Some(epoch)
+                && let Some(value) = cache.by_sku.get(sku)
+            {
+                return *value;
+            }
+        }
+        let value = compute();
+        let mut cache = self
+            .transient_caches
+            .container_floors
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if cache.epoch != Some(epoch) {
+            cache.by_sku.clear();
+            cache.epoch = Some(epoch);
+        }
+        if cache.by_sku.len() >= 4_096 && !cache.by_sku.contains_key(sku) {
             cache.by_sku.clear();
         }
         cache.by_sku.insert(sku.to_string(), value);
@@ -1134,6 +1184,133 @@ mod tests {
                 .is_none()
         );
         assert!(clone.transient_caches.derived_markets.lock().is_ok());
+    }
+
+    #[test]
+    #[allow(clippy::too_many_lines)]
+    fn container_floor_cache_reuses_and_invalidates_every_epoch_input() {
+        use std::sync::Arc;
+
+        let mut world = test_world();
+        let sku = world
+            .catalog
+            .containers_by_sku
+            .keys()
+            .next()
+            .cloned()
+            .expect("curated container sku");
+        let target = world.catalog.skus.keys().next().cloned().expect("sku");
+        let calls = std::cell::Cell::new(0_u64);
+        let compute = |world: &World| {
+            world.cached_container_sale_floor_cents(&sku, || {
+                let next = calls.get() + 1;
+                calls.set(next);
+                Some(i64::try_from(next).unwrap_or(i64::MAX))
+            })
+        };
+        let _ = compute(&world);
+        let _ = compute(&world);
+        assert_eq!(
+            calls.get(),
+            1,
+            "unchanged epoch must reuse the cached floor"
+        );
+        assert_eq!(world, world.clone(), "cache must be excluded from equality");
+        {
+            let clone = world.clone();
+            assert!(
+                clone
+                    .transient_caches
+                    .container_floors
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .epoch
+                    .is_none(),
+                "clone must reset the container floor cache"
+            );
+            let _ = compute(&clone);
+            assert_eq!(
+                calls.get(),
+                2,
+                "clone must recompute instead of sharing cache"
+            );
+        }
+
+        let next_edge = world
+            .rules
+            .crafting
+            .containers
+            .ev_house_edge_bps
+            .saturating_add(1);
+        world.rules.make_mut().crafting.containers.ev_house_edge_bps = next_edge;
+        let _ = compute(&world);
+        assert_eq!(calls.get(), 3, "rules mutation must invalidate the epoch");
+
+        world.world_time_ms = world.world_time_ms.saturating_add(1);
+        let _ = compute(&world);
+        assert_eq!(
+            calls.get(),
+            4,
+            "world time mutation must invalidate the epoch"
+        );
+
+        world.seed = world.seed.wrapping_add(1);
+        let _ = compute(&world);
+        assert_eq!(calls.get(), 5, "seed mutation must invalidate the epoch");
+
+        let next_speed_time = world.market.dynamics_speed_time_ms.saturating_add(1);
+        world.market.make_mut().dynamics_speed_time_ms = next_speed_time;
+        let _ = compute(&world);
+        assert_eq!(
+            calls.get(),
+            6,
+            "market slot mutation must invalidate the epoch"
+        );
+
+        world
+            .market
+            .make_mut()
+            .supply_tiers
+            .insert(target.clone(), SupplyTier::Abundant);
+        let _ = compute(&world);
+        assert_eq!(
+            calls.get(),
+            7,
+            "supply tier mutation must invalidate the epoch"
+        );
+
+        let next_reference = world
+            .market
+            .pricebook_references
+            .get(&target)
+            .copied()
+            .unwrap_or(123)
+            + 1;
+        world
+            .market
+            .make_mut()
+            .pricebook_references
+            .insert(target.clone(), next_reference);
+        let _ = compute(&world);
+        assert_eq!(
+            calls.get(),
+            8,
+            "market reference mutation must invalidate the epoch"
+        );
+
+        world.catalog = Arc::new((*world.catalog).clone());
+        let _ = compute(&world);
+        assert_eq!(
+            calls.get(),
+            9,
+            "catalog replacement must invalidate the epoch"
+        );
+        let cached = world
+            .transient_caches
+            .container_floors
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        assert_eq!(cached.by_sku.get(&sku).copied(), Some(Some(9)));
     }
 
     #[test]

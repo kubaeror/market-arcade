@@ -1597,10 +1597,15 @@
         5,
         40
       ],
+      "offer_max_ev_bps_per_pass": 9000,
+      "offer_max_fvm_cents": 800,
+      "offer_max_profile_redeemable_fvm_cents": 10000,
+      "offer_min_fvm_cents": 100,
       "offer_profile_limit_range": [
         5,
         20
       ],
+      "offer_target_value_per_credit_cents": 20,
       "pass_price_cents": 999,
       "redeem_lock_ms": 21600000,
       "rotation_weeks": 4,
@@ -1702,6 +1707,7 @@
     "crafting": {
       "containers": {
         "big_pull_threshold_cents": 50000,
+        "ev_house_edge_bps": 1000,
         "max_bulk_open": 50
       },
       "stickers": {
@@ -1933,7 +1939,7 @@
       "tick_candle_history_ticks": 500
     },
     "market_maker": {
-      "backed_enabled": true,
+      "backed_enabled": false,
       "base_spread_bps": {
         "high": 80,
         "low": 300,
@@ -2512,9 +2518,9 @@
             "max_units": 3700
           },
           "stickers": {
-            "max_fvm_cents": 80000000,
-            "max_share_house_bps": 15000,
-            "max_units": 100000
+            "max_fvm_cents": 800000,
+            "max_share_house_bps": 4000,
+            "max_units": 5000
           }
         },
         "initial": {
@@ -2580,11 +2586,11 @@
   "seed": 730,
   "session_ended_at_ms": null,
   "snapshot_meta": {
-    "catalog_fingerprint": "3488e1e5372a2d40",
+    "catalog_fingerprint": "04d946c0e6642fc2",
     "catalog_structure_fingerprint": "d7e32dcc165fc709",
     "catalog_version": "1.0.0",
-    "config_fingerprint": "6221b6a9a06e7c6d",
-    "content_fingerprint": "dd5a67a46fa58d0a",
+    "config_fingerprint": "a0f5789817f2f565",
+    "content_fingerprint": "886d6224c6010b98",
     "content_version": "1.0.0"
   },
   "speed": 1,

@@ -2,6 +2,7 @@
 //! supply.
 
 use crate::valuation::mul_div_sat;
+use crate::vault::supply::is_finite_or_scarce_supply;
 
 use super::state::ClearanceCandidate;
 
@@ -61,7 +62,7 @@ impl crate::world::World {
                     continue;
                 }
                 let sku = entry.sku.as_str();
-                if active_skus.contains(sku) {
+                if active_skus.contains(sku) || self.vault_discontinued_supply(sku) {
                     continue;
                 }
                 let stock = self
@@ -70,7 +71,7 @@ impl crate::world::World {
                     .get(sku)
                     .copied()
                     .unwrap_or(entry.base_stock);
-                if stock == 0 {
+                if stock == 0 || is_finite_or_scarce_supply(entry.supply_tier, entry.base_stock) {
                     continue;
                 }
                 let (target_micro, last_promo_at_ms, sold) =
@@ -151,7 +152,7 @@ impl crate::world::World {
                 .peek()
                 .filter(|(key, _)| key.as_str() == sku.as_str())
                 .map(|(_, state)| *state);
-            if active_skus.contains(sku.as_str()) {
+            if active_skus.contains(sku.as_str()) || self.vault_finite_or_scarce_supply(sku) {
                 continue;
             }
             let target_micro = state.map_or_else(
@@ -162,7 +163,12 @@ impl crate::world::World {
                         sku,
                         meta.stackable,
                         &meta.category,
-                        &meta.liquidity_tier,
+                        crate::vault::virtual_stock::effective_reference_price_cents(
+                            &self.market,
+                            sku,
+                            meta,
+                        ),
+                        self.catalog.sku_rarity_tier(meta),
                         self.vault_supply_tier(sku),
                     )
                 },

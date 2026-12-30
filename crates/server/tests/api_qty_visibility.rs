@@ -492,8 +492,11 @@ async fn vault_zero_promo_stock_and_expiry_clear_discounted_availability() {
     {
         let mut world = state.world.lock().await;
         reset_vault_promos(&mut world);
-        world.vault.stock_units.insert(STACK.to_string(), 0);
+        // Promo creation requires positive stock under the scarcity guard;
+        // stock then drops to zero while the promo remains active.
+        world.vault.stock_units.insert(STACK.to_string(), 1);
         promo_id = create_active_promo(&mut world, STACK, 10).id;
+        world.vault.stock_units.insert(STACK.to_string(), 0);
         world.revision = world.revision.saturating_add(1);
     }
     let detail = get(&app, &format!("/api/vault/items/{STACK}")).await;

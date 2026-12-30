@@ -277,6 +277,12 @@ fn projected_time_promo_campaign_and_deals_reads_evaluate_locks_at_evaluated_tim
         knife_offers.sort();
     }
     let knife_total = u64::try_from(knife_offers.len()).expect("knife count");
+    let sticker_stock = world.vault_stock_units(STICKER);
+    assert!(sticker_stock > 0);
+    // Promo creation requires positive purchasable stock; create both promos
+    // before applying the projected-time lock fixture.
+    let sticker_promo = active_promo(&mut world, STICKER, sticker_stock + 10);
+    let knife_promo = active_promo(&mut world, KNIFE, knife_total + 10);
     // Lock one concrete unique offer and the concrete stack house stock until
     // `lock_until`.
     world
@@ -302,8 +308,6 @@ fn projected_time_promo_campaign_and_deals_reads_evaluate_locks_at_evaluated_tim
         !sticker_stack_ids.is_empty(),
         "fixture needs house sticker stack"
     );
-    let sticker_stock = world.vault_stock_units(STICKER);
-    assert!(sticker_stock > 0);
     for id in &sticker_stack_ids {
         let stack = world
             .inventory
@@ -334,8 +338,6 @@ fn projected_time_promo_campaign_and_deals_reads_evaluate_locks_at_evaluated_tim
     assert_eq!(unlocked_concrete, 0);
     assert_eq!(world.vault_purchasable_stock_units(STICKER), 0);
 
-    let sticker_promo = active_promo(&mut world, STICKER, sticker_stock + 10);
-    let knife_promo = active_promo(&mut world, KNIFE, knife_total + 10);
     let campaign = PromoCampaign {
         id: "camp_projected_locks".to_string(),
         template_id: "camp_projected_locks".to_string(),

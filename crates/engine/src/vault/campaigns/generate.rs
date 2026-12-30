@@ -15,6 +15,21 @@ use crate::world_events::content::PromoCampaignTemplate;
 use super::MAX_CAMPAIGN_RECORDS;
 use super::rotate::{CampaignLeftIndex, campaign_state_with_left};
 
+fn template_is_collection_scoped(template: &PromoCampaignTemplate) -> bool {
+    template.kind.contains("collection") || !template.collections.is_empty()
+}
+
+/// Collection-scoped templates must resolve to a collection that can supply
+/// the minimum featured count. Category-wide templates may fall back to mixed
+/// candidates when no single collection reaches that minimum.
+fn missing_required_valid_collection(
+    template: &PromoCampaignTemplate,
+    has_candidate_collections: bool,
+    valid_collections_empty: bool,
+) -> bool {
+    template_is_collection_scoped(template) && has_candidate_collections && valid_collections_empty
+}
+
 impl World {
     pub(super) fn vault_promo_templates(&self) -> Vec<PromoCampaignTemplate> {
         self.world_events.content.promo_campaigns.clone()
@@ -231,7 +246,14 @@ impl World {
             } else {
                 entry.state
             };
-            if state == IntakeState::Full {
+            let current_stock = stock_override.unwrap_or(entry.base_stock);
+            if state == IntakeState::Full
+                || current_stock == 0
+                || crate::vault::supply::is_finite_or_scarce_supply(
+                    entry.supply_tier,
+                    entry.base_stock,
+                )
+            {
                 continue;
             }
             if has_price_filter {
@@ -269,10 +291,13 @@ impl World {
                     .clamp(entry.collar_min_cents, entry.collar_max_cents)
                     .max(low_ref);
                     let sale_bps = entry.untouched_sale_bps.max(1);
-                    let sale_low =
-                        crate::vault::pricing::round_bps(low_ref, sale_bps).max(min_sale_cents);
-                    let sale_high =
-                        crate::vault::pricing::round_bps(high_ref, sale_bps).max(min_sale_cents);
+                    let container_floor = self.container_sale_floor_cents(sku).unwrap_or(0);
+                    let sale_low = crate::vault::pricing::round_bps(low_ref, sale_bps)
+                        .max(min_sale_cents)
+                        .max(container_floor);
+                    let sale_high = crate::vault::pricing::round_bps(high_ref, sale_bps)
+                        .max(min_sale_cents)
+                        .max(container_floor);
                     if template.max_price_cents.is_some_and(|max| sale_low > max)
                         || template.min_price_cents.is_some_and(|min| sale_high < min)
                     {
@@ -296,7 +321,8 @@ impl World {
                             )
                             .max(1);
                         let sale = crate::vault::pricing::round_bps(reference, sale_bps)
-                            .max(min_sale_cents);
+                            .max(min_sale_cents)
+                            .max(container_floor);
                         template.max_price_cents.is_none_or(|max| sale <= max)
                             && template.min_price_cents.is_none_or(|min| sale >= min)
                     }
@@ -310,6 +336,7 @@ impl World {
                             entry.untouched_sale_bps.max(1),
                         )
                         .max(min_sale_cents)
+                        .max(self.container_sale_floor_cents(sku).unwrap_or(0))
                     } else {
                         let Ok(sale) = crate::vault::pricing::sku_normal_sale_from_reference(
                             self,
@@ -360,6 +387,8 @@ impl World {
         let eligible = |sku: &str| -> bool {
             !excluded_skus.contains(sku)
                 && !active_promo_skus.contains(sku)
+                && !self.vault_finite_or_scarce_supply(sku)
+                && self.vault_stock_units(sku) > 0
                 && self.vault_effective_intake_state_with_baseline(sku, None)
                     != crate::vault::state::IntakeState::Full
         };
@@ -482,7 +511,8 @@ impl World {
         let hi = feat_hi.min(cfg_hi).max(lo);
         // Never truncate a campaign below the configured/template featured
         // minimum just to squeeze into a tight promo cap.
-        if available_slots < usize::try_from(lo).unwrap_or(usize::MAX) {
+        let lo_usize = usize::try_from(lo).unwrap_or(1).max(1);
+        if available_slots < lo_usize {
             return None;
         }
         let serial = self.vault.next_campaign_serial;
@@ -500,7 +530,31 @@ impl World {
         let (mut probe, collection) = if let Some(baseline) = baseline {
             let (mut probe, collections) =
                 self.template_candidates_virtual(template, None, excluded_skus, now_ms, baseline);
-            let collection = Self::resolve_campaign_collection(template, &mut rng, &collections);
+            let has_candidate_collections = !collections.is_empty();
+            let valid_collections: BTreeSet<&str> = collections
+                .into_iter()
+                .filter(|collection| {
+                    probe
+                        .iter()
+                        .filter(|sku| {
+                            baseline
+                                .sku_baseline(sku)
+                                .and_then(|entry| entry.collection.as_deref())
+                                == Some(*collection)
+                        })
+                        .count()
+                        >= lo_usize
+                })
+                .collect();
+            if missing_required_valid_collection(
+                template,
+                has_candidate_collections,
+                valid_collections.is_empty(),
+            ) {
+                return None;
+            }
+            let collection =
+                Self::resolve_campaign_collection(template, &mut rng, &valid_collections);
             if let Some(collection) = collection.as_deref() {
                 probe.retain(|sku| {
                     baseline
@@ -517,7 +571,31 @@ impl World {
                 excluded_skus,
                 now_ms,
             );
-            let collection = Self::resolve_campaign_collection(template, &mut rng, &collections);
+            let has_candidate_collections = !collections.is_empty();
+            let valid_collections: BTreeSet<&str> = collections
+                .into_iter()
+                .filter(|collection| {
+                    probe
+                        .iter()
+                        .filter(|sku| {
+                            self.catalog
+                                .sku(sku)
+                                .and_then(|meta| meta.collection.as_deref())
+                                == Some(*collection)
+                        })
+                        .count()
+                        >= lo_usize
+                })
+                .collect();
+            if missing_required_valid_collection(
+                template,
+                has_candidate_collections,
+                valid_collections.is_empty(),
+            ) {
+                return None;
+            }
+            let collection =
+                Self::resolve_campaign_collection(template, &mut rng, &valid_collections);
             let probe = if let Some(collection) = collection.as_deref() {
                 self.template_candidates_with_collections_catalog(
                     template,
@@ -537,7 +615,6 @@ impl World {
         let rolled = usize::try_from(roll_range(&mut rng, lo, hi))
             .unwrap_or(4)
             .max(1);
-        let lo_usize = usize::try_from(lo).unwrap_or(1).max(1);
         if probe.len() < lo_usize {
             return None;
         }
@@ -582,11 +659,56 @@ impl World {
             });
         let active_now = start_at_ms <= now_ms;
         let signal_sku = collection.as_deref().map(Self::meta_collection_key);
+        // Pre-validate featured candidates and container discount ceilings
+        // before any campaign-restock mutation or RNG draws so a skipped
+        // campaign (below featured minimum) leaves stock/inventory/ledger
+        // untouched and never advances campaign/promo serials.
+        let mut prepared: Vec<(String, Option<u64>)> = Vec::new();
+        let mut needs_stock_backup = false;
+        for sku in &featured {
+            if self.vault_finite_or_scarce_supply(sku) {
+                continue;
+            }
+            let container_max_discount = if self.catalog.container_by_sku(sku).is_some() {
+                let max_discount = self.container_promo_max_discount_bps(sku);
+                if max_discount == 0 {
+                    continue;
+                }
+                Some(max_discount)
+            } else {
+                None
+            };
+            if self.vault_purchasable_stock_units(sku) == 0 {
+                if self.campaign_stock_topup_plan(sku).is_none() {
+                    continue;
+                }
+                needs_stock_backup = true;
+            }
+            prepared.push((sku.clone(), container_max_discount));
+        }
+        if prepared.len() < lo_usize {
+            return None;
+        }
+        let backup = needs_stock_backup.then(|| self.clone());
         let mut promos = Vec::new();
         let mut featured_skus = Vec::new();
-        for sku in &featured {
-            let _ = self.ensure_campaign_stock(sku, now_ms);
-            let stock = self.vault_stock_units(sku).max(1);
+        let mut next_promo_serial = self.vault.next_promo_serial;
+        for (sku, container_max_discount) in prepared {
+            let _ = self.ensure_campaign_stock(&sku, now_ms);
+            if self.vault_finite_or_scarce_supply(&sku) {
+                continue;
+            }
+            let stock = self.vault_purchasable_stock_units(&sku);
+            if stock == 0 {
+                continue;
+            }
+            let discount = if let Some(max_discount) = container_max_discount {
+                roll_range(&mut rng, disc_lo, disc_hi)
+                    .min(9_000)
+                    .min(max_discount)
+            } else {
+                roll_range(&mut rng, disc_lo, disc_hi).min(9_000)
+            };
             let base_qty = stock.min(max_qty).max(1);
             let qty_limit = u64::try_from(crate::valuation::mul_div_sat(
                 i64::try_from(base_qty).unwrap_or(1),
@@ -595,13 +717,9 @@ impl World {
             ))
             .unwrap_or(base_qty)
             .clamp(1, max_qty);
-            let discount = roll_range(&mut rng, disc_lo, disc_hi).min(9_000);
-            let promo_serial = self.vault.next_promo_serial;
+            let promo_serial = next_promo_serial;
             let promo_id = format!("promo_{promo_serial:08}");
-            self.vault.next_promo_serial = promo_serial.saturating_add(1);
-            if active_now {
-                self.vault_ensure_sku_state(sku).last_promo_at_ms = Some(now_ms);
-            }
+            next_promo_serial = promo_serial.saturating_add(1);
             promos.push(Promo {
                 id: promo_id,
                 kind: template.kind.clone(),
@@ -615,7 +733,19 @@ impl World {
                 campaign_id: Some(campaign_id.clone()),
                 campaign_kind: Some(template.kind.clone()),
             });
-            featured_skus.push(sku.clone());
+            featured_skus.push(sku);
+        }
+        if featured_skus.len() < lo_usize {
+            if let Some(backup) = backup {
+                *self = backup;
+            }
+            return None;
+        }
+        self.vault.next_promo_serial = next_promo_serial;
+        if active_now {
+            for sku in &featured_skus {
+                self.vault_ensure_sku_state(sku).last_promo_at_ms = Some(now_ms);
+            }
         }
         let campaign = PromoCampaign {
             id: campaign_id.clone(),
@@ -788,15 +918,32 @@ mod tests {
 
     use super::PromoCampaignTemplate;
     use crate::vault::IntakeState;
+    use crate::vault::supply::SupplyTier;
     use crate::vault::virtual_stock::VIRTUAL_STOCK_SKU_THRESHOLD;
     use crate::world::initialize_new_world;
 
     fn load_virtual_world() -> crate::world::World {
+        load_virtual_world_with_container_seed(None)
+    }
+
+    fn load_virtual_world_with_container_seed(container_seed: Option<i64>) -> crate::world::World {
         let data_dir =
             std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../testdata/curated");
         let catalog_text = std::fs::read_to_string(data_dir.join("catalog.json"))
             .expect("read repository catalog");
         let mut catalog = parse_catalog(&catalog_text).expect("catalog parses");
+        if let Some(seed_price) = container_seed {
+            let container_skus: BTreeSet<String> = catalog
+                .containers
+                .iter()
+                .map(|container| container.sku.clone())
+                .collect();
+            for sku in &mut catalog.skus {
+                if container_skus.contains(&sku.id) {
+                    sku.seed_price_cents = seed_price;
+                }
+            }
+        }
         let documents = CONTENT_FILES
             .into_iter()
             .map(|stem| {
@@ -900,6 +1047,70 @@ mod tests {
             candidates.contains(&keep_open),
             "open virtual SKU should remain a candidate"
         );
+    }
+
+    #[test]
+    fn template_candidates_skip_scarce_and_finite_and_campaign_restock_is_noop() {
+        let mut world = load_virtual_world();
+        assert!(world.vault_virtual_stock_enabled());
+        let category = "stickers".to_string();
+        let active: BTreeSet<String> = world
+            .vault
+            .promos
+            .iter()
+            .filter(|promo| promo.is_active(world.world_time_ms))
+            .map(|promo| promo.sku.clone())
+            .collect();
+        let mut open_skus: VecDeque<String> = world
+            .catalog
+            .skus
+            .iter()
+            .filter(|(sku, meta)| {
+                meta.category == category
+                    && !active.contains(*sku)
+                    && !world.vault_finite_or_scarce_supply(sku)
+                    && world.vault_stock_units(sku) > 0
+            })
+            .map(|(sku, _)| sku.clone())
+            .collect();
+        let scarce_sku = open_skus.pop_front().expect("open sticker SKU");
+        let finite_sku = open_skus.pop_front().expect("second open sticker SKU");
+        let keep_open = open_skus.pop_front().expect("third open sticker SKU");
+        world
+            .market
+            .supply_tiers
+            .insert(scarce_sku.clone(), SupplyTier::Scarce);
+        world
+            .market
+            .supply_tiers
+            .insert(finite_sku.clone(), SupplyTier::Finite);
+        assert!(world.vault_finite_supply(&finite_sku));
+        assert!(world.vault_finite_or_scarce_supply(&scarce_sku));
+        assert_eq!(world.vault_stock_units(&finite_sku), 0);
+
+        let template = PromoCampaignTemplate {
+            categories: vec![category],
+            ..PromoCampaignTemplate::default()
+        };
+        let candidates =
+            world.template_candidates(&template, None, &BTreeSet::new(), world.world_time_ms);
+        assert!(
+            !candidates.contains(&scarce_sku),
+            "scarce tier must be excluded from campaign candidates"
+        );
+        assert!(
+            !candidates.contains(&finite_sku),
+            "tier-0 finite SKU must be excluded from campaign candidates"
+        );
+        assert!(candidates.contains(&keep_open));
+
+        let now = world.world_time_ms;
+        let scarce_before = world.vault_stock_units(&scarce_sku);
+        let finite_before = world.vault_stock_units(&finite_sku);
+        assert_eq!(world.ensure_campaign_stock(&scarce_sku, now), 0);
+        assert_eq!(world.ensure_campaign_stock(&finite_sku, now), 0);
+        assert_eq!(world.vault_stock_units(&scarce_sku), scarce_before);
+        assert_eq!(world.vault_stock_units(&finite_sku), finite_before);
     }
 
     #[test]
@@ -1016,5 +1227,82 @@ mod tests {
             .0;
         assert!(!expected.is_empty());
         assert_eq!(filtered, expected);
+    }
+
+    #[test]
+    fn collection_scoped_templates_require_a_valid_collection() {
+        let spotlight = PromoCampaignTemplate {
+            kind: "collection_spotlight".to_string(),
+            ..PromoCampaignTemplate::default()
+        };
+        assert!(super::missing_required_valid_collection(
+            &spotlight, true, true
+        ));
+        assert!(!super::missing_required_valid_collection(
+            &spotlight, false, true
+        ));
+        assert!(!super::missing_required_valid_collection(
+            &spotlight, true, false
+        ));
+
+        let explicit_collection = PromoCampaignTemplate {
+            kind: "flash_sale".to_string(),
+            collections: vec!["collection-a".to_string()],
+            ..PromoCampaignTemplate::default()
+        };
+        assert!(super::missing_required_valid_collection(
+            &explicit_collection,
+            true,
+            true
+        ));
+
+        // Category-wide templates may fall back to mixed candidates when no
+        // single collection reaches the minimum featured count.
+        let category_wide = PromoCampaignTemplate {
+            kind: "sticker_boom".to_string(),
+            categories: vec!["stickers".to_string()],
+            ..PromoCampaignTemplate::default()
+        };
+        assert!(!super::missing_required_valid_collection(
+            &category_wide,
+            true,
+            true
+        ));
+    }
+
+    #[test]
+    fn campaign_creation_skips_containers_without_safe_promo_discount() {
+        let mut world = load_virtual_world_with_container_seed(Some(1));
+        world.vault.promos.clear();
+        world.vault.promo_campaigns.clear();
+        world.vault.promo_overhangs.clear();
+        world.vault.next_campaign_serial = 1;
+        world.vault.next_promo_serial = 1;
+        let template = PromoCampaignTemplate {
+            kind: "capsule_case_sale".to_string(),
+            categories: vec!["cases_capsules".to_string()],
+            featured_skus_range: vec![4, 5],
+            discount_range_bps: vec![2_500, 3_000],
+            duration_range_ms: vec![21_600_000, 43_200_000],
+            ..PromoCampaignTemplate::default()
+        };
+        let mut index = super::super::rotate::CampaignLeftIndex::new(&world);
+        let now = world.world_time_ms;
+        let created = world.create_campaign_from_template(
+            &template,
+            now,
+            now,
+            &BTreeSet::new(),
+            8,
+            &mut index,
+        );
+        assert!(
+            created.is_none(),
+            "campaign with only unsafe container discounts must be skipped"
+        );
+        assert_eq!(world.vault.next_campaign_serial, 1);
+        assert_eq!(world.vault.next_promo_serial, 1);
+        assert!(world.vault.promo_campaigns.is_empty());
+        assert!(world.vault.promos.is_empty());
     }
 }

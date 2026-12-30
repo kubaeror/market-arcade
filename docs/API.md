@@ -844,7 +844,7 @@ server-side.
 | 401 Unauthorized | `unauthorized` |
 | 403 Forbidden | `contact_locked`, `forbidden`, `path_locked`, `prerequisites_not_met`, `trust_too_low` |
 | 404 Not Found | `agent_not_found`, `armory_offer_not_found`, `auto_buy_rule_not_found`, `challenge_not_found`, `code_not_found`, `collection_not_found`, `contact_not_found`, `container_not_openable`, `event_not_found`, `game_case_not_found`, `gazette_not_found`, `image_not_found`, `instance_not_found`, `instrument_not_found`, `insurance_policy_not_found`, `interbank_loan_not_found`, `interbank_offer_not_found`, `ladder_not_found`, `locker_not_found`, `lot_not_found`, `news_not_found`, `not_found`, `offer_not_found`, `order_not_found`, `otc_desk_not_found`, `partner_not_found`, `prediction_market_not_found`, `profile_not_found`, `quest_not_found`, `quiet_deal_not_found`, `rfq_quote_not_found`, `rfq_request_not_found`, `rival_not_found`, `rule_not_found`, `sku_not_found`, `stream_disabled`, `trace_revision_unavailable`, `trace_tick_unavailable`, `wanted_ad_not_found` |
-| 409 Conflict | `already_certified`, `already_in_league`, `already_redeemed`, `armory_insufficient_credits`, `armory_pass_limit`, `armory_redeem_limit`, `business_disabled`, `catching_up`, `certification_limit`, `challenge_limit`, `challenge_not_available`, `choice_required`, `code_exists`, `collateral_locked`, `credit_loan_exists`, `credit_no_loan`, `daily_contract_limit`, `game_case_unavailable_event`, `game_case_unavailable_season`, `house_credit_budget_exceeded`, `idempotency_key_reused`, `insufficient_battle_bots`, `insufficient_shop_value`, `instrument_cap_exceeded`, `instrument_disabled`, `insurance_disabled`, `insurance_insolvent`, `interbank_disabled`, `item_not_tradable`, `job_limit`, `limit_reached`, `locker_limit`, `lot_has_bids`, `lot_limit`, `lot_not_open`, `ltv_exceeded`, `margin_grace_active`, `market_closed`, `market_events_disabled`, `market_quote_stale`, `no_active_session`, `not_in_league`, `offer_not_pending`, `office_item_locked`, `order_limit`, `order_not_open`, `otc_limit`, `paused_required`, `population_already_initialized`, `population_disabled`, `population_not_initialized`, `prediction_cap_exceeded`, `pricebook_busy`, `profile_already_retired`, `profile_delete_blocked`, `profile_limit`, `profile_name_taken`, `profile_retired`, `quest_not_available`, `quest_not_completed`, `quiet_cooling_off`, `quiet_deal_not_pending`, `quiet_limit`, `realism_disabled`, `rfq_disabled`, `rfq_not_open`, `scenario_disabled`, `session_active`, `session_mismatch`, `shop_trade_conflict`, `stale_season_claim`, `telemetry_disabled`, `tracker_full`, `vault_buyback_suspended`, `vault_checkout_conflict`, `vault_intake_full`, `vault_offer_stale`, `vault_out_of_stock`, `vault_quota_exceeded`, `vault_reserve_low`, `wanted_ad_closed` |
+| 409 Conflict | `already_certified`, `already_in_league`, `already_redeemed`, `armory_insufficient_credits`, `armory_offer_value_limit`, `armory_pass_limit`, `armory_redeem_limit`, `business_disabled`, `catching_up`, `certification_limit`, `challenge_limit`, `challenge_not_available`, `choice_required`, `code_exists`, `collateral_locked`, `credit_loan_exists`, `credit_no_loan`, `daily_contract_limit`, `game_case_unavailable_event`, `game_case_unavailable_season`, `house_credit_budget_exceeded`, `idempotency_key_reused`, `insufficient_battle_bots`, `insufficient_shop_value`, `instrument_cap_exceeded`, `instrument_disabled`, `insurance_disabled`, `insurance_insolvent`, `interbank_disabled`, `item_not_tradable`, `job_limit`, `limit_reached`, `locker_limit`, `lot_has_bids`, `lot_limit`, `lot_not_open`, `ltv_exceeded`, `margin_grace_active`, `market_closed`, `market_events_disabled`, `market_quote_stale`, `no_active_session`, `not_in_league`, `offer_not_pending`, `office_item_locked`, `order_limit`, `order_not_open`, `otc_limit`, `paused_required`, `population_already_initialized`, `population_disabled`, `population_not_initialized`, `prediction_cap_exceeded`, `pricebook_busy`, `profile_already_retired`, `profile_delete_blocked`, `profile_limit`, `profile_name_taken`, `profile_retired`, `quest_not_available`, `quest_not_completed`, `quiet_cooling_off`, `quiet_deal_not_pending`, `quiet_limit`, `realism_disabled`, `rfq_disabled`, `rfq_not_open`, `scenario_disabled`, `session_active`, `session_mismatch`, `shop_trade_conflict`, `stale_season_claim`, `telemetry_disabled`, `tracker_full`, `vault_buyback_suspended`, `vault_checkout_conflict`, `vault_intake_full`, `vault_offer_stale`, `vault_out_of_stock`, `vault_quota_exceeded`, `vault_reserve_low`, `wanted_ad_closed` |
 | 410 Gone | `armory_offer_expired`, `code_revoked`, `expired` |
 | 413 Payload Too Large | `payload_too_large` |
 | 415 Unsupported Media Type | `unsupported_media_type` |
@@ -1355,8 +1355,9 @@ Watch, Prediction Tape, Pedigree, Wanted/Exchange history) so raw actor ids
 never need to be rendered as primary copy. No auth. Lists non-retired profiles,
 active and archived bot/former firms, contacts (`contact_*`), house desks
 (`vault_trade_desk` / `trade_desk`, `vault_retail`, `vault_buyback`,
-`vault_treasury`, `vault_liquidation_desk`), the backed market maker (when
-seeded) and the legacy venue bots. Retired profiles and unknown actors are
+`vault_treasury`, `vault_liquidation_desk`) and the legacy venue bots. The
+retired backed market maker (`market_maker_core`) is never seeded or listed.
+Retired profiles and unknown actors are
 never included. Entries are sorted by id. Bounded query params: `limit`
 (default 100, clamped to 200), `cursor` (exclusive id), `query` (id/name
 search) and `kind` (`profile` | `bot` | `contact` | `venue`). Responses carry
@@ -1764,7 +1765,7 @@ asks that match its predicates and limits. Rules are stored in the world
 snapshot (`World.auto_buy`; the field is omitted when no rules exist so legacy
 snapshot shape is unchanged) and evaluated deterministically once per tick
 boundary after the Market Maker requote. Only executable Market sell limit
-orders (including supported bot/backed-MM asks) are eligible; own orders,
+orders (including supported bot asks) are eligible; own orders,
 Vault, auctions, Exchange and Wanted liquidity are never touched. Purchases
 settle through the normal Market matching pipeline: buyer Market balance is
 debited atomically, the seller pays the normal fee, items transfer into the
@@ -2767,16 +2768,13 @@ current world). No secrets are returned.
 ```
 
 `market_maker.executable` always refers to the display-only indicative ladder
-and stays `false`. `market_maker.backed` summarizes the Phase MM-2 backed
-executable venue: `enabled` is true only in full/large virtual-stock worlds
-(>= 6,000 SKUs) with `backed_enabled`; in curated worlds it reports
-`enabled:false`, `status:"disabled"` and zeroed counters. When seeded it
-exposes the fixed actor id `market_maker_core`, bounded `active_skus`,
-`open_orders`, available and escrowed Market cash, configured reserve, marked
-inventory/basis, total and max per-category exposure, drawdown/high-water/
-equity, one-time initial capital, requote/TTL settings and lifecycle status
-(`active`, `halted_drawdown`, `reserve_breach`, `insolvent`, `disabled`).
-The summary contains no secrets or per-SKU quote maps.
+and stays `false`. `market_maker.backed` summarizes the retired legacy
+single-actor MM-2 venue (`market_maker_core`): it always reports
+`enabled:false`, `seeded:false`, `status:"disabled"`, `actor_id:null` and
+zeroed order/inventory counters (the former `backed_enabled` config flag and
+backed anchors are retained for schema compatibility only and never activate
+the venue). The summary shape is unchanged and contains no secrets or per-SKU
+quote maps.
 
 When no artifact exists, `available` is `false`, `source`/`fetched_at`/
 `coverage`/`applied_*` are `null` unless a snapshot previously persisted an
@@ -3175,14 +3173,15 @@ Public full detail. **200 OK** is the same summary fields flattened plus:
 }
 ```
 
-In full/large virtual-stock worlds (`>= 6,000` SKUs) the resting MM orders
-from Phase MM-2 appear naturally in the aggregated book and are real,
-escrowed and matchable; the `indicative_book` field remains display-only.
-In that mode `market_maker_qty`/`market_maker_order_count` on each level
-report how much of that level belongs to the backed venue, and order views
-carry additive `owner_kind` (`market_maker`, `profile`, `bot`, …) and
-`is_market_maker` flags for badges. Curated worlds expose no backed MM actor,
-orders or inventory and remain unchanged.
+The legacy backed Market Maker venue (Phase MM-2, `market_maker_core`) is
+retired: `market_maker_backed_enabled()` returns `false`, fresh worlds never
+seed a backed MM actor/inventory/orders, and hydrated legacy stray orders are
+cancelled/rejected and never match. The additive `market_maker_qty`/
+`market_maker_order_count` level fields remain for schema compatibility but
+always report zero for the retired backed venue; order views keep additive
+`owner_kind` (`profile`, `bot`, …) and `is_market_maker` (always `false`
+because the backed actor is never seeded). The `indicative_book` field remains
+display-only.
 
 `indicative_book` is display-only deterministic Market Maker depth (Phase
 MM-0/1): bids then asks best-first, derived on demand with no order-book scan
@@ -3240,13 +3239,14 @@ cookie marks own quantity per level and adds `own_orders`.
 
 The aggregated resting-order book (`bids`/`asks`, own markers, FVM) keeps
 existing price-time ordering and fills; additive `market_maker_qty` /
-`market_maker_order_count` fields identify backed MM liquidity per level (zero
-unless MM orders rest there) and `OrderView` adds `owner_kind` +
-`is_market_maker`. `indicative_book` is the same pure display-only ladder
+`market_maker_order_count` fields are schema-compatibility fields that stay
+zero because the backed MM venue is retired, and `OrderView` keeps `owner_kind`
++ `is_market_maker` (always `false` for backed MM; real bot/profile orders are
+labeled normally). `indicative_book` is the same pure display-only ladder
 returned on the detail endpoint and is omitted when `market_maker.enabled` is
-false; it never adds orders, matches or escrow. Backed executable quotes are
-ordinary Market orders and remain visible/executable through the normal
-preview/place endpoints.
+false; it never adds orders, matches or escrow. Executable quotes come from
+the account-backed sharded liquidity desks and remain visible/executable
+through the normal preview/place endpoints.
 
 **Errors:** `404 sku_not_found` for unknown or non-tradable SKUs; `400 invalid_request`.
 
@@ -4186,26 +4186,40 @@ are not Upgrader stakes/targets or game favorites.
 
 - **Books:** `vault_retail` owns the Retail Book inventory, `vault_trade_desk`
   owns the Exchange Trade Desk assortment, and `vault_treasury` accounts for
-  the shared house reserve. Seeded initial stock is deterministic from the
-  world seed: 1–6 unique instances per skin variant and 10–60 units per
-  stackable tradable SKU, plus the rich deterministic Trade Desk assortment (288
-  total positions: 232 stackables + 56 unique variants; 284 immediately
-  available and 4 trade-locked showcase instances; legacy worlds backfilled
-  idempotently).
+  the shared house reserve. Curated/fallback seeded initial stock is
+  deterministic from the world seed: 1–6 unique instances per skin variant and
+  10–60 units per stackable tradable SKU (mapped `PriceBook` tiers and
+  price/rarity caps below override this scale; the 10 classified limited
+  unmapped containers always get deterministic stock `1`), plus the rich
+  deterministic Trade Desk assortment (288 total positions: 232 stackables +
+  56 unique variants; 284 immediately available and 4 trade-locked showcase
+  instances; legacy worlds backfilled idempotently).
   The initial category caps in `config.json` are calibrated to the curated catalog
   variant counts so the storefront starts open rather than immediately FULL. In
   virtual/large-catalog mode unit caps scale with category SKU growth, FVM caps
   additionally scale with the category reference-price level (including live
   `PriceBook` medians), and share caps scale with SKU growth under an 80% ceiling.
-  Virtual baseline stock is deterministic from the seed/SKU ranges, or from the
-  applied `PriceBook` supply tier when mapped (unique tiers 1/2/3/4/6/10 units
-  and stackable tiers 1/4/8/16/36/80 units; sticker stackables use the deeper
-  category-aware `200/400/800/1600/3200/6400` tiers, and unmapped sticker
-  stackables use a deterministic `200..=800` fallback with fallback target
-  baseline + 1 so their initial intake state stays `Open`; tier 0 is never
-  restocked by campaigns/events. Other unmapped SKUs keep the seed-range
-  fallback and configured catalog-tier target). Curated worlds below the
-  6,000-SKU threshold keep eager stock unchanged.
+  Virtual baseline stock is deterministic from the shared price/rarity-aware
+  effective supply model: mapped `PriceBook` tiers use sticker
+  `[0,8,24,64,160,400]`, other stackable `[0,4,8,16,36,80]` and unique
+  `[0,2,3,4,6,10]` tables, capped for tiers `>= 1` by effective reference price
+  (`>= $1,000` -> 1, `>= $100` -> 2, `>= $10` -> 8, `>= $1` -> 40, `< $1`
+  uncapped) and non-sticker rarity (`R >= 6` -> 4, `R == 5` -> 6); tier 0 is a
+  zero-stock finite floor (`target 1`, `soft 1`, `hard 2`) with no
+  campaign/event restock. Unmapped rows use deterministic fallback ranges
+  (`1..=6` unique, `10..=60` stackable/sticker), the same caps and target
+  `effective + 1`; `S* = max(1, effective + 1)` everywhere so initial derived
+  intake stays `Open`. The 10 unmapped/limited event/operation containers are
+  classified deterministically in the catalog as finite limited supply: stock
+  `1`, target `2`, soft `2`, hard `4`, tradable/listed/openable but excluded
+  from restock, boom/capsule-flood/event supply, campaigns, clearance and
+  promos. Discontinued containers (`case_discontinued`) also have stock
+  withdrawn to zero and reject Vault buyback while held copies stay tradable
+  and openable. Curated worlds below the 6,000-SKU threshold use the
+  same eager fallback/cap/target rules; sticker category caps are calibrated to
+  the new scale (`5000` units, `800,000` cents FVM, `4000` bps share defaults,
+  scaling virtually to a ~727k-unit cap, ~$2.24M reference-FVM cap and 80%
+  share ceiling). Legacy snapshots require a fresh seed-730 reset.
   Generated unique floats (seeded stock, virtual offers, container opens,
   seeded venue/partner/quiet/market-maker books, campaigns/booms and
   rewards/trade-desk items) use the shared engine deterministic generator:
@@ -4243,7 +4257,17 @@ are not Upgrader stakes/targets or game favorites.
   instances add shared float/pattern/sticker premiums (computed from the
   instance and current sticker reference values) plus the bounded provenance
   premium, capped by `crafting.unique_pricing.total_premium_cap_bps` and
-  provenance `total_cap`.
+  provenance `total_cap`. **Container EV floor:** every Vault sale path for a
+  container clamps the quote/sale price up to
+  `container_sale_floor_cents = max(1, container_open_required_acquisition_cents(
+  current_preview_ev, ev_house_edge_bps) − key_reference)` (key reference only
+  when `requires_key`), where current EV uses `max(sku_fvm_cents,
+  market_reference_price)` per drop target and includes unique wear resolution
+  + conservative float/pattern premium. Promo creation clamps container
+  discount so the promo sale cannot undercut the floor; campaign deals/views
+  apply the same floor. The floor and EV validation use the 10% default
+  house edge (`ev_house_edge_bps` 1000) at both committed PriceBook references
+  and catalog seed fallbacks.
 - **Buyback:** `normal = reference × clamp(1 − base_margin − overstock − buyback_pressure, 0..1)`,
   then
   multiplied by the `LIMITED` tiered multiplier and the house-reserve step-down
@@ -4267,9 +4291,10 @@ are not Upgrader stakes/targets or game favorites.
   `AttentionSignal` `vault_overflow` on FULL. Buyback availability errors are
   typed: `409 vault_intake_full`, `409 vault_quota_exceeded`,
   `409 vault_reserve_low`, `409 vault_buyback_suspended`.
-- **Target stock `S*`:** base target by liquidity tier × smoothed
-  `demand_score_bps`, exposed as `target_units_micro`; `soft_cap_units` and
-  `hard_cap_units` derive from `k_soft_bps`/`k_hard_bps`. The meta tick
+- **Target stock `S*`:** base target `max(1, effective_baseline + 1)` ×
+  smoothed `demand_score_bps`, exposed as `target_units_micro`;
+  `soft_cap_units` and `hard_cap_units` derive from `k_soft_bps`/`k_hard_bps`.
+  The meta tick
   mean-reverts popularity maps (`category_bps`, `collection_bps`,
   `family_bps`, `weapon_bps`), folds pending MIB attention/demand signals and
   smooths per-SKU demand. Category caps include unit, FVM and house-capital
@@ -4333,6 +4358,12 @@ are not Upgrader stakes/targets or game favorites.
   campaign/clearance promo records; clearance fills remaining capacity using
   the live count, bounded by `promos.max_clearance_concurrent` (8), with deeper
   discounts (`clearance_discount_bps` 5000) from overstock/flood candidates.
+  Candidate filtering runs before deterministic regime-weight ranking: SKUs in
+  promo cooldown, finite/scarce supplies, zero-purchasable-stock SKUs and
+  containers whose current EV ceiling leaves no safe positive promo discount
+  are skipped, so a blocked top-ranked overstock SKU cannot starve other
+  eligible clearance candidates; `None` is returned only when no eligible
+  candidate remains.
   **Promo-aware bot pricing:** one shared per-SKU helper
   (`promo_aware_max_buy_price_at`) caps every bot/venue buy price paid to a
   user: Market bids/takes/market-maker asks, Wanted ads, all Lot House bot
@@ -5336,7 +5367,11 @@ certification fee fields (`fee_flat_cents`, `fee_percent_cents`,
 `can_certify`, `reason` (`provenance_ineligible`, `already_certified`,
 `contact_locked`, `trust_too_low`, `certification_limit`,
 `insufficient_funds`) and `vault_balance_cents`. Fee is
-`max(flat, max(round(fvm × 1.5%), min))` ($5 flat, min $2). Execute deducts the
+`max(flat, max(round(fvm × 1.5%), min), round(max(fvm, market_reference) ×
+premium_bps))` ($5 flat, min $2; `fee_percent_cents` reports the FVM-based 1.5%
+term and the tier premium component is at least the full premium granted on the
+reference/FVM basis, so certification cannot create net positive value uplift
+beyond fee even when buyback reference is far above FVM). Execute deducts the
 fee from Vault Balance as a `Fee` ledger sink (credited to house fee/P&L
 metrics, not the reserve), writes a `certified` pedigree entry, activates
 provenance if needed, updates the bounded provenance premium hook on the SKU
@@ -6521,8 +6556,11 @@ collectibles and souvenir-only stickers are excluded; see
 Realized P&L = `Vg − cost basis of given items`. Received items cost pool =
 `Vg + profile_topup + commission − partner_topup` (clamped at 0; excess is
 `cash_income_cents`), allocated across received lines proportionally to
-partner valuation. Commission = `exchange_commission_bps × received-side
-item gross`, debited from profile Vault Balance to house fees. Settlement
+partner valuation. Commission = `exchange_commission_bps × (received-side
+item gross + partner_topup_cents)` (all partner-given value, so item→cash
+cash-outs pay the same 300 bps as item purchases; trade suggestions have no
+partner cash leg and use the same helper with zero top-up), debited from
+profile Vault Balance to house fees. Settlement
 credits the partner's incoming top-up to the profile first, then debits the
 profile top-up and commission (all validated upfront); top-ups settle in
 Vault Balance both directions with ledger entries (`ExchangeSettlement`,
@@ -6877,8 +6915,12 @@ per SKU = `max(1, estimated_float_units × max_ticket_float_share_bps[trust-1] /
   give_stacks? }` or a builder `QuietDealRequest`:
   `counterparty_id`, optional `give_instances[]`, `give_stacks[]`,
   `receive_instances[]` (counterparty private instance ids), `receive_stacks[]`,
-  `give_pct_bps?`, `receive_pct_bps?`, `profile_topup_cents`,
-  `counterparty_topup_cents`, `message?`. Returns `QuietQuotePreview` with
+  `profile_topup_cents`, `counterparty_topup_cents`, `message?`. Builder FVM
+  percentages are server-derived from the counterparty archetype (and
+  indications from their configured bounded range); client-supplied
+  `give_pct_bps`/`receive_pct_bps` fields are not part of the request contract
+  and are ignored. `QuietQuotePreview`/`QuietDeal` expose the effective
+  read-only `give_pct_bps`/`receive_pct_bps`. Returns `QuietQuotePreview` with
   FVM/value legs, `cut_bps/cents`, top-ups, required Vault, balances,
   `cost_basis_pool_cents`, `decision` (`accept|counter|decline`),
   `counter_profile_topup_cents?`, `exposure_before/after`,
@@ -7010,7 +7052,10 @@ commission (`bundle_commission_bps` 300 or `auction_seller_commission_bps`
 hammer). Each unique instance enters buyer inventory with basis = allocated
 price, a 30m Market-scoped purchase lock and public `Lot` pedigree at the venue
 (`bundle|auction|liquidation`); stack lines mint with allocated total basis
-and 30m lock. **Prints:** exactly one tape print per lot position with the
+and 30m lock. **Liquidation acquisitions** are the deliberate exception: they
+write `LockScope::Both` purchase locks so a below-market liquidation hammer
+cannot be instantly resold to Vault buyback/Exchange/Market until the lock
+expires. **Prints:** exactly one tape print per lot position with the
 venue `bundle|auction|liquidation`, qty = position units, gross = allocated
 price, `related_ids=[lot_id]`; prints sum to the hammer/bundle price. Unsold,
 expired or cancelled lots emit no prints. Reserve not met / no bids on expiry
@@ -7156,8 +7201,11 @@ must be accepted. Daily contracts have a limit of 3 active slots and path jobs
 3 active slots; the tracker pins at most 5 quests. Reset groups expire
 unclaimed completed missions at cycle boundaries: daily at game-day start,
 weekly/jobs at week start, Armory challenges at each 4-week rotation (re-armed
-for the new rotation). Legacy contracts (repeatable) unlock after any path
-chapter-16 capstone is claimed. Path declaration/switching is free, unlocks
+for the new rotation). Legacy contracts unlock after any path chapter-16
+capstone is claimed; event-accumulated Legacy contracts stay repeatable, while
+live-state Legacy contracts (net worth, float share, owned items, league join)
+are one-time (`repeatable: false`) so they cannot be re-claimed without new
+progress. Path declaration/switching is free, unlocks
 once campaign chapter 8 is reached, filters path chapters/jobs and never
 resets trust/quests/flags/contacts.
 
@@ -7184,7 +7232,7 @@ and league membership. Difficulty scaling multiplies `count` and
 `min_value_cents` via `difficulty_scale_micro`; cash rewards multiply by
 `quest_cash_reward_multiplier_micro` (half-up) and are recorded as external
 inflows (`LedgerKind::QuestCashReward`). Claims mint loot deterministically
-with a Market-scoped reward lock (6h × multiplier) and cost basis = FVM at receipt; XP grants
+with a Market-scoped reward lock (6h × multiplier) and cost basis = FVM at receipt; generic loot pools are filtered to unit value 10..=500¢ (including maximum unique float/pattern premium for non-stackable candidates) with validated expected total ≤ 500¢ and worst-case `quantity × max unit` ≤ 1,000¢, re-checked at mint time (explicit `sku` loot stays fixed); XP grants
 also progress active Armory passes. Quest claim and choice mutations are
 atomic transactional clones (failed reward/effect application leaves world
 state unchanged, and retries cannot duplicate rewards).
@@ -7304,8 +7352,17 @@ for Task 11 bots: `World::armory_state_for`, `armory_credits_for`,
 profile whose progression entry is missing auto-initializes on first Armory
 action. Rotations last
 `config.armory.rotation_weeks` (4 weeks/28 game days); offers are generated
-deterministically from the catalog for each rotation (12 themed offers,
-credit cost 5–40, per-profile limit 5–20, ids `armory_<rotation>_<idx>`).
+deterministically from the catalog for each rotation (12 themed offers, ids
+`armory_<rotation>_<idx>`). Offer pricing is live/reference-FVM based:
+eligible retail-sellable SKUs must have live FVM in
+`offer_min_fvm_cents..=offer_max_fvm_cents` ($1–$8); cost credits =
+`clamp(ceil(FVM / offer_target_value_per_credit_cents), credit min, credit max)`
+(target $0.20/credit, configured cost range 5–40); per-profile limits 5–20
+are clamped so `FVM × profile_limit ≤
+offer_max_profile_redeemable_fvm_cents` ($100); total gross offer EV per pass
+stays below `offer_max_ev_bps_per_pass` (9000 bps = 90% of pass price) and
+current-rotation membership/costs are cached and refreshed at init, PriceBook
+apply, rotation rollover and hydration.
 Redemptions mint reward-locked items (6h × trade-lock multiplier, FVM-at-
 receipt cost basis), emit public supply/demand/attention MIB signals for the
 actual minted quantity and update `armory_redeem` progress; old-rotation
@@ -7333,7 +7390,12 @@ limits.
 - `GET /api/armory/offers` — optional cookie; `{ items: ArmoryOfferView[],
   total, rotation, revision, world_time_ms }`; each offer includes
   `estimated_fvm_cents`, `redeemed`, `remaining_limit`, `affordable`,
-  `can_redeem`.
+  `can_redeem`, `value_limit_reached`. Redemption caps (per-offer `$8`,
+  per-credit `$0.20`, 90% per-pass EV multiple, `$100` per-profile redeemable)
+  are enforced against current live/reference FVM at redemption; normal upward
+  FVM drift can make a tight-cap offer non-redeemable (`can_redeem: false`,
+  `value_limit_reached: true`) until FVM returns or the rotation refreshes,
+  intentionally without weakening the EV cap.
 - `GET /api/armory/passes` — optional cookie; `{ passes: { max_active_passes,
   active_count, free_slots, pass_price_cents, credits_per_pass,
   xp_per_credit, xp_target, passes[] }, credits, revision, world_time_ms }`.
@@ -7353,7 +7415,8 @@ limits.
   cost_basis_cents }`. Errors: `404 armory_offer_not_found`,
   `410 armory_offer_expired`, `409 armory_insufficient_credits` (`required`,
   `available`), `409 armory_redeem_limit` (`offer`, `max`; bot rotation
-  quota reports `offer: "rotation:<idx>"`).
+  quota reports `offer: "rotation:<idx>"`), `409 armory_offer_value_limit`
+  (`offer`, `fvm_cents`, `max_fvm_cents`).
 
 ### Progression tick hook contract (Task 8 → Task 11)
 
@@ -7383,6 +7446,7 @@ Task 11 contact recapitalization must treat all 12 contacts as protected
 (extra `max`), `tracker_full` (extra `max`), `path_locked` (extra `chapter`),
 `invalid_path`, `armory_offer_not_found`, `armory_offer_expired`,
 `armory_insufficient_credits` (extra `required`, `available`),
+`armory_offer_value_limit` (extra `offer`, `fvm_cents`, `max_fvm_cents`),
 `armory_redeem_limit` (extra `offer`, `max`), `armory_pass_limit` (extra
 `max`), plus existing `contact_locked`, `trust_too_low`,
 `insufficient_funds`, `unauthorized`.
@@ -7496,9 +7560,17 @@ Real channels (all integer cents/bps/micros):
 - Bots/bankruptcy: `bankruptcy_wave` and `whale_liquidation` queue structured
   `BotTrigger` records (`drain_bot_triggers`) for Task 11; `record_firm_bankruptcy`
   archives obituaries and Liquidation Wire items.
-- Case supply stop: `case_discontinued` records the SKU in
-  `discontinued_containers` and applies a positive reference repricing shock;
-  announcement window semantics follow `docs/CONTENT.md`.
+- Case supply stop: `case_discontinued` selects one active non-scarce stackable
+  case/capsule, records it in `discontinued_containers`, withdraws remaining
+  Vault retail stock and blocks restock/event/campaign/promo supply and Vault
+  buyback while keeping held copies tradable/openable; it applies a positive
+  reference repricing shock; announcement window semantics follow
+  `docs/CONTENT.md`.
+- Balance patch: `weapon_balance_patch` applies signed buff(+) / nerf(-)
+  category and target demand/popularity and reference shocks, recording signed
+  `buff_demand_shift_bps`, `nerf_demand_shift_bps`, `buff_reference_shock_bps`,
+  `nerf_reference_shock_bps`, `buff_category`, `nerf_category`,
+  `buff_target_count` and `nerf_target_count` in `effects.extra_ints`.
 - Active event kinds (R10): `current_active_event_kinds(now)` unions active
   scheduled world events (`weekly_reset`, `armory_rotation`, `content_update`,
   `major`, `day_cycle`) with active flash/macro/boom instance kinds, sorted and
@@ -7961,16 +8033,22 @@ window end, exact Armory rotation index, league week index for league/profile
 markets, sku/threshold pairs, event kind, expected regime with
 `regime_source = "sim_regime"` (resolved against live simulation
 `RegimeState`), and weekly kinds resolve at the next weekly reset. House-backed
-solvency is real accounting: market creation earmarks `house_bankroll_cents`
-up to available Treasury reserve above the operating floor and active
-commitments (without debiting the reserve on creation, preserving Task 6
-Treasury reserve dynamics); buys enforce worst-case side/void payout against
-`pool_cash + house_bankroll` plus config payout caps; settlement pays from pool
-cash then available Treasury reserve capped by the bankroll, pays pro-rata
-within available funds and records any shortfall in `total_unpaid_cents`
-instead of minting/negative balances, books residual pool cash to House
-Treasury and releases the unused bankroll earmark. Close checks use the
+solvency is real accounting: market creation escrows `house_bankroll_cents`
+out of the liquid Treasury reserve (bounded by reserve above the operating
+floor and remaining market slots, so active commitments are physically
+reserved and reported in `prediction_pools_cents`/escrow metrics); buys
+enforce worst-case side/void payout against `pool_cash + house_bankroll` plus
+config payout caps; settlement uses the full escrowed `house_bankroll_cents`
+(never haircut by concurrent expenses/resolutions), pays pro-rata within
+available funds and records any shortfall in `total_unpaid_cents` instead of
+minting/negative balances, books residual pool cash to House Treasury and
+releases unused escrowed bankroll back to the reserve. Close checks use the
 explicit effective operation time consistently for preview and execute.
+**Legacy prediction snapshot note:** worlds persisted before bankroll escrow
+may contain already-active prediction markets whose `house_bankroll_cents`
+was not physically debited from the liquid Treasury reserve. Such state is kept
+as-is (no schema marker or retroactive migration); a fresh reset/reseed is
+recommended for exact escrow/bankroll accounting.
 
 Engine modules: `crates/engine/src/predictions/{mod,state,cpmm,resolve,trade,tick}.rs`;
 routes: `crates/server/src/routes/predictions.rs`. All values are integer cents /
@@ -8447,10 +8525,10 @@ boundary `tick_end_ms`, restored to the batch end after the loop):
 Bots start lazily on the first tick when a non-retired profile exists, seeded
 from `firms.json` + config counts/capital tiers for that difficulty (analyst
 personas added; 20–40 bots): finite Market/Vault balances in
-`venue_accounts` (single source of truth synced with `market.actor_cash`,
-including the full-mode backed Market Maker actor `market_maker_core`, so
+`venue_accounts` (single source of truth synced with `market.actor_cash`, so
 passive market fills credit proceeds exactly once into the venue account and
-bot net worth), seeded inventory with basis, strict weekly budgets
+bot net worth; the retired backed Market Maker actor `market_maker_core` is
+never seeded or funded), seeded inventory with basis, strict weekly budgets
 (`weekly_spent_cents <= weekly_budget_cents` invariant; buy orders pre-check
 and reserve budget on placement with unfilled-portion refunds on cancel; every
 taker/venue action rejects over-budget and refreshes remaining budget per

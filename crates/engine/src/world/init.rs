@@ -510,7 +510,6 @@ pub fn initialize_new_world_with_pricebook(
     world.ensure_quiet_indications();
     world.hydrate_progression(content);
     world.hydrate_world_content(content);
-    world.refresh_armory_offer_cache();
     let pricebook_outcome = match pricebook {
         Some((book, sha256)) => Some(world.apply_pricebook_at_boot(book, sha256)?),
         None => None,
@@ -524,6 +523,10 @@ pub fn initialize_new_world_with_pricebook(
     world.rebuild_agent_indexes();
     world.rebuild_market_book_index();
     world.reconcile_supply_ledger_from_world()?;
+    // Build the sparse Armory membership cache last: offer pricing/selection
+    // consumes live/reference FVM, which depends on the final applied seeds,
+    // supply ledger pressure and fundamentals.
+    world.refresh_armory_offer_cache();
     world.validate_invariants()?;
     Ok((world, pricebook_outcome))
 }

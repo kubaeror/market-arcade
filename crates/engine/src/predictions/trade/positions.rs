@@ -138,13 +138,8 @@ impl crate::world::World {
                 continue;
             }
             let fair = crate::predictions::cpmm::position_value_cents(&market, &position).max(0);
-            let actual_house_available = self
-                .vault
-                .house
-                .treasury
-                .reserve_cents
-                .max(0)
-                .min(market.house_bankroll_cents.max(0));
+            // Bankroll is already escrowed out of Treasury at market creation.
+            let actual_house_available = market.house_bankroll_cents.max(0);
             let available = market
                 .pool_cash_cents
                 .max(0)
@@ -165,7 +160,6 @@ impl crate::world::World {
             }
             if from_house > 0 {
                 let treasury = &mut self.vault.house.treasury;
-                treasury.reserve_cents = treasury.reserve_cents.saturating_sub(from_house);
                 treasury.realized_pnl_cents =
                     treasury.realized_pnl_cents.saturating_sub(from_house);
             }

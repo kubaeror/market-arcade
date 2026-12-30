@@ -127,13 +127,10 @@ impl World {
             total_required = total_required.saturating_add(raw_payout);
             required_payouts.push((actor_id.clone(), position.clone(), raw_payout));
         }
-        let actual_house_available = self
-            .vault
-            .house
-            .treasury
-            .reserve_cents
-            .max(0)
-            .min(market.house_bankroll_cents.max(0));
+        // The market's house bankroll was escrowed out of Treasury when the
+        // market was created, so its full committed amount is always backed
+        // and cannot be haircut by concurrent resolutions or Treasury spends.
+        let actual_house_available = market.house_bankroll_cents.max(0);
         let available_funds = market
             .pool_cash_cents
             .saturating_add(actual_house_available)
@@ -235,11 +232,13 @@ impl World {
             stored.pool_cash_cents = 0;
             stored.house_bankroll_cents = 0;
         }
+        // Escrowed bankroll was already debited from Treasury at creation;
+        // only unused bankroll and residual pool cash are returned now.
         let treasury = &mut self.vault.house.treasury;
         treasury.reserve_cents = treasury
             .reserve_cents
-            .saturating_sub(from_house)
-            .saturating_add(pool_residual);
+            .saturating_add(pool_residual)
+            .saturating_add(bankroll_released);
         treasury.realized_pnl_cents = treasury
             .realized_pnl_cents
             .saturating_add(pool_residual.saturating_sub(from_house));

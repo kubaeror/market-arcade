@@ -6,14 +6,19 @@
 
 mod common;
 
-use domain::enums::{ContactId, Difficulty, Venue};
+use domain::enums::{ContactId, Difficulty, Venue, Wallet};
 use engine::WorldError;
 use engine::credit::{CreditBorrowRequest, CreditCollateralRequest, CreditRepayRequest};
+use engine::exchange::{
+    ExchangeOfferRequest, PartnerDecision, PartnerItemSide, PartnerModel, partner_line_value_cents,
+};
 use engine::items::{ContainerOpenRequest, TradeUpRequest};
 use engine::lots::{CreateAuctionRequest, CreateBundleRequest, LotStatus};
 use engine::market::requests::OrderRequest;
 use engine::predictions::{OutcomeSide, PredictionMarketStatus, PredictionTradeRequest};
-use engine::quiet::{QuietIndicationRequest, QuietIndicationSide};
+use engine::quiet::{
+    QuietDealRequest, QuietDealStatus, QuietIndicationRequest, QuietIndicationSide,
+};
 use engine::vault::{BuybackLineRequest, BuybackRequest, CheckoutLineRequest, CheckoutRequest};
 use engine::venues::StackLine;
 use engine::world::World;
@@ -217,8 +222,10 @@ fn quiet_cut_and_disposal_routes_cannot_form_instant_profit_loops() {
         )
         .expect("resting public bid fixture");
 
-    // Wait out the 30-minute lock and check every immediate exit route.
-    world.advance_ticks(7);
+    // Wait out the 30-minute lock and check every immediate exit route. Advance
+    // only world time so the fixture's raised reference mark stays at 50k
+    // instead of drifting through market ticks.
+    world.world_time_ms += 7 * world.rules.tick_ms.max(1);
     let received_instance = (!ask.stackable).then(|| {
         world
             .inventory
@@ -274,6 +281,129 @@ fn quiet_cut_and_disposal_routes_cannot_form_instant_profit_loops() {
             .entries
             .iter()
             .all(|entry| entry.venue != Venue::Quiet)
+    );
+    let me = world.profile(&alice).expect("profile");
+    assert!(me.balances.vault_cents >= 0 && me.balances.market_cents >= 0);
+}
+
+#[test]
+fn quiet_builder_client_percentage_fields_cannot_form_riskless_cycle() {
+    let (mut world, alice) = setup("QuietOverride");
+    unlock(&mut world, &alice, ContactId::CipherNowak, 1);
+    let _ = world.quiet_indications(&alice).expect("seed quiet books");
+    let current_vault = world.profile(&alice).expect("profile").balances.vault_cents;
+    if current_vault < 10_000_000 {
+        engine::economy::fund_external_contribution(
+            &mut world,
+            &alice,
+            domain::enums::Wallet::Vault,
+            10_000_000 - current_vault,
+            engine::economy::ExternalFundingKind::EntrantCapital,
+            Some("test_fund:quiet_override".to_string()),
+            "test funding",
+            T0,
+        )
+        .expect("fund profile");
+    }
+
+    // Invariant across every seeded archetype: client-supplied percentage
+    // fields (1 and 30000 bps) are ignored and cannot move either leg past the
+    // archetype's bounded valuation.
+    let counterparties: Vec<_> = world.quiet.counterparties.values().cloned().collect();
+    for cp in &counterparties {
+        let holdings = world.quiet_counterparty_holdings(&cp.id);
+        let (sku, _) = holdings
+            .iter()
+            .find(|(sku, qty)| sku.ends_with("_stack") && **qty >= 2)
+            .map(|(sku, qty)| (sku.clone(), *qty))
+            .expect("counterparty stack");
+        let fvm = world.venue_unit_fvm_cents(&sku, None).max(1);
+        for exploit_pct in [1i64, 30_000] {
+            let buy: QuietDealRequest = serde_json::from_value(serde_json::json!({
+                "counterparty_id": cp.id,
+                "receive_stacks": [{ "sku": sku, "qty": 1 }],
+                "give_pct_bps": exploit_pct,
+                "receive_pct_bps": exploit_pct
+            }))
+            .expect("request");
+            let preview = world.preview_quiet_deal(&alice, &buy).expect("buy preview");
+            assert_eq!(
+                preview.receive_pct_bps,
+                cp.archetype.default_receive_pct_bps()
+            );
+            assert_eq!(preview.give_pct_bps, cp.archetype.default_give_pct_bps());
+            assert!(preview.receive_value_cents >= fvm);
+        }
+    }
+
+    // Execute the actual exploit shape on qc_1 (ImpatientFund, zero margin):
+    // buy with receive_pct_bps=1, return with give_pct_bps=30000. The round
+    // trip must lose money without any price move.
+    let cp = world
+        .quiet
+        .counterparties
+        .get("qc_1")
+        .expect("qc_1")
+        .clone();
+    let holdings = world.quiet_counterparty_holdings(&cp.id);
+    let (sku, _) = holdings
+        .iter()
+        .find(|(sku, qty)| sku.ends_with("_stack") && **qty >= 2)
+        .map(|(sku, qty)| (sku.clone(), *qty))
+        .expect("qc_1 stack");
+    let receive_fvm = world.venue_unit_fvm_cents(&sku, None).max(1);
+    let receive_pct = cp.archetype.default_receive_pct_bps();
+    let receive_value = engine::valuation::mul_div_sat(receive_fvm, receive_pct, 10_000).max(1);
+    assert!(receive_value >= receive_fvm);
+    let buy_topup =
+        engine::valuation::mul_div_sat(receive_value, 10_000 + cp.archetype.margin_bps(), 10_000);
+    let balance_before = world.profile(&alice).expect("alice").balances.vault_cents;
+    let buy_request: QuietDealRequest = serde_json::from_value(serde_json::json!({
+        "counterparty_id": cp.id,
+        "receive_stacks": [{ "sku": sku, "qty": 1 }],
+        "receive_pct_bps": 1,
+        "give_pct_bps": 1,
+        "profile_topup_cents": buy_topup
+    }))
+    .expect("buy request");
+    let bought = world
+        .create_quiet_deal(&alice, &buy_request, T0)
+        .expect("buy deal");
+    assert_eq!(bought.status, QuietDealStatus::Settled);
+    assert_eq!(bought.receive_value_cents, receive_value);
+    assert!(
+        world.profile(&alice).expect("alice").balances.vault_cents < balance_before,
+        "buy must cost at least archetype receive valuation plus cut"
+    );
+
+    let give_fvm = world.venue_unit_fvm_cents(&sku, None).max(1);
+    let give_pct = cp.archetype.default_give_pct_bps();
+    let give_value = engine::valuation::mul_div_sat(give_fvm, give_pct, 10_000).max(1);
+    assert!(give_value <= give_fvm);
+    // The counterparty's zero-value leg still carries a 1c valuation floor,
+    // so the largest accepted zero-margin cash leg is give_value - 1.
+    let sell_topup = give_value.saturating_sub(1).max(0);
+    let sell_request: QuietDealRequest = serde_json::from_value(serde_json::json!({
+        "counterparty_id": cp.id,
+        "give_stacks": [{ "sku": sku, "qty": 1 }],
+        "give_pct_bps": 30_000,
+        "receive_pct_bps": 30_000,
+        "counterparty_topup_cents": sell_topup
+    }))
+    .expect("sell request");
+    let sold = world
+        .create_quiet_deal(&alice, &sell_request, T0)
+        .expect("sell deal");
+    assert_eq!(sold.status, QuietDealStatus::Settled);
+    assert_eq!(sold.give_value_cents, give_value);
+    assert_eq!(sold.counterparty_topup_cents, sell_topup);
+    let balance_after = world.profile(&alice).expect("alice").balances.vault_cents;
+    assert!(
+        balance_after < balance_before,
+        "quiet round trip with client percentage overrides must lose money: before {balance_before}, after {balance_after}, bought {}.{}, sold {}",
+        bought.give_value_cents,
+        bought.cut_cents,
+        sold.give_value_cents
     );
     let me = world.profile(&alice).expect("profile");
     assert!(me.balances.vault_cents >= 0 && me.balances.market_cents >= 0);
@@ -552,6 +682,24 @@ fn containers_and_tradeups_have_finite_ev_and_consume_inputs() {
         10_000
     );
     assert_eq!(preview.ev_total_cents, preview.ev_per_open_cents);
+    let edge_bps = world.rules.crafting.containers.ev_house_edge_bps;
+    let container = world
+        .catalog
+        .container_by_sku(CASE_SKU)
+        .expect("case container");
+    let reference_of = |sku: &str| world.market_reference_price(sku).unwrap_or(1).max(1);
+    let container_ev =
+        engine::items::container_ev_per_open_with_price(&world, container, |sku| reference_of(sku));
+    let key_price = if container.requires_key {
+        container.key_sku.as_deref().map_or(0, reference_of)
+    } else {
+        0
+    };
+    let acquisition = reference_of(CASE_SKU) + key_price;
+    assert!(
+        engine::items::container_ev_within_ceiling(container_ev, acquisition, edge_bps),
+        "container EV {container_ev} must not exceed acquisition {acquisition} × (1 - {edge_bps} bps)"
+    );
     let max_outcome = preview
         .odds
         .iter()
@@ -689,4 +837,260 @@ fn containers_and_tradeups_have_finite_ev_and_consume_inputs() {
             .filter(|instance| instance.owner_id == alice)
             .count();
     assert!(owned < 11, "consumed inputs cannot be reused infinitely");
+}
+
+fn fund_vault(world: &mut World, profile: &str, target_cents: i64) {
+    let current = world
+        .profile(profile)
+        .expect("profile")
+        .balances
+        .vault_cents;
+    if current < target_cents {
+        engine::economy::fund_external_contribution(
+            world,
+            profile,
+            Wallet::Vault,
+            target_cents - current,
+            engine::economy::ExternalFundingKind::EntrantCapital,
+            Some(format!("test_fund:{profile}")),
+            "test funding",
+            T0,
+        )
+        .expect("fund profile");
+    }
+}
+
+fn pressure_sku(world: &World, profile: &str) -> String {
+    world
+        .catalog
+        .skus
+        .iter()
+        .filter(|(_, meta)| meta.stackable)
+        .find_map(|(sku, _)| {
+            if !world.is_sku_retail_sellable(sku) || world.vault_stock_units(sku) == 0 {
+                return None;
+            }
+            let quote = engine::vault::sku_quote(world, sku, Some(profile)).ok()?;
+            (quote.sale_cents > 0 && quote.buyback_cents.is_some()).then(|| sku.clone())
+        })
+        .expect("stackable retail sku with stock and buyback")
+}
+
+#[test]
+fn vault_buy_then_exchange_cashout_is_unprofitable_on_every_difficulty() {
+    for difficulty in [
+        Difficulty::Casual,
+        Difficulty::Standard,
+        Difficulty::Hardcore,
+    ] {
+        for with_promo in [false, true] {
+            let (mut world, _) = common::market_world(T0);
+            let profile = world
+                .create_profile(
+                    &format!("{}-{}", difficulty.as_str(), with_promo),
+                    difficulty,
+                    None,
+                    T0,
+                )
+                .expect("profile")
+                .id;
+            fund_vault(&mut world, &profile, 5_000_000);
+            let sku = pressure_sku(&world, &profile);
+            // Drive Vault retail ask below FVM via buyback pressure; the
+            // promo variant additionally exercises difficulty-independent
+            // promo pricing.
+            world.vault_ensure_sku_state(&sku).buyback_pressure_bps = 5_000;
+            if with_promo {
+                world
+                    .create_vault_promo(&sku, "scheduled", 4_000, 1, T0, T0 + 3_600_000)
+                    .expect("promo");
+            }
+            let quote = engine::vault::sku_quote(&world, &sku, Some(&profile)).expect("quote");
+            assert!(quote.sale_cents > 0);
+            let min_cap =
+                engine::vault::pricing::min_effective_retail_ask_cents(&world, &sku).unwrap();
+            let max_cap =
+                engine::vault::pricing::max_effective_retail_ask_cents(&world, &sku).unwrap();
+            let effective_cap =
+                engine::vault::pricing::effective_retail_ask_cents(&world, &sku).unwrap();
+            assert_eq!(effective_cap, min_cap);
+            assert!(min_cap <= quote.sale_cents && quote.sale_cents <= max_cap);
+            let automated_cap = world.automated_max_buy_price(&sku, i64::MAX / 4);
+            assert!(
+                automated_cap <= quote.sale_cents,
+                "{} (promo={with_promo}): automated cap {automated_cap} exceeds viewer ask {}",
+                difficulty.as_str(),
+                quote.sale_cents
+            );
+            // Explicit desk-path regression guard: the executable derived
+            // liquidity book's best (and every) bid must stay at or below the
+            // viewer's Vault sale quote for this difficulty/promo combination.
+            let desk_book = world.liquidity_book(&sku).expect("desk liquidity book");
+            if let Some(best_desk_bid) = desk_book.bids.iter().map(|level| level.price_cents).max()
+            {
+                assert!(
+                    best_desk_bid <= quote.sale_cents,
+                    "{} (promo={with_promo}): best desk bid {best_desk_bid} exceeds Vault sale {}",
+                    difficulty.as_str(),
+                    quote.sale_cents
+                );
+            }
+            for level in &desk_book.bids {
+                assert!(
+                    level.price_cents <= quote.sale_cents,
+                    "{} (promo={with_promo}): desk bid {} ({}) exceeds Vault sale {}",
+                    difficulty.as_str(),
+                    level.owner_id,
+                    level.price_cents,
+                    quote.sale_cents
+                );
+            }
+            // Wanted and Quiet automated bids share automated_max_buy_price
+            // (already asserted above), so their caps are covered by the same
+            // viewer-ask bound.
+            assert!(world.automated_max_buy_price(&sku, automated_cap) <= quote.sale_cents);
+            let balance_before = world
+                .profile(&profile)
+                .expect("profile")
+                .balances
+                .vault_cents;
+            let purchased = world
+                .execute_checkout(
+                    &profile,
+                    &CheckoutRequest {
+                        items: vec![CheckoutLineRequest {
+                            instance_id: None,
+                            sku: Some(sku.clone()),
+                            qty: Some(1),
+                            expected_unit_price_cents: Some(quote.sale_cents),
+                        }],
+                        expected_total_cents: Some(quote.sale_cents),
+                        accept_changed: false,
+                    },
+                    T0,
+                )
+                .expect("vault checkout");
+            assert_eq!(purchased.total_cents, quote.sale_cents);
+            let give_value = partner_line_value_cents(
+                &world,
+                PartnerModel::TradeDesk,
+                &sku,
+                None,
+                1,
+                PartnerItemSide::PartnerReceives,
+            );
+            let current_cap =
+                engine::vault::pricing::min_effective_retail_ask_cents(&world, &sku).unwrap();
+            assert!(give_value <= current_cap);
+            let margin = PartnerModel::TradeDesk.margin_bps().max(0);
+            let mut partner_topup =
+                engine::valuation::mul_div_sat(give_value, 10_000, 10_000 + margin);
+            let mut request = ExchangeOfferRequest {
+                partner_id: "trade_desk".to_string(),
+                give_stacks: vec![StackLine {
+                    sku: sku.clone(),
+                    qty: 1,
+                }],
+                partner_topup_cents: partner_topup,
+                ..ExchangeOfferRequest::default()
+            };
+            let mut preview = world
+                .preview_exchange_offer(&profile, &request)
+                .expect("exchange preview");
+            while preview.decision != PartnerDecision::Accept && partner_topup > 0 {
+                partner_topup -= 1;
+                request.partner_topup_cents = partner_topup;
+                preview = world
+                    .preview_exchange_offer(&profile, &request)
+                    .expect("exchange preview");
+            }
+            assert_eq!(
+                preview.decision,
+                PartnerDecision::Accept,
+                "item->cash Exchange route must exist for fixture"
+            );
+            assert_eq!(
+                preview.commission_cents,
+                engine::valuation::mul_div_sat(partner_topup, 300, 10_000),
+                "item->cash commission must include partner_topup"
+            );
+            let offer = world
+                .create_exchange_offer(&profile, &request, T0)
+                .expect("exchange cash-out");
+            assert_eq!(offer.status, engine::exchange::OfferStatus::Accepted);
+            let balance_after = world
+                .profile(&profile)
+                .expect("profile")
+                .balances
+                .vault_cents;
+            assert!(
+                balance_after <= balance_before,
+                "{} (promo={with_promo}): vault buy {} + exchange cash-out must not profit (before {balance_before}, after {balance_after}, topup {partner_topup}, commission {})",
+                difficulty.as_str(),
+                purchased.total_cents,
+                preview.commission_cents
+            );
+            if partner_topup > 0 && preview.commission_cents > 0 {
+                assert!(balance_after < balance_before);
+            }
+        }
+    }
+}
+
+#[test]
+fn exchange_item_for_cash_charges_commission_on_partner_topup() {
+    let (mut world, alice) = setup("ItemToCash");
+    world
+        .mint_stack(&alice, STICKER, 1, 600, "test", None, None)
+        .expect("mint");
+    let give_value = partner_line_value_cents(
+        &world,
+        PartnerModel::TradeDesk,
+        STICKER,
+        None,
+        1,
+        PartnerItemSide::PartnerReceives,
+    );
+    let margin = PartnerModel::TradeDesk.margin_bps().max(0);
+    let mut partner_topup = engine::valuation::mul_div_sat(give_value, 10_000, 10_000 + margin);
+    let mut request = ExchangeOfferRequest {
+        partner_id: "trade_desk".to_string(),
+        give_stacks: vec![StackLine {
+            sku: STICKER.to_string(),
+            qty: 1,
+        }],
+        partner_topup_cents: partner_topup,
+        ..ExchangeOfferRequest::default()
+    };
+    let mut preview = world
+        .preview_exchange_offer(&alice, &request)
+        .expect("preview");
+    while preview.decision != PartnerDecision::Accept && partner_topup > 0 {
+        partner_topup -= 1;
+        request.partner_topup_cents = partner_topup;
+        preview = world
+            .preview_exchange_offer(&alice, &request)
+            .expect("preview");
+    }
+    assert_eq!(preview.decision, PartnerDecision::Accept);
+    let expected_commission = engine::valuation::mul_div_sat(partner_topup, 300, 10_000);
+    assert!(expected_commission > 0);
+    assert_eq!(preview.commission_cents, expected_commission);
+    let balance_before = world.profile(&alice).expect("profile").balances.vault_cents;
+    let fees_before = world.vault.house.treasury.fees_cents;
+    let offer = world
+        .create_exchange_offer(&alice, &request, T0)
+        .expect("item to cash offer");
+    assert_eq!(offer.status, engine::exchange::OfferStatus::Accepted);
+    let settlement = offer.settlement.expect("settlement");
+    assert_eq!(settlement.commission_cents, expected_commission);
+    assert_eq!(
+        world.profile(&alice).expect("profile").balances.vault_cents,
+        balance_before + partner_topup - expected_commission
+    );
+    assert_eq!(
+        world.vault.house.treasury.fees_cents,
+        fees_before + expected_commission
+    );
+    assert!(partner_topup - expected_commission < give_value);
 }

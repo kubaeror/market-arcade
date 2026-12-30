@@ -234,8 +234,6 @@ impl World {
                         give_stacks: deal.give_stacks.clone(),
                         receive_instances: deal.receive_instances.clone(),
                         receive_stacks: deal.receive_stacks.clone(),
-                        give_pct_bps: Some(deal.give_pct_bps),
-                        receive_pct_bps: Some(deal.receive_pct_bps),
                         profile_topup_cents: deal.effective_profile_topup_cents(),
                         counterparty_topup_cents: deal.counterparty_topup_cents,
                         message: Some("agent accepts quiet counter".to_string()),
@@ -279,8 +277,6 @@ impl World {
                     give_stacks: deal.give_stacks.clone(),
                     receive_instances: deal.receive_instances.clone(),
                     receive_stacks: deal.receive_stacks.clone(),
-                    give_pct_bps: Some(deal.give_pct_bps),
-                    receive_pct_bps: Some(deal.receive_pct_bps),
                     profile_topup_cents: improved_topup,
                     counterparty_topup_cents: deal.counterparty_topup_cents,
                     message: Some("agent quiet counter".to_string()),
@@ -639,7 +635,17 @@ impl World {
             .instances
             .get(&instance_id)
             .map_or_else(String::new, |instance| instance.sku.clone());
-        let fee = self.certification_fee_cents(self.sku_fvm_cents(&sku));
+        let tier = self.evaluate_certification_tier(&instance_id).map_or(
+            crate::items::provenance::CertificateTier::Verified,
+            |(_, tier)| tier,
+        );
+        let fvm_cents = self.sku_fvm_cents(&sku);
+        let premium_base = self.certification_premium_base_cents(&sku, fvm_cents);
+        let fee = self.certification_fee_cents_for_premium_base(
+            fvm_cents,
+            premium_base,
+            self.certificate_premium_bps(tier),
+        );
         let remaining = self.bot_budget_remaining_fresh(&firm.id, now_ms);
         if fee > 0 && (remaining < fee || !self.bot_charge_budget(&firm.id, fee)) {
             return false;

@@ -166,7 +166,8 @@ impl MarketMakerVenueState {
 /// Public status summary for `/api/market-data/status` and accounting views.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MarketMakerVenueSummary {
-    /// `backed_enabled && large virtual-stock mode`.
+    /// Retired legacy backed MM flag; always `false` (the backed venue is
+    /// disabled in both curated and virtual-stock worlds).
     pub enabled: bool,
     /// Whether the venue was seeded in this world.
     pub seeded: bool,

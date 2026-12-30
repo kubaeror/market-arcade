@@ -49,7 +49,9 @@ pub use crafting_config::{
 };
 pub use provenance_config::ProvenanceConfig;
 pub use quests::{
-    ActMeta, CampaignMeta, ChapterMeta, ChoiceDef, ChoiceEffectDef, FlagDef, LootSpec,
+    ActMeta, CampaignMeta, ChapterMeta, ChoiceDef, ChoiceEffectDef, FlagDef,
+    GENERIC_LOOT_MAX_EXPECTED_TOTAL_FVM_CENTS, GENERIC_LOOT_MAX_UNIT_FVM_CENTS,
+    GENERIC_LOOT_MAX_WORST_CASE_TOTAL_FVM_CENTS, GENERIC_LOOT_MIN_UNIT_FVM_CENTS, LootSpec,
     ObjectiveDef, ObjectiveFilters, PathDef, Prerequisites, QuestDef, QuestsDoc, RewardDef,
     TrustPrerequisite,
 };

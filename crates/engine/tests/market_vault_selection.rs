@@ -423,6 +423,14 @@ fn vault_offers_expose_exact_summary_fields_u32_slots_and_selection_guards() {
             }
         });
     let buyer = funded_profile(&mut world, "Offer Buyer");
+    // Use a sub-$1 unique reference so the 300-unit fallback stays outside the
+    // price and rarity caps and exercises u32 offer slots above 255.
+    world
+        .market
+        .seeds
+        .get_mut(&unique_sku)
+        .expect("unique seed")
+        .seed_price_cents = 50;
     world
         .ensure_vault_house_supply(&unique_sku)
         .expect("materialize unique offers");

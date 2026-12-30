@@ -55,14 +55,7 @@ pub fn scaled_targets(
 /// accumulated event progress.
 #[must_use]
 pub const fn is_live_kind(kind: ObjectiveKind) -> bool {
-    matches!(
-        kind,
-        ObjectiveKind::NetWorth
-            | ObjectiveKind::HoldFloatPercent
-            | ObjectiveKind::ContactTrust
-            | ObjectiveKind::AcquireItem
-            | ObjectiveKind::LeagueJoin
-    )
+    kind.is_live_state()
 }
 
 /// Evaluates a live objective from current world state.

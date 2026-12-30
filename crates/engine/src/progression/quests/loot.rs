@@ -2,7 +2,10 @@
 
 use std::collections::BTreeSet;
 
-use domain::content::LootSpec;
+use domain::content::{
+    GENERIC_LOOT_MAX_UNIT_FVM_CENTS, GENERIC_LOOT_MAX_WORST_CASE_TOTAL_FVM_CENTS,
+    GENERIC_LOOT_MIN_UNIT_FVM_CENTS, LootSpec,
+};
 use domain::enums::{LockKind, TradePlatform};
 use domain::rng::StreamRng;
 
@@ -34,6 +37,37 @@ pub(super) fn cash_multiplier(world: &World, profile_id: &str) -> i64 {
         })
 }
 
+/// Maximum possible combined float + pattern attribute premium (bps) for a
+/// freshly minted non-stackable unique.
+fn max_unique_attribute_premium_bps(world: &World) -> i64 {
+    i64::try_from(
+        world
+            .rules
+            .crafting
+            .unique_pricing
+            .max_attribute_premium_bps(),
+    )
+    .unwrap_or(0)
+}
+
+/// Conservative unit-value bound for generic loot: stackables use FVM as-is;
+/// uniques include the maximum possible float/pattern attribute premium that
+/// is applied to `instance_value_cents` cost basis at mint time.
+fn generic_loot_unit_bound_cents(world: &World, sku: &str, stackable: bool) -> i64 {
+    let fvm = world.sku_fvm_cents(sku).max(1);
+    if stackable {
+        fvm
+    } else {
+        crate::vault::unique::apply_premium(fvm, max_unique_attribute_premium_bps(world))
+    }
+}
+
+/// Whether a catalog SKU is inside the bounded generic loot value band.
+fn generic_loot_value_in_band(world: &World, sku: &str, stackable: bool) -> bool {
+    let bound = generic_loot_unit_bound_cents(world, sku, stackable);
+    (GENERIC_LOOT_MIN_UNIT_FVM_CENTS..=GENERIC_LOOT_MAX_UNIT_FVM_CENTS).contains(&bound)
+}
+
 /// Resolves a loot spec to a concrete SKU deterministically.
 fn resolve_loot_sku(world: &World, spec: &LootSpec, rng: &mut StreamRng) -> Option<(String, bool)> {
     if let Some(sku) = spec.sku.as_deref() {
@@ -48,7 +82,11 @@ fn resolve_loot_sku(world: &World, spec: &LootSpec, rng: &mut StreamRng) -> Opti
             .catalog
             .skus
             .iter()
-            .filter(|(sku, meta)| meta.base_id == base_id && world.is_sku_tradable(sku))
+            .filter(|(sku, meta)| {
+                meta.base_id == base_id
+                    && world.is_sku_tradable(sku)
+                    && generic_loot_value_in_band(world, sku, meta.stackable)
+            })
             .map(|(sku, meta)| (sku, meta.stackable))
             .collect();
         candidates.sort_by(|a, b| a.0.cmp(b.0));
@@ -65,6 +103,7 @@ fn resolve_loot_sku(world: &World, spec: &LootSpec, rng: &mut StreamRng) -> Opti
         .iter()
         .filter(|(sku, meta)| {
             world.is_sku_tradable(sku)
+                && generic_loot_value_in_band(world, sku, meta.stackable)
                 && spec
                     .category
                     .as_deref()
@@ -107,6 +146,18 @@ pub fn mint_loot(
         WorldError::QuestNotAvailable("loot reward has no eligible catalog item".to_string())
     })?;
     let qty = spec.quantity.max(1);
+    if spec.sku.is_none() {
+        let unit_bound = generic_loot_unit_bound_cents(world, &sku, stackable);
+        let total_bound = unit_bound.saturating_mul(i64::try_from(qty).unwrap_or(i64::MAX));
+        if !(GENERIC_LOOT_MIN_UNIT_FVM_CENTS..=GENERIC_LOOT_MAX_UNIT_FVM_CENTS)
+            .contains(&unit_bound)
+            || total_bound > GENERIC_LOOT_MAX_WORST_CASE_TOTAL_FVM_CENTS
+        {
+            return Err(WorldError::QuestNotAvailable(format!(
+                "generic loot value bound exceeded for `{sku}`"
+            )));
+        }
+    }
     let unlock_at_ms = crate::items::containers::reward_lock_until_ms(world);
     let grant = if stackable {
         let unit_fvm = world.sku_fvm_cents(&sku).max(1);

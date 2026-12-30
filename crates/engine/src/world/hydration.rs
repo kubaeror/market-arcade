@@ -69,7 +69,7 @@ impl World {
         self.hydrate_legacy_market(catalog, &content.config)?;
         self.hydrate_progression(content);
         self.hydrate_world_content(content);
-        self.refresh_armory_offer_cache();
+        self.hydrate_armory_offer_cache();
         Ok(())
     }
 

@@ -10,7 +10,44 @@ use crate::vault::state::Promo;
 use super::types::MAX_PROMO_RECORDS;
 
 impl crate::world::World {
+    /// Maximum safe promo discount in bps for `sku`. Non-containers preserve
+    /// the full `1..9999` discount range; containers are bounded so a promo
+    /// sale price cannot fall below the current preview-consistent EV
+    /// house-edge acquisition floor (no promo opening loophole).
+    pub(crate) fn container_promo_max_discount_bps(&self, sku: &str) -> u64 {
+        const MAX_CONTAINER_DISCOUNT_BPS: u64 = 9_000;
+        let Some(floor_cents) = self.container_sale_floor_cents(sku) else {
+            return 9_999;
+        };
+        let reference = self.market_reference_price(sku).unwrap_or(1).max(1);
+        if floor_cents > reference {
+            return 0;
+        }
+        let sale_for_discount = |discount_bps: u64| {
+            let scale = 10_000i64.saturating_sub(i64::try_from(discount_bps).unwrap_or(0));
+            crate::vault::pricing::round_bps(reference, scale.max(1))
+        };
+        let mut low = 0_u64;
+        let mut high = MAX_CONTAINER_DISCOUNT_BPS;
+        while low < high {
+            let mid = low.saturating_add(high).saturating_add(1) / 2;
+            if sale_for_discount(mid) >= floor_cents {
+                low = mid;
+            } else {
+                high = mid.saturating_sub(1);
+            }
+        }
+        if low == 0 || sale_for_discount(low) >= reference {
+            return 0;
+        }
+        low
+    }
+
     /// Creates a promo (scheduled/config/clearance) after validation.
+    ///
+    /// Requires a non-finite SKU with both positive tracked stock and positive
+    /// purchasable stock (virtual baseline units count as purchasable; scarce
+    /// positive-stock SKUs such as Cobblestone containers remain promotable).
     ///
     /// # Errors
     ///
@@ -36,11 +73,32 @@ impl crate::world::World {
                 sku: sku.to_string(),
             });
         }
+        if self.vault_finite_supply(sku) || self.vault_stock_units(sku) == 0 {
+            return Err(WorldError::InvalidAmount(
+                "promo requires non-finite SKU with positive stock".to_string(),
+            ));
+        }
+        if self.vault_purchasable_stock_units(sku) == 0 {
+            return Err(WorldError::InvalidAmount(
+                "promo requires non-finite SKU with positive purchasable stock".to_string(),
+            ));
+        }
         if discount_bps == 0 || discount_bps >= 10_000 {
             return Err(WorldError::InvalidAmount(
                 "promo discount must be 1..9999 bps".to_string(),
             ));
         }
+        let max_discount_bps = self.container_promo_max_discount_bps(sku);
+        let discount_bps = if discount_bps > max_discount_bps {
+            if max_discount_bps == 0 {
+                return Err(WorldError::InvalidAmount(
+                    "container promo discount would breach the EV house-edge ceiling".to_string(),
+                ));
+            }
+            max_discount_bps
+        } else {
+            discount_bps
+        };
         if qty_limit == 0 || end_at_ms <= start_at_ms {
             return Err(WorldError::InvalidAmount(
                 "promo quantity and time window must be positive".to_string(),
@@ -159,13 +217,26 @@ impl crate::world::World {
         let candidate = candidates
             .iter()
             .filter(|candidate| {
-                self.vault_promo_cooldown_elapsed(
+                if !self.vault_promo_cooldown_elapsed(
                     self.vault
                         .skus
                         .get(&candidate.sku)
                         .and_then(|state| state.last_promo_at_ms),
                     now,
-                )
+                ) {
+                    return false;
+                }
+                if self.vault_finite_or_scarce_supply(&candidate.sku)
+                    || self.vault_purchasable_stock_units(&candidate.sku) == 0
+                {
+                    return false;
+                }
+                if self.catalog.container_by_sku(&candidate.sku).is_some()
+                    && self.container_promo_max_discount_bps(&candidate.sku) == 0
+                {
+                    return false;
+                }
+                true
             })
             .max_by(|a, b| {
                 let wa = self.vault_promo_regime_weight_bps(a, &sim_regime);
@@ -203,14 +274,31 @@ impl crate::world::World {
         ))
         .unwrap_or(qty_limit)
         .clamp(min_qty, max_qty);
+        let purchasable = self.vault_purchasable_stock_units(&candidate.sku);
+        debug_assert!(
+            purchasable > 0,
+            "clearance candidate filter requires purchasable stock"
+        );
+        qty_limit = qty_limit.min(purchasable).max(1);
+        let requested_discount = u64::try_from(regime_discount)
+            .unwrap_or(self.rules.promos.min_discount_bps)
+            .max(self.rules.promos.min_discount_bps)
+            .min(9_000);
+        let discount_bps = if self.catalog.container_by_sku(&candidate.sku).is_some() {
+            let max_discount = self.container_promo_max_discount_bps(&candidate.sku);
+            debug_assert!(
+                max_discount > 0,
+                "clearance candidate filter requires a safe container promo discount"
+            );
+            requested_discount.min(max_discount)
+        } else {
+            requested_discount
+        };
         let promo = Promo {
             id: format!("promo_{serial:08}"),
             kind: "clearance".to_string(),
             sku: candidate.sku.clone(),
-            discount_bps: u64::try_from(regime_discount)
-                .unwrap_or(self.rules.promos.min_discount_bps)
-                .max(self.rules.promos.min_discount_bps)
-                .min(9_000),
+            discount_bps,
             qty_limit,
             qty_sold: 0,
             start_at_ms: now,

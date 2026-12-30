@@ -22,7 +22,7 @@ use engine::progression::quests::eval;
 use engine::progression::quests::rewards;
 use engine::progression::state::QuestStatus;
 use engine::progression::time::{day_index, rotation_index, week_index};
-use engine::world::{World, initialize_new_world};
+use engine::world::{World, initialize_new_world, initialize_new_world_with_pricebook};
 
 fn new_world_at(now_ms: i64) -> World {
     let data_dir = common::curated_data_dir();
@@ -33,6 +33,25 @@ fn new_world_at(now_ms: i64) -> World {
 
 fn new_world() -> World {
     new_world_at(T0)
+}
+
+fn full_pricebook_world_at(now_ms: i64) -> World {
+    let data_dir = common::repository_data_dir();
+    let (catalog, content) = common::load_catalog_and_content(&data_dir);
+    let pricebook_text =
+        std::fs::read_to_string(data_dir.join("pricebook.json")).expect("read pricebook.json");
+    let book = domain::pricebook::parse_pricebook(&pricebook_text).expect("pricebook parses");
+    let sha = "b".repeat(64);
+    initialize_new_world_with_pricebook(
+        &catalog,
+        &content,
+        &content.config,
+        730,
+        now_ms,
+        Some((&book, &sha)),
+    )
+    .expect("full pricebook world")
+    .0
 }
 
 fn profile(world: &mut World, name: &str) -> String {
@@ -1122,6 +1141,195 @@ fn legacy_contracts_unlock_after_path_capstone_claim() {
 }
 
 #[test]
+fn repeatable_legacy_quests_require_event_progress_and_live_ones_are_one_time() {
+    let mut world = new_world();
+    let alice = profile(&mut world, "Alice");
+    let live_legacy = ["legacy_3", "legacy_6", "legacy_8", "legacy_9", "legacy_10"];
+
+    // Audit every repeatable quest: only event-accumulated objectives allowed.
+    let repeatable_ids: Vec<String> = world
+        .progression
+        .content
+        .quests
+        .values()
+        .filter(|quest| quest.repeatable)
+        .map(|quest| quest.id.clone())
+        .collect();
+    assert!(!repeatable_ids.is_empty());
+    for quest_id in &repeatable_ids {
+        let quest = world
+            .progression
+            .content
+            .quests
+            .get(quest_id)
+            .expect("repeatable quest");
+        assert_eq!(quest.category, "legacy");
+        for objective in quest
+            .objectives
+            .iter()
+            .chain(quest.optional_objectives.iter())
+        {
+            let kind = ObjectiveKind::parse(&objective.kind).expect("objective kind");
+            assert!(
+                !kind.is_live_state(),
+                "repeatable quest {quest_id} has live-state objective {}",
+                objective.kind
+            );
+        }
+    }
+    for quest_id in live_legacy {
+        let quest = world
+            .progression
+            .content
+            .quests
+            .get(quest_id)
+            .expect("legacy quest");
+        assert!(
+            !quest.repeatable,
+            "live-state legacy quest {quest_id} must be one-time"
+        );
+    }
+
+    world
+        .ensure_progression_mut(&alice)
+        .expect("progression")
+        .legacy_unlocked = true;
+
+    // Real live-objective completion: legacy_3 (own three Covert skins).
+    world
+        .accept_quest(&alice, "legacy_3", T0)
+        .expect("accept legacy_3");
+    let ancient_sku = world
+        .catalog
+        .skus
+        .iter()
+        .find(|(sku, meta)| meta.rarity == "rarity_ancient_weapon" && world.is_sku_tradable(sku))
+        .map(|(sku, _)| sku.clone())
+        .expect("ancient weapon sku");
+    let ancient_meta = world
+        .catalog
+        .sku(&ancient_sku)
+        .cloned()
+        .expect("ancient meta");
+    for index in 0..3_i64 {
+        world
+            .mint_instance(
+                &alice,
+                &ancient_sku,
+                100_000 + index * 1_000,
+                ancient_meta.wear.clone(),
+                ancient_meta.edition.clone(),
+                100,
+                "test",
+                None,
+                None,
+            )
+            .expect("mint ancient");
+    }
+    let live_view = world.quest_view(&alice, "legacy_3").expect("legacy_3 view");
+    assert!(
+        live_view
+            .objectives
+            .iter()
+            .all(|objective| objective.completed)
+    );
+    let claim = world
+        .claim_quest(&alice, "legacy_3", T0)
+        .expect("claim legacy_3 completes via live refresh");
+    assert_eq!(claim.quest.status, "claimed");
+    let balance_after = {
+        let balances = world.profile(&alice).expect("profile").balances;
+        balances.market_cents + balances.vault_cents
+    };
+    let xp_after = world.player_progression(&alice).map_or(0, |state| state.xp);
+    assert!(
+        world.accept_quest(&alice, "legacy_3", T0).is_err(),
+        "claimed one-time legacy_3 must reject re-accept"
+    );
+    assert!(
+        world.claim_quest(&alice, "legacy_3", T0).is_err(),
+        "claimed one-time legacy_3 must reject second claim"
+    );
+    let balances_after_retry = {
+        let balances = world.profile(&alice).expect("profile").balances;
+        balances.market_cents + balances.vault_cents
+    };
+    assert_eq!(balances_after_retry, balance_after);
+    assert_eq!(
+        world.player_progression(&alice).map_or(0, |state| state.xp),
+        xp_after
+    );
+
+    // Every other live-state legacy quest shares the one-time lock.
+    for quest_id in ["legacy_6", "legacy_8", "legacy_9", "legacy_10"] {
+        world
+            .accept_quest(&alice, quest_id, T0)
+            .expect("accept live legacy");
+        {
+            let state = world.ensure_progression_mut(&alice).expect("progression");
+            state.quests.get_mut(quest_id).expect("record").status = QuestStatus::Completed;
+        }
+        let before_balance = {
+            let balances = world.profile(&alice).expect("profile").balances;
+            balances.market_cents + balances.vault_cents
+        };
+        let before_xp = world.player_progression(&alice).map_or(0, |state| state.xp);
+        world
+            .claim_quest(&alice, quest_id, T0)
+            .expect("first claim");
+        let after_balance = {
+            let balances = world.profile(&alice).expect("profile").balances;
+            balances.market_cents + balances.vault_cents
+        };
+        let after_xp = world.player_progression(&alice).map_or(0, |state| state.xp);
+        assert!(after_balance > before_balance || after_xp > before_xp);
+        assert!(world.accept_quest(&alice, quest_id, T0).is_err());
+        assert!(world.claim_quest(&alice, quest_id, T0).is_err());
+        let retry_balance = {
+            let balances = world.profile(&alice).expect("profile").balances;
+            balances.market_cents + balances.vault_cents
+        };
+        assert_eq!(retry_balance, after_balance);
+        assert_eq!(
+            world.player_progression(&alice).map_or(0, |state| state.xp),
+            after_xp
+        );
+    }
+
+    // Event-accumulated repeatable legacy_1 still re-arms with fresh progress.
+    world
+        .accept_quest(&alice, "legacy_1", T0)
+        .expect("accept legacy_1");
+    let mut profit = ProgressEvent::new(ObjectiveKind::RealizedProfit, 1);
+    profit.realized_cents = 50_000;
+    profit.value_cents = 50_000;
+    profit.source = Some("market".to_string());
+    world.record_progress_event(&alice, profit.clone());
+    assert_eq!(
+        world
+            .quest_view(&alice, "legacy_1")
+            .expect("legacy_1 view")
+            .status,
+        "completed"
+    );
+    world
+        .claim_quest(&alice, "legacy_1", T0)
+        .expect("claim legacy_1");
+    let second = world
+        .accept_quest(&alice, "legacy_1", T0)
+        .expect("repeatable legacy_1 re-accept");
+    assert_eq!(second.status, "active");
+    assert_eq!(
+        world
+            .quest_view(&alice, "legacy_1")
+            .expect("legacy_1 reset view")
+            .status,
+        "active",
+        "re-accepted repeatable quest must require new profit progress"
+    );
+}
+
+#[test]
 fn reward_loot_minting_is_deterministic_with_reward_lock() {
     let mut world = new_world();
     let alice = profile(&mut world, "Alice");
@@ -1146,6 +1354,12 @@ fn reward_loot_minting_is_deterministic_with_reward_lock() {
     .expect("loot");
     assert_eq!(first.qty, 2);
     assert!(first.cost_basis_cents > 0);
+    assert!(first.cost_basis_cents <= domain::content::GENERIC_LOOT_MAX_WORST_CASE_TOTAL_FVM_CENTS);
+    assert!(
+        (domain::content::GENERIC_LOOT_MIN_UNIT_FVM_CENTS
+            ..=domain::content::GENERIC_LOOT_MAX_UNIT_FVM_CENTS)
+            .contains(&world.sku_fvm_cents(&first.sku))
+    );
     assert_eq!(first.unlock_at_ms, T0 + 21_600_000);
     // Repeating with same seed and salt mints the same SKU.
     let second = rewards::mint_loot(
@@ -1185,7 +1399,234 @@ fn reward_loot_minting_is_deterministic_with_reward_lock() {
     assert_eq!(stack.unlock_at_ms, Some(T0 + 21_600_000));
     assert_eq!(stack.lock_kind, Some(LockKind::Reward));
     assert_eq!(stack.lock_scope, LockScope::Market);
+
+    // Generic unique loot includes the maximum float/pattern premium in its
+    // unit bound and still stays inside the bounded cost-basis caps.
+    let unique_spec = domain::content::LootSpec {
+        base_id: Some("skin-f09be63883f9".to_string()),
+        quantity: 1,
+        ..Default::default()
+    };
+    let unique_grant = rewards::mint_loot(
+        &mut world,
+        &alice,
+        &unique_spec,
+        "unique_loot",
+        9,
+        "quest_reward",
+        T0,
+    )
+    .expect("unique generic loot");
+    let base_fvm = world.sku_fvm_cents(&unique_grant.sku);
+    let max_premium_bps = i64::try_from(
+        world
+            .rules
+            .crafting
+            .unique_pricing
+            .max_attribute_premium_bps(),
+    )
+    .expect("premium bps");
+    let bound_cents = engine::vault::unique::apply_premium(base_fvm, max_premium_bps);
+    assert!(unique_grant.cost_basis_cents >= base_fvm);
+    assert!(
+        unique_grant.cost_basis_cents <= bound_cents,
+        "unique loot basis {} exceeds premium-aware bound {bound_cents}",
+        unique_grant.cost_basis_cents
+    );
+    assert!(unique_grant.cost_basis_cents <= domain::content::GENERIC_LOOT_MAX_UNIT_FVM_CENTS);
+    let over_cap_unique = domain::content::LootSpec {
+        base_id: Some("skin-e30d23329629".to_string()),
+        quantity: 1,
+        ..Default::default()
+    };
+    assert!(
+        rewards::mint_loot(
+            &mut world,
+            &alice,
+            &over_cap_unique,
+            "unique_loot",
+            10,
+            "quest_reward",
+            T0,
+        )
+        .is_err(),
+        "unique base whose premium-adjusted bound exceeds 500c must be rejected"
+    );
     let _ = (Wallet::Market, T0);
+}
+
+#[test]
+fn generic_quest_loot_respects_bounded_value_band_ev_and_determinism() {
+    let mut world = full_pricebook_world_at(T0);
+    let alice = profile(&mut world, "Alice");
+    let spec = domain::content::LootSpec {
+        category: Some("stickers".to_string()),
+        rarity: Some("rarity_rare".to_string()),
+        base_id: None,
+        sku: None,
+        loot_name: None,
+        quantity: 2,
+        note: None,
+    };
+    let mut band_values: Vec<i64> = Vec::new();
+    let mut high_outliers = 0usize;
+    for (sku, meta) in &world.catalog.skus {
+        if meta.category != "stickers"
+            || meta.rarity != "rarity_rare"
+            || !world.is_sku_tradable(sku)
+        {
+            continue;
+        }
+        let fvm = world.sku_fvm_cents(sku);
+        if fvm > domain::content::GENERIC_LOOT_MAX_UNIT_FVM_CENTS {
+            high_outliers += 1;
+        }
+        if (domain::content::GENERIC_LOOT_MIN_UNIT_FVM_CENTS
+            ..=domain::content::GENERIC_LOOT_MAX_UNIT_FVM_CENTS)
+            .contains(&fvm)
+        {
+            band_values.push(fvm);
+        }
+    }
+    assert!(
+        high_outliers > 0,
+        "full rare sticker pool must contain high-value outliers excluded by the band"
+    );
+    assert!(!band_values.is_empty());
+    let sum: i128 = band_values.iter().map(|value| i128::from(*value)).sum();
+    let count = i128::try_from(band_values.len()).expect("count");
+    assert!(
+        sum.saturating_mul(2)
+            <= i128::from(domain::content::GENERIC_LOOT_MAX_EXPECTED_TOTAL_FVM_CENTS)
+                .saturating_mul(count),
+        "bounded pool expected total must stay under the configured EV cap"
+    );
+
+    let first = rewards::mint_loot(
+        &mut world,
+        &alice,
+        &spec,
+        "loot_bounds",
+        42,
+        "quest_reward",
+        T0,
+    )
+    .expect("first loot");
+    let second = rewards::mint_loot(
+        &mut world,
+        &alice,
+        &spec,
+        "loot_bounds",
+        42,
+        "quest_reward",
+        T0,
+    )
+    .expect("repeat loot");
+    assert_eq!(first.sku, second.sku, "same salt must resolve identically");
+
+    let mut seen = std::collections::BTreeSet::new();
+    for salt in 1..=64_u64 {
+        let grant = rewards::mint_loot(
+            &mut world,
+            &alice,
+            &spec,
+            "loot_bounds",
+            salt,
+            "quest_reward",
+            T0,
+        )
+        .expect("loot");
+        assert_eq!(grant.qty, 2);
+        let unit_fvm = world.sku_fvm_cents(&grant.sku);
+        assert!(
+            (domain::content::GENERIC_LOOT_MIN_UNIT_FVM_CENTS
+                ..=domain::content::GENERIC_LOOT_MAX_UNIT_FVM_CENTS)
+                .contains(&unit_fvm),
+            "loot SKU {} unit FVM {unit_fvm} outside bounded band",
+            grant.sku
+        );
+        assert_eq!(grant.cost_basis_cents, unit_fvm * 2);
+        assert!(
+            grant.cost_basis_cents <= domain::content::GENERIC_LOOT_MAX_WORST_CASE_TOTAL_FVM_CENTS
+        );
+        seen.insert(grant.sku);
+    }
+    assert!(
+        seen.len() > 8,
+        "deterministic sampling should span multiple bounded SKUs"
+    );
+}
+
+#[test]
+fn generic_loot_mint_rejects_quantity_total_above_worst_case_cap() {
+    let mut world = new_world();
+    let alice = profile(&mut world, "QuantityLoot");
+    // Pick a stackable base whose every tradable SKU is individually inside
+    // the generic band (>333c and <=500c) so quantity 3 exceeds the 1,000c
+    // worst-case total even after deterministic resolution.
+    let base_id = world
+        .catalog
+        .skus
+        .iter()
+        .find_map(|(sku, meta)| {
+            if !meta.stackable || !world.is_sku_tradable(sku) {
+                return None;
+            }
+            let base = meta.base_id.clone();
+            let mut candidates = 0usize;
+            for (other_sku, other_meta) in &world.catalog.skus {
+                if other_meta.base_id != base || !world.is_sku_tradable(other_sku) {
+                    continue;
+                }
+                let fvm = world.sku_fvm_cents(other_sku);
+                if !other_meta.stackable || !(334..=500).contains(&fvm) {
+                    return None;
+                }
+                candidates += 1;
+            }
+            (candidates > 0).then_some(base)
+        })
+        .expect("curated catalog has a stackable base in the 334..=500c band");
+    let spec = domain::content::LootSpec {
+        base_id: Some(base_id.clone()),
+        quantity: 3,
+        ..Default::default()
+    };
+    match rewards::mint_loot(
+        &mut world,
+        &alice,
+        &spec,
+        "generic_total_cap",
+        1,
+        "quest_reward",
+        T0,
+    ) {
+        Err(WorldError::QuestNotAvailable(message)) => {
+            assert!(
+                message.contains("generic loot value bound exceeded"),
+                "unexpected rejection message: {message}"
+            );
+        }
+        other => panic!("quantity-driven generic loot above total cap must fail: {other:?}"),
+    }
+    // Same base at quantity 2 (<= 1,000c with >333c units? 2*500 = 1000);
+    // choose a unit <=500 so quantity 2 passes the total cap and mints.
+    let ok_spec = domain::content::LootSpec {
+        base_id: Some(base_id),
+        quantity: 2,
+        ..Default::default()
+    };
+    let grant = rewards::mint_loot(
+        &mut world,
+        &alice,
+        &ok_spec,
+        "generic_total_cap",
+        1,
+        "quest_reward",
+        T0,
+    )
+    .expect("quantity 2 within worst-case cap");
+    assert!(grant.cost_basis_cents <= domain::content::GENERIC_LOOT_MAX_WORST_CASE_TOTAL_FVM_CENTS);
 }
 
 fn real_market_trade(world: &mut World, buyer: &str, now: i64) -> String {
@@ -1351,6 +1792,9 @@ fn armory_and_liquidation_sourced_profit_cover_all_source_filtered_objectives() 
         .create_profile("Alice", Difficulty::Casual, None, now)
         .expect("profile")
         .id;
+    // `legacy_4` now requires $50 realized Armory-sourced profit, achievable
+    // within the capped per-profile Armory value budget
+    // (FVM * profile_limit <= $100).
     let armory_quests = ["camp_9_4", "path_signal_15_2", "hana_sato_m4", "legacy_4"];
     let liquidation_quests = [
         "camp_11_3",
@@ -1368,71 +1812,70 @@ fn armory_and_liquidation_sourced_profit_cover_all_source_filtered_objectives() 
         .expect("state")
         .active_path = Some("signal".to_string());
 
-    // Real Armory flow: buy passes, earn XP, redeem the rotation offer, wait
-    // out reward locks, boost prices and sell. Realized profit objectives
-    // accumulate across sales, so redeem multiple copies before raising the
-    // reference to the collar while all receive the original basis.
+    // Real Armory flow: buy passes, earn XP, redeem a stackable rotation offer
+    // up to its profile limit, wait out reward locks, boost prices and sell the
+    // whole stack in one armory-sourced sale. The capped armory sale completes
+    // legacy_4 through normal capped mechanics.
     for _ in 0..3 {
         armory::buy_armory_pass(&mut world, &alice, now).expect("pass");
     }
     armory::earn_profile_xp(&mut world, &alice, "quest", 5_000, now);
+    armory::grant_armory_credits(&mut world, &alice, 5_000, "test", now);
     let rotation = armory::current_rotation_index(&world);
     let offer = armory::armory_offers(&world, rotation)
         .into_iter()
-        .max_by_key(|offer| world.sku_fvm_cents(&offer.sku))
-        .expect("offer");
-    let redemptions: Vec<_> = (0..3)
-        .map(|_| armory::redeem_armory_offer(&mut world, &alice, &offer.id, now).expect("redeem"))
-        .collect();
+        .filter(|offer| offer.stackable)
+        .max_by_key(|offer| {
+            world.sku_fvm_cents(&offer.sku) * i64::try_from(offer.profile_limit).unwrap_or(1)
+        })
+        .expect("stackable offer");
+    let copies = offer.profile_limit.max(1);
+    let first_redemption =
+        armory::redeem_armory_offer(&mut world, &alice, &offer.id, now).expect("redeem first copy");
+    for _ in 1..copies {
+        armory::redeem_armory_offer(&mut world, &alice, &offer.id, now).expect("redeem copy");
+    }
+    let stack_id = first_redemption
+        .redemption
+        .stack_id
+        .clone()
+        .expect("stackable armory reward");
     // Wait out the 6h armory reward locks (72 ticks) before selling.
     world.advance_ticks(80);
     now = world.world_time_ms;
-    let mut armory_profit = 0i64;
-    for redeemed in redemptions {
-        let request = if let Some(instance_id) = redeemed.redemption.instance_id.as_deref() {
-            let instance = world
-                .inventory
-                .instances
-                .get(instance_id)
-                .cloned()
-                .expect("instance");
-            assert_eq!(instance.effective_origin_source(), "armory");
-            engine::vault::BuybackRequest {
-                items: vec![engine::vault::BuybackLineRequest {
-                    instance_id: Some(instance.id.clone()),
-                    sku: None,
-                    qty: Some(1),
-                    stack_id: None,
-                }],
-            }
-        } else {
-            let stack = world
-                .inventory
-                .stacks
-                .get(redeemed.redemption.stack_id.as_deref().expect("stack"))
-                .cloned()
-                .expect("stack");
-            assert_eq!(stack.effective_origin_source(), "armory");
-            engine::vault::BuybackRequest {
-                items: vec![engine::vault::BuybackLineRequest {
-                    instance_id: None,
-                    sku: Some(stack.sku.clone()),
-                    qty: Some(stack.qty),
-                    stack_id: None,
-                }],
-            }
-        };
-        let cost_basis = redeemed.cost_basis_cents;
-        let remaining = 25_000i64.saturating_sub(armory_profit).max(1);
-        boost_until_profit(&mut world, &alice, &request, cost_basis, remaining, 25);
-        let sale = world
-            .execute_buyback(&alice, &request, now)
-            .expect("armory buyback");
-        let realized = sale.total_cents.saturating_sub(cost_basis);
-        assert!(realized > 0, "armory sale must realize positive profit");
-        armory_profit = armory_profit.saturating_add(realized);
-    }
-    assert!(armory_profit >= 25_000);
+    let stack = world
+        .inventory
+        .stacks
+        .get(&stack_id)
+        .cloned()
+        .expect("armory stack");
+    assert_eq!(
+        stack.qty, copies,
+        "repeated redemptions merge into one stack"
+    );
+    assert_eq!(stack.effective_origin_source(), "armory");
+    let cost_basis = stack.cost_basis_total_cents;
+    let request = engine::vault::BuybackRequest {
+        items: vec![engine::vault::BuybackLineRequest {
+            instance_id: None,
+            sku: Some(stack.sku.clone()),
+            qty: Some(stack.qty),
+            stack_id: None,
+        }],
+    };
+    boost_until_profit(&mut world, &alice, &request, cost_basis, 5_000, 25);
+    let sale = world
+        .execute_buyback(&alice, &request, now)
+        .expect("armory buyback");
+    let armory_profit = sale.total_cents.saturating_sub(cost_basis);
+    assert!(
+        armory_profit >= 5_000,
+        "armory stack sale profit {armory_profit}"
+    );
+    assert!(
+        armory_profit < 20_000,
+        "capped armory stack sale must stay bounded under the per-profile cap"
+    );
     for quest_id in armory_quests {
         let view = world.quest_view(&alice, quest_id).expect("view");
         assert_eq!(
@@ -2490,71 +2933,77 @@ fn real_engine_campaign_chapters_one_through_eleven() {
     engine::progression::quests::ensure_auto_quests(&mut world, &alice, now);
 
     // Chapter 9: real Armory pass/XP/redemption and armory-sourced profit.
-    for _ in 0..2 {
+    // Five passes (the max active) fund multiple copies of one stackable offer
+    // within its per-profile limit; the merged stack is boosted and sold once
+    // so realized profit clears the $20 objective.
+    for _ in 0..5 {
         armory::buy_armory_pass(&mut world, &alice, now).expect("armory pass");
     }
     armory::earn_profile_xp(&mut world, &alice, "quest", 5_000, now);
     let rotation = armory::current_rotation_index(&world);
     let offer = armory::armory_offers(&world, rotation)
         .into_iter()
-        .filter(|offer| offer.cost_credits <= 80)
+        .filter(|offer| offer.stackable && offer.cost_credits <= 40)
         .max_by_key(|offer| world.sku_fvm_cents(&offer.sku))
-        .expect("affordable armory offer");
-    let redeemed =
-        armory::redeem_armory_offer(&mut world, &alice, &offer.id, now).expect("armory redeem");
+        .expect("affordable stackable armory offer");
+    let credits = world.armory_credits_for(&alice);
+    let copies = u64::try_from(credits)
+        .unwrap_or(0)
+        .checked_div(offer.cost_credits.max(1))
+        .unwrap_or(0)
+        .clamp(1, offer.profile_limit.max(1));
+    assert!(
+        copies >= 6,
+        "amortized chapter fixture needs enough armory copies: {copies} (credits {credits}, cost {}, limit {})",
+        offer.cost_credits,
+        offer.profile_limit
+    );
+    let mut redeemed = None;
+    for _ in 0..copies {
+        redeemed = Some(
+            armory::redeem_armory_offer(&mut world, &alice, &offer.id, now).expect("armory redeem"),
+        );
+    }
+    let redeemed = redeemed.expect("armory redemptions");
     world.advance_ticks(80);
     now = world.world_time_ms;
-    let armory_request = if let Some(instance_id) = redeemed.redemption.instance_id.as_deref() {
-        let instance = world
-            .inventory
-            .instances
-            .get(instance_id)
-            .cloned()
-            .expect("armory instance");
-        assert_eq!(instance.effective_origin_source(), "armory");
-        engine::vault::BuybackRequest {
-            items: vec![engine::vault::BuybackLineRequest {
-                instance_id: Some(instance.id),
-                sku: None,
-                qty: Some(1),
-                stack_id: None,
-            }],
-        }
-    } else {
-        let stack = world
-            .inventory
-            .stacks
-            .get(
-                redeemed
-                    .redemption
-                    .stack_id
-                    .as_deref()
-                    .expect("armory stack"),
-            )
-            .cloned()
-            .expect("armory stack");
-        assert_eq!(stack.effective_origin_source(), "armory");
-        engine::vault::BuybackRequest {
-            items: vec![engine::vault::BuybackLineRequest {
-                instance_id: None,
-                sku: Some(stack.sku.clone()),
-                qty: Some(stack.qty),
-                stack_id: None,
-            }],
-        }
-    };
-    boost_until_profit(
-        &mut world,
-        &alice,
-        &armory_request,
-        redeemed.cost_basis_cents,
-        2_000,
-        60,
+    let stack = world
+        .inventory
+        .stacks
+        .get(
+            redeemed
+                .redemption
+                .stack_id
+                .as_deref()
+                .expect("armory stack"),
+        )
+        .cloned()
+        .expect("armory stack");
+    assert_eq!(
+        stack.qty, copies,
+        "repeated redemptions merge into one stack"
     );
+    assert_eq!(stack.effective_origin_source(), "armory");
+    let armory_basis = stack.cost_basis_total_cents;
+    let armory_request = engine::vault::BuybackRequest {
+        items: vec![engine::vault::BuybackLineRequest {
+            instance_id: None,
+            sku: Some(stack.sku.clone()),
+            qty: Some(stack.qty),
+            stack_id: None,
+        }],
+    };
+    boost_until_profit(&mut world, &alice, &armory_request, armory_basis, 2_000, 60);
     let armory_sale = world
         .preview_buyback(&alice, &armory_request)
         .expect("armory buyback preview");
-    assert!(armory_sale.total_cents - redeemed.cost_basis_cents >= 2_000);
+    assert!(
+        armory_sale.total_cents - armory_basis >= 2_000,
+        "armory sale profit {} < 2000 (basis {}, sale {})",
+        armory_sale.total_cents - armory_basis,
+        armory_basis,
+        armory_sale.total_cents
+    );
     world
         .execute_buyback(&alice, &armory_request, now)
         .expect("armory buyback");

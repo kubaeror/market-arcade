@@ -59,6 +59,16 @@ pub(super) fn validate_quest_structure(quest: &Quest) -> Result<()> {
         .chain(quest.optional_objectives.iter())
     {
         validate_objective(objective, &quest.id)?;
+        if quest.repeatable
+            && domain::enums::ObjectiveKind::parse(&objective.kind)
+                .is_ok_and(domain::enums::ObjectiveKind::is_live_state)
+        {
+            bail!(
+                "quest `{}` is repeatable but uses live-state objective `{}`; make it one-time or use event-accumulated progress",
+                quest.id,
+                objective.kind
+            );
+        }
     }
     check_choices(quest)?;
     check_questline_milestone(quest)?;

@@ -349,6 +349,20 @@ fn world_error_extras_preserve_keys_and_values() {
         &[("offer", json!("offer-2")), ("max", json!(1))],
     );
     assert_world_mapping(
+        WorldError::ArmoryOfferValueLimit {
+            offer: "offer-3".to_string(),
+            fvm_cents: 900,
+            max_fvm_cents: 800,
+        },
+        StatusCode::CONFLICT,
+        "armory_offer_value_limit",
+        &[
+            ("offer", json!("offer-3")),
+            ("fvm_cents", json!(900)),
+            ("max_fvm_cents", json!(800)),
+        ],
+    );
+    assert_world_mapping(
         WorldError::AlreadyCertified {
             instance_id: "item-1".to_string(),
         },

@@ -101,6 +101,22 @@ fn check_instance_availability(
     Ok(())
 }
 
+/// Exchange commission base: total value the partner gives, consisting of
+/// partner-given items plus any partner cash top-up. Charging the same
+/// `exchange_commission_bps` on both legs closes the fee-free item→cash exit
+/// (including Vault-vs-partner-cash arbitrage) while staying symmetric with
+/// cash-funded item purchases.
+pub(crate) fn exchange_commission_cents(
+    partner_gives_items_value_cents: i64,
+    partner_topup_cents: i64,
+    commission_bps: i64,
+) -> i64 {
+    let base = partner_gives_items_value_cents
+        .max(0)
+        .saturating_add(partner_topup_cents.max(0));
+    crate::valuation::mul_div_sat(base, commission_bps, 10_000).max(0)
+}
+
 fn partner_decision(
     model: super::state::PartnerModel,
     has_items: bool,
@@ -357,8 +373,11 @@ fn validate_and_quote_inner(
         .chain(receive_stack_values.iter())
         .fold(0i64, |acc, value| acc.saturating_add(*value));
     let commission_bps = world.exchange_commission_bps();
-    let commission_cents =
-        crate::valuation::mul_div_sat(partner_gives_value_cents, commission_bps, 10_000).max(0);
+    let commission_cents = exchange_commission_cents(
+        partner_gives_value_cents,
+        request.partner_topup_cents,
+        commission_bps,
+    );
     let has_items = !request.give_instances.is_empty()
         || !request.give_stacks.is_empty()
         || !request.receive_instances.is_empty()

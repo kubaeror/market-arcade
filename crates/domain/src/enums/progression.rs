@@ -152,6 +152,23 @@ impl ObjectiveKind {
                 value: value.to_string(),
             })
     }
+
+    /// Whether this objective kind is evaluated from live world state rather
+    /// than accumulated progress events.
+    ///
+    /// Repeatable quests must not use these kinds: accept/claim would reward
+    /// the same unchanged world state infinitely.
+    #[must_use]
+    pub const fn is_live_state(self) -> bool {
+        matches!(
+            self,
+            Self::NetWorth
+                | Self::HoldFloatPercent
+                | Self::ContactTrust
+                | Self::LeagueJoin
+                | Self::AcquireItem
+        )
+    }
 }
 
 /// Quest reward kinds.

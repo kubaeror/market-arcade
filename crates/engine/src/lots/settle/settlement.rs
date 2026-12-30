@@ -1,7 +1,7 @@
 //! Atomic live lot settlement: payment, commission, item transfers, tape
 //! prints, allocation rows and settlement record update.
 
-use domain::enums::{LockKind, TradePlatform, Wallet};
+use domain::enums::{LockKind, LockScope, TradePlatform, Wallet};
 
 use super::super::state::{Lot, LotAllocation, LotBidStatus, LotKind, LotSettlement, LotStatus};
 use super::types::LotPayment;
@@ -126,6 +126,15 @@ impl crate::world::World {
             .collect();
         let allocations = allocate_proportional(hammer_cents, &weights);
         let unlock_at_ms = self.purchase_unlock_at_ms();
+        // Liquidation lots are often struck below conservative Vault
+        // buyback / Exchange cash-out values, so their buyers receive a
+        // Both-scope purchase lock: no instant Market or NonMarket resale
+        // arbitrage until the standard purchase lock expires.
+        let acquisition_lock_scope = if lot.kind == LotKind::Liquidation {
+            LockScope::Both
+        } else {
+            TradePlatform::NonMarket.acquisition_lock_scope()
+        };
         let venue = lot.kind.venue();
         let source = lot.kind.source_label().to_string();
         let mut tape_ids = Vec::new();
@@ -200,7 +209,7 @@ impl crate::world::World {
                     instance.apply_trade_lock(
                         Some(unlock_at_ms),
                         Some(LockKind::Purchase),
-                        TradePlatform::NonMarket.acquisition_lock_scope(),
+                        acquisition_lock_scope,
                     );
                     instance.cost_basis_cents = price;
                     instance.source.clone_from(&source);
@@ -259,7 +268,7 @@ impl crate::world::World {
                         origin_source: origin.to_string(),
                         unlock_at_ms: Some(unlock_at_ms),
                         lock_kind: Some(LockKind::Purchase),
-                        lock_scope: TradePlatform::NonMarket.acquisition_lock_scope(),
+                        lock_scope: acquisition_lock_scope,
                         acquired_at_ms: Some(self.world_time_ms),
                         promo_purchase: item.promo_purchase,
                         ..crate::inventory::StackMintSpec::default()

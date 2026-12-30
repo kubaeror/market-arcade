@@ -140,16 +140,21 @@ fn default_indicative_book_is_balanced_deterministic_and_immutable() {
     assert_eq!(book.mid_cents, 1_287);
     assert_eq!(book.spread_bps, 290);
     assert_balanced(&book.levels, 3);
-    // Default fallback liquidity baseline is 14 units with weights
-    // [10000, 6000, 3500] bps.
-    assert_eq!(book.levels[0].qty, 14);
+    // Fallback uses the shared effective baseline (unique fallback range
+    // 1..=6, price/rarity capped) with weights [10000, 6000, 3500] bps.
+    let fallback_qty = world
+        .vault_virtual_base_stock_for(REDLINE)
+        .expect("curated fallback baseline");
+    assert_eq!(fallback_qty, 3);
+    assert_eq!(book.levels[0].qty, fallback_qty);
+    let fallback_qty_i64 = i64::try_from(fallback_qty).expect("baseline fits i64");
     assert_eq!(
         book.levels[1].qty,
-        u64::try_from(mul_div_sat(14, 6_000, 10_000).max(1)).unwrap_or(1)
+        u64::try_from(mul_div_sat(fallback_qty_i64, 6_000, 10_000).max(1)).unwrap_or(1)
     );
     assert_eq!(
         book.levels[2].qty,
-        u64::try_from(mul_div_sat(14, 3_500, 10_000).max(1)).unwrap_or(1)
+        u64::try_from(mul_div_sat(fallback_qty_i64, 3_500, 10_000).max(1)).unwrap_or(1)
     );
     assert_eq!(world.revision, revision_before);
     assert_eq!(
@@ -240,6 +245,13 @@ fn disabled_config_returns_none_and_unknown_sku_is_invalid() {
 fn supply_tiers_drive_spread_qty_inventory_skew_and_labels() {
     let mut world = curated_world();
     world.rules.market_maker.inventory_skew_max_bps = 30;
+    let redline_meta = world.catalog.sku(REDLINE).expect("redline meta").clone();
+    let redline_price = world
+        .market
+        .seed(REDLINE)
+        .expect("redline seed")
+        .seed_price_cents;
+    let redline_rarity = world.catalog.sku_rarity_tier(&redline_meta);
     for tier in SupplyTier::ALL {
         world.market.supply_tiers.insert(REDLINE.to_string(), tier);
         let book = world
@@ -256,10 +268,18 @@ fn supply_tiers_drive_spread_qty_inventory_skew_and_labels() {
         assert_eq!(book.supply_tier.as_deref(), Some(tier.label()));
         let expected_skew = mul_div_sat(30, 5_i64 - i64::from(tier.number()).saturating_mul(2), 5);
         assert_eq!(book.mid_cents, scale_bps(1_287, 10_000 + expected_skew));
+        let expected_qty = tier
+            .effective_base_units(
+                redline_meta.stackable,
+                &redline_meta.category,
+                redline_price,
+                redline_rarity,
+            )
+            .max(1);
         assert_eq!(
             book.levels[0].qty,
-            tier.base_units(false),
-            "unique baseline qty for tier {}",
+            expected_qty,
+            "effective unique baseline qty for tier {}",
             tier.number()
         );
         assert_balanced(&book.levels, 3);
@@ -269,14 +289,26 @@ fn supply_tiers_drive_spread_qty_inventory_skew_and_labels() {
         .market
         .supply_tiers
         .insert(BANANA.to_string(), SupplyTier::Abundant);
+    let banana_meta = world.catalog.sku(BANANA).expect("banana meta").clone();
+    let banana_price = world
+        .market
+        .seed(BANANA)
+        .expect("banana seed")
+        .seed_price_cents;
     let stack = world
         .indicative_book(BANANA)
         .expect("book result")
         .expect("enabled");
-    assert_eq!(
-        stack.levels[0].qty,
-        SupplyTier::Abundant.base_units_for_category(true, "stickers")
-    );
+    let expected_sticker_qty = SupplyTier::Abundant
+        .effective_base_units(
+            banana_meta.stackable,
+            &banana_meta.category,
+            banana_price,
+            world.catalog.sku_rarity_tier(&banana_meta),
+        )
+        .max(1);
+    assert_eq!(expected_sticker_qty, 400);
+    assert_eq!(stack.levels[0].qty, expected_sticker_qty);
     assert_eq!(stack.supply_tier.as_deref(), Some("abundant"));
 }
 
@@ -430,13 +462,22 @@ fn spread_clamps_and_level_configuration_are_respected() {
         .market
         .supply_tiers
         .insert(ACES.to_string(), SupplyTier::Abundant);
+    let aces_meta = world.catalog.sku(ACES).expect("aces meta").clone();
+    let aces_price = world.market.seed(ACES).expect("aces seed").seed_price_cents;
+    let aces_rarity = world.catalog.sku_rarity_tier(&aces_meta);
+    let expected_qty = SupplyTier::Abundant
+        .effective_base_units(
+            aces_meta.stackable,
+            &aces_meta.category,
+            aces_price,
+            aces_rarity,
+        )
+        .max(1);
+    assert_eq!(expected_qty, 400);
     let clamped_min = world.indicative_book(ACES).expect("book").expect("enabled");
     assert_eq!(clamped_min.spread_bps, 100);
     assert_balanced(&clamped_min.levels, 5);
-    assert_eq!(
-        clamped_min.levels[0].qty,
-        SupplyTier::Abundant.base_units_for_category(true, "stickers")
-    );
+    assert_eq!(clamped_min.levels[0].qty, expected_qty);
     assert_eq!(clamped_min.levels[4].qty, 1, "min qty is 1");
 
     world

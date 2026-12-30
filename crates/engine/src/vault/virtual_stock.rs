@@ -3,13 +3,14 @@
 //! Full-catalog worlds must not materialize per-SKU house instances/stacks or
 //! per-SKU vault state maps upfront. Instead deterministic virtual stock is
 //! derived on demand from `(world.seed, sku)`: mapped `PriceBook` supply tiers
-//! use fixed per-tier baselines (with category-aware sticker stackable tiers
-//! and deeper sticker fallback `200..=800` whose target is fallback baseline
-//! `+ 1`), while other unmapped SKUs keep the curated eager seeder's config
-//! ranges and targets. Curated worlds below the virtual threshold stay on the
-//! eager concrete seeder. Only SKUs whose ownership or intake state changes
-//! receive sparse persisted entries, and concrete inventory is minted
-//! atomically when ownership actually changes.
+//! use fixed price/rarity-aware per-tier baselines (with category-aware sticker
+//! stackable tiers and capped unmapped fallback ranges whose target is always
+//! `max(1, effective + 1)`), limited containers use a deterministic single
+//! finite unit, and other unmapped SKUs keep deterministic seed-derived
+//! fallback ranges with the same caps applied. Curated worlds below the
+//! virtual threshold stay on the eager concrete seeder. Only SKUs whose
+//! ownership or intake state changes receive sparse persisted entries, and
+//! concrete inventory is minted atomically when ownership actually changes.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -23,7 +24,11 @@ use crate::items::provenance::InstanceProvenance;
 use crate::util::fnv1a;
 use crate::vault::floats::draw_unique_float_attributes;
 use crate::vault::state::{HOUSE_RETAIL_ACTOR, IntakeState, SkuVaultState};
-use crate::vault::supply::{STICKER_CATEGORY, STICKER_STACKABLE_FALLBACK_RANGE, SupplyTier};
+use crate::vault::supply::{
+    LIMITED_CONTAINER_STOCK_UNITS, STICKER_CATEGORY, STICKER_STACKABLE_FALLBACK_RANGE, SupplyTier,
+    effective_base_units, effective_target_units, fallback_effective_units,
+    is_finite_or_scarce_supply, is_finite_supply, is_limited_container_sku,
+};
 use crate::vault::unique::sku_is_floatless_unique;
 use crate::world::World;
 
@@ -38,6 +43,7 @@ struct VirtualReconcilePlan {
     sku: String,
     stock_override: VirtualStockOverride,
     affected: bool,
+    discontinued: bool,
     base_target_micro: i64,
     persist_sold_units: Option<u64>,
 }
@@ -78,15 +84,43 @@ fn virtual_rng(seed: u64, sku: &str) -> StreamRng {
     StreamRng::derive(seed, "vault_seed", fnv1a(sku.as_bytes()))
 }
 
+/// Effective reference price in cents for `sku`: the applied `PriceBook` live
+/// median stored in `market.seeds` when present, else the catalog heuristic.
+#[must_use]
+pub(crate) fn effective_reference_price_cents(
+    market: &crate::market::MarketState,
+    sku: &str,
+    meta: &crate::catalog_index::SkuMeta,
+) -> i64 {
+    market.seeds.get(sku).map_or_else(
+        || meta.seed_price_cents.max(1),
+        |seed| seed.seed_price_cents.max(1),
+    )
+}
+
+fn fallback_stock_range(rules: &VaultConfig, stackable: bool, category: &str) -> (u64, u64) {
+    let (unique_range, stack_range) = initial_ranges(rules);
+    if stackable {
+        if category == STICKER_CATEGORY {
+            STICKER_STACKABLE_FALLBACK_RANGE
+        } else {
+            stack_range
+        }
+    } else {
+        unique_range
+    }
+}
+
 /// Deterministic baseline stock for one SKU in virtual mode using the
-/// existing seed-derived config ranges (unmapped/fallback path).
+/// existing seed-derived config ranges (unmapped/fallback path, uncapped;
+/// callers with metadata must use [`virtual_base_stock_with_profile`]).
 #[must_use]
 pub fn virtual_base_stock(seed: u64, rules: &VaultConfig, sku: &str, stackable: bool) -> u64 {
-    virtual_base_stock_for_category(seed, rules, sku, stackable, "")
+    virtual_base_stock_with_tier_for_category(seed, rules, sku, stackable, "", None)
 }
 
 /// Deterministic baseline stock for one SKU in virtual mode with category-aware
-/// sticker fallback ranges.
+/// sticker fallback ranges (uncapped; prefer [`virtual_base_stock_with_profile`]).
 #[must_use]
 pub fn virtual_base_stock_for_category(
     seed: u64,
@@ -98,9 +132,8 @@ pub fn virtual_base_stock_for_category(
     virtual_base_stock_with_tier_for_category(seed, rules, sku, stackable, category, None)
 }
 
-/// Deterministic baseline stock for one SKU in virtual mode (legacy helper
-/// without category input; callers with catalog metadata must use
-/// [`virtual_base_stock_with_tier_for_category`]).
+/// Deterministic baseline stock for one SKU in virtual mode without
+/// price/rarity metadata (uncapped; prefer [`virtual_base_stock_with_profile`]).
 #[must_use]
 pub fn virtual_base_stock_with_tier(
     seed: u64,
@@ -112,11 +145,40 @@ pub fn virtual_base_stock_with_tier(
     virtual_base_stock_with_tier_for_category(seed, rules, sku, stackable, "", tier)
 }
 
-/// Deterministic baseline stock for one SKU in virtual mode.
+/// Deterministic baseline stock for one SKU in virtual mode using the shared
+/// effective supply model with explicit price and rarity inputs.
 ///
-/// Mapped `PriceBook` supply tiers use fixed per-tier baseline counts (with
-/// deeper sticker stackable tiers); `None` uses the deterministic seed/config
-/// range fallback (with `200..=800` for unmapped sticker stackables).
+/// Mapped `PriceBook` supply tiers use the price/rarity-capped per-tier
+/// baseline; `None` uses the deterministic seed/config fallback range with the
+/// same price/rarity caps applied. Limited containers bypass tier/fallback and
+/// RNG with the deterministic single finite unit baseline.
+#[allow(clippy::too_many_arguments)]
+#[must_use]
+pub fn virtual_base_stock_with_profile(
+    seed: u64,
+    rules: &VaultConfig,
+    sku: &str,
+    stackable: bool,
+    category: &str,
+    price_cents: i64,
+    rarity_tier: i64,
+    supply_tier: Option<SupplyTier>,
+) -> u64 {
+    if is_limited_container_sku(sku, stackable, category) {
+        return LIMITED_CONTAINER_STOCK_UNITS;
+    }
+    if let Some(tier) = supply_tier {
+        return effective_base_units(tier, stackable, category, price_cents, rarity_tier);
+    }
+    let (low, high) = fallback_stock_range(rules, stackable, category);
+    let mut rng = virtual_rng(seed, sku);
+    let raw = range_pick(low, high, &mut rng).max(1);
+    fallback_effective_units(raw, stackable, category, price_cents, rarity_tier)
+}
+
+/// Deterministic baseline stock for one SKU in virtual mode with category-aware
+/// fallback ranges but without price/rarity metadata (uncapped; prefer
+/// [`virtual_base_stock_with_profile`]).
 #[must_use]
 pub fn virtual_base_stock_with_tier_for_category(
     seed: u64,
@@ -126,40 +188,12 @@ pub fn virtual_base_stock_with_tier_for_category(
     category: &str,
     tier: Option<SupplyTier>,
 ) -> u64 {
-    if let Some(tier) = tier {
-        return tier.base_units_for_category(stackable, category);
-    }
-    let (unique_range, stack_range) = initial_ranges(rules);
-    let mut rng = virtual_rng(seed, sku);
-    if stackable {
-        let (low, high) = if category == STICKER_CATEGORY {
-            STICKER_STACKABLE_FALLBACK_RANGE
-        } else {
-            stack_range
-        };
-        range_pick(low, high, &mut rng).max(1)
-    } else {
-        range_pick(unique_range.0, unique_range.1, &mut rng).max(1)
-    }
+    virtual_base_stock_with_profile(seed, rules, sku, stackable, category, 0, 0, tier)
 }
 
-/// Deterministic target stock units for a liquidity tier from config.
-fn target_units_for_liquidity_tier(rules: &VaultConfig, tier: &str) -> u64 {
-    rules
-        .intake
-        .base_target_units
-        .get(tier)
-        .copied()
-        .unwrap_or(6)
-        .max(1)
-}
-
-/// Deterministic target stock `S*` units for one SKU.
-///
-/// Mapped supply tiers use the category-aware tier target (`base + 1`).
-/// Unmapped stickers use the same fallback baseline as their stock plus one
-/// (so the initial derived intake state stays `Open`, never `Full`). Other
-/// unmapped SKUs keep the configured catalog liquidity-tier target.
+/// Deterministic target stock `S*` units for one SKU: `max(1, effective + 1)`
+/// for both mapped and unmapped/fallback paths.
+#[allow(clippy::too_many_arguments)]
 #[must_use]
 pub(crate) fn target_units_for_sku(
     rules: &VaultConfig,
@@ -167,22 +201,25 @@ pub(crate) fn target_units_for_sku(
     sku: &str,
     stackable: bool,
     category: &str,
-    catalog_tier: &str,
+    price_cents: i64,
+    rarity_tier: i64,
     supply_tier: Option<SupplyTier>,
 ) -> u64 {
-    if let Some(tier) = supply_tier {
-        return tier.target_units_for_category(stackable, category);
-    }
-    if category == STICKER_CATEGORY {
-        return virtual_base_stock_with_tier_for_category(
-            seed, rules, sku, stackable, category, None,
-        )
-        .saturating_add(1);
-    }
-    target_units_for_liquidity_tier(rules, catalog_tier)
+    let baseline = virtual_base_stock_with_profile(
+        seed,
+        rules,
+        sku,
+        stackable,
+        category,
+        price_cents,
+        rarity_tier,
+        supply_tier,
+    );
+    effective_target_units(baseline)
 }
 
 /// Deterministic target stock `S*` in micro-units for one SKU.
+#[allow(clippy::too_many_arguments)]
 #[must_use]
 pub(crate) fn target_units_micro_for_sku(
     rules: &VaultConfig,
@@ -190,7 +227,8 @@ pub(crate) fn target_units_micro_for_sku(
     sku: &str,
     stackable: bool,
     category: &str,
-    catalog_tier: &str,
+    price_cents: i64,
+    rarity_tier: i64,
     supply_tier: Option<SupplyTier>,
 ) -> i64 {
     let units = target_units_for_sku(
@@ -199,7 +237,8 @@ pub(crate) fn target_units_micro_for_sku(
         sku,
         stackable,
         category,
-        catalog_tier,
+        price_cents,
+        rarity_tier,
         supply_tier,
     );
     i64::try_from(units)
@@ -240,9 +279,10 @@ pub(crate) fn derived_intake_state_with_supply_tier(
     rules: &VaultConfig,
     seed: u64,
     sku: &str,
-    catalog_tier: &str,
     stackable: bool,
     category: &str,
+    price_cents: i64,
+    rarity_tier: i64,
     supply_tier: Option<SupplyTier>,
     stock: u64,
 ) -> IntakeState {
@@ -254,7 +294,8 @@ pub(crate) fn derived_intake_state_with_supply_tier(
             sku,
             stackable,
             category,
-            catalog_tier,
+            price_cents,
+            rarity_tier,
             supply_tier,
         ),
         stock,
@@ -362,12 +403,15 @@ fn virtual_offer_pool_inner(
         return Vec::new();
     }
     let supply_tier = world.vault_supply_tier(sku);
-    let (unique_range, _) = initial_ranges(&world.rules.vault);
+    let rarity_tier = world.catalog.sku_rarity_tier(meta);
+    let price_cents = effective_reference_price_cents(&world.market, sku, meta);
     let mut rng = virtual_rng(world.seed, sku);
     let baseline_count = if let Some(tier) = supply_tier {
-        tier.base_units_for_category(false, &meta.category)
+        effective_base_units(tier, false, &meta.category, price_cents, rarity_tier)
     } else {
-        range_pick(unique_range.0, unique_range.1, &mut rng).max(1)
+        let (low, high) = fallback_stock_range(&world.rules.vault, false, &meta.category);
+        let raw = range_pick(low, high, &mut rng).max(1);
+        fallback_effective_units(raw, false, &meta.category, price_cents, rarity_tier)
     };
     let count = requested_count.unwrap_or(baseline_count);
     let cost = meta.seed_price_cents.max(1);
@@ -444,13 +488,62 @@ impl World {
         self.market.supply_tiers.get(sku).copied()
     }
 
-    /// Whether virtual supply for `sku` is a finite tier-0 floor that must not
-    /// be restocked by campaigns or events. Always `false` outside virtual
-    /// mode.
+    /// Whether `sku` is one of the catalog's limited/unmapped containers
+    /// (finite single-unit supply, never restocked or promoted).
+    #[must_use]
+    pub fn vault_limited_supply(&self, sku: &str) -> bool {
+        let Some(meta) = self.catalog.sku(sku) else {
+            return false;
+        };
+        is_limited_container_sku(sku, meta.stackable, &meta.category)
+    }
+
+    /// Whether `sku` was permanently removed from Vault supply by a
+    /// `case_discontinued` world event. Discontinued SKUs receive no new
+    /// Vault stock (restock/events/campaigns/booms/promos/buyback) and are no
+    /// longer sold from Vault retail; existing held copies stay tradable and
+    /// openable.
+    #[must_use]
+    pub fn vault_discontinued_supply(&self, sku: &str) -> bool {
+        self.world_events.discontinued_containers.contains(sku)
+    }
+
+    /// Whether supply for `sku` is finite: tier 0 (`Finite`), a limited
+    /// container, a discontinued container, or an effective baseline of zero.
+    /// Finite SKUs must not be restocked by campaigns/events or receive promo
+    /// offers. Tier-0 metadata is only consulted in virtual mode (curated
+    /// worlds keep their eager stock rules); limited-container and
+    /// discontinued classification are metadata/event state.
     #[must_use]
     pub fn vault_finite_supply(&self, sku: &str) -> bool {
-        self.vault_supply_tier(sku)
-            .is_some_and(SupplyTier::is_finite)
+        if self.vault_limited_supply(sku) || self.vault_discontinued_supply(sku) {
+            return true;
+        }
+        // Shared predicate includes the tier-0 zero baseline and any explicit
+        // effective baseline of zero. Non-retail SKUs have no baseline and are
+        // treated as unbounded here (they are rejected by promo/tradability
+        // guards separately).
+        let tier = self.vault_supply_tier(sku);
+        let effective_base = self.vault_virtual_base_stock_for(sku).unwrap_or(u64::MAX);
+        is_finite_supply(tier, effective_base, false)
+    }
+
+    /// Whether supply for `sku` is finite or scarce: finite supply, a
+    /// `Scarce` tier, or an effective baseline of at most one unit (for
+    /// example a price-capped `>= $1,000` item or a limited container).
+    /// Curated worlds without persisted tier metadata and no limited SKUs
+    /// always return `false` unless the SKU was discontinued by an event.
+    #[must_use]
+    pub fn vault_finite_or_scarce_supply(&self, sku: &str) -> bool {
+        if self.vault_limited_supply(sku) || self.vault_discontinued_supply(sku) {
+            return true;
+        }
+        if !self.vault_virtual_stock_enabled() {
+            return false;
+        }
+        let tier = self.vault_supply_tier(sku);
+        let base = self.vault_virtual_base_stock_for(sku).unwrap_or(u64::MAX);
+        is_finite_or_scarce_supply(tier, base)
     }
 
     /// Whether `instance` is an unmaterialized-plan Vault house offer still in
@@ -540,23 +633,19 @@ impl World {
     }
 
     fn vault_derived_sku_state(&self, sku: &str) -> SkuVaultState {
-        let (catalog_tier, stackable, category) =
-            self.catalog.sku(sku).map_or(("low", false, ""), |meta| {
-                (
-                    meta.liquidity_tier.as_str(),
-                    meta.stackable,
-                    meta.category.as_str(),
-                )
-            });
-        let target_micro = target_units_micro_for_sku(
-            &self.rules.vault,
-            self.seed,
-            sku,
-            stackable,
-            category,
-            catalog_tier,
-            self.vault_supply_tier(sku),
-        );
+        let target_micro = match self.catalog.sku(sku) {
+            Some(meta) => target_units_micro_for_sku(
+                &self.rules.vault,
+                self.seed,
+                sku,
+                meta.stackable,
+                &meta.category,
+                effective_reference_price_cents(&self.market, sku, meta),
+                self.catalog.sku_rarity_tier(meta),
+                self.vault_supply_tier(sku),
+            ),
+            None => 6_000_000,
+        };
         let stock = self.vault_stock_units(sku);
         let intake_state = intake_state_for_target(&self.rules.vault, target_micro, stock);
         SkuVaultState {
@@ -594,13 +683,19 @@ impl World {
     pub(crate) fn reconcile_virtual_supply_after_pricebook_apply(
         &mut self,
         old_supply_tiers: &BTreeMap<String, SupplyTier>,
+        old_effective_references: &BTreeMap<String, i64>,
     ) -> Result<(), WorldError> {
         if !self.vault_virtual_stock_enabled() {
+            // Curated worlds seed eagerly from catalog heuristics before an
+            // optional boot PriceBook apply; their concrete stock is intentionally
+            // not reconciled here (production/full-catalog worlds are virtual and
+            // use the effective applied references through this reconciliation).
             return Ok(());
         }
         let concrete = self.vault_concrete_house_stock();
         let mut touched: BTreeSet<String> = self.vault.stock_units.keys().cloned().collect();
         touched.extend(self.vault.skus.keys().cloned());
+        touched.extend(self.world_events.discontinued_containers.iter().cloned());
         // Include materialized/planned Vault house supply even when no sparse
         // Vault state entry exists yet (lazy materialization alone must stay
         // synchronized across PriceBook rotations).
@@ -616,7 +711,8 @@ impl World {
         {
             let catalog = &self.catalog;
             let rules = &self.rules;
-            let new_supply_tiers = &self.market.supply_tiers;
+            let market = &self.market;
+            let new_supply_tiers = &market.supply_tiers;
             for sku in &touched {
                 let Some(meta) = catalog.sku(sku) else {
                     continue;
@@ -624,22 +720,33 @@ impl World {
                 if !catalog.sku_meta_is_retail_sellable(meta) {
                     continue;
                 }
+                let rarity_tier = catalog.sku_rarity_tier(meta);
+                let old_price = old_effective_references
+                    .get(sku)
+                    .copied()
+                    .unwrap_or_else(|| meta.seed_price_cents.max(1))
+                    .max(1);
+                let new_price = effective_reference_price_cents(market, sku, meta);
                 let old_supply_tier = old_supply_tiers.get(sku).copied();
                 let new_supply_tier = new_supply_tiers.get(sku).copied();
-                let old_baseline = virtual_base_stock_with_tier_for_category(
+                let old_baseline = virtual_base_stock_with_profile(
                     seed,
                     &rules.vault,
                     sku,
                     meta.stackable,
                     &meta.category,
+                    old_price,
+                    rarity_tier,
                     old_supply_tier,
                 );
-                let new_baseline = virtual_base_stock_with_tier_for_category(
+                let new_baseline = virtual_base_stock_with_profile(
                     seed,
                     &rules.vault,
                     sku,
                     meta.stackable,
                     &meta.category,
+                    new_price,
+                    rarity_tier,
                     new_supply_tier,
                 );
                 let base_target_micro = target_units_micro_for_sku(
@@ -648,11 +755,15 @@ impl World {
                     sku,
                     meta.stackable,
                     &meta.category,
-                    &meta.liquidity_tier,
+                    new_price,
+                    rarity_tier,
                     new_supply_tier,
                 );
                 let concrete_qty = concrete.get(sku).copied().unwrap_or(0);
-                let affected = old_supply_tier != new_supply_tier || old_baseline != new_baseline;
+                let affected = old_supply_tier != new_supply_tier
+                    || old_price != new_price
+                    || old_baseline != new_baseline;
+                let discontinued = self.vault_discontinued_supply(sku);
                 let old_stock = self
                     .vault
                     .stock_units
@@ -664,7 +775,7 @@ impl World {
                     .skus
                     .get(sku)
                     .and_then(|state| state.virtual_sold_units);
-                let (sold_units, persist_sold_units) = if meta.stackable {
+                let (sold_units, persist_sold_units) = if meta.stackable && !discontinued {
                     if let Some(sold) = stored_sold_units {
                         (sold, None)
                     } else {
@@ -675,7 +786,11 @@ impl World {
                 } else {
                     (0, None)
                 };
-                let stock_override = if affected {
+                let stock_override = if discontinued {
+                    // Permanently removed supply never resurrects on PriceBook
+                    // rotations regardless of baseline tier/price changes.
+                    VirtualStockOverride::Set(0)
+                } else if affected {
                     let virtual_remaining = if meta.stackable {
                         new_baseline.saturating_sub(sold_units)
                     } else {
@@ -697,6 +812,7 @@ impl World {
                     sku: sku.clone(),
                     stock_override,
                     affected,
+                    discontinued,
                     base_target_micro,
                     persist_sold_units,
                 });
@@ -725,7 +841,7 @@ impl World {
             }
         }
         for plan in &plans {
-            if !plan.affected {
+            if !plan.affected || plan.discontinued {
                 continue;
             }
             let materialized = self.vault_total_house_qty(&plan.sku) > 0
@@ -782,12 +898,14 @@ impl World {
             if !self.catalog.sku_meta_is_retail_sellable(meta) || !meta.stackable {
                 continue;
             }
-            let baseline = virtual_base_stock_with_tier_for_category(
+            let baseline = virtual_base_stock_with_profile(
                 self.seed,
                 &self.rules.vault,
                 sku,
                 true,
                 &meta.category,
+                effective_reference_price_cents(&self.market, sku, meta),
+                self.catalog.sku_rarity_tier(meta),
                 self.market.supply_tiers.get(sku).copied(),
             );
             let stock = self.vault.stock_units.get(sku).copied().unwrap_or(baseline);
@@ -839,23 +957,18 @@ impl World {
             if let Some(base) = baseline.sku_baseline(sku) {
                 return (base.target_units_micro, 10_000, 0);
             }
-            let (catalog_tier, stackable, category) =
-                self.catalog.sku(sku).map_or(("low", false, ""), |meta| {
-                    (
-                        meta.liquidity_tier.as_str(),
-                        meta.stackable,
-                        meta.category.as_str(),
-                    )
-                });
-            let target = target_units_micro_for_sku(
-                &self.rules.vault,
-                self.seed,
-                sku,
-                stackable,
-                category,
-                catalog_tier,
-                self.vault_supply_tier(sku),
-            );
+            let target = self.catalog.sku(sku).map_or(6_000_000, |meta| {
+                target_units_micro_for_sku(
+                    &self.rules.vault,
+                    self.seed,
+                    sku,
+                    meta.stackable,
+                    &meta.category,
+                    effective_reference_price_cents(&self.market, sku, meta),
+                    self.catalog.sku_rarity_tier(meta),
+                    self.vault_supply_tier(sku),
+                )
+            });
             return (target, 10_000, 0);
         }
         let default = SkuVaultState::default();
@@ -891,9 +1004,10 @@ impl World {
                 &self.rules.vault,
                 self.seed,
                 sku,
-                &meta.liquidity_tier,
                 meta.stackable,
                 &meta.category,
+                effective_reference_price_cents(&self.market, sku, meta),
+                self.catalog.sku_rarity_tier(meta),
                 self.vault_supply_tier(sku),
                 self.vault_stock_units(sku),
             );
@@ -923,9 +1037,10 @@ impl World {
                 &self.rules.vault,
                 self.seed,
                 sku,
-                &meta.liquidity_tier,
                 meta.stackable,
                 &meta.category,
+                effective_reference_price_cents(&self.market, sku, meta),
+                self.catalog.sku_rarity_tier(meta),
                 self.vault_supply_tier(sku),
                 self.vault_stock_units(sku),
             );
@@ -1383,12 +1498,14 @@ impl World {
             return None;
         }
         let meta = self.catalog.sku(sku)?;
-        Some(virtual_base_stock_with_tier_for_category(
+        Some(virtual_base_stock_with_profile(
             self.seed,
             &self.rules.vault,
             sku,
             meta.stackable,
             &meta.category,
+            effective_reference_price_cents(&self.market, sku, meta),
+            self.catalog.sku_rarity_tier(meta),
             self.vault_supply_tier(sku),
         ))
     }

@@ -6,7 +6,9 @@ use std::collections::BTreeMap;
 use super::{CategoryCapStatus, DAY_MS, IntakeState, IntakeTransition};
 use crate::mib::MibSignal;
 use crate::valuation::mul_div_sat;
-use crate::vault::virtual_stock::{intake_state_for_target, target_units_micro_for_sku};
+use crate::vault::virtual_stock::{
+    effective_reference_price_cents, intake_state_for_target, target_units_micro_for_sku,
+};
 
 impl crate::world::World {
     /// Recomputes the smoothed target stock from base target × demand score.
@@ -37,7 +39,8 @@ impl crate::world::World {
                 sku,
                 meta.stackable,
                 &meta.category,
-                &meta.liquidity_tier,
+                effective_reference_price_cents(&self.market, sku, meta),
+                self.catalog.sku_rarity_tier(meta),
                 self.vault_supply_tier(sku),
             ),
             None => 6_000_000,

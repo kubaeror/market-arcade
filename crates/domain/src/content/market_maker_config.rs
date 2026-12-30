@@ -38,8 +38,10 @@ impl Default for MarketMakerConfidencePenalty {
 pub struct MarketMakerConfig {
     /// Whether the indicative depth is exposed (display-only).
     pub enabled: bool,
-    /// Whether the backed venue may activate in full/large virtual-stock
-    /// worlds (`>= 6_000` catalog SKUs). Curated worlds stay unchanged.
+    /// Retired legacy backup flag retained for config/snapshot schema
+    /// compatibility. The single-actor backed venue (`market_maker_core`) is
+    /// permanently disabled; executable liquidity comes from account-backed
+    /// Market Maker desks.
     pub backed_enabled: bool,
     /// One-time Market cash funding for the backed venue actor.
     pub capital_cents: i64,
@@ -92,7 +94,7 @@ impl Default for MarketMakerConfig {
     fn default() -> Self {
         Self {
             enabled: true,
-            backed_enabled: true,
+            backed_enabled: false,
             capital_cents: 50_000_000,
             max_active_skus: 32,
             levels_per_side: 2,
@@ -267,7 +269,7 @@ mod tests {
         assert_eq!(config.indicative_levels, 3);
         assert_eq!(config.level_qty_weights_bps, vec![10_000, 6_000, 3_500]);
 
-        assert!(config.backed_enabled);
+        assert!(!config.backed_enabled, "legacy backed venue is retired");
         assert_eq!(config.capital_cents, 50_000_000);
         assert_eq!(config.max_active_skus, 32);
         assert_eq!(config.levels_per_side, 2);
@@ -285,7 +287,7 @@ mod tests {
                 .expect("partial config");
         assert!(!partial.enabled);
         assert_eq!(partial.indicative_levels, 2);
-        assert!(partial.backed_enabled);
+        assert!(!partial.backed_enabled, "legacy backed venue is retired");
         assert_eq!(partial.capital_cents, 50_000_000);
         assert_eq!(
             partial.confidence_penalty_bps,

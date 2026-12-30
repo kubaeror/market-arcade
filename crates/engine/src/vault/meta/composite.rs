@@ -131,17 +131,6 @@ pub(super) fn next_demand_bps(
     current_demand.saturating_add(step).clamp(4_000, 20_000)
 }
 
-/// Base stock target units for a catalog liquidity tier.
-#[must_use]
-pub(super) fn base_target_units(liquidity_tier: &str, high: u64, medium: u64, low: u64) -> u64 {
-    match liquidity_tier {
-        "high" => high,
-        "medium" => medium,
-        "low" => low,
-        _ => 6,
-    }
-}
-
 /// Demand-scaled desired `S*` in micro-units.
 #[must_use]
 pub(super) fn desired_target_units_micro(base_units: u64, demand_bps: i64) -> i64 {
@@ -262,10 +251,6 @@ mod tests {
         assert_eq!(next_demand_bps(10_000, 10_000, 100, 1, 100, 100), 10_187);
         assert_eq!(next_demand_bps(30_000, 20_000, 0, 1, 100, 100), 20_000);
 
-        assert_eq!(base_target_units("high", 8, 6, 4), 8);
-        assert_eq!(base_target_units("medium", 8, 6, 4), 6);
-        assert_eq!(base_target_units("low", 8, 6, 4), 4);
-        assert_eq!(base_target_units("other", 8, 6, 4), 6);
         assert_eq!(desired_target_units_micro(6, 10_000), 6_000_000);
         assert_eq!(desired_target_units_micro(6, 5_000), 3_000_000);
         assert_eq!(desired_target_units_micro(6, 1), 1_000_000);

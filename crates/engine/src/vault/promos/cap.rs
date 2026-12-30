@@ -121,6 +121,7 @@ impl PromoBuyCap {
         let Some(reference_cents) = reference_cents else {
             return none_cap;
         };
+        let container_floor = world.container_sale_floor_cents(sku).unwrap_or(0);
         let sale_from = |discount_bps: u64| {
             let discount = i64::try_from(discount_bps).unwrap_or(0).min(9_000);
             let min_sale = world.rules.vault.pricing.min_sale_cents.max(1);
@@ -129,6 +130,7 @@ impl PromoBuyCap {
                 10_000i64.saturating_sub(discount).max(1),
             )
             .max(min_sale)
+            .max(container_floor)
         };
         if let Some(discount_bps) = active_discount {
             return Self {
@@ -195,10 +197,10 @@ impl crate::world::World {
         let reference = self.market_reference_price(sku).ok()?.max(1);
         let discount = i64::try_from(discount_bps).unwrap_or(0).min(9_000);
         let min_sale = self.rules.vault.pricing.min_sale_cents.max(1);
-        Some(
+        let sale =
             crate::vault::pricing::round_bps(reference, 10_000i64.saturating_sub(discount).max(1))
-                .max(min_sale),
-        )
+                .max(min_sale);
+        Some(sale.max(self.container_sale_floor_cents(sku).unwrap_or(0)))
     }
 
     /// Shared promo-aware bot buy-price cap: never above the active Vault
@@ -238,7 +240,7 @@ impl crate::world::World {
         }
         Self::apply_retail_ask_cap(
             promo_capped,
-            crate::vault::pricing::effective_retail_ask_cents(self, sku),
+            crate::vault::pricing::min_effective_retail_ask_cents(self, sku),
         )
     }
 

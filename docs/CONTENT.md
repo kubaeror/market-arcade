@@ -143,29 +143,18 @@ from serialized defaults; `simulation.realism` and
   on-demand `IndicativeBook` depth (`executable: false`, source
   `indicative_market_maker`) without persisting quotes, touching orders,
   matching, escrow or cash; see `docs/API.md` Market detail/book.
-  Phase MM-2 extends the same validated section with the bounded backed venue:
-  `backed_enabled` true (activates only in large virtual-stock worlds with at
-  least 6,000 SKUs; curated worlds stay unchanged), `capital_cents` 50000000
-  one-time Market cash funding, `max_active_skus` 32 (validated 1–128),
-  `levels_per_side` 2 (1–5), `unique_units_per_side` 2 (1–100), `stack_units`
-  12 (1–1000), `requote_interval_ticks` 1, `quote_ttl_ticks` 5 (must be >=
-  requote interval and <= 10000), `max_inventory_value_cents` 25000000,
-  `category_exposure_cents` 10000000 (both positive),
-  `max_drawdown_bps` 2500 (1–10000) and `min_reserve_cents` 5000000 (0 <=
-  reserve < capital). The backed engine actor `market_maker_core` holds real
-  cash in `venue_accounts` and real `ItemInstance`/`ItemStack` inventory seeded
-  within the configured caps, and posts ordinary escrowed limit bids/asks
-  through existing Market placement/matching/settlement; no unbacked offers
-  or full-catalog quote maps are persisted. Per-SKU owned caps
-  (`2*stack_units` stack units / `2*unique_units_per_side` instances including
-  escrowed inventory) stop bidding/reduce at the cap and free stack lots are
-  consolidated each requote; bids are clamped to the shared promo-aware max
-  buy price (with a fill-time/preview guard skipping overpriced stale MM bids
-  and persistent `promo_purchase`-tagged lots/instances even after promo
-  overhang expiry) and never cross resting external orders. Inactive/stray MM orders are cancelled
-  and rejected by invariants. Fresh server boot/reset applies the loaded
-  `PriceBook` before backed venue selection/seeding so live-reference liquid
-  SKUs are chosen; rotation preserves persisted cash/inventory and requotes.
+  The former Phase MM-2 backed venue fields are retained for config/snapshot
+  schema compatibility but are retired: `backed_enabled` defaults to `false`
+  (the engine helper `market_maker_backed_enabled()` is unconditionally
+  `false`), and the legacy anchors `capital_cents` 50000000,
+  `max_active_skus` 32 (validated 1–128), `levels_per_side` 2 (1–5),
+  `unique_units_per_side` 2 (1–100), `stack_units` 12 (1–1000),
+  `requote_interval_ticks` 1, `quote_ttl_ticks` 5 (must be >= requote interval
+  and <= 10000), `max_inventory_value_cents` 25000000,
+  `category_exposure_cents` 10000000 (both positive), `max_drawdown_bps` 2500
+  (1–10000) and `min_reserve_cents` 5000000 (0 <= reserve < capital) are still
+  validated but fund/seed nothing. `market_maker_core` never seeds or quotes;
+  executable liquidity comes from account-backed sharded Market Maker desks.
 - `risk_caps` also bounds market engine inputs: `max_order_units` (1000 per
   order/ladder step), `max_basket_legs` (10), `max_pending_orders` (200 per
   owner); `locks.purchase_lock_ms` (1800000) is multiplied by the active macro
@@ -213,9 +202,10 @@ default 10000 bps that macro events temporarily change.
   `category_caps` (`max_units`, `max_fvm_cents`, `max_share_house_bps`; the
   committed unit caps are calibrated to the curated catalog variant counts (scaled proportionally in virtual/full-catalog mode, with FVM caps also tracking the category reference price level) so
   seeded initial stock starts open rather than immediately FULL: knives 800,
-  gloves 400, rifles 6200, pistols 5100, smgs 3700, heavy 2600, stickers 100000
-  (with a 80,000,000-cent FVM cap and an intentionally relaxed 15000-bps
-  house-share cap for deep sticker stock),
+  gloves 400, rifles 6200, pistols 5100, smgs 3700, heavy 2600, stickers 5000
+  (with an 800,000-cent FVM cap and a 4000-bps house-share cap calibrated to
+  the price/rarity-aware sticker stock scale; virtual scaling yields ~727k
+  units, ~$2.24M reference FVM and the 80% share ceiling),
   cases_capsules 1400, keys 950, collectibles 400, charms 1000, agents 800,
   music_kits 1000, pins 1100, patches 900, graffiti 850),
   per-profile rolling 24 h `quota` (units, value, per-SKU, Mina Park bonus
@@ -229,7 +219,12 @@ default 10000 bps that macro events temporarily change.
 
 - `cut_tiers_bps` [400, 350, 300, 250, 200] by trust level 1–5.
 - `buy_premium_range_bps` [10200, 12500] / `sell_discount_range_bps`
-  [8000, 9800] — quiet prices are percentages of FVM.
+  [8000, 9800] — quiet prices are percentages of FVM. Indication prices use
+  these bounded ranges; general builder deals derive one leg percentage from
+  the counterparty archetype's bounded defaults (give 8600..9800, receive
+  10400..12000) server-side. Client-supplied `give_pct_bps`/`receive_pct_bps`
+  request fields are not part of the contract and are ignored; preview/deal
+  responses expose the effective values read-only.
 - `depth`: per-day unit limits and max ticket float share by trust.
 - `exposure`: max 100, cooling-off 85, resume 70, decay 4/day, base increment
   6/trade, counterparty risk +2, trust reductions.
@@ -246,10 +241,20 @@ durations 6 h / 24 h / 3 d / 7 d; min bid increment `max($0.50, 2%)`.
 ### `armory` / `credit` / `predictions` / `leagues`
 
 - Armory: pass 999¢, max 5 active passes, 40 credits per pass, 1 credit per
-  100 XP, 4-week rotation, offer cost 5–40 credits, per-profile limits 5–20,
-  6 h redemption lock, and `xp_event_caps_per_day` (Task 8 extension: daily
-  XP caps per event type `trade` 1000, `quest` 5000, `contract` 3000,
-  `opening` 1000, `trade_up` 1000, `craft` 1000). XP earned after pass
+  100 XP, 4-week rotation, configured offer credit range 5–40, per-profile
+  limits 5–20, 6 h redemption lock, and `xp_event_caps_per_day` (Task 8
+  extension: daily XP caps per event type `trade` 1000, `quest` 5000,
+  `contract` 3000, `opening` 1000, `trade_up` 1000, `craft` 1000). Offers are
+  priced from live/reference FVM, not stale catalog seed prices: candidate
+  SKUs must be retail-sellable with live FVM in `offer_min_fvm_cents` ($1)
+  ..=`offer_max_fvm_cents` ($8); cost credits =
+  `clamp(ceil(FVM / offer_target_value_per_credit_cents), credit min, credit max)`
+  with `offer_target_value_per_credit_cents` $0.20; profile limits are
+  additionally clamped so `FVM × profile_limit ≤
+  offer_max_profile_redeemable_fvm_cents` ($100); total gross offer EV per pass
+  is bounded by `offer_max_ev_bps_per_pass` (9000 bps = 90% of the $9.99 pass,
+  $8.99). Redemption re-checks current FVM and all caps (`can_redeem`,
+  `value_limit_reached`, `409 armory_offer_value_limit`). XP earned after pass
   activation progresses every active pass in parallel and is capped per game
   day by event type. It also carries `bot_redemption_limit_per_offer` (10)
   and `bot_redemption_limit_per_rotation` (40 units) quotas for non-profile
@@ -275,7 +280,12 @@ durations 6 h / 24 h / 3 d / 7 d; min bid increment `max($0.50, 2%)`.
   ticks / 20% of positive realized PnL capped at 50,000¢, max 8 shareholders
   and 1,000,000¢ explicit external-investor contribution/buyback caps.
 - Predictions: 100 bps fee, 3–6 active markets, 1–7 day durations, prices
-  1–99¢, 50¢ void payout, per-profile position and self-market caps.
+  1–99¢, 50¢ void payout, per-profile position and self-market caps. Market
+  creation escrows the funded `house_bankroll_cents` out of the liquid
+  Treasury reserve above its operating floor; settlement pays winners from the
+  full escrow and returns unused bankroll/residual pool cash to Treasury (no
+  new persisted config/World field; legacy pre-escrow active markets are kept
+  as-is and the fresh seed-730 reset is the approved rollout).
 - Leagues: 8-week seasons, 20–30 cohorts, promote top 25%, demote bottom 20%,
   tiebreak order `liquidation_value` → `lower_drawdown` → `achieved_earlier`,
   six divisions (`bronze` … `vault_elite`; display metadata in firms.json).
@@ -286,11 +296,16 @@ durations 6 h / 24 h / 3 d / 7 d; min bid increment `max($0.50, 2%)`.
   `rarity_ancient_weapon`, `rarity_contraband_weapon` plus an FVM threshold of
   $50 (`min_fvm_cents` 5000); premium caps (Curator Choice +800, Masterwork
   +1200, Featured +500, Craft Seal +800, total cap +1500 bps); certification
-  fees ($5 flat / 1.5% min $2, 3/day).
+  fee is `max($5 flat, 1.5% FVM min $2, premium_bps × max(FVM, market reference))`
+  (3/day), so the fee always covers the full tier premium uplift granted on
+  the item's reference/FVM basis
+  and certification cannot create net positive value beyond fee/realization
+  (Vault buyback uplift ≈ 82% of the premium before state multipliers).
 - Lockers: 4 defaults, max 12, max 20 auto-file rules.
 - Bots: per-difficulty active counts per archetype; capital tiers 1–4 with
   difficulty multipliers (×0.75 / ×1.0 / ×1.35).
-- Fees: Exchange 300 bps, Wanted 0, OTC 100–500 bps.
+- Fees: Exchange 300 bps on total partner-given value (received items +
+  `partner_topup_cents`), Wanted 0, OTC 100–500 bps.
 - Risk caps: 90% max position share of float, 1000 max order units, 10 basket
   legs, 200 pending orders, bankruptcy hysteresis.
 
@@ -298,8 +313,15 @@ durations 6 h / 24 h / 3 d / 7 d; min bid increment `max($0.50, 2%)`.
 ### `crafting` / `vault` Task 6 extensions
 
 - `crafting.containers`: `max_bulk_open` 500 (maximum containers per open
-  request; `all_possible` is capped by it) and `big_pull_threshold_cents`
-  50000 ($500 estimated outcome value flags BIG PULL and emits Attention).
+  request; `all_possible` is capped by it), `big_pull_threshold_cents`
+  50000 ($500 estimated outcome value flags BIG PULL and emits Attention) and
+  `ev_house_edge_bps` 1000 (10% house edge, validated 1000..=5000): container
+  opening EV (preview-consistent, including unique wear resolution and
+  conservative float/pattern premium) must stay at or below acquisition
+  reference × `(1 − edge/10000)`, with acquisition = container reference +
+  matching key reference when `requires_key`. The floor is enforced across
+  Vault sale/quote/promo/campaign paths and promo creation clamps discounts to
+  stay above it.
 - `crafting.trade_up`: `standard_inputs` 10 (Consumer..Classified) and
   `covert_inputs` 5 (Covert knife/glove contracts).
 - `crafting.stickers`: `max_slots` 5, `apply_rate_bps` 3000 (fraction of
@@ -320,7 +342,10 @@ durations 6 h / 24 h / 3 d / 7 d; min bid increment `max($0.50, 2%)`.
   calibrated values.
 - `provenance`: eligibility rarities/classes + `min_fvm_cents` 5000, premium
   caps, certification flat/percent/min fee and 3/day cap. Curator certificate
-  fee is `max(flat, max(round(FVM × percent), min))`.
+  fee is `max(flat, max(round(FVM × percent), min),
+  round(max(FVM, market_reference) × premium_bps))` so the fee covers the full
+  tier premium uplift on the item's reference/FVM basis (legacy FVM-only
+  helpers are deprecated).
 - `lockers`: four default lockers (Main Shelf first), `max_lockers` 12,
   `max_auto_file_rules` 20; auto-file rules are profile state, not content.
 
@@ -607,6 +632,13 @@ to a single completion per cycle. Weekly missions and path jobs reset
 `armory_rotation` (the 4-week rotation, same cadence as the
 `armory_rotation` world event). `repeatable: true` (Legacy contracts only)
 means the quest can be completed again without waiting for a reset cycle.
+Repeatable quests must use only event-accumulated objectives
+(`realized_profit`, `quiet_trade`, `witness_event`, …); live-state kinds
+(`net_worth`, `hold_float_percent`, `contact_trust`, `acquire_item`,
+`league_join`) re-evaluate current state and are rejected by content validation
+on repeatable quests, so live-state Legacy contracts are one-time
+(`repeatable: false`). `legacy_4` Armory profit threshold is `$50` (5,000¢),
+achievable within the `$100` per-profile Armory redeemable value cap.
 
 ### Objective vocabulary (plan §0.2 + five documented extensions)
 
@@ -639,10 +671,16 @@ implement them — see "Engine requirements").
 ### Reward vocabulary
 
 `cash` (wallet `market`/`vault`, `amount_cents` — scaled by difficulty),
-`loot` (`{ category, rarity }` generic spec or explicit `base_id`/`sku` +
+`loot` (`{ category, rarity }` / `base_id` generic pool or explicit `sku` +
 `quantity`; engine mints deterministically), `xp`, `trust` (contact +
 `trust_amount`), `armory_credits`, `title` (`title_id` from events.json),
-`unlock_contact` (contact id).
+`unlock_contact` (contact id). Explicit `sku` loot is fixed; generic loot
+pools are filtered to unit value in `10..=500¢` and sampled deterministically
+from the sorted eligible pool. Non-stackable uniques include the maximum
+configurable float/pattern attribute premium in that bound and are re-checked
+against the total cost-basis cap at mint time. Content validation checks
+generic loot bounds: expected total ≤ 500¢ and `quantity × max unit value` ≤
+1,000¢.
 
 ### Content families and counts
 
@@ -654,7 +692,7 @@ implement them — see "Engine requirements").
 | Daily contracts | 30 | 24 | `reset_group` daily, 24 h `time_limit_ms` |
 | Path jobs | 32 | 24 (6/path) | 8 per path, `requires_active_path` |
 | Armory challenges | 14 | 12 | `reset_group` `armory_rotation`, one set per 4-week rotation |
-| Legacy contracts | 10 | 8 | repeatable, endgame |
+| Legacy contracts | 10 | 8 | mixed repeatable/one-time, endgame |
 | **Total** | **271** | **200** | |
 
 System coverage: quiet trades (chapter 7, Syndicate path, Cipher questline,
@@ -693,7 +731,18 @@ duration inside that inclusive range each time the event fires. There is no
 zero-length flash event: `case_discontinued` is a permanent removal of a case
 or capsule from the drop pool, so its event window is the announcement and
 initial repricing period (30 minutes to 6 hours) during which the removal
-takes effect, and the supply stop itself persists afterwards. Each flash template carries a positive
+takes effect, and the supply stop itself persists afterwards. On apply it
+selects one active, non-finite/non-scarce stackable `cases_capsules` SKU with
+positive Vault stock, records it in `discontinued_containers`, and withdraws
+its remaining Vault retail stock to zero. The SKU is then treated as
+discontinued/finite: no restock, event/boom supply, campaign restock or promos,
+and Vault buyback rejects it; existing held copies remain tradable and
+openable (their drop tables are unchanged). `weapon_balance_patch` applies
+signed channels: the buff category/targets receive positive demand/popularity
+and reference shocks while the distinct nerf category/targets receive matching
+negative deltas, with signed `buff_*`/`nerf_*` metadata in
+`effects.extra_ints`. Flash/macro target SKUs are sampled deterministically
+from the full filtered category pool (no first-64 lexicographic prefix). Each flash template carries a positive
 `cooldown_ms` (minimum per-kind reuse cadence in game ms); the director never
 re-fires the same flash event kind inside that window.
 
@@ -737,7 +786,8 @@ template when generation fails, natural upcoming→active activation sets
 `last_promo_at_ms` and emits MIB signals, and one shared promo-aware helper caps
 all bot/venue buy prices paid to users (Market, Wanted, Lot House bundle/
 auction/liquidation component-wise, OTC desk, Quiet Bid/general valuations and
-Exchange partner receipts) at the active promo sale and then linearly back to
+Exchange partner receipts) at the active promo sale or the conservative
+minimum configured-difficulty Vault retail ask, and then linearly back to
 normal over `promo_overhang_ms` after expiry/early exhaustion (persisted
 `vault.promo_overhangs` with serde default; over-cap bot wanted ads/orders are
 cancelled on activation and each tick).
@@ -1003,9 +1053,11 @@ compares them byte-for-byte with the committed JSON.
    bulk_pass_desk, terminal_overflow, armory_futures, craft_studio,
    craft_commissions, capsule_circle, showcase_brokerage, masterpiece.
    Perks never change container/trade-up probabilities (design §12.4).
-3. **Generic loot rewards**: `loot` with a category/rarity spec mints a
-   deterministic eligible item at claim time; explicit `sku`/`base_id`
-   references are fixed.
+3. **Generic loot rewards**: `loot` with a category/rarity or `base_id` pool
+   mints a deterministic eligible item at claim time, filtered to unit value
+   `10..=500¢` (including maximum unique float/pattern premium for non-stackable
+   candidates) with validated expected/worst-case total bounds (≤ 500¢ expected,
+   ≤ 1,000¢ worst case); explicit `sku` references are fixed.
 4. **Event kind mapping**: Task 9's director consumes the fixed world/flash/
    macro kind vocabulary above; wire-template triggers and prediction
    resolvers reference it directly.
@@ -1120,7 +1172,9 @@ event-director macro/flash weights, Vault clearance promo selection/discounts
 and newsroom tone without adding content fields; Armory redemption supply
 signals feed existing meta popularity/demand and market reference/FVM hooks
 without adding content fields; prediction markets snapshot resolver targets at
-creation and use funded House bankroll accounting.
+creation and escrow their funded House bankroll out of the liquid Treasury
+reserve (counted as prediction escrow in money-supply metrics; unused bankroll
+and residual pool cash return to Treasury at settlement).
 
 
 ### Task 12 consumption note
@@ -1199,27 +1253,13 @@ optional `indicative_book` (omitted when disabled) and
 `/api/market-data/status` adds a display-only `market_maker` summary plus the
 same deterministic game-time age/staleness clock.
 
-Phase MM-2 adds the backed venue (`engine::market::backed`): only in full
-virtual-stock worlds (at least 6,000 SKUs) and when `backed_enabled` is true,
-world initialization/hydration seeds the dedicated `market_maker_core` actor
-once with configured capital and bounded concrete stack/unique inventory
-(deterministic active SKUs split between stackables and normal-edition unique
-variants) and posts real two-sided limit orders using the shared indicative
-spread/tier/confidence/volatility anchor and ladder math. Requotes cancel and
-replace only MM-owned resting orders on the configured tick interval (plus
-PriceBook apply/rotation, trade-driven inventory/cash changes and expired
-quotes), respect cash reserve, inventory/category exposure, pending-order and
-unit caps, and never self-trade; a drawdown/reserve/insolvency breaker pulls
-quotes and exposes status. State is stored sparsely in additive
-`World.market_maker` (`MarketMakerVenueState`: seeded flag, actor id, bounded
-active SKU list, current quote order ids, tick/high-water/drawdown/status
-bookkeeping; omitted when unseeded so curated snapshots stay unchanged).
-Backed orders are ordinary Market orders: fills update the venue wallet and
-inventory, pay/earn fees, print tape/candles/MIB volume, apply purchase locks
-and provenance, and honor existing price-time matching. Market book levels
-and order views expose additive `market_maker_qty`/`market_maker_order_count`
-and `owner_kind`/`is_market_maker` markers for UI badges without altering
-normal player/bot order sorting or fills.
+The legacy Phase MM-2 backed venue (`engine::market::backed`) is retired: the
+single-actor `market_maker_core` venue never seeds, funds or quotes again
+regardless of `backed_enabled` (default `false`). Hydration disables/cleans
+persisted legacy state and cancels any stray open orders; `World.market_maker`
+retains only that migration/status bookkeeping for compatibility. Executable
+liquidity is provided exclusively by account-backed sharded Market Maker desks
+and the display-only indicative ladder above.
 
 ### T13/T14 config consumption note
 

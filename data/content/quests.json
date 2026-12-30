@@ -20184,7 +20184,7 @@
         }
       ],
       "time_limit_ms": null,
-      "repeatable": true,
+      "repeatable": false,
       "reset_group": null,
       "weight_bps": 1000,
       "visibility": "board",
@@ -20200,7 +20200,7 @@
       "category": "legacy",
       "path": null,
       "title": "Cycle Master",
-      "description": "Bank $200 of realized profit on Armory-sourced items.",
+      "description": "Bank $50 of realized profit on Armory-sourced items.",
       "giver": "legacy_board",
       "chapter": null,
       "act": null,
@@ -20213,7 +20213,7 @@
         {
           "kind": "realized_profit",
           "count": 1,
-          "min_value_cents": 20000,
+          "min_value_cents": 5000,
           "filters": {
             "source": "armory"
           },
@@ -20382,7 +20382,7 @@
         }
       ],
       "time_limit_ms": null,
-      "repeatable": true,
+      "repeatable": false,
       "reset_group": null,
       "weight_bps": 1000,
       "visibility": "board",
@@ -20518,7 +20518,7 @@
         }
       ],
       "time_limit_ms": null,
-      "repeatable": true,
+      "repeatable": false,
       "reset_group": null,
       "weight_bps": 1000,
       "visibility": "board",
@@ -20591,7 +20591,7 @@
         }
       ],
       "time_limit_ms": null,
-      "repeatable": true,
+      "repeatable": false,
       "reset_group": null,
       "weight_bps": 1000,
       "visibility": "board",
@@ -20664,7 +20664,7 @@
         }
       ],
       "time_limit_ms": null,
-      "repeatable": true,
+      "repeatable": false,
       "reset_group": null,
       "weight_bps": 1000,
       "visibility": "board",

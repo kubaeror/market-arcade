@@ -428,6 +428,12 @@ fn exchange_topup_only_declined_partner_topup_valued_and_net_affordability() {
         .preview_exchange_offer(&alice, &fair)
         .expect("preview fair");
     assert_eq!(preview.decision, PartnerDecision::Accept);
+    let expected_commission = engine::valuation::mul_div_sat(partner_topup, 300, 10_000);
+    assert!(expected_commission > 0);
+    assert_eq!(
+        preview.commission_cents, expected_commission,
+        "Exchange commission must include partner cash top-up"
+    );
     let profile_before = world.profile(&alice).expect("alice").balances.vault_cents;
     let partner_before = world.venue_balance("vault_trade_desk", Wallet::Vault);
     let offer = world
@@ -436,7 +442,7 @@ fn exchange_topup_only_declined_partner_topup_valued_and_net_affordability() {
     assert_eq!(offer.status, engine::exchange::OfferStatus::Accepted);
     assert_eq!(
         world.profile(&alice).expect("alice").balances.vault_cents,
-        profile_before + partner_topup
+        profile_before + partner_topup - expected_commission
     );
     assert_eq!(
         world.venue_balance("vault_trade_desk", Wallet::Vault),
@@ -455,9 +461,22 @@ fn exchange_topup_only_declined_partner_topup_valued_and_net_affordability() {
         1,
         PartnerItemSide::PartnerGives,
     );
-    let commission = engine::valuation::mul_div_sat(receive_value, 300, 10_000);
     let profile_topup = 1_000i64;
-    let incoming_topup = profile_topup + commission + 100;
+    // Commission now includes partner-given items + partner cash top-up; size
+    // the incoming top-up so profile top-up + commission still leaves +100.
+    let mut incoming_topup =
+        profile_topup + engine::valuation::mul_div_sat(receive_value, 300, 10_000) + 100;
+    for _ in 0..8 {
+        let total_commission =
+            engine::valuation::mul_div_sat(receive_value + incoming_topup, 300, 10_000);
+        let needed = profile_topup + total_commission + 100;
+        if needed == incoming_topup {
+            break;
+        }
+        incoming_topup = needed;
+    }
+    let commission = engine::valuation::mul_div_sat(receive_value + incoming_topup, 300, 10_000);
+    assert_eq!(profile_topup + commission + 100, incoming_topup);
     let margin_required =
         engine::valuation::mul_div_sat(receive_value + incoming_topup, 10_100, 10_000);
     let mut qty = 1u64;

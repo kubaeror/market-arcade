@@ -23,6 +23,10 @@ pub struct ArmoryOfferView {
     pub affordable: bool,
     /// Whether the profile can redeem one unit right now.
     pub can_redeem: bool,
+    /// Whether current live FVM exceeds one of the configured redemption EV /
+    /// value caps (reason that `can_redeem` is false even when affordable and
+    /// within the profile limit).
+    pub value_limit_reached: bool,
 }
 
 /// Rotation calendar/status view.
@@ -169,6 +173,9 @@ impl World {
                 let offer_limit = super::actor_offer_limit(self, &offer, is_profile);
                 let remaining_limit = offer_limit.saturating_sub(redeemed).min(rotation_remaining);
                 let affordable = credits >= i64::try_from(offer.cost_credits).unwrap_or(i64::MAX);
+                let value_limit_reached =
+                    super::offers::check_offer_current_value(self, &offer).is_err();
+                let value_allowed = !value_limit_reached;
                 ArmoryOfferView {
                     estimated_fvm_cents: self
                         .sku_fvm_cents(&offer.sku)
@@ -176,7 +183,8 @@ impl World {
                     redeemed,
                     remaining_limit,
                     affordable,
-                    can_redeem: affordable && remaining_limit >= offer.qty,
+                    can_redeem: affordable && remaining_limit >= offer.qty && value_allowed,
+                    value_limit_reached,
                     offer,
                 }
             })

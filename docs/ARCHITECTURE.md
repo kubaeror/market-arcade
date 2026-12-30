@@ -540,7 +540,10 @@ synthetic baseline only for genuinely unmaterialized SKUs.
   `TradePlatform::acquisition_lock_scope()` write the opposite platform on
   acquisition/transfer: Market fills lock `non_market`; Platform 2
   acquisitions lock `market`; same-platform trades stay unlocked and
-  transfers re-lock the receiver without inheriting seller locks. Source
+  transfers re-lock the receiver without inheriting seller locks. Liquidation
+  lot buyers are the deliberate exception: liquidation acquisitions write
+  `LockScope::Both` so a below-market liquidation hammer cannot be instantly
+  resold to Vault buyback/Exchange/Market. Source
   durations remain purchase 30 game minutes and reward/container/trade-up/
   Armory 6 game hours, both scaled by the macro trade-lock multiplier. Seeds
   and partner/Quiet showcase locks stay `both`; Games prizes stay unlocked;
@@ -660,12 +663,20 @@ synthetic baseline only for genuinely unmaterialized SKUs.
   rows keep/reset to catalog heuristics (including previously materialized
   states) and are counted as fallbacks. Every resolved mapped row also records
   a compact numeric supply tier (`0..=5` from listing quantity) in
-  `MarketState::supply_tiers`; in virtual/large-catalog mode this drives
-  deterministic virtual baseline stock/targets, unique offer counts, intake
-  states, caps accounting and quotes (fallback rows keep the existing
-  seed-derived stock ranges; tier 0 is finite floor supply with no campaign/event
-  restock; curated worlds do not use virtual stock). Re-applying a rotated
-  artifact rebuilds both maps, reconciling touched virtual stock overrides,
+  `MarketState::supply_tiers`; the shared effective supply helper applies
+  class tables plus effective-reference-price and non-sticker rarity caps to
+  drive deterministic virtual baseline stock/targets (`max(1, effective + 1)`;
+  tier 0 is zero-stock finite floor with no campaign/event restock), unique
+  offer counts, intake states, caps accounting and quotes (unmapped rows keep
+  deterministic `1..=6`/`10..=60` fallback ranges with the same caps; the 10
+  classified limited unmapped containers are finite stock `1` with no
+  restock/events/campaigns/promos, and curated worlds use the same eager
+  fallback/cap/target rules without lazy virtual stock). Container Vault sales
+  also clamp to the shared EV house-edge acquisition floor
+  (`crafting.containers.ev_house_edge_bps`, preview-consistent unique
+  premium), including promo/campaign paths and promo creation clamps. Re-applying a rotated artifact captures old reference prices before
+  overwriting seeds, rebuilds both maps and reconciles touched virtual stock
+  overrides,
   unique sold slots, cumulative stackable virtual sold units (legacy snapshots
   derive the counter once during hydration) and concrete house stock against
   the new baseline. Materialized targets/intake states resync only for

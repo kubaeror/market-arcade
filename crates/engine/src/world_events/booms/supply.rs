@@ -66,9 +66,10 @@ impl World {
             if !self.is_sku_tradable(sku) {
                 continue;
             }
-            if self.vault_finite_supply(sku) {
-                // PriceBook tier 0 (quantity 0 / no listing) is a finite floor
-                // supply: never inject event supply in virtual mode.
+            if self.vault_finite_or_scarce_supply(sku) {
+                // Tier-0 finite floors, scarce listing-depth tiers, price/rarity
+                // capped one-unit SKUs and limited containers must never receive
+                // event supply waves.
                 continue;
             }
             let current_stock = self.vault_stock_units(sku);

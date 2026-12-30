@@ -64,26 +64,51 @@ impl World {
 
             "case_discontinued" => {
                 let cats = vec!["cases_capsules".to_string()];
-                let mut picked = self.pick_skus(rng, &cats, 3, None);
-                picked.retain(|sku| self.catalog.sku(sku).is_some_and(|m| m.stackable));
-                picked.truncate(1);
-                targets = picked;
-                for sku in &targets {
+                let mut candidates = self.collect_skus(&cats, None);
+                candidates.retain(|sku| {
+                    self.catalog.sku(sku).is_some_and(|m| m.stackable)
+                        && !self.vault_discontinued_supply(sku)
+                        && !self.vault_finite_or_scarce_supply(sku)
+                        && self.vault_stock_units(sku) > 0
+                });
+                if !candidates.is_empty() {
+                    let index = usize::try_from(rng.below(candidates.len() as u64)).unwrap_or(0);
+                    let sku = candidates[index.min(candidates.len() - 1)].clone();
+                    let stock = self.vault_stock_units(&sku);
                     self.world_events
                         .discontinued_containers
                         .insert(sku.clone());
+                    if stock > 0 {
+                        self.vault_adjust_stock(&sku, -i64::try_from(stock).unwrap_or(i64::MAX));
+                    }
+                    targets.push(sku);
                 }
                 effects.reference_shock_bps = 300;
                 effects.demand_bps = 800;
                 effects.attention_bps = 1_500;
                 effects.flags.push("case_discontinued".to_string());
-                summary =
-                    "A case or capsule left the active drop pool permanently; new supply stops."
-                        .to_string();
+                summary = match targets.first() {
+                    Some(sku) => format!(
+                        "{sku} left the active drop pool permanently; new supply stopped and remaining VAULT730 stock withdrawn."
+                    ),
+                    None => {
+                        "No active non-scarce case or capsule remained to discontinue.".to_string()
+                    }
+                };
             }
             "weapon_balance_patch" => {
                 let shift = param_i64(&params, "category_demand_shift_bps").unwrap_or(1_500);
-                let all = self.pick_categories();
+                let magnitude = shift.abs().max(1);
+                let all: Vec<String> = self
+                    .pick_categories()
+                    .into_iter()
+                    .filter(|category| {
+                        self.catalog
+                            .skus_in_category(category)
+                            .iter()
+                            .any(|sku| self.is_sku_tradable(sku))
+                    })
+                    .collect();
                 let buff = all
                     .get(
                         usize::try_from(rng.below(all.len().max(1) as u64)).unwrap_or(0)
@@ -98,12 +123,38 @@ impl World {
                     .cloned()
                     .unwrap_or_else(|| "pistols".to_string());
                 categories = vec![buff.clone(), nerf.clone()];
-                targets = self.pick_skus(rng, &categories, 4, None);
-                effects.demand_bps = shift;
+                let buff_targets = self.pick_skus(rng, std::slice::from_ref(&buff), 2, None);
+                let nerf_targets = self.pick_skus(rng, std::slice::from_ref(&nerf), 2, None);
+                let buff_count = i64::try_from(buff_targets.len()).unwrap_or(i64::MAX);
+                let nerf_count = i64::try_from(nerf_targets.len()).unwrap_or(i64::MAX);
+                targets = buff_targets;
+                targets.extend(nerf_targets);
+                effects.demand_bps = magnitude;
                 effects.attention_bps = 1_200;
                 effects.reference_shock_bps = 150;
                 effects.flags.push("weapon_balance_patch".to_string());
                 effects.extra_ints.insert("buff_category".to_string(), 0);
+                effects.extra_ints.insert("nerf_category".to_string(), 1);
+                effects
+                    .extra_ints
+                    .insert("buff_target_count".to_string(), buff_count);
+                effects
+                    .extra_ints
+                    .insert("nerf_target_count".to_string(), nerf_count);
+                effects
+                    .extra_ints
+                    .insert("buff_demand_shift_bps".to_string(), magnitude);
+                effects
+                    .extra_ints
+                    .insert("nerf_demand_shift_bps".to_string(), -magnitude);
+                effects.extra_ints.insert(
+                    "buff_reference_shock_bps".to_string(),
+                    effects.reference_shock_bps,
+                );
+                effects.extra_ints.insert(
+                    "nerf_reference_shock_bps".to_string(),
+                    -effects.reference_shock_bps,
+                );
                 summary = format!("Balance patch shifts demand from {nerf} toward {buff}.");
             }
 
@@ -293,15 +344,19 @@ impl World {
                 ];
                 for sku in self.pick_skus(rng, &cats, usize::try_from(count).unwrap_or(3), None) {
                     if targets.len() >= capacity
-                        || self.vault_stock_units(&sku) == 0
+                        || self.vault_finite_or_scarce_supply(&sku)
                         || !self.is_sku_promo_eligible(&sku)
                     {
+                        continue;
+                    }
+                    let purchasable = self.vault_purchasable_stock_units(&sku);
+                    if purchasable == 0 {
                         continue;
                     }
                     let discount = rng
                         .range_i64(range.0, range.1.saturating_add(1))
                         .clamp(500, 6_500);
-                    let qty = self.vault_stock_units(&sku).clamp(1, 120);
+                    let qty = purchasable.clamp(1, 120);
                     if let Ok(promo) = self.create_vault_promo(
                         &sku,
                         "clearance",
@@ -385,17 +440,22 @@ impl World {
                 let sku = self.pick_skus(rng, &cats, 1, None).into_iter().next();
                 let capacity =
                     super::effects_market::event_promo_capacity(self, event.start_at_ms, false);
-                if let Some(sku) = sku.filter(|sku| capacity > 0 && self.is_sku_promo_eligible(sku))
-                {
+                if let Some(sku) = sku.filter(|sku| {
+                    capacity > 0
+                        && self.is_sku_promo_eligible(sku)
+                        && !self.vault_finite_or_scarce_supply(sku)
+                        && self.vault_purchasable_stock_units(sku) > 0
+                }) {
                     let duration = event
                         .end_at_ms
                         .saturating_sub(event.start_at_ms)
                         .max(3_600_000);
+                    let qty = self.vault_purchasable_stock_units(&sku).clamp(1, 50);
                     if let Ok(promo) = self.create_vault_promo(
                         &sku,
                         "scheduled",
                         u64::try_from(depth.clamp(500, 5_000)).unwrap_or(1_000),
-                        50,
+                        qty,
                         event.start_at_ms,
                         event.start_at_ms.saturating_add(duration),
                     ) {

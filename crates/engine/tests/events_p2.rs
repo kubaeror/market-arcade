@@ -82,6 +82,19 @@ fn insert_fixture_prediction(
 ) -> String {
     let id = "pred_mevent_fixture".to_string();
     let reserve = 1_000_000_000i64;
+    let requested_bankroll = 5_000_000i64;
+    let treasury = &world.vault.house.treasury;
+    let liquid = treasury
+        .reserve_cents
+        .saturating_sub(treasury.min_operating_cents)
+        .max(0);
+    let bankroll = requested_bankroll.min(liquid);
+    world.vault.house.treasury.reserve_cents = world
+        .vault
+        .house
+        .treasury
+        .reserve_cents
+        .saturating_sub(bankroll);
     let market = PredictionMarket {
         id: id.clone(),
         serial: 900_001,
@@ -99,7 +112,7 @@ fn insert_fixture_prediction(
         yes_reserve_micro: reserve,
         no_reserve_micro: reserve,
         pool_cash_cents: 0,
-        house_bankroll_cents: 5_000_000,
+        house_bankroll_cents: bankroll,
         price_yes_cents: 50,
         last_price_cents: 50,
         total_volume_cents: 0,

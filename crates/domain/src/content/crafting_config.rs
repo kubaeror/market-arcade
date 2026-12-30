@@ -32,6 +32,12 @@ pub struct ContainerCraftConfig {
     /// Estimated output value in cents that flags a `BIG PULL`.
     #[serde(default = "default_50000")]
     pub big_pull_threshold_cents: i64,
+    /// Minimum house edge on container opening in bps: expected value per
+    /// open must not exceed acquisition reference cost ×
+    /// `(10_000 - ev_house_edge_bps) / 10_000`. Default `1_000` (10% edge,
+    /// maximum EV/cost ratio `0.90`).
+    #[serde(default = "default_ev_house_edge_bps")]
+    pub ev_house_edge_bps: u64,
 }
 
 const fn default_500_u64() -> u64 {
@@ -40,12 +46,16 @@ const fn default_500_u64() -> u64 {
 const fn default_50000() -> i64 {
     50_000
 }
+const fn default_ev_house_edge_bps() -> u64 {
+    1_000
+}
 
 impl Default for ContainerCraftConfig {
     fn default() -> Self {
         Self {
             max_bulk_open: default_500_u64(),
             big_pull_threshold_cents: default_50000(),
+            ev_house_edge_bps: default_ev_house_edge_bps(),
         }
     }
 }
@@ -152,10 +162,22 @@ impl Default for UniquePricingConfig {
     }
 }
 
+impl UniquePricingConfig {
+    /// Maximum combined float + pattern attribute premium in bps after the
+    /// total premium cap.
+    #[must_use]
+    pub fn max_attribute_premium_bps(&self) -> u64 {
+        self.float_premium_max_bps
+            .saturating_add(self.pattern_premium_max_bps)
+            .min(self.total_premium_cap_bps)
+    }
+}
+
 impl CraftingConfig {
     /// Validates container, trade-up and sticker-craft anchors.
     pub(crate) fn validate(&self) -> Result<(), DomainError> {
         if self.containers.max_bulk_open == 0
+            || !(1_000..=5_000).contains(&self.containers.ev_house_edge_bps)
             || self.trade_up.standard_inputs == 0
             || self.trade_up.covert_inputs == 0
             || self.stickers.max_slots == 0
@@ -190,6 +212,9 @@ mod tests {
         assert!(empty.validate().is_ok());
 
         assert_invalid(|crafting| crafting.containers.max_bulk_open = 0);
+        assert_invalid(|crafting| crafting.containers.ev_house_edge_bps = 0);
+        assert_invalid(|crafting| crafting.containers.ev_house_edge_bps = 999);
+        assert_invalid(|crafting| crafting.containers.ev_house_edge_bps = 5_001);
         assert_invalid(|crafting| crafting.trade_up.standard_inputs = 0);
         assert_invalid(|crafting| crafting.trade_up.covert_inputs = 0);
         assert_invalid(|crafting| crafting.stickers.max_slots = 0);
@@ -197,6 +222,9 @@ mod tests {
 
         let mut boundaries = CraftingConfig::default();
         boundaries.stickers.apply_rate_bps = 9_999;
+        boundaries.containers.ev_house_edge_bps = 1_000;
+        assert!(boundaries.validate().is_ok());
+        boundaries.containers.ev_house_edge_bps = 5_000;
         assert!(boundaries.validate().is_ok());
     }
 }

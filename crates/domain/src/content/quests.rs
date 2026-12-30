@@ -387,6 +387,16 @@ pub struct RewardDef {
     pub credits: Option<u64>,
 }
 
+/// Minimum unit FVM in cents eligible for generic quest loot pools.
+pub const GENERIC_LOOT_MIN_UNIT_FVM_CENTS: i64 = 10;
+/// Maximum unit FVM in cents eligible for generic quest loot pools.
+pub const GENERIC_LOOT_MAX_UNIT_FVM_CENTS: i64 = 500;
+/// Maximum expected total FVM in cents for one generic loot reward.
+pub const GENERIC_LOOT_MAX_EXPECTED_TOTAL_FVM_CENTS: i64 = 500;
+/// Maximum worst-case total FVM in cents (`quantity × max unit FVM`) for one
+/// generic loot reward.
+pub const GENERIC_LOOT_MAX_WORST_CASE_TOTAL_FVM_CENTS: i64 = 1_000;
+
 /// Generic or explicit loot specification.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
 pub struct LootSpec {

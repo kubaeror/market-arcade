@@ -34,12 +34,12 @@ pub(super) fn legacy_contracts() -> Vec<Quest> {
         (
             "legacy_4",
             "Cycle Master",
-            "Bank $200 of realized profit on Armory-sourced items.",
+            "Bank $50 of realized profit on Armory-sourced items.",
             vec![obj_filter_value(
                 "realized_profit",
                 1,
                 filter_source("armory"),
-                20_000,
+                5_000,
             )],
             vec![cash("vault", 2_500), xp(1_200)],
         ),
@@ -114,7 +114,16 @@ pub(super) fn legacy_contracts() -> Vec<Quest> {
                 rewards,
             );
             quest.visibility = String::from("board");
-            quest.repeatable = true;
+            // Only event-accumulated legacy contracts are repeatable; live-state
+            // objectives would re-complete instantly on every accept→claim cycle.
+            quest.repeatable = !quest
+                .objectives
+                .iter()
+                .chain(quest.optional_objectives.iter())
+                .any(|objective| {
+                    domain::enums::ObjectiveKind::parse(&objective.kind)
+                        .is_ok_and(domain::enums::ObjectiveKind::is_live_state)
+                });
             quest.weight_bps = 1_000;
             quest
         })

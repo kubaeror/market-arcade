@@ -16,8 +16,16 @@ const T0: i64 = 1_700_006_400_000;
 #[test]
 fn legacy_backed_venue_never_seeds_in_fresh_worlds() {
     let (mut world, _catalog) = common::market_world(T0);
-    world.rules.market_maker.backed_enabled = true;
+    assert!(
+        !world.rules.market_maker.backed_enabled,
+        "committed config marks retired legacy backed venue disabled"
+    );
     assert!(!world.market_maker_backed_enabled());
+    world.rules.market_maker.backed_enabled = true;
+    assert!(
+        !world.market_maker_backed_enabled(),
+        "even a legacy true flag cannot re-enable retired venue"
+    );
     world.hydrate_market_maker().expect("hydrate no-op");
     assert!(!world.market_maker.seeded);
     assert_eq!(world.market_maker.status, MarketMakerVenueStatus::Unseeded);

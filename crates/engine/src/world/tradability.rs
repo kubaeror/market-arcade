@@ -70,10 +70,11 @@ impl crate::world::World {
     }
 
     /// Whether a SKU may receive Vault promotions. False for non-tradables
-    /// (keys, collectibles and souvenir-only stickers) and unknown SKUs.
+    /// (keys, collectibles and souvenir-only stickers), discontinued
+    /// containers and unknown SKUs.
     #[must_use]
     pub fn is_sku_promo_eligible(&self, sku: &str) -> bool {
-        self.catalog.sku_is_tradable(sku)
+        self.catalog.sku_is_tradable(sku) && !self.vault_discontinued_supply(sku)
     }
 
     /// Whether a SKU is sold from Vault retail. True for keys and ordinary
