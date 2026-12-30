@@ -1,11 +1,30 @@
+use std::collections::BTreeMap;
+use std::path::Path;
 use std::time::Duration;
 
+use domain::catalog::Catalog;
+use domain::content::ContentBundle;
 use serde_json::json;
 
 use super::{
     PersistenceStats, PreparedSnapshot, patch_idempotency_snapshot, snapshot_fingerprint,
     snapshot_fingerprint_with_len,
 };
+
+fn load_catalog_for_test(data_dir: &Path) -> Catalog {
+    let text = std::fs::read_to_string(data_dir.join("catalog.json")).expect("read catalog");
+    domain::catalog::parse_catalog(&text).expect("parse catalog")
+}
+
+fn load_content_for_test(content_dir: &Path) -> ContentBundle {
+    let mut documents = BTreeMap::new();
+    for stem in domain::content::CONTENT_FILES {
+        let text = std::fs::read_to_string(content_dir.join(format!("{stem}.json")))
+            .expect("read content document");
+        documents.insert(stem.to_string(), text);
+    }
+    domain::content::parse_content(&documents).expect("parse content")
+}
 
 #[test]
 fn streaming_fingerprint_matches_vec_fnv_and_byte_len() {
@@ -87,8 +106,8 @@ fn patching_idempotency_snapshot_matches_full_value_fingerprint() {
 async fn newer_revision_prepare_matches_direct_encode_bytes_and_fingerprint() {
     let data_dir =
         std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../testdata/curated");
-    let catalog = crate::bootstrap::load_catalog_data(&data_dir).expect("catalog");
-    let content = crate::bootstrap::load_content_data(&data_dir.join("content")).expect("content");
+    let catalog = load_catalog_for_test(&data_dir);
+    let content = load_content_for_test(&data_dir.join("content"));
     let world =
         engine::world::initialize_new_world(&catalog, &content, &content.config, 730, 1_000)
             .expect("world");
@@ -117,8 +136,8 @@ async fn newer_revision_prepare_matches_direct_encode_bytes_and_fingerprint() {
 fn newer_revision_prepare_skips_streaming_fingerprint_pass() {
     let data_dir =
         std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../testdata/curated");
-    let catalog = crate::bootstrap::load_catalog_data(&data_dir).expect("catalog");
-    let content = crate::bootstrap::load_content_data(&data_dir.join("content")).expect("content");
+    let catalog = load_catalog_for_test(&data_dir);
+    let content = load_content_for_test(&data_dir.join("content"));
     let world =
         engine::world::initialize_new_world(&catalog, &content, &content.config, 730, 1_000)
             .expect("world");
@@ -169,8 +188,8 @@ fn newer_revision_prepare_skips_streaming_fingerprint_pass() {
 async fn checkpoint_prepare_matches_direct_encode_and_tracks_unchanged_payloads() {
     let data_dir =
         std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../testdata/curated");
-    let catalog = crate::bootstrap::load_catalog_data(&data_dir).expect("catalog");
-    let content = crate::bootstrap::load_content_data(&data_dir.join("content")).expect("content");
+    let catalog = load_catalog_for_test(&data_dir);
+    let content = load_content_for_test(&data_dir.join("content"));
     let world =
         engine::world::initialize_new_world(&catalog, &content, &content.config, 730, 1_000)
             .expect("world");

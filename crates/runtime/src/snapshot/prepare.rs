@@ -5,7 +5,7 @@ use persistence::{StoredWorld, canonical_world_snapshot};
 use serde_json::Value;
 
 use super::fingerprint::snapshot_fingerprint_with_len;
-use crate::state::now_ms;
+use crate::types::now_ms;
 
 /// Prepared snapshot alongside bookkeeping markers.
 #[derive(Debug)]

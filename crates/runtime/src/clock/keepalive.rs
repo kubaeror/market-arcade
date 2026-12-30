@@ -2,7 +2,7 @@
 
 use tracing::warn;
 
-use crate::runtime::state::RuntimeState;
+use crate::RuntimeState;
 
 /// One writer-lock keepalive probe: pings the held advisory-lock connection
 /// and warns once on the healthy -> lost transition. Losing the lock is sticky

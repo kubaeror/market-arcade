@@ -159,35 +159,30 @@ pub struct PersistenceStatsSnapshot {
 }
 
 impl PersistenceStats {
-    pub(crate) fn record_save_lock_wait(&self, elapsed: Duration) {
+    pub fn record_save_lock_wait(&self, elapsed: Duration) {
         let ms = duration_ms(elapsed);
         self.last_save_lock_wait_ms.store(ms, Ordering::Relaxed);
         self.max_save_lock_wait_ms.fetch_max(ms, Ordering::Relaxed);
         self.histograms.save_lock_wait.record(ms);
     }
 
-    pub(crate) fn record_world_lock_wait(&self, elapsed: Duration) {
+    pub fn record_world_lock_wait(&self, elapsed: Duration) {
         let ms = duration_ms(elapsed);
         self.last_world_lock_wait_ms.store(ms, Ordering::Relaxed);
         self.max_world_lock_wait_ms.fetch_max(ms, Ordering::Relaxed);
     }
 
-    pub(crate) fn record_world_lock_hold(&self, elapsed: Duration) {
+    pub fn record_world_lock_hold(&self, elapsed: Duration) {
         let ms = duration_ms(elapsed);
         self.last_world_lock_hold_ms.store(ms, Ordering::Relaxed);
         self.max_world_lock_hold_ms.fetch_max(ms, Ordering::Relaxed);
     }
 
-    pub(crate) fn record_attempt(&self) {
+    pub fn record_attempt(&self) {
         self.save_attempted.fetch_add(1, Ordering::Relaxed);
     }
 
-    pub(crate) fn record_prepared(
-        &self,
-        serialize_ms: u64,
-        serialized_bytes: u64,
-        stored_bytes: u64,
-    ) {
+    pub fn record_prepared(&self, serialize_ms: u64, serialized_bytes: u64, stored_bytes: u64) {
         self.last_serialize_ms
             .store(serialize_ms, Ordering::Relaxed);
         self.histograms.serialize.record(serialize_ms);
@@ -197,13 +192,13 @@ impl PersistenceStats {
             .store(stored_bytes, Ordering::Relaxed);
     }
 
-    pub(crate) fn record_store_save(&self, elapsed: Duration) {
+    pub fn record_store_save(&self, elapsed: Duration) {
         let ms = duration_ms(elapsed);
         self.last_store_save_ms.store(ms, Ordering::Relaxed);
         self.histograms.store_save.record(ms);
     }
 
-    pub(crate) fn record_success(&self, elapsed: Duration, now_ms: i64) {
+    pub fn record_success(&self, elapsed: Duration, now_ms: i64) {
         self.save_succeeded.fetch_add(1, Ordering::Relaxed);
         let ms = duration_ms(elapsed);
         self.last_save_duration_ms.store(ms, Ordering::Relaxed);
@@ -212,7 +207,7 @@ impl PersistenceStats {
             .store(now_ms.max(1), Ordering::Relaxed);
     }
 
-    pub(crate) fn record_failure(&self, elapsed: Duration, now_ms: i64) {
+    pub fn record_failure(&self, elapsed: Duration, now_ms: i64) {
         self.save_failed.fetch_add(1, Ordering::Relaxed);
         let ms = duration_ms(elapsed);
         self.last_save_duration_ms.store(ms, Ordering::Relaxed);
@@ -221,16 +216,16 @@ impl PersistenceStats {
             .store(now_ms.max(1), Ordering::Relaxed);
     }
 
-    pub(crate) fn record_failed_attempt(&self, elapsed: Duration, now_ms: i64) {
+    pub fn record_failed_attempt(&self, elapsed: Duration, now_ms: i64) {
         self.save_attempted.fetch_add(1, Ordering::Relaxed);
         self.record_failure(elapsed, now_ms);
     }
 
-    pub(crate) fn record_skipped_unchanged(&self) {
+    pub fn record_skipped_unchanged(&self) {
         self.save_skipped_unchanged.fetch_add(1, Ordering::Relaxed);
     }
 
-    pub(crate) fn record_skipped_stale(&self, elapsed: Duration) {
+    pub fn record_skipped_stale(&self, elapsed: Duration) {
         self.save_skipped_stale.fetch_add(1, Ordering::Relaxed);
         self.last_save_duration_ms
             .store(duration_ms(elapsed), Ordering::Relaxed);
@@ -248,12 +243,12 @@ impl PersistenceStats {
         self.tick_persist_flushes.fetch_add(1, Ordering::Relaxed);
     }
 
-    pub(crate) fn record_full_snapshot_serialize(&self) {
+    pub fn record_full_snapshot_serialize(&self) {
         self.full_snapshot_serializes
             .fetch_add(1, Ordering::Relaxed);
     }
 
-    pub(crate) fn record_journal_prepared(
+    pub fn record_journal_prepared(
         &self,
         serialize_ms: u64,
         delta_bytes: u64,
@@ -284,12 +279,12 @@ impl PersistenceStats {
         );
     }
 
-    pub(crate) fn record_journal_skipped_unchanged(&self) {
+    pub fn record_journal_skipped_unchanged(&self) {
         self.journal_skipped_unchanged
             .fetch_add(1, Ordering::Relaxed);
     }
 
-    pub(crate) fn record_journal_success(&self, elapsed: Duration, delta_bytes: u64) {
+    pub fn record_journal_success(&self, elapsed: Duration, delta_bytes: u64) {
         self.journal_attempted.fetch_add(1, Ordering::Relaxed);
         self.journal_succeeded.fetch_add(1, Ordering::Relaxed);
         self.journal_delta_bytes_total
@@ -299,7 +294,7 @@ impl PersistenceStats {
         self.max_commit_latency_ms.fetch_max(ms, Ordering::Relaxed);
     }
 
-    pub(crate) fn record_journal_failure(&self, elapsed: Duration) {
+    pub fn record_journal_failure(&self, elapsed: Duration) {
         self.journal_attempted.fetch_add(1, Ordering::Relaxed);
         self.journal_failed.fetch_add(1, Ordering::Relaxed);
         let ms = duration_ms(elapsed);

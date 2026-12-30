@@ -3,8 +3,8 @@
 use serde_json::json;
 use tracing::warn;
 
-use crate::runtime::state::RuntimeState;
-use crate::runtime::types::now_ms;
+use crate::RuntimeState;
+use crate::types::now_ms;
 
 /// One idle-watchdog pass: ends the active session after the configured
 /// inactivity window (x1 from that point on), persists and broadcasts.

@@ -1,0 +1,24 @@
+[package]
+name = "runtime"
+description = "VAULT730 transport-neutral runtime core: world state, persistence facade, mutations, events, clock and snapshot preparation."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+
+[features]
+# Unlocks test-only runtime seams (e.g. `RuntimeState::set_database_for_tests`).
+test-helpers = []
+
+[dependencies]
+domain = { path = "../domain" }
+engine = { path = "../engine" }
+persistence = { path = "../persistence" }
+
+serde = { workspace = true }
+serde_json = { workspace = true }
+tokio = { workspace = true, features = ["fs", "io-util"] }
+tracing = { workspace = true }
+
+[lints]
+workspace = true

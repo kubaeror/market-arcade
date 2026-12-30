@@ -8,8 +8,9 @@
 //! lock before awaiting this module.
 //!
 //! This module is a thin facade over focused submodules: streaming FNV
-//! fingerprinting (`fingerprint`), snapshot preparation/patching (`prepare`)
-//! and persistence statistics (`stats`), re-exporting the public API unchanged.
+//! fingerprinting (`fingerprint`), snapshot preparation/patching (`prepare`),
+//! delta preparation (`delta`) and persistence statistics (`stats`),
+//! re-exporting the public API unchanged.
 
 mod delta;
 mod fingerprint;

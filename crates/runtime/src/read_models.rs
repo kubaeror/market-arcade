@@ -16,17 +16,27 @@ pub const MAX_PROJECTION_CACHE_BYTES: usize = 4 * 1024 * 1024;
 /// One cached precomputed market-list row (owned scalar fields so it can be
 /// reused across requests until the world revision changes).
 #[derive(Debug, Clone)]
-pub(crate) struct MarketListCoreRow {
-    pub(crate) sku_index: usize,
-    pub(crate) listed: i64,
-    pub(crate) effective_price: i64,
-    pub(crate) reference_price_cents: i64,
-    pub(crate) best_bid_cents: Option<i64>,
-    pub(crate) best_ask_cents: Option<i64>,
-    pub(crate) discount_bps: Option<i64>,
-    pub(crate) spread_bps: Option<i64>,
-    pub(crate) volume_24h_qty: u64,
-    pub(crate) volume_24h_gross_cents: i64,
+pub struct MarketListCoreRow {
+    /// Catalog index of the SKU.
+    pub sku_index: usize,
+    /// Listed item count.
+    pub listed: i64,
+    /// Effective market price.
+    pub effective_price: i64,
+    /// Reference price in cents.
+    pub reference_price_cents: i64,
+    /// Best bid in cents, if any.
+    pub best_bid_cents: Option<i64>,
+    /// Best ask in cents, if any.
+    pub best_ask_cents: Option<i64>,
+    /// Discount in basis points, if any.
+    pub discount_bps: Option<i64>,
+    /// Spread in basis points, if any.
+    pub spread_bps: Option<i64>,
+    /// 24h volume quantity.
+    pub volume_24h_qty: u64,
+    /// 24h volume gross in cents.
+    pub volume_24h_gross_cents: i64,
 }
 
 /// Bounded revision/viewer-keyed cache of the all-SKU market-list price scan.
@@ -34,18 +44,16 @@ pub(crate) struct MarketListCoreRow {
 /// advances do not alter prices), so repeated filtered/sorted/paginated market
 /// requests in the same revision reuse this compact row set.
 #[derive(Debug, Default)]
-pub(crate) struct MarketListCoreCache {
+pub struct MarketListCoreCache {
     entries: VecDeque<(u64, Option<String>, Arc<Vec<MarketListCoreRow>>)>,
 }
 
 impl MarketListCoreCache {
     const MAX_ENTRIES: usize = 4;
 
-    pub(crate) fn get(
-        &self,
-        revision: u64,
-        viewer: Option<&str>,
-    ) -> Option<Arc<Vec<MarketListCoreRow>>> {
+    /// Returns cached rows for the exact revision and viewer, if present.
+    #[must_use]
+    pub fn get(&self, revision: u64, viewer: Option<&str>) -> Option<Arc<Vec<MarketListCoreRow>>> {
         self.entries
             .iter()
             .rev()
@@ -55,7 +63,8 @@ impl MarketListCoreCache {
             .map(|(_, _, rows)| Arc::clone(rows))
     }
 
-    pub(crate) fn insert(
+    /// Stores rows for the revision/viewer, evicting the oldest entry when full.
+    pub fn insert(
         &mut self,
         revision: u64,
         viewer: Option<&str>,
@@ -71,7 +80,8 @@ impl MarketListCoreCache {
             .push_back((revision, viewer.map(str::to_string), rows));
     }
 
-    pub(crate) fn clear(&mut self) {
+    /// Clears all cached rows (operator world replacement).
+    pub fn clear(&mut self) {
         self.entries.clear();
     }
 }

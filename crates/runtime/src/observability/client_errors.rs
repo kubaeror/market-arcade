@@ -1,7 +1,7 @@
 //! Client error report sanitization.
 
-use crate::runtime::observability::types::ClientErrorReport;
-use crate::runtime::trace_util::sanitize_path_for_log;
+use crate::observability::types::ClientErrorReport;
+use crate::trace_util::sanitize_path_for_log;
 
 /// Maximum accepted client error message length in characters.
 pub const CLIENT_ERROR_MESSAGE_CHARS: usize = 500;

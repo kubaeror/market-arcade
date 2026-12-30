@@ -12,14 +12,12 @@ use tokio::sync::Notify;
 use tokio::task::JoinHandle;
 use tracing::{debug, warn};
 
-use crate::runtime::error::RuntimeError;
-use crate::runtime::state::RuntimeState;
-use crate::runtime::types::{
-    ConflictPolicy, PersistOutcome, PreparedWorld, now_ms, persistence_error,
-};
+use crate::RuntimeState;
+use crate::error::RuntimeError;
 use crate::snapshot::{
     SnapshotPrepOutcome, prepare_checkpoint_snapshot_off_executor, prepare_snapshot_off_executor,
 };
+use crate::types::{ConflictPolicy, PersistOutcome, PreparedWorld, now_ms, persistence_error};
 
 /// Shared state for coalesced tick persistence: one pending flag, a single
 /// worker, and the last attempt timestamp used as the cadence fence.
@@ -344,7 +342,7 @@ impl RuntimeState {
         &self,
         workers: Vec<JoinHandle<()>>,
     ) -> Result<u64, RuntimeError> {
-        crate::runtime::clock::shutdown_background_tasks(self, workers).await;
+        crate::clock::shutdown_background_tasks(self, workers).await;
         let catchup_pending = self.world.lock().await.catchup_in_progress();
         let result = if catchup_pending {
             self.persist_checkpoint().await

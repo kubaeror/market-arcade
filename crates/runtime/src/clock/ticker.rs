@@ -6,8 +6,8 @@ use engine::world::TickSummary;
 use serde_json::json;
 
 use super::MAX_TICKS_PER_TICK_SLICE;
-use crate::runtime::state::RuntimeState;
-use crate::runtime::types::{SessionInfo, now_ms, session_info};
+use crate::RuntimeState;
+use crate::types::{SessionInfo, now_ms, session_info};
 
 /// One ticker pass: advances virtual time by real elapsed × active speed while
 /// a session is active, in bounded lock slices of at most

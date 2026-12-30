@@ -1,6 +1,6 @@
-//! Server runtime core: world state, persistence, mutations, events and
-//! read-model caches. Kept transport-neutral so later refactor batches can
-//! extract it into its own crate.
+//! VAULT730 transport-neutral runtime core: world state, persistence facade,
+//! mutations, events, clock, snapshot preparation and read-model caches.
+//! Contains no Axum transport, HTTP errors/DTOs or server-only modules.
 
 pub mod clock;
 pub mod error;
@@ -11,6 +11,7 @@ pub mod observability;
 pub mod perf;
 pub mod persist;
 pub mod read_models;
+pub mod snapshot;
 pub mod sse;
 pub mod state;
 pub mod trace_util;

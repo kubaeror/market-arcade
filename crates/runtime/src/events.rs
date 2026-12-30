@@ -8,7 +8,7 @@ use engine::world::{World, WorldDelta, WorldMarker};
 use serde_json::Value;
 use tracing::warn;
 
-use crate::runtime::state::RuntimeState;
+use crate::RuntimeState;
 
 impl RuntimeState {
     /// Broadcasts an SSE event payload; ignored when no clients are connected.

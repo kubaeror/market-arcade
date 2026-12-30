@@ -10,13 +10,13 @@ use engine::idempotency::{IdempotencyEntry, IdempotencyState};
 use engine::world::{WORLD_SCHEMA_VERSION, World};
 use serde_json::Value;
 
-use crate::runtime::error::RuntimeError;
-use crate::runtime::state::RuntimeState;
-use crate::runtime::types::{IdempotentCommit, PreparedWorld, now_ms, persistence_error};
+use crate::RuntimeState;
+use crate::error::RuntimeError;
 use crate::snapshot::{
     DeltaPrepOutcome, PreparedDelta, PreparedSnapshot, SnapshotPrepOutcome,
     patch_idempotency_snapshot, prepare_delta_off_executor, prepare_snapshot_off_executor,
 };
+use crate::types::{IdempotentCommit, PreparedWorld, now_ms, persistence_error};
 
 impl RuntimeState {
     /// Atomically applies a mutating command and persists the resulting

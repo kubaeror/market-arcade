@@ -9,7 +9,7 @@ use serde_json::Value;
 use tokio::sync::{Mutex, watch};
 use tokio::task::JoinHandle;
 
-use crate::runtime::error::RuntimeError;
+use crate::error::RuntimeError;
 use crate::snapshot::PreparedSnapshot;
 
 /// Active persistence backend mode.
@@ -118,9 +118,11 @@ pub type CatchupTaskSlot = Arc<Mutex<Option<(String, JoinHandle<()>)>>>;
 /// timestamp here. Commit paths reconcile it by `session_id` before saving and
 /// swapping a trial world so a heartbeat racing a commit is never reverted.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct RuntimeHeartbeat {
-    pub(crate) session_id: String,
-    pub(crate) last_heartbeat_ms: i64,
+pub struct RuntimeHeartbeat {
+    /// Active session id this heartbeat belongs to.
+    pub session_id: String,
+    /// Real UTC timestamp of the heartbeat in milliseconds.
+    pub last_heartbeat_ms: i64,
 }
 
 /// Cooperative cancellation token shared by background tasks. Cancellation
@@ -190,7 +192,8 @@ pub fn now_ms() -> i64 {
         .unwrap_or(0)
 }
 
-pub(crate) fn persistence_error(message: impl std::fmt::Display) -> RuntimeError {
+/// Wraps a persistence failure detail in [`RuntimeError::Persistence`].
+pub fn persistence_error(message: impl std::fmt::Display) -> RuntimeError {
     RuntimeError::persistence(message.to_string())
 }
 
@@ -235,14 +238,21 @@ pub(crate) const fn writer_lock_lost_error() -> RuntimeError {
 
 /// A snapshot prepared for persistence along with its bookkeeping markers.
 #[derive(Debug)]
-pub(crate) struct PreparedWorld {
-    pub(crate) revision: u64,
-    pub(crate) fingerprint: u64,
-    pub(crate) snapshot: StoredWorld,
-    pub(crate) serialized_bytes: u64,
-    pub(crate) stored_bytes: u64,
-    pub(crate) serialize_ms: u64,
-    pub(crate) bumped_revision: bool,
+pub struct PreparedWorld {
+    /// World revision of the prepared snapshot.
+    pub revision: u64,
+    /// Canonical snapshot fingerprint.
+    pub fingerprint: u64,
+    /// Stored snapshot envelope.
+    pub snapshot: StoredWorld,
+    /// Uncompressed serialized snapshot bytes.
+    pub serialized_bytes: u64,
+    /// Compressed stored snapshot bytes.
+    pub stored_bytes: u64,
+    /// Serialization duration in milliseconds.
+    pub serialize_ms: u64,
+    /// Whether preparation bumped the persisted revision.
+    pub bumped_revision: bool,
 }
 
 impl From<PreparedSnapshot> for PreparedWorld {

@@ -4,10 +4,10 @@ use std::sync::Mutex;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
-use crate::runtime::observability::types::{
+use crate::observability::types::{
     ClientErrorMetrics, EconomyTickLatencyMetrics, HttpMetrics, SseMetrics,
 };
-use crate::runtime::perf::{PerfHistogram, PerfHistogramSnapshot};
+use crate::perf::{PerfHistogram, PerfHistogramSnapshot};
 
 pub(crate) fn duration_ms(duration: Duration) -> u64 {
     u64::try_from(duration.as_millis()).unwrap_or(u64::MAX)

@@ -10,8 +10,8 @@ use tokio::task::JoinHandle;
 use tracing::warn;
 
 use super::{CATCHUP_CHECKPOINT_TICKS, CATCHUP_CHUNK_TICKS, CATCHUP_PROGRESS_INTERVAL_MS};
-use crate::runtime::state::RuntimeState;
-use crate::runtime::types::{SessionInfo, now_ms, session_info};
+use crate::RuntimeState;
+use crate::types::{SessionInfo, now_ms, session_info};
 
 #[derive(Clone)]
 enum CatchupWorkerKind {

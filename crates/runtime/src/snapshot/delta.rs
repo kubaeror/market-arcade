@@ -3,7 +3,7 @@
 use engine::world::{World, WorldDelta, WorldMarker};
 use persistence::StoredDelta;
 
-use crate::state::now_ms;
+use crate::types::now_ms;
 
 /// Encoded delta ready for a durable journal append.
 #[derive(Debug)]

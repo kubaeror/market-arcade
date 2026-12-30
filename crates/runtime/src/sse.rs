@@ -346,7 +346,9 @@ impl SseHub {
     }
 }
 
-pub(crate) fn parse_replay_events(raw: Option<&str>) -> usize {
+/// Parses the replay-window env value, returning the default when unset/invalid.
+#[must_use]
+pub fn parse_replay_events(raw: Option<&str>) -> usize {
     let Some(raw) = raw else {
         return DEFAULT_SSE_REPLAY_EVENTS;
     };

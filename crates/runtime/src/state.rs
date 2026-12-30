@@ -10,17 +10,17 @@ use persistence::{Database, WorldStore, WriterGuard};
 use serde_json::Value;
 use tokio::sync::{Mutex, broadcast};
 
-use crate::runtime::error::RuntimeError;
-use crate::runtime::hardening::HardeningState;
-use crate::runtime::observability::Observability;
-use crate::runtime::persist::TickPersistControl;
-use crate::runtime::read_models::{MarketListCoreCache, ProjectionCacheCore, ProjectionSnapshot};
-use crate::runtime::sse::SseHub;
-use crate::runtime::types::{
+use crate::error::RuntimeError;
+use crate::hardening::HardeningState;
+use crate::observability::Observability;
+use crate::persist::TickPersistControl;
+use crate::read_models::{MarketListCoreCache, ProjectionCacheCore, ProjectionSnapshot};
+use crate::snapshot::{PersistenceStats, PersistenceStatsSnapshot};
+use crate::sse::SseHub;
+use crate::types::{
     CancelToken, CatchupTaskSlot, DatabaseHealth, MAX_TICK_PERSIST_RETRY_BACKOFF_MS,
     RuntimeHeartbeat, StoreMode, WriterLockStatus, writer_lock_lost_error,
 };
-use crate::snapshot::{PersistenceStats, PersistenceStatsSnapshot};
 
 /// Core runtime state shared by every request and background task.
 #[derive(Clone)]
@@ -32,9 +32,9 @@ pub struct RuntimeState {
     /// snapshot save completes.
     pub writer_guard: Option<Arc<dyn WriterGuard>>,
     /// Configured PostgreSQL handle (`Some` when a database URL is in use,
-    /// `None` for the explicit in-memory path). Exposed only through the
-    /// database facade methods below.
-    pub(crate) database: Arc<StdMutex<Option<Arc<Database>>>>,
+    /// `None` for the explicit in-memory path). Constructed at bootstrap;
+    /// callers should use the database facade methods below.
+    pub database: Arc<StdMutex<Option<Arc<Database>>>>,
     /// The single world behind an async mutex.
     pub world: Arc<Mutex<World>>,
     /// Legacy raw SSE broadcast channel of JSON event payloads.
@@ -101,7 +101,7 @@ pub struct RuntimeState {
     pub catchup_failed: Arc<AtomicBool>,
     /// Volatile last heartbeat recorded without `save_lock`; reconciled with a
     /// world by matching `session_id` at save/swap/idle boundaries.
-    pub(crate) runtime_heartbeat: Arc<StdMutex<Option<RuntimeHeartbeat>>>,
+    pub runtime_heartbeat: Arc<StdMutex<Option<RuntimeHeartbeat>>>,
     /// Cooperative shutdown token shared by the ticker, idle watchdog,
     /// writer-lock keepalive, coalesced tick persistence worker and catch-up
     /// workers. Cancelled before draining persistence and the final snapshot.
@@ -113,7 +113,7 @@ pub struct RuntimeState {
     /// misses (observability and tests proving 304 responses avoid work).
     pub read_model_builds: Arc<AtomicU64>,
     /// Bounded revision-keyed market-list all-SKU price scan cache.
-    pub(crate) market_list_core_cache: Arc<StdMutex<MarketListCoreCache>>,
+    pub market_list_core_cache: Arc<StdMutex<MarketListCoreCache>>,
     /// Bounded revision-keyed projection cache core (serialized list read models).
     pub projections: Arc<ProjectionCacheCore>,
     /// Bounded structured command/event log with deterministic replay (T51).
@@ -121,7 +121,7 @@ pub struct RuntimeState {
     /// Cheap persistence marker of the world state represented by the event log
     /// head; a mismatch (external tick/clock/catch-up mutation) triggers a
     /// deterministic rebase before the next logged command.
-    pub(crate) event_log_marker: Arc<StdMutex<Option<WorldMarker>>>,
+    pub event_log_marker: Arc<StdMutex<Option<WorldMarker>>>,
     /// Runtime hardening state: bounded rate limiters and active SSE
     /// subscriber counter.
     pub hardening: Arc<HardeningState>,
@@ -136,14 +136,16 @@ impl RuntimeState {
     /// Callers must hold `save_lock` so the readiness marker is ordered with
     /// every other save/replace/commit completion and can never be overwritten
     /// out of order by a concurrent persisted attempt.
-    pub(crate) fn mark_persistence_failed(&self) {
+    /// Marks the latest persistence attempt as failed (drives readiness).
+    pub fn mark_persistence_failed(&self) {
         self.last_persistence_failed.store(true, Ordering::SeqCst);
     }
 
     /// Clears the failed-save marker after a successful snapshot save.
     ///
     /// Callers must hold `save_lock` (see [`Self::mark_persistence_failed`]).
-    pub(crate) fn mark_persistence_ok(&self) {
+    /// Clears the persistence-failure readiness flag after a successful save.
+    pub fn mark_persistence_ok(&self) {
         self.last_persistence_failed.store(false, Ordering::SeqCst);
     }
 
@@ -154,7 +156,8 @@ impl RuntimeState {
             .unwrap_or_else(PoisonError::into_inner)
     }
 
-    pub(crate) fn set_saved_fingerprint(&self, fingerprint: Option<u64>) {
+    /// Records the last successfully persisted snapshot fingerprint.
+    pub fn set_saved_fingerprint(&self, fingerprint: Option<u64>) {
         *self
             .last_saved_fingerprint
             .lock()
@@ -168,7 +171,8 @@ impl RuntimeState {
             .clone()
     }
 
-    pub(crate) fn set_saved_marker(&self, marker: Option<WorldMarker>) {
+    /// Records the last successfully persisted world marker.
+    pub fn set_saved_marker(&self, marker: Option<WorldMarker>) {
         *self
             .last_saved_marker
             .lock()
@@ -181,7 +185,8 @@ impl RuntimeState {
 
     /// Marks persisted-state bookkeeping as changed. Callers must hold
     /// `save_lock`.
-    pub(crate) fn bump_persist_epoch(&self) {
+    /// Bumps the persisted-state bookkeeping epoch.
+    pub fn bump_persist_epoch(&self) {
         self.persist_epoch.fetch_add(1, Ordering::SeqCst);
     }
 
@@ -203,7 +208,8 @@ impl RuntimeState {
         base.saturating_mul(1_u64 << exponent).min(cap)
     }
 
-    pub(crate) fn record_runtime_heartbeat(&self, session_id: &str, last_heartbeat_ms: i64) {
+    /// Records a volatile session heartbeat without acquiring `save_lock`.
+    pub fn record_runtime_heartbeat(&self, session_id: &str, last_heartbeat_ms: i64) {
         *self
             .runtime_heartbeat
             .lock()
@@ -213,7 +219,8 @@ impl RuntimeState {
         });
     }
 
-    pub(crate) fn clear_runtime_heartbeat(&self) {
+    /// Clears the volatile runtime heartbeat.
+    pub fn clear_runtime_heartbeat(&self) {
         *self
             .runtime_heartbeat
             .lock()
@@ -230,7 +237,7 @@ impl RuntimeState {
     /// The runtime cache lock is held across the match and clear so a
     /// concurrent heartbeat recorded for a newer session cannot be wiped
     /// between inspecting a stale entry and clearing it.
-    pub(crate) fn merge_runtime_heartbeat(&self, world: &mut World) {
+    pub fn merge_runtime_heartbeat(&self, world: &mut World) {
         let mut runtime = self
             .runtime_heartbeat
             .lock()
@@ -257,7 +264,7 @@ impl RuntimeState {
     /// the trial may be discarded on a failed save and the live world still
     /// owns that heartbeat; authoritative swaps call
     /// [`Self::merge_runtime_heartbeat`] under the live world mutex.
-    pub(crate) fn merge_runtime_heartbeat_into_trial(&self, world: &mut World) {
+    pub fn merge_runtime_heartbeat_into_trial(&self, world: &mut World) {
         let runtime = self
             .runtime_heartbeat
             .lock()
@@ -391,7 +398,7 @@ impl RuntimeState {
     ///
     /// Returns HTTP 503 `writer_lock_lost` when the guard exists and is
     /// unhealthy.
-    pub(crate) fn ensure_writer_lock_healthy(&self) -> Result<(), RuntimeError> {
+    pub fn ensure_writer_lock_healthy(&self) -> Result<(), RuntimeError> {
         if self.writer_lock_healthy() {
             Ok(())
         } else {
@@ -401,7 +408,7 @@ impl RuntimeState {
 
     /// Actively probes the writer guard immediately before a store write so a
     /// lost advisory-lock connection cannot slip through the keepalive window.
-    pub(crate) async fn probe_writer_lock_writable(&self) -> Result<(), RuntimeError> {
+    pub async fn probe_writer_lock_writable(&self) -> Result<(), RuntimeError> {
         if let Some(guard) = &self.writer_guard {
             let was_healthy = guard.is_healthy();
             if let Err(err) = guard.check_health().await {
@@ -455,7 +462,7 @@ impl RuntimeState {
 
     /// Clears the catch-up failure marker when a new worker or world is
     /// installed.
-    pub(crate) fn clear_catchup_failed(&self) {
+    pub fn clear_catchup_failed(&self) {
         self.catchup_failed.store(false, Ordering::SeqCst);
     }
 }

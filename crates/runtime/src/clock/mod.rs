@@ -7,7 +7,7 @@ use std::time::Duration;
 use tokio::task::JoinHandle;
 use tracing::warn;
 
-use crate::runtime::state::RuntimeState;
+use crate::RuntimeState;
 
 mod catchup;
 mod idle;
@@ -24,7 +24,7 @@ const TICK_INTERVAL: Duration = Duration::from_millis(250);
 /// Idle watchdog cadence.
 const IDLE_INTERVAL: Duration = Duration::from_secs(1);
 /// Maximum ticks applied per ticker lock slice (keeps lock holds ≤1 tick).
-pub(crate) const MAX_TICKS_PER_TICK_SLICE: u64 = 1;
+pub const MAX_TICKS_PER_TICK_SLICE: u64 = 1;
 /// Maximum ticks applied per chunked catch-up step before yielding.
 const CATCHUP_CHUNK_TICKS: u64 = 10;
 /// Minimum interval between `catchup_progress` SSE broadcasts (≤4 Hz).
