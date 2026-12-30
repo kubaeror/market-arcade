@@ -1,286 +1,26 @@
-//! Public Hall of Fame / Float Museum read route (`GET /api/hall-of-fame`).
-//!
-//! The read model is derived from concrete world inventory only (never from
-//! virtual stock offers) and is strictly bounded by `limit`. Public owners are
-//! an explicit allowlist: non-retired profiles, named bot firms, public
-//! contacts/legacy partner bots and the VAULT730 Trade Desk showcase shelf.
-//! Retired profiles, private/system house books (`vault_retail`,
-//! `vault_treasury`) and unknown actor ids are skipped so future private
-//! actors never leak by default.
-
 use std::collections::{BTreeMap, BTreeSet};
 
-use axum::Json;
-use axum::Router;
-use axum::extract::{Query, State};
-use axum::http::HeaderMap;
-use axum::response::{IntoResponse, Response};
-use axum::routing::get;
 use domain::money::mul_div_half_up;
-use engine::inventory::AppliedSticker;
 use engine::items::stickers::{
     StickerPreview, legal_stickers, sticker_previews_for_legal_instance, sticker_slots_for_sku,
     sticker_uplift_cents,
 };
-use engine::vault::HOUSE_TRADE_DESK_ACTOR;
 use engine::vault::unique::{apply_premium, core_attribute_premium_bps, sku_is_floatless_unique};
-use engine::venues::contact_actor;
 use engine::world::World;
 
 use crate::catalog_index::CatalogIndex;
 use crate::dto::AvatarDto;
 use crate::dto::hall_of_fame::{
-    HallCollectorEntry, HallCraftEntry, HallFloatEntry, HallOfFameResponse, HallOwner, HallStats,
-    HallTitle, HallViewer,
+    HallCollectorEntry, HallCraftEntry, HallFloatEntry, HallOwner, HallStats, HallViewer,
 };
-use crate::error::ApiError;
-use crate::http_cache::{CacheMeta, EtagBuilder, not_modified, with_cache_headers};
-use crate::routes::market::optional_viewer;
-use crate::state::AppState;
 
-/// Default number of entries returned per board.
-pub const DEFAULT_LIMIT: usize = 10;
-/// Maximum number of entries returned per board.
-pub const MAX_LIMIT: usize = 25;
-
-/// Hall of Fame sub-router (paths relative to `/api`).
-pub fn router() -> Router<AppState> {
-    Router::new().route("/hall-of-fame", get(get_hall_of_fame))
-}
+use super::actors::{
+    CollectorAccum, PublicActor, collector_score, full_set_layout, profile_division,
+    profile_titles, public_actors,
+};
 
 #[derive(Debug, Clone)]
-struct PublicActor {
-    kind: &'static str,
-    handle: String,
-    profile_id: Option<String>,
-    avatar_initials: Option<String>,
-    avatar_color: Option<String>,
-    archetype: Option<String>,
-}
-
-impl PublicActor {
-    fn to_owner(&self) -> HallOwner {
-        HallOwner {
-            kind: self.kind.to_string(),
-            handle: self.handle.clone(),
-            profile_id: self.profile_id.clone(),
-            avatar_initials: self.avatar_initials.clone(),
-            avatar_color: self.avatar_color.clone(),
-            archetype: self.archetype.clone(),
-        }
-    }
-}
-
-#[derive(Debug, Default)]
-struct CollectorAccum {
-    owned_instances: usize,
-    stack_units: u64,
-    distinct_skus: BTreeSet<String>,
-    owned_bases: BTreeSet<String>,
-}
-
-const LEGACY_VENUE_BOTS: [(&str, &str); 4] = [
-    ("bot_collector", "Collector Fund Bot"),
-    ("bot_flipper", "Flipper Bot"),
-    ("bot_whale", "Whale Bot"),
-    ("bot_sniper", "Sniper Bot"),
-];
-
-/// Collects the public owner allowlist: non-retired profiles, named bot firms,
-/// public contacts, legacy partner bots and the Trade Desk showcase actor.
-fn public_actors(world: &World) -> BTreeMap<String, PublicActor> {
-    let mut actors: BTreeMap<String, PublicActor> = BTreeMap::new();
-    for profile in &world.profiles {
-        if profile.retired {
-            continue;
-        }
-        actors.insert(
-            profile.id.clone(),
-            PublicActor {
-                kind: "profile",
-                handle: profile.name.clone(),
-                profile_id: Some(profile.id.clone()),
-                avatar_initials: Some(profile.avatar.initials.clone()),
-                avatar_color: Some(profile.avatar.color.clone()),
-                archetype: None,
-            },
-        );
-    }
-    for firm in world.bots.bots.values() {
-        let handle = firm.name.trim();
-        if firm.actor_id.trim().is_empty() || handle.is_empty() {
-            continue;
-        }
-        actors
-            .entry(firm.actor_id.clone())
-            .or_insert_with(|| PublicActor {
-                kind: "bot",
-                handle: handle.to_string(),
-                profile_id: None,
-                avatar_initials: (!firm.initials.trim().is_empty()).then(|| firm.initials.clone()),
-                avatar_color: (!firm.avatar_color.trim().is_empty())
-                    .then(|| firm.avatar_color.clone()),
-                archetype: Some(firm.archetype.clone()),
-            });
-    }
-    for former in world.bots.former_agents.values() {
-        let handle = former.name.trim();
-        if former.actor_id.trim().is_empty() || handle.is_empty() {
-            continue;
-        }
-        actors
-            .entry(former.actor_id.clone())
-            .or_insert_with(|| PublicActor {
-                kind: "bot",
-                handle: handle.to_string(),
-                profile_id: None,
-                avatar_initials: (!former.initials.trim().is_empty())
-                    .then(|| former.initials.clone()),
-                avatar_color: (!former.avatar_color.trim().is_empty())
-                    .then(|| former.avatar_color.clone()),
-                archetype: Some(former.archetype.clone()),
-            });
-    }
-    actors
-        .entry(HOUSE_TRADE_DESK_ACTOR.to_string())
-        .or_insert_with(|| PublicActor {
-            kind: "venue",
-            handle: "VAULT730 Trade Desk".to_string(),
-            profile_id: None,
-            avatar_initials: None,
-            avatar_color: None,
-            archetype: Some("trade_desk".to_string()),
-        });
-    if world.market_maker.seeded {
-        let actor_id = world.market_maker.actor_id.clone();
-        actors.entry(actor_id).or_insert_with(|| PublicActor {
-            kind: "venue",
-            handle: "Backed Market Maker".to_string(),
-            profile_id: None,
-            avatar_initials: None,
-            avatar_color: None,
-            archetype: Some("market_maker".to_string()),
-        });
-    }
-    for contact in world.contacts.values() {
-        actors.insert(
-            contact_actor(contact.id),
-            PublicActor {
-                kind: "venue",
-                handle: contact.name.clone(),
-                profile_id: None,
-                avatar_initials: (!contact.initials.trim().is_empty())
-                    .then(|| contact.initials.clone()),
-                avatar_color: (!contact.color.trim().is_empty()).then(|| contact.color.clone()),
-                archetype: Some("contact".to_string()),
-            },
-        );
-    }
-    for (actor_id, handle) in LEGACY_VENUE_BOTS {
-        actors
-            .entry(actor_id.to_string())
-            .or_insert_with(|| PublicActor {
-                kind: "bot",
-                handle: handle.to_string(),
-                profile_id: None,
-                avatar_initials: None,
-                avatar_color: None,
-                archetype: Some("venue_bot".to_string()),
-            });
-    }
-    actors
-}
-
-fn full_set_layout(stickers: &[&AppliedSticker], slots: usize) -> (bool, bool) {
-    let four_sticker_combo = stickers.len() >= 4;
-    let all_same = stickers.first().is_some_and(|first| {
-        stickers
-            .iter()
-            .all(|sticker| sticker.sticker_sku == first.sticker_sku)
-    });
-    (
-        four_sticker_combo,
-        slots > 0 && stickers.len() >= slots && all_same,
-    )
-}
-
-fn collector_score(distinct_skus: usize, owned_instances: usize, completed: usize) -> i64 {
-    let distinct = i64::try_from(distinct_skus).unwrap_or(i64::MAX);
-    let instances = i64::try_from(owned_instances).unwrap_or(i64::MAX);
-    let completed = i64::try_from(completed).unwrap_or(i64::MAX);
-    distinct
-        .saturating_add(instances)
-        .saturating_add(completed.saturating_mul(10))
-}
-
-fn parse_limit(query: &BTreeMap<String, String>) -> Result<usize, ApiError> {
-    let Some(raw) = query.get("limit") else {
-        return Ok(DEFAULT_LIMIT);
-    };
-    let trimmed = raw.trim();
-    let value = trimmed.parse::<usize>().map_err(|_| {
-        ApiError::bad_request(
-            "invalid_request",
-            format!("limit must be an integer between 1 and {MAX_LIMIT}"),
-        )
-    })?;
-    if value == 0 || value > MAX_LIMIT {
-        return Err(ApiError::bad_request(
-            "invalid_request",
-            format!("limit must be an integer between 1 and {MAX_LIMIT}"),
-        ));
-    }
-    Ok(value)
-}
-
-fn profile_division(world: &World, profile_id: &str) -> (Option<String>, Option<String>) {
-    let Some(division_id) = world
-        .leagues
-        .league
-        .memberships
-        .get(profile_id)
-        .map(|membership| membership.division_id.clone())
-    else {
-        return (None, None);
-    };
-    let name = world
-        .leagues
-        .content
-        .division_meta(&division_id)
-        .map(|division| division.name.clone())
-        .filter(|name| !name.is_empty())
-        .or_else(|| Some(division_id.clone()));
-    (Some(division_id), name)
-}
-
-fn profile_titles(world: &World, title_ids: &[String]) -> Vec<HallTitle> {
-    title_ids
-        .iter()
-        .map(|title_id| {
-            world
-                .progression
-                .content
-                .titles
-                .iter()
-                .find(|title| title.id == *title_id)
-                .map_or_else(
-                    || HallTitle {
-                        id: title_id.clone(),
-                        name: title_id.clone(),
-                        kind: String::new(),
-                    },
-                    |title| HallTitle {
-                        id: title.id.clone(),
-                        name: title.name.clone(),
-                        kind: title.kind.clone(),
-                    },
-                )
-        })
-        .collect()
-}
-
-#[derive(Debug, Clone)]
-struct FloatSnapshot {
+pub(super) struct FloatSnapshot {
     instance_id: String,
     sku: String,
     float_micro: i64,
@@ -300,7 +40,7 @@ struct FloatSnapshot {
 }
 
 #[derive(Debug, Clone)]
-struct CraftSnapshot {
+pub(super) struct CraftSnapshot {
     instance_id: String,
     sku: String,
     floatless: bool,
@@ -358,14 +98,14 @@ fn compare_best_float(a: &BestFloat, b: &BestFloat) -> std::cmp::Ordering {
         .then_with(|| a.instance_id.cmp(&b.instance_id))
 }
 
-struct HallSnapshot {
-    float_museum: Vec<FloatSnapshot>,
-    top_crafts: Vec<CraftSnapshot>,
-    top_collectors: Vec<HallCollectorEntry>,
-    stats: HallStats,
-    viewer: Option<HallViewer>,
-    revision: u64,
-    world_time_ms: i64,
+pub(super) struct HallSnapshot {
+    pub(super) float_museum: Vec<FloatSnapshot>,
+    pub(super) top_crafts: Vec<CraftSnapshot>,
+    pub(super) top_collectors: Vec<HallCollectorEntry>,
+    pub(super) stats: HallStats,
+    pub(super) viewer: Option<HallViewer>,
+    pub(super) revision: u64,
+    pub(super) world_time_ms: i64,
 }
 
 /// Exact display value using the already-computed sticker uplift and the
@@ -421,7 +161,7 @@ fn compare_craft_rank(a: &CraftRank<'_>, b: &CraftRank<'_>) -> std::cmp::Orderin
         .then_with(|| a.instance.id.cmp(&b.instance.id))
 }
 
-fn float_entry(
+pub(super) fn float_entry(
     index: &CatalogIndex,
     rank: usize,
     snapshot: FloatSnapshot,
@@ -468,7 +208,7 @@ fn float_entry(
     })
 }
 
-fn craft_entry(
+pub(super) fn craft_entry(
     index: &CatalogIndex,
     rank: usize,
     snapshot: CraftSnapshot,
@@ -515,7 +255,7 @@ fn craft_entry(
 }
 
 #[allow(clippy::too_many_lines)]
-fn collect_snapshot(
+pub(super) fn collect_snapshot(
     index: &CatalogIndex,
     world: &World,
     limit: usize,
@@ -824,68 +564,4 @@ fn collect_snapshot(
         revision: world.revision,
         world_time_ms: world.world_time_ms,
     }
-}
-
-fn assemble_response(index: &CatalogIndex, snapshot: HallSnapshot) -> HallOfFameResponse {
-    let float_museum = snapshot
-        .float_museum
-        .into_iter()
-        .enumerate()
-        .filter_map(|(position, entry)| float_entry(index, position + 1, entry))
-        .collect();
-    let top_crafts = snapshot
-        .top_crafts
-        .into_iter()
-        .enumerate()
-        .filter_map(|(position, entry)| craft_entry(index, position + 1, entry))
-        .collect();
-    HallOfFameResponse {
-        float_museum,
-        top_crafts,
-        top_collectors: snapshot.top_collectors,
-        stats: snapshot.stats,
-        viewer: snapshot.viewer,
-        revision: snapshot.revision,
-        world_time_ms: snapshot.world_time_ms,
-    }
-}
-
-/// `GET /api/hall-of-fame` — public Hall of Fame / Float Museum read model
-/// with optional active-session viewer standing.
-///
-/// Query `limit` is an integer from `1` to `25` (default `10`). Responses are
-/// cacheable with a strong conditional `ETag`; optional-session responses use
-/// `private, no-cache` and `Vary: Cookie`, anonymous responses are public.
-///
-/// # Errors
-///
-/// Returns `400 invalid_request` for a malformed or out-of-range `limit`.
-pub async fn get_hall_of_fame(
-    State(state): State<AppState>,
-    headers: HeaderMap,
-    Query(query): Query<BTreeMap<String, String>>,
-) -> Result<Response, ApiError> {
-    let limit = parse_limit(&query)?;
-    let index = state.catalog_lookup();
-    let (cache, snapshot) = {
-        let world = state.world.lock().await;
-        let viewer = optional_viewer(&state, &headers, &world);
-        let etag = EtagBuilder::new("hall_of_fame")
-            .field("catalog_version", state.catalog.catalog_version.as_str())
-            .field("content_version", state.content.content_version.as_str())
-            .field("world_revision", world.revision.to_string())
-            .field("world_time_ms", world.world_time_ms.to_string())
-            .field("limit", limit.to_string())
-            .opt_field("viewer", viewer.clone())
-            .finish();
-        let cache = CacheMeta::optional_viewer(etag, viewer.is_some());
-        if let Some(response) = not_modified(&headers, &cache) {
-            return Ok(response);
-        }
-        state.record_read_model_build();
-        let snapshot = collect_snapshot(index, &world, limit, viewer.as_deref());
-        (cache, snapshot)
-    };
-    let model = assemble_response(index, snapshot);
-    Ok(with_cache_headers(Json(model).into_response(), &cache))
 }
