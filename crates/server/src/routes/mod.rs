@@ -43,6 +43,7 @@ pub mod scenario;
 pub mod screener;
 pub mod session;
 pub mod sim;
+#[cfg(feature = "test-helpers")]
 pub mod test_helpers;
 pub mod trade_journal;
 pub mod vault;

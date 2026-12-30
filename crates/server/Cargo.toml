@@ -6,6 +6,10 @@ edition.workspace = true
 rust-version.workspace = true
 repository.workspace = true
 
+[features]
+# Compiles `/api/test/*` helpers (non-production; runtime `TEST_HELPERS=1` still required).
+test-helpers = []
+
 [dependencies]
 domain = { path = "../domain" }
 engine = { path = "../engine" }

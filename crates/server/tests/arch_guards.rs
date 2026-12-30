@@ -387,7 +387,7 @@ const ROUTE_WORLD_LOCK_ALLOWLIST: &[(&str, usize)] = &[
     ("rivals.rs", 9),
     ("screener.rs", 1),
     ("sim.rs", 6),
-    ("test_helpers.rs", 1),
+    ("test_helpers/status.rs", 1),
     ("trade_journal.rs", 4),
     ("vault/campaigns.rs", 3),
     ("vault/read.rs", 3),
@@ -426,7 +426,9 @@ const ROUTE_JSON_VALUE_ALLOWLIST: &[(&str, usize)] = &[
     ("rivals.rs", 9),
     ("scenario.rs", 2),
     ("sim.rs", 4),
-    ("test_helpers.rs", 10),
+    ("test_helpers/funds.rs", 3),
+    ("test_helpers/state.rs", 6),
+    ("test_helpers/status.rs", 1),
     ("trade_journal.rs", 3),
     ("wanted.rs", 4),
 ];
@@ -920,6 +922,42 @@ pub fn production() {
     assert!(!stripped.contains("std::fs"));
     assert_eq!(stripped.matches("std::process").count(), 1);
     assert!(stripped.contains("pub fn production"));
+}
+
+#[test]
+fn test_helpers_module_and_merge_are_feature_gated() {
+    let routes_mod = fs::read_to_string(repo_root().join("crates/server/src/routes/mod.rs"))
+        .expect("read routes/mod.rs");
+    let compact: String = routes_mod
+        .chars()
+        .filter(|ch| !ch.is_whitespace())
+        .collect();
+    assert!(
+        compact.contains("#[cfg(feature=\"test-helpers\")]pubmodtest_helpers;"),
+        "routes::test_helpers must be compiled only under the `test-helpers` feature"
+    );
+
+    let app_source =
+        fs::read_to_string(repo_root().join("crates/server/src/app.rs")).expect("read app.rs");
+    let lines: Vec<&str> = app_source.lines().collect();
+    let merge_index = lines
+        .iter()
+        .position(|line| line.contains("routes::test_helpers::router()"))
+        .expect("app.rs must merge routes::test_helpers::router()");
+    let start = merge_index.saturating_sub(4);
+    let window = &lines[start..=merge_index];
+    assert!(
+        window
+            .iter()
+            .any(|line| line.contains("#[cfg(feature = \"test-helpers\")]")),
+        "app.rs test_helpers merge must be cfg-gated by the `test-helpers` feature"
+    );
+    assert!(
+        window
+            .iter()
+            .any(|line| line.contains("state.test_helpers")),
+        "app.rs test_helpers merge must be gated by the runtime `TEST_HELPERS` flag"
+    );
 }
 
 #[test]
