@@ -2,6 +2,7 @@
 //! read-model caches. Kept transport-neutral so later refactor batches can
 //! extract it into its own crate.
 
+pub mod clock;
 pub mod error;
 pub mod events;
 pub mod mutations;

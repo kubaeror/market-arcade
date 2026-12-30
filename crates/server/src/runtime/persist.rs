@@ -344,7 +344,7 @@ impl RuntimeState {
         &self,
         workers: Vec<JoinHandle<()>>,
     ) -> Result<u64, RuntimeError> {
-        crate::clock::shutdown_background_tasks(self, workers).await;
+        crate::runtime::clock::shutdown_background_tasks(self, workers).await;
         let catchup_pending = self.world.lock().await.catchup_in_progress();
         let result = if catchup_pending {
             self.persist_checkpoint().await
