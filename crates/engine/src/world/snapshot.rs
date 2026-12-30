@@ -437,12 +437,13 @@ pub fn validate_runtime_data(
 }
 
 fn validate_lock_record(
-    location: &str,
+    location: impl FnOnce() -> String,
     lock_scope: LockScope,
     unlock_at_ms: Option<i64>,
     lock_kind: Option<LockKind>,
 ) -> Result<(), WorldError> {
     if !lock_scope.is_both() && (unlock_at_ms.is_none() || lock_kind.is_none()) {
+        let location = location();
         return Err(WorldError::Snapshot(format!(
             "snapshot {location} has lock_scope `{lock_scope}` without a complete lock record"
         )));
@@ -642,7 +643,7 @@ impl World {
     fn validate_lock_scopes(&self) -> Result<(), WorldError> {
         for (id, instance) in &self.inventory.instances {
             validate_lock_record(
-                &format!("instance `{id}`"),
+                || format!("instance `{id}`"),
                 instance.lock_scope,
                 instance.unlock_at_ms,
                 instance.lock_kind,
@@ -650,7 +651,7 @@ impl World {
         }
         for (id, stack) in &self.inventory.stacks {
             validate_lock_record(
-                &format!("stack `{id}`"),
+                || format!("stack `{id}`"),
                 stack.lock_scope,
                 stack.unlock_at_ms,
                 stack.lock_kind,
@@ -659,7 +660,7 @@ impl World {
         for order in self.market.orders.values() {
             for (index, lot) in order.escrow.stack_lots.iter().enumerate() {
                 validate_lock_record(
-                    &format!("order `{}` stack_lot[{index}] `{}`", order.id, lot.sku),
+                    || format!("order `{}` stack_lot[{index}] `{}`", order.id, lot.sku),
                     lot.lock_scope,
                     lot.unlock_at_ms,
                     lot.lock_kind,
@@ -669,10 +670,12 @@ impl World {
         for iceberg in self.market.icebergs.values() {
             for (index, lot) in iceberg.hidden_escrow.stack_lots.iter().enumerate() {
                 validate_lock_record(
-                    &format!(
-                        "iceberg `{}` hidden_escrow stack_lot[{index}] `{}`",
-                        iceberg.id, lot.sku
-                    ),
+                    || {
+                        format!(
+                            "iceberg `{}` hidden_escrow stack_lot[{index}] `{}`",
+                            iceberg.id, lot.sku
+                        )
+                    },
                     lot.lock_scope,
                     lot.unlock_at_ms,
                     lot.lock_kind,
@@ -685,7 +688,7 @@ impl World {
             };
             for (index, lot) in escrow.stack_lots.iter().enumerate() {
                 validate_lock_record(
-                    &format!("quiet deal `{}` stack_lot[{index}] `{}`", deal.id, lot.sku),
+                    || format!("quiet deal `{}` stack_lot[{index}] `{}`", deal.id, lot.sku),
                     lot.lock_scope,
                     lot.unlock_at_ms,
                     lot.lock_kind,
@@ -695,7 +698,7 @@ impl World {
         for lot in self.lots.lots.values() {
             for (index, item) in lot.items.iter().enumerate() {
                 validate_lock_record(
-                    &format!("lot `{}` item[{index}] `{}`", lot.id, item.sku),
+                    || format!("lot `{}` item[{index}] `{}`", lot.id, item.sku),
                     item.lock_scope,
                     item.unlock_at_ms,
                     item.lock_kind,

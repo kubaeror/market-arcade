@@ -162,8 +162,20 @@ pub async fn prepare_checkpoint_snapshot_off_executor(
 ) -> Result<Option<PreparedSnapshot>, String> {
     tokio::task::spawn_blocking(move || {
         let serialize_start = std::time::Instant::now();
+        if world.revision > last_revision {
+            // A newer revision always persists: encode canonical bytes
+            // directly and overlap FNV fingerprinting with zstd compression
+            // inside the envelope encoder.
+            let snapshot = StoredWorld::from_world_canonical(&world, now_ms())
+                .map_err(|err| err.to_string())?;
+            return Ok(Some(prepared_from_snapshot(
+                snapshot,
+                serialize_start,
+                false,
+            )));
+        }
         let canonical = canonical_world_snapshot(&world).map_err(|err| err.to_string())?;
-        if world.revision <= last_revision && last_fingerprint == Some(canonical.fingerprint) {
+        if last_fingerprint == Some(canonical.fingerprint) {
             return Ok(None);
         }
         let snapshot = StoredWorld::from_world_canonical_json(&world, &canonical, now_ms())

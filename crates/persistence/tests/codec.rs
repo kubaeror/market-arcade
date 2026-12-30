@@ -189,9 +189,18 @@ fn full_and_curated_worlds_reencode_deterministically_after_hydration() {
             "populated full-like state missing `{key}`"
         );
     }
+    let canonical = persistence::canonical_world_snapshot(&world).expect("canonical snapshot");
+    let value_bytes = serde_json::to_vec(&value).expect("legacy value bytes");
+    assert_eq!(canonical.bytes, value_bytes);
+    assert_eq!(canonical.fingerprint, fnv1a(&value_bytes));
     let encoded = encode_world_snapshot(&world).expect("encode full world");
     let stored = StoredWorld::from_world(&world, T0).expect("stored full world");
     assert_eq!(stored.state, encoded);
+    assert_eq!(stored.fingerprint, fnv1a(&value_bytes));
+    assert_eq!(
+        stored.uncompressed_bytes,
+        u64::try_from(value_bytes.len()).expect("length fits")
+    );
     let decoded = decode_world_snapshot(&encoded).expect("decode full world");
     assert_eq!(decoded.revision, world.revision);
     assert_eq!(decoded.world_time_ms, world.world_time_ms);
@@ -339,6 +348,77 @@ fn corrupt_truncated_and_unknown_envelopes_return_structured_errors() {
     assert!(matches!(
         codec_err(decode_snapshot_value(&crafted).expect_err("decompress")),
         CodecError::DecompressionFailed(_)
+    ));
+}
+
+#[test]
+fn invalid_json_with_bad_fingerprint_reports_fingerprint_mismatch_first() {
+    let uncompressed = b"not valid json";
+    let compressed =
+        zstd::bulk::compress(uncompressed, SNAPSHOT_COMPRESSION_LEVEL).expect("compress");
+    let mut crafted = Vec::new();
+    crafted.extend_from_slice(b"V730SNAP");
+    crafted.extend_from_slice(&SNAPSHOT_FORMAT_VERSION.to_be_bytes());
+    crafted.push(SNAPSHOT_CODEC_ZSTD);
+    crafted.push(0);
+    crafted.extend_from_slice(&WORLD_SCHEMA_VERSION.to_be_bytes());
+    crafted.extend_from_slice(&1_u64.to_be_bytes());
+    crafted.extend_from_slice(&(uncompressed.len() as u64).to_be_bytes());
+    crafted.extend_from_slice(&(compressed.len() as u64).to_be_bytes());
+    crafted.extend_from_slice(&0_u64.to_be_bytes());
+    crafted.extend_from_slice(&crc32(&compressed).to_be_bytes());
+    crafted.extend_from_slice(&compressed);
+    assert!(matches!(
+        codec_err(decode_snapshot_value(&crafted).expect_err("bad json + bad fp")),
+        CodecError::FingerprintMismatch { .. }
+    ));
+}
+
+#[test]
+fn current_schema_malformed_payload_falls_back_to_structured_error() {
+    let mut value = fixture_value("v2_current.json");
+    value
+        .as_object_mut()
+        .expect("fixture object")
+        .remove("rules");
+    let encoded = encode_snapshot_value(&value).expect("encode malformed current");
+    assert!(
+        decode_snapshot_value(&encoded).is_ok(),
+        "raw value decode still exposes JSON value"
+    );
+    let err = decode_world_snapshot(&encoded).expect_err("malformed current rejected");
+    assert!(matches!(err, StoreError::InvalidSnapshot(_)), "{err:?}");
+
+    let valid = encode_snapshot_value(&fixture_value("v2_current.json")).expect("encode valid");
+    let mut bad_revision = valid;
+    put_u64(&mut bad_revision, 16, 999);
+    assert!(matches!(
+        codec_err(decode_world_snapshot(&bad_revision).expect_err("revision mismatch")),
+        CodecError::RevisionMismatch { .. }
+    ));
+
+    let mut mismatched = fixture_value("v2_current.json");
+    mismatched["schema_version"] = json!(1);
+    let revision = mismatched["revision"].as_u64().expect("fixture revision");
+    let uncompressed = serde_json::to_vec(&mismatched).expect("encode mismatched payload");
+    let compressed =
+        zstd::bulk::compress(&uncompressed, SNAPSHOT_COMPRESSION_LEVEL).expect("compress");
+    let mut crafted = Vec::new();
+    crafted.extend_from_slice(b"V730SNAP");
+    crafted.extend_from_slice(&SNAPSHOT_FORMAT_VERSION.to_be_bytes());
+    crafted.push(SNAPSHOT_CODEC_ZSTD);
+    crafted.push(0);
+    crafted.extend_from_slice(&WORLD_SCHEMA_VERSION.to_be_bytes());
+    crafted.extend_from_slice(&revision.to_be_bytes());
+    crafted.extend_from_slice(&(uncompressed.len() as u64).to_be_bytes());
+    crafted.extend_from_slice(&(compressed.len() as u64).to_be_bytes());
+    crafted.extend_from_slice(&fnv1a(&uncompressed).to_be_bytes());
+    crafted.extend_from_slice(&crc32(&compressed).to_be_bytes());
+    crafted.extend_from_slice(&compressed);
+    assert!(matches!(
+        codec_err(decode_world_snapshot(&crafted).expect_err("payload schema mismatch")),
+        CodecError::SchemaMismatch { header, payload }
+            if header == WORLD_SCHEMA_VERSION && payload == 1
     ));
 }
 
