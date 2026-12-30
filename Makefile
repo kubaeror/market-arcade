@@ -1,10 +1,12 @@
 # VAULT730 developer entry points.
 
-.PHONY: dev-db dev-api dev-web dev-up dev-down dev-logs dev-reset dev-seed test check e2e lint build bundle-check up down logs validate-data validate-catalog validate-content validate-games gen-content gen-content-check gen-games gen-games-check harness harness-long full-sim-invariants full-sim-soak perf backup-db restore-db restore-drill test-scripts sim-analytics
+.PHONY: dev-db dev-api dev-web dev-up dev-down dev-logs dev-reset dev-seed test check e2e lint build bundle-check up down logs validate-data validate-catalog validate-content validate-games validate-pricebook gen-content gen-content-check gen-games gen-games-check harness harness-long full-sim-invariants full-sim-soak perf backup-db restore-db restore-drill test-scripts sim-analytics ci-meta ci-docs ci-backend ci-web ci-e2e ci-postgres ci-ops ci-compose ci-full ci-plan
 
 DEV_UP_ARGS ?=
 DEV_DOWN_ARGS ?=
 CONFIRM_RESET ?=
+BASE ?= origin/main
+HEAD ?= HEAD
 
 # Local dev: Postgres only (http://localhost:5432).
 dev-db:
@@ -55,6 +57,7 @@ test:
 	cargo run --locked -p importer -- validate --data-dir data
 	cargo run --locked -p importer -- validate-content --data-dir data
 	cargo run --locked -p importer -- validate-games --data-dir data
+	cargo run --locked -p importer -- validate-pricebook --data-dir data
 	$(MAKE) gen-games-check
 	cargo run --locked --release -p importer -- harness --data-dir data
 	npm --prefix web run typecheck
@@ -62,9 +65,10 @@ test:
 	npm --prefix web test -- --run
 	npm --prefix web run build
 
-# Fast CI parity (excludes E2E): lint + test + content determinism + both compose
-# configs (Playwright E2E stays in `make e2e`).
-check: lint test gen-content-check gen-games-check
+# Fast local checks (subset of CI, excludes E2E): lint + test + content
+# determinism + both compose configs. Playwright E2E stays in `make e2e`;
+# full CI parity (actionlint, audits, Playwright) is `make ci-full`.
+check: lint test gen-content-check
 	docker compose config -q
 	DATABASE_URL=postgres://u:p@db:5432/u OPERATOR_KEY=x SESSION_SECRET=x \
 		POSTGRES_PASSWORD=x docker compose -f compose.coolify.yaml config -q
@@ -73,6 +77,99 @@ check: lint test gen-content-check gen-games-check
 # Requires Chromium once: `cd web && npx playwright install chromium`.
 e2e:
 	npm --prefix web run e2e
+
+# Local CI parity targets mirroring the path-aware GitHub Actions jobs.
+# Meta: classifier/pin/docs tests, pin check, docs checks, actionlint when
+# installed locally, and workflow/dependabot YAML parse when PyYAML exists.
+ci-meta:
+	node scripts/tests/test-ci-changed-suites.mjs
+	node scripts/tests/test-workflow-pins.mjs
+	node scripts/tests/test-docs-links.mjs
+	node scripts/tests/test-doc-targets.mjs
+	node scripts/ci/check-workflow-pins.mjs
+	node scripts/ci/check-docs-links.mjs
+	node scripts/ci/check-doc-targets.mjs
+	@if command -v actionlint >/dev/null 2>&1; then \
+		actionlint .github/workflows/ci.yml .github/workflows/images.yml .github/workflows/nightly.yml; \
+	else \
+		echo "actionlint not installed (CI installs pinned v1.7.12; see docs/TESTING.md); skipping workflow lint"; \
+	fi
+	@if command -v python3 >/dev/null 2>&1 && python3 -c "import yaml" >/dev/null 2>&1; then \
+		python3 -c "import yaml; [yaml.safe_load(open(f)) for f in ['.github/workflows/ci.yml','.github/workflows/images.yml','.github/workflows/nightly.yml','.github/dependabot.yml']]"; \
+	else \
+		echo "python3/PyYAML not available; skipping YAML parse"; \
+	fi
+
+# Docs light job: link/anchor and documented make-target validation.
+ci-docs:
+	node scripts/ci/check-docs-links.mjs
+	node scripts/ci/check-doc-targets.mjs
+
+# Long backend parity (rust-lint, rust-tests, rust-engine, rust-data; no
+# Postgres/replay/E2E/long release soaks). Runtime clippy runs when the crate
+# exists on this branch; full-sim-invariants stays `make full-sim-invariants`.
+ci-backend:
+	cargo fmt --all -- --check
+	cargo clippy --workspace --all-targets -- -D warnings
+	cargo clippy -p server --all-features --all-targets -- -D warnings
+	@if [ -f crates/runtime/Cargo.toml ]; then \
+		cargo clippy -p runtime --all-features --all-targets -- -D warnings; \
+	else \
+		echo "crates/runtime not present on this branch; skipping runtime clippy"; \
+	fi
+	cargo test -p server --features test-helpers
+	cargo test --workspace --exclude server
+	cargo run --locked -p importer -- validate --data-dir data
+	cargo run --locked -p importer -- validate-content --data-dir data
+	cargo run --locked -p importer -- validate-games --data-dir data
+	cargo run --locked -p importer -- validate-pricebook --data-dir data
+	$(MAKE) gen-content-check gen-games-check
+	cargo run --locked --release -p importer -- harness --data-dir data
+
+# Web job parity: typecheck, lint, single coverage Vitest run, build, bundle budget.
+ci-web:
+	npm --prefix web run typecheck
+	npm --prefix web run lint
+	npm --prefix web run test:coverage
+	npm --prefix web run build
+	npm --prefix web run bundle:check
+
+# Playwright E2E (Chromium required; same command as CI `e2e`).
+ci-e2e:
+	npm --prefix web run e2e
+
+# PostgreSQL integration tests against a dedicated disposable database
+# (shared world_state is cleared; run sequentially, single-writer last).
+ci-postgres:
+	@test -n "$(TEST_DATABASE_URL)" || { echo "TEST_DATABASE_URL is required (dedicated disposable database)"; exit 2; }
+	cargo test --locked -p persistence --test postgres_store -- --ignored --nocapture
+	cargo test --locked -p server --test postgres_bootstrap -- --ignored --nocapture
+	cargo test --locked -p server --test postgres_single_writer -- --ignored --nocapture --test-threads=1
+
+# Ops script tests (same suite as CI `ops-scripts`).
+ci-ops: test-scripts
+
+# Compose config validation (local + production with dummy env values).
+ci-compose:
+	docker compose config -q
+	DATABASE_URL=postgres://u:p@db:5432/u OPERATOR_KEY=x SESSION_SECRET=x \
+		POSTGRES_PASSWORD=x docker compose -f compose.coolify.yaml config -q
+
+# Full local PR-CI parity (long: builds Rust/web, runs E2E). Includes
+# ci-postgres only when TEST_DATABASE_URL is set.
+ci-full:
+	$(MAKE) ci-meta
+	$(MAKE) ci-docs
+	$(MAKE) ci-backend
+	$(MAKE) ci-web
+	$(MAKE) ci-e2e
+	@if [ -n "$(TEST_DATABASE_URL)" ]; then $(MAKE) ci-postgres; else echo "TEST_DATABASE_URL not set; skipping ci-postgres"; fi
+	$(MAKE) ci-ops
+	$(MAKE) ci-compose
+
+# Show which CI suites the local diff (BASE...HEAD) would trigger.
+ci-plan:
+	node scripts/ci/changed-suites.mjs --event local --base "$(BASE)" --head "$(HEAD)" --json
 
 # Validate the committed catalog JSON and cached images.
 validate-catalog:
@@ -86,8 +183,12 @@ validate-content:
 validate-games:
 	cargo run --locked -p importer -- validate-games --data-dir data
 
-# Validate all data layers (the API Docker build runs the same checks).
-validate-data: validate-catalog validate-content validate-games
+# Validate the committed offline PriceBook snapshot against the catalog.
+validate-pricebook:
+	cargo run --locked -p importer -- validate-pricebook --data-dir data
+
+# Validate all data layers (the API Docker build runs catalog/content/games).
+validate-data: validate-catalog validate-content validate-games validate-pricebook
 
 # Regenerate the deterministic content data pack (validates before writing).
 gen-content:
