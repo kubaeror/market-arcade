@@ -983,6 +983,33 @@ fn domain_and_engine_production_code_has_no_io_or_wall_clock() {
 }
 
 #[test]
+fn snapshot_codec_is_pure_and_dependency_direction_is_enforced() {
+    assert_dependency_direction(
+        "snapshot-codec",
+        &[
+            "domain",
+            "engine",
+            "persistence",
+            "sqlx",
+            "tokio",
+            "axum",
+            "tower-http",
+            "server",
+            "importer",
+        ],
+    );
+    let mut sources = BTreeMap::new();
+    for (path, source) in load_crate_sources("snapshot-codec") {
+        sources.insert(format!("crates/snapshot-codec/src/{path}"), source);
+    }
+    let violations = forbidden_pure_token_counts(&sources);
+    assert!(
+        violations.is_empty(),
+        "snapshot-codec production code must not use I/O or wall clock:\n{violations:#?}"
+    );
+}
+
+#[test]
 fn cfg_test_stripper_ignores_test_module_io() {
     let source = r#"
 pub fn production() -> u64 {
