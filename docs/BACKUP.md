@@ -50,7 +50,7 @@ schedule.
 | `BACKUP_DIR` | `./backups` | Backup output directory. Production recommendation: `/var/backups/vault730` outside the repo. Created with `0700` (umask `077`) if missing; files are `0600`. |
 | `BACKUP_RETENTION_DAYS` | `7` | Delete own dumps older than N days (UTC filename timestamp). Positive integer. |
 | `BACKUP_RETENTION_COUNT` | unset | If set, keep only the newest N own dumps (overrides days). Positive integer. |
-| `BACKUP_OFFSITE_CMD` | unset | Optional shell hook run after local verification and before retention (see [Offsite copies](#offsite-copies-s3-rclone)); receives `$1`=dump path, `$2`=checksum path and `BACKUP_FILE` / `BACKUP_SHA256_FILE`. The command itself is never echoed. |
+| `BACKUP_OFFSITE_CMD` | unset | Optional shell hook run after local verification and before retention (see [Offsite copies](#offsite-copies-s3rclone)); receives `$1`=dump path, `$2`=checksum path and `BACKUP_FILE` / `BACKUP_SHA256_FILE`. The command itself is never echoed. |
 | `PGCONNECT_TIMEOUT` | `10` | libpq connect timeout (overridden by URL `connect_timeout` query parameter). |
 
 ### File naming and checksums
