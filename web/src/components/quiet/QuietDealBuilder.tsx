@@ -19,7 +19,7 @@ import { centsToInput, formatUsd } from '../../lib/format'
 import { invalidateVenues } from '../../lib/invalidation'
 import { clearSelection, normalizeSelectableInventory, type ItemSelection } from '../../lib/items'
 import { countNonTradableItems } from '../../lib/tradability'
-import { bpsToInput, parsePct, parseTopup, selectionUnitCount } from '../../lib/quietDealForm'
+import { parseTopup, selectionUnitCount } from '../../lib/quietDealForm'
 import { quietPctLabel, quietDealStatusLabel } from '../../lib/quiet'
 import { itemDisplayName } from '../../lib/skuDisplay'
 import { Panel } from '../ui/Card'
@@ -78,8 +78,6 @@ export function QuietDealBuilder({
       : clearSelection(),
   )
   const [indicationQty, setIndicationQty] = useState(1)
-  const [givePct, setGivePct] = useState(counterDeal ? bpsToInput(counterDeal.give_pct_bps) : '')
-  const [receivePct, setReceivePct] = useState(counterDeal ? bpsToInput(counterDeal.receive_pct_bps) : '')
   const [profileTopup, setProfileTopup] = useState(
     counterDeal && counterDeal.profile_topup_cents > 0 ? centsToInput(counterDeal.profile_topup_cents) : '',
   )
@@ -124,10 +122,7 @@ export function QuietDealBuilder({
 
   const giveTopupParsed = useMemo(() => parseTopup(profileTopup), [profileTopup])
   const cpTopupParsed = useMemo(() => parseTopup(counterpartyTopup), [counterpartyTopup])
-  const givePctParsed = useMemo(() => parsePct(givePct), [givePct])
-  const receivePctParsed = useMemo(() => parsePct(receivePct), [receivePct])
   const topupError = giveTopupParsed.error ?? cpTopupParsed.error
-  const pctError = givePctParsed.error ?? receivePctParsed.error
 
   const bidQty = selectionUnitCount(give)
   const bidQtyValid = !indication || indication.side !== 'bid' || bidQty === indicationQty
@@ -139,17 +134,12 @@ export function QuietDealBuilder({
     if (giveTopupParsed.cents == null || cpTopupParsed.cents == null) {
       return null
     }
-    if (givePctParsed.error || receivePctParsed.error) {
-      return null
-    }
     return {
       counterparty_id: counterpartyId,
       give_instances: give.instances,
       give_stacks: give.stacks,
       receive_instances: receive.instances,
       receive_stacks: receive.stacks,
-      give_pct_bps: givePctParsed.bps,
-      receive_pct_bps: receivePctParsed.bps,
       profile_topup_cents: giveTopupParsed.cents,
       counterparty_topup_cents: cpTopupParsed.cents,
       message: message.trim() || null,
@@ -159,8 +149,6 @@ export function QuietDealBuilder({
     counterpartyId,
     give,
     receive,
-    givePctParsed,
-    receivePctParsed,
     giveTopupParsed.cents,
     cpTopupParsed.cents,
     message,
@@ -260,8 +248,6 @@ export function QuietDealBuilder({
   const resetTerms = () => {
     setGive(clearSelection())
     setReceive(clearSelection())
-    setGivePct('')
-    setReceivePct('')
     setProfileTopup('')
     setCounterpartyTopup('')
     setMessage('')
@@ -273,7 +259,6 @@ export function QuietDealBuilder({
     !previewLoading &&
     !previewError &&
     !topupError &&
-    !pctError &&
     bidQtyValid &&
     !coolingOff &&
     !preview?.cooling_off &&
@@ -379,13 +364,6 @@ export function QuietDealBuilder({
         }}
         counterDeal={counterDeal}
         lockedForIndication={lockedForIndication}
-        givePct={givePct}
-        onGivePctChange={setGivePct}
-        givePctError={Boolean(givePctParsed.error)}
-        receivePct={receivePct}
-        onReceivePctChange={setReceivePct}
-        receivePctError={Boolean(receivePctParsed.error)}
-        pctError={pctError}
         coolingOff={coolingOff}
         topupError={topupError}
         hasTerms={hasTerms}

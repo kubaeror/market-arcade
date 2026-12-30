@@ -92,17 +92,10 @@ impl crate::world::World {
             &request.receive_instances,
             &request.receive_stacks,
         )?;
-        let give_pct = request
-            .give_pct_bps
-            .unwrap_or_else(|| counterparty.archetype.default_give_pct_bps());
-        let receive_pct = request
-            .receive_pct_bps
-            .unwrap_or_else(|| counterparty.archetype.default_receive_pct_bps());
-        if !(1..=30_000).contains(&give_pct) || !(1..=30_000).contains(&receive_pct) {
-            return Err(WorldError::InvalidQuietDeal(
-                "percentages must be between 1 and 30000 bps".to_string(),
-            ));
-        }
+        // Valuation percentages are never client-controlled: always derive
+        // them from the counterparty archetype's bounded defaults.
+        let give_pct = counterparty.archetype.default_give_pct_bps();
+        let receive_pct = counterparty.archetype.default_receive_pct_bps();
         let (give_fvm, receive_fvm) = line_fvm_totals(
             self,
             &request.give_instances,

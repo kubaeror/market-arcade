@@ -261,7 +261,6 @@ async fn quiet_http_flow_privacy_no_tape_or_sse_and_structured_errors() {
                             sku: cheat_sku.clone(),
                             qty: 1,
                         }],
-                        give_pct_bps: Some(9_000),
                         ..QuietDealRequest::default()
                     },
                     1,
@@ -281,6 +280,95 @@ async fn quiet_http_flow_privacy_no_tape_or_sse_and_structured_errors() {
     let tape_after_leak = get(&app, "/api/tape", None).await;
     assert_eq!(tape_after_leak.json["total"], 0);
     assert!(rx.try_recv().is_err());
+}
+
+#[tokio::test]
+async fn quiet_client_percentage_override_fields_are_ignored() {
+    let (app, state) = test_app(43).await;
+    let alice = create_profile(&app, "Alice", "casual").await;
+    let (alice_cookie, _) = select_profile(&app, &alice, true).await;
+    unlock_cipher(&state, &alice, 1).await;
+    let (sku, give_pct, receive_pct, margin, fvm) = {
+        let mut world = state.world.lock().await;
+        let cp = world.quiet.counterparties.get("qc_1").expect("cp").clone();
+        let holdings = world.quiet_counterparty_holdings(&cp.id);
+        let (sku, _) = holdings
+            .iter()
+            .find(|(sku, qty)| sku.ends_with("_stack") && **qty >= 2)
+            .map(|(sku, qty)| (sku.clone(), *qty))
+            .expect("qc_1 stack");
+        let fvm = world.venue_unit_fvm_cents(&sku, None).max(1);
+        world
+            .mint_stack(&alice, &sku, 1, fvm, "test", None, None)
+            .expect("mint give stack");
+        (
+            sku,
+            cp.archetype.default_give_pct_bps(),
+            cp.archetype.default_receive_pct_bps(),
+            cp.archetype.margin_bps(),
+            fvm,
+        )
+    };
+    let receive_value = engine::valuation::mul_div_sat(fvm, receive_pct, 10_000).max(1);
+    let required = engine::valuation::mul_div_sat(receive_value, 10_000 + margin, 10_000);
+    for exploit_pct in [1i64, 30_000] {
+        let quote = post(
+            &app,
+            "/api/quiet/quote",
+            Some(&alice_cookie),
+            json!({
+                "counterparty_id": "qc_1",
+                "receive_stacks": [{ "sku": sku, "qty": 1 }],
+                "give_pct_bps": exploit_pct,
+                "receive_pct_bps": exploit_pct
+            }),
+        )
+        .await;
+        assert_eq!(quote.status, StatusCode::OK);
+        assert_eq!(quote.json["give_pct_bps"], give_pct);
+        assert_eq!(quote.json["receive_pct_bps"], receive_pct);
+        assert_eq!(quote.json["receive_value_cents"], receive_value);
+        assert!(quote.json["receive_value_cents"].as_i64().unwrap_or(0) >= fvm);
+        let sell_quote = post(
+            &app,
+            "/api/quiet/quote",
+            Some(&alice_cookie),
+            json!({
+                "counterparty_id": "qc_1",
+                "give_stacks": [{ "sku": sku, "qty": 1 }],
+                "give_pct_bps": exploit_pct,
+                "receive_pct_bps": exploit_pct
+            }),
+        )
+        .await;
+        assert_eq!(sell_quote.status, StatusCode::OK);
+        assert_eq!(sell_quote.json["give_pct_bps"], give_pct);
+        assert_eq!(sell_quote.json["receive_pct_bps"], receive_pct);
+        assert!(
+            sell_quote.json["give_value_cents"]
+                .as_i64()
+                .unwrap_or(i64::MAX)
+                <= fvm
+        );
+    }
+    let executed = post(
+        &app,
+        "/api/quiet/offers",
+        Some(&alice_cookie),
+        json!({
+            "counterparty_id": "qc_1",
+            "receive_stacks": [{ "sku": sku, "qty": 1 }],
+            "give_pct_bps": 1,
+            "receive_pct_bps": 1,
+            "profile_topup_cents": required
+        }),
+    )
+    .await;
+    assert_eq!(executed.status, StatusCode::OK);
+    assert_eq!(executed.json["status"], "settled");
+    assert_eq!(executed.json["receive_pct_bps"], receive_pct);
+    assert_eq!(executed.json["receive_value_cents"], receive_value);
+    assert!(executed.json["receive_value_cents"].as_i64().unwrap_or(0) >= fvm);
 }
 
 #[tokio::test]

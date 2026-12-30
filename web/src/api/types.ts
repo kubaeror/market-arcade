@@ -4581,8 +4581,6 @@ export interface QuietDealRequest {
   give_stacks: StackLine[]
   receive_instances: string[]
   receive_stacks: StackLine[]
-  give_pct_bps?: number | null
-  receive_pct_bps?: number | null
   profile_topup_cents: number
   counterparty_topup_cents: number
   message?: string | null

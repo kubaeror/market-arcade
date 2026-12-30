@@ -1871,7 +1871,6 @@ fn quiet_legacy_pending_deal_guard_caps_promo_payout_at_settlement() {
             counterparty_id: Some(cp.id.clone()),
             give_instances: give_instances.clone(),
             give_stacks: give_stacks.clone(),
-            give_pct_bps: Some(pct_bps),
             counterparty_topup_cents: legacy_topup,
             ..QuietDealRequest::default()
         };
@@ -2686,7 +2685,6 @@ fn cleanup_returns_unique_order_escrow_quiet_stack_and_auction_bid() {
                     sku: STICKER.into(),
                     qty: 1,
                 }],
-                give_pct_bps: Some(10_000),
                 counterparty_topup_cents: give_fvm,
                 ..QuietDealRequest::default()
             },

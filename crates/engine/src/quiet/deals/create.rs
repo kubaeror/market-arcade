@@ -160,8 +160,6 @@ impl crate::world::World {
             give_stacks: plan.give_stacks.clone(),
             receive_instances: plan.receive_instances.clone(),
             receive_stacks: plan.receive_stacks.clone(),
-            give_pct_bps: Some(plan.give_pct_bps),
-            receive_pct_bps: Some(plan.receive_pct_bps),
             profile_topup_cents: plan.profile_topup_cents,
             counterparty_topup_cents: plan.counterparty_topup_cents,
             message: None,

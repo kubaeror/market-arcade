@@ -5,6 +5,9 @@ use serde::{Deserialize, Serialize};
 use crate::venues::StackLine;
 
 /// General Quiet deal request (profile perspective).
+///
+/// FVM percentages are always derived server-side from the counterparty
+/// archetype; clients cannot supply or override valuation percentages.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct QuietDealRequest {
     /// Counterparty id (required for builder deals).
@@ -22,12 +25,6 @@ pub struct QuietDealRequest {
     /// Counterparty stack lines the profile receives.
     #[serde(default)]
     pub receive_stacks: Vec<StackLine>,
-    /// Profile-given pct of FVM in bps (default from archetype).
-    #[serde(default)]
-    pub give_pct_bps: Option<i64>,
-    /// Received-items pct of FVM in bps (default from archetype).
-    #[serde(default)]
-    pub receive_pct_bps: Option<i64>,
     /// Profile Vault top-up to the counterparty.
     #[serde(default)]
     pub profile_topup_cents: i64,

@@ -6884,8 +6884,12 @@ per SKU = `max(1, estimated_float_units × max_ticket_float_share_bps[trust-1] /
   give_stacks? }` or a builder `QuietDealRequest`:
   `counterparty_id`, optional `give_instances[]`, `give_stacks[]`,
   `receive_instances[]` (counterparty private instance ids), `receive_stacks[]`,
-  `give_pct_bps?`, `receive_pct_bps?`, `profile_topup_cents`,
-  `counterparty_topup_cents`, `message?`. Returns `QuietQuotePreview` with
+  `profile_topup_cents`, `counterparty_topup_cents`, `message?`. Builder FVM
+  percentages are server-derived from the counterparty archetype (and
+  indications from their configured bounded range); client-supplied
+  `give_pct_bps`/`receive_pct_bps` fields are not part of the request contract
+  and are ignored. `QuietQuotePreview`/`QuietDeal` expose the effective
+  read-only `give_pct_bps`/`receive_pct_bps`. Returns `QuietQuotePreview` with
   FVM/value legs, `cut_bps/cents`, top-ups, required Vault, balances,
   `cost_basis_pool_cents`, `decision` (`accept|counter|decline`),
   `counter_profile_topup_cents?`, `exposure_before/after`,

@@ -6,7 +6,6 @@ import type {
   QuietIndication,
   QuietQuotePreview,
 } from '../../api/types'
-import { cn } from '../../lib/cn'
 import { quietArchetypeLabel } from '../../lib/quiet'
 import { Pill } from '../ui/Badge'
 import { Button } from '../ui/Button'
@@ -24,13 +23,6 @@ export interface QuietTermsPanelProps {
   onSelectCounterparty: (id: string) => void
   counterDeal: QuietDeal | null
   lockedForIndication: boolean
-  givePct: string
-  onGivePctChange: (value: string) => void
-  givePctError: boolean
-  receivePct: string
-  onReceivePctChange: (value: string) => void
-  receivePctError: boolean
-  pctError: string | null
   coolingOff: boolean
   topupError: string | null
   hasTerms: boolean
@@ -58,13 +50,6 @@ export function QuietTermsPanel({
   onSelectCounterparty,
   counterDeal,
   lockedForIndication,
-  givePct,
-  onGivePctChange,
-  givePctError,
-  receivePct,
-  onReceivePctChange,
-  receivePctError,
-  pctError,
   coolingOff,
   topupError,
   hasTerms,
@@ -120,39 +105,10 @@ export function QuietTermsPanel({
         )}
 
         {!lockedForIndication && (
-          <div className="grid grid-cols-2 gap-2">
-            <label className="space-y-1">
-              <span className="micro-label text-text3">Your items % FVM</span>
-              <input
-                value={givePct}
-                onChange={(event) => onGivePctChange(event.target.value)}
-                inputMode="decimal"
-                placeholder="Default"
-                className={cn(
-                  'num h-8 w-full rounded-control border bg-bg/70 px-2 text-xs text-text outline-none',
-                  givePctError ? 'border-loss/60' : 'border-line focus:border-lavender/50',
-                )}
-              />
-            </label>
-            <label className="space-y-1">
-              <span className="micro-label text-text3">Receive % FVM</span>
-              <input
-                value={receivePct}
-                onChange={(event) => onReceivePctChange(event.target.value)}
-                inputMode="decimal"
-                placeholder="Default"
-                className={cn(
-                  'num h-8 w-full rounded-control border bg-bg/70 px-2 text-xs text-text outline-none',
-                  receivePctError ? 'border-loss/60' : 'border-line focus:border-lavender/50',
-                )}
-              />
-            </label>
-            {pctError && <p className="text-body-lg text-loss sm:col-span-2">{pctError}</p>}
-            <p className="text-micro leading-relaxed text-text3 sm:col-span-2">
-              Leave blank to use the archetype’s default percentage of FVM. The counterparty evaluates the
-              agreed values and may accept, counter with a top-up, or decline.
-            </p>
-          </div>
+          <p className="text-micro leading-relaxed text-text3">
+            FVM percentages are set by the counterparty archetype and cannot be overridden. The counterparty
+            evaluates the agreed values and may accept, counter with a top-up, or decline.
+          </p>
         )}
 
         {coolingOff && (
@@ -176,7 +132,7 @@ export function QuietTermsPanel({
             Add items or a Vault top-up on either side to quote the deal: values, Cipher’s cut, required Vault
             Balance, Exposure delta and leak risk.
           </p>
-        ) : topupError || pctError ? null : previewError ? (
+        ) : topupError ? null : previewError ? (
           <InlineError error={previewError} onRetry={onRetryPreview} />
         ) : previewLoading && !preview ? (
           <p className="text-xs text-text3">Quoting counterparty and exposure…</p>

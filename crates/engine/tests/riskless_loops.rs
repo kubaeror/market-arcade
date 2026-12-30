@@ -13,7 +13,9 @@ use engine::items::{ContainerOpenRequest, TradeUpRequest};
 use engine::lots::{CreateAuctionRequest, CreateBundleRequest, LotStatus};
 use engine::market::requests::OrderRequest;
 use engine::predictions::{OutcomeSide, PredictionMarketStatus, PredictionTradeRequest};
-use engine::quiet::{QuietIndicationRequest, QuietIndicationSide};
+use engine::quiet::{
+    QuietDealRequest, QuietDealStatus, QuietIndicationRequest, QuietIndicationSide,
+};
 use engine::vault::{BuybackLineRequest, BuybackRequest, CheckoutLineRequest, CheckoutRequest};
 use engine::venues::StackLine;
 use engine::world::World;
@@ -274,6 +276,129 @@ fn quiet_cut_and_disposal_routes_cannot_form_instant_profit_loops() {
             .entries
             .iter()
             .all(|entry| entry.venue != Venue::Quiet)
+    );
+    let me = world.profile(&alice).expect("profile");
+    assert!(me.balances.vault_cents >= 0 && me.balances.market_cents >= 0);
+}
+
+#[test]
+fn quiet_builder_client_percentage_fields_cannot_form_riskless_cycle() {
+    let (mut world, alice) = setup("QuietOverride");
+    unlock(&mut world, &alice, ContactId::CipherNowak, 1);
+    let _ = world.quiet_indications(&alice).expect("seed quiet books");
+    let current_vault = world.profile(&alice).expect("profile").balances.vault_cents;
+    if current_vault < 10_000_000 {
+        engine::economy::fund_external_contribution(
+            &mut world,
+            &alice,
+            domain::enums::Wallet::Vault,
+            10_000_000 - current_vault,
+            engine::economy::ExternalFundingKind::EntrantCapital,
+            Some("test_fund:quiet_override".to_string()),
+            "test funding",
+            T0,
+        )
+        .expect("fund profile");
+    }
+
+    // Invariant across every seeded archetype: client-supplied percentage
+    // fields (1 and 30000 bps) are ignored and cannot move either leg past the
+    // archetype's bounded valuation.
+    let counterparties: Vec<_> = world.quiet.counterparties.values().cloned().collect();
+    for cp in &counterparties {
+        let holdings = world.quiet_counterparty_holdings(&cp.id);
+        let (sku, _) = holdings
+            .iter()
+            .find(|(sku, qty)| sku.ends_with("_stack") && **qty >= 2)
+            .map(|(sku, qty)| (sku.clone(), *qty))
+            .expect("counterparty stack");
+        let fvm = world.venue_unit_fvm_cents(&sku, None).max(1);
+        for exploit_pct in [1i64, 30_000] {
+            let buy: QuietDealRequest = serde_json::from_value(serde_json::json!({
+                "counterparty_id": cp.id,
+                "receive_stacks": [{ "sku": sku, "qty": 1 }],
+                "give_pct_bps": exploit_pct,
+                "receive_pct_bps": exploit_pct
+            }))
+            .expect("request");
+            let preview = world.preview_quiet_deal(&alice, &buy).expect("buy preview");
+            assert_eq!(
+                preview.receive_pct_bps,
+                cp.archetype.default_receive_pct_bps()
+            );
+            assert_eq!(preview.give_pct_bps, cp.archetype.default_give_pct_bps());
+            assert!(preview.receive_value_cents >= fvm);
+        }
+    }
+
+    // Execute the actual exploit shape on qc_1 (ImpatientFund, zero margin):
+    // buy with receive_pct_bps=1, return with give_pct_bps=30000. The round
+    // trip must lose money without any price move.
+    let cp = world
+        .quiet
+        .counterparties
+        .get("qc_1")
+        .expect("qc_1")
+        .clone();
+    let holdings = world.quiet_counterparty_holdings(&cp.id);
+    let (sku, _) = holdings
+        .iter()
+        .find(|(sku, qty)| sku.ends_with("_stack") && **qty >= 2)
+        .map(|(sku, qty)| (sku.clone(), *qty))
+        .expect("qc_1 stack");
+    let receive_fvm = world.venue_unit_fvm_cents(&sku, None).max(1);
+    let receive_pct = cp.archetype.default_receive_pct_bps();
+    let receive_value = engine::valuation::mul_div_sat(receive_fvm, receive_pct, 10_000).max(1);
+    assert!(receive_value >= receive_fvm);
+    let buy_topup =
+        engine::valuation::mul_div_sat(receive_value, 10_000 + cp.archetype.margin_bps(), 10_000);
+    let balance_before = world.profile(&alice).expect("alice").balances.vault_cents;
+    let buy_request: QuietDealRequest = serde_json::from_value(serde_json::json!({
+        "counterparty_id": cp.id,
+        "receive_stacks": [{ "sku": sku, "qty": 1 }],
+        "receive_pct_bps": 1,
+        "give_pct_bps": 1,
+        "profile_topup_cents": buy_topup
+    }))
+    .expect("buy request");
+    let bought = world
+        .create_quiet_deal(&alice, &buy_request, T0)
+        .expect("buy deal");
+    assert_eq!(bought.status, QuietDealStatus::Settled);
+    assert_eq!(bought.receive_value_cents, receive_value);
+    assert!(
+        world.profile(&alice).expect("alice").balances.vault_cents < balance_before,
+        "buy must cost at least archetype receive valuation plus cut"
+    );
+
+    let give_fvm = world.venue_unit_fvm_cents(&sku, None).max(1);
+    let give_pct = cp.archetype.default_give_pct_bps();
+    let give_value = engine::valuation::mul_div_sat(give_fvm, give_pct, 10_000).max(1);
+    assert!(give_value <= give_fvm);
+    // The counterparty's zero-value leg still carries a 1c valuation floor,
+    // so the largest accepted zero-margin cash leg is give_value - 1.
+    let sell_topup = give_value.saturating_sub(1).max(0);
+    let sell_request: QuietDealRequest = serde_json::from_value(serde_json::json!({
+        "counterparty_id": cp.id,
+        "give_stacks": [{ "sku": sku, "qty": 1 }],
+        "give_pct_bps": 30_000,
+        "receive_pct_bps": 30_000,
+        "counterparty_topup_cents": sell_topup
+    }))
+    .expect("sell request");
+    let sold = world
+        .create_quiet_deal(&alice, &sell_request, T0)
+        .expect("sell deal");
+    assert_eq!(sold.status, QuietDealStatus::Settled);
+    assert_eq!(sold.give_value_cents, give_value);
+    assert_eq!(sold.counterparty_topup_cents, sell_topup);
+    let balance_after = world.profile(&alice).expect("alice").balances.vault_cents;
+    assert!(
+        balance_after < balance_before,
+        "quiet round trip with client percentage overrides must lose money: before {balance_before}, after {balance_after}, bought {}.{}, sold {}",
+        bought.give_value_cents,
+        bought.cut_cents,
+        sold.give_value_cents
     );
     let me = world.profile(&alice).expect("profile");
     assert!(me.balances.vault_cents >= 0 && me.balances.market_cents >= 0);
