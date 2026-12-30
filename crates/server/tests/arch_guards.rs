@@ -442,3 +442,515 @@ fn route_json_value_allowlist_is_frozen() {
         "New untyped `Json<Value>` responses in routes are forbidden; use typed DTOs instead.",
     );
 }
+
+fn load_crate_sources(crate_name: &str) -> BTreeMap<String, String> {
+    let src_root = repo_root().join("crates").join(crate_name).join("src");
+    let mut sources = BTreeMap::new();
+    collect_rs_files(&src_root, &src_root, &mut sources);
+    assert!(
+        !sources.is_empty(),
+        "crate source directory {} yielded no Rust files",
+        src_root.display()
+    );
+    sources
+}
+
+const ROUTE_QUERY_BTREEMAP_ALLOWLIST: &[(&str, usize)] = &[
+    ("actors.rs", 1),
+    ("analyst.rs", 1),
+    ("booms.rs", 1),
+    ("catalog.rs", 1),
+    ("contacts.rs", 1),
+    ("directory.rs", 1),
+    ("economy.rs", 3),
+    ("exchange.rs", 4),
+    ("exchange/shop.rs", 1),
+    ("exchange/trade.rs", 1),
+    ("hall_of_fame.rs", 1),
+    ("inventory/list.rs", 2),
+    ("league.rs", 1),
+    ("lots.rs", 1),
+    ("market/orders.rs", 1),
+    ("market/read.rs", 4),
+    ("market/read_list.rs", 1),
+    ("market/stream.rs", 1),
+    ("market/tape.rs", 1),
+    ("news.rs", 3),
+    ("portfolio.rs", 1),
+    ("predictions.rs", 3),
+    ("quests.rs", 1),
+    ("quiet.rs", 6),
+    ("rivals.rs", 2),
+    ("screener.rs", 1),
+    ("trade_journal.rs", 1),
+    ("vault/campaigns.rs", 3),
+    ("vault/read.rs", 2),
+    ("wanted.rs", 2),
+    ("world.rs", 1),
+];
+
+#[test]
+fn query_btreemap_allowlist_is_frozen() {
+    let sources = load_route_sources();
+    assert_route_allowlist(
+        &sources,
+        ROUTE_QUERY_BTREEMAP_ALLOWLIST,
+        &["Query<BTreeMap<String, String>>"],
+        "untyped `Query<BTreeMap<String, String>>`",
+        "New route query maps are forbidden; introduce typed query DTOs instead and ratchet this allowlist down.",
+    );
+}
+
+const SERVER_DIRECT_SQLX_ALLOWLIST: &[(&str, usize)] =
+    &[("bootstrap.rs", 1), ("config.rs", 1), ("state.rs", 1)];
+
+#[test]
+fn server_direct_sqlx_and_persistence_sqlx_allowlist_is_frozen() {
+    let sources = load_crate_sources("server");
+    assert_route_allowlist(
+        &sources,
+        SERVER_DIRECT_SQLX_ALLOWLIST,
+        &["sqlx::"],
+        "direct `sqlx::` in server",
+        "New direct sqlx usage in server is forbidden; route persistence through the store abstraction.",
+    );
+    let persistence_sqlx = count_occurrences(&sources, &["persistence::sqlx"]);
+    assert!(
+        persistence_sqlx.is_empty(),
+        "server must not import the `persistence::sqlx` re-export: {persistence_sqlx:?}"
+    );
+}
+
+const FORBIDDEN_PURE_TOKENS: &[&str] = &[
+    "std::fs",
+    "std::net",
+    "std::process",
+    "std::time::Instant",
+    "std::time::SystemTime",
+    "Instant::",
+    "SystemTime::",
+];
+
+fn mask_byte(byte: u8) -> u8 {
+    if byte == b'\n' || byte == b'\r' {
+        byte
+    } else {
+        b' '
+    }
+}
+
+fn raw_string_start(bytes: &[u8], index: usize) -> Option<(usize, usize)> {
+    let identifier_byte = |byte: u8| byte.is_ascii_alphanumeric() || byte == b'_';
+    let previous_is_ident = index > 0 && identifier_byte(bytes[index - 1]);
+    if previous_is_ident {
+        return None;
+    }
+    let mut cursor = index;
+    if matches!(bytes.get(cursor), Some(b'b' | b'c')) {
+        if cursor > 0 && identifier_byte(bytes[cursor - 1]) {
+            return None;
+        }
+        cursor += 1;
+    }
+    if bytes.get(cursor) != Some(&b'r') {
+        return None;
+    }
+    cursor += 1;
+    let mut hashes = 0;
+    while bytes.get(cursor) == Some(&b'#') {
+        hashes += 1;
+        cursor += 1;
+    }
+    if bytes.get(cursor) != Some(&b'"') {
+        return None;
+    }
+    Some((cursor - index + 1, hashes))
+}
+
+fn char_literal_end(source: &str, bytes: &[u8], index: usize) -> Option<usize> {
+    let len = bytes.len();
+    let mut cursor = index + 1;
+    if cursor >= len {
+        return None;
+    }
+    if bytes[cursor] == b'\\' {
+        cursor += 1;
+        while cursor < len && bytes[cursor] != b'\'' && bytes[cursor] != b'\n' {
+            cursor += 1;
+        }
+        return (bytes.get(cursor) == Some(&b'\'')).then_some(cursor + 1);
+    }
+    let ch = source.get(cursor..)?.chars().next()?;
+    let end = cursor + ch.len_utf8();
+    (bytes.get(end) == Some(&b'\'')).then_some(end + 1)
+}
+
+fn mask_comments_and_literals(source: &str) -> String {
+    let bytes = source.as_bytes();
+    let len = bytes.len();
+    let mut out = Vec::with_capacity(len);
+    let mut index = 0;
+    while index < len {
+        if bytes[index] == b'/' && bytes.get(index + 1) == Some(&b'/') {
+            while index < len && bytes[index] != b'\n' {
+                out.push(mask_byte(bytes[index]));
+                index += 1;
+            }
+            continue;
+        }
+        if bytes[index] == b'/' && bytes.get(index + 1) == Some(&b'*') {
+            let mut depth = 1_usize;
+            out.push(b' ');
+            out.push(b' ');
+            index += 2;
+            while index < len && depth > 0 {
+                if bytes[index] == b'/' && bytes.get(index + 1) == Some(&b'*') {
+                    depth += 1;
+                    out.push(b' ');
+                    out.push(b' ');
+                    index += 2;
+                } else if bytes[index] == b'*' && bytes.get(index + 1) == Some(&b'/') {
+                    depth -= 1;
+                    out.push(b' ');
+                    out.push(b' ');
+                    index += 2;
+                } else {
+                    out.push(mask_byte(bytes[index]));
+                    index += 1;
+                }
+            }
+            continue;
+        }
+        if let Some((prefix_len, hashes)) = raw_string_start(bytes, index) {
+            let start = index;
+            let mut cursor = index + prefix_len;
+            while cursor < len {
+                if bytes[cursor] == b'"' {
+                    let mut matched = 0_usize;
+                    while matched < hashes && bytes.get(cursor + 1 + matched) == Some(&b'#') {
+                        matched += 1;
+                    }
+                    if matched == hashes {
+                        cursor += 1 + hashes;
+                        break;
+                    }
+                }
+                cursor += 1;
+            }
+            for byte in &bytes[start..cursor] {
+                out.push(mask_byte(*byte));
+            }
+            index = cursor;
+            continue;
+        }
+        if bytes[index] == b'"' {
+            out.push(b' ');
+            index += 1;
+            while index < len {
+                if bytes[index] == b'\\' {
+                    out.push(b' ');
+                    index += 1;
+                    if index < len {
+                        out.push(mask_byte(bytes[index]));
+                        index += 1;
+                    }
+                    continue;
+                }
+                if bytes[index] == b'"' {
+                    out.push(b' ');
+                    index += 1;
+                    break;
+                }
+                out.push(mask_byte(bytes[index]));
+                index += 1;
+            }
+            continue;
+        }
+        if bytes[index] == b'\''
+            && let Some(end) = char_literal_end(source, bytes, index)
+        {
+            for byte in &bytes[index..end] {
+                out.push(mask_byte(*byte));
+            }
+            index = end;
+            continue;
+        }
+        out.push(bytes[index]);
+        index += 1;
+    }
+    String::from_utf8(out).expect("masked source remains valid UTF-8")
+}
+
+fn matching_bracket_end(bytes: &[u8], open_index: usize) -> usize {
+    let mut depth = 0_usize;
+    for (offset, byte) in bytes[open_index..].iter().enumerate() {
+        match byte {
+            b'[' => depth += 1,
+            b']' => {
+                depth -= 1;
+                if depth == 0 {
+                    return open_index + offset + 1;
+                }
+            }
+            _ => {}
+        }
+    }
+    panic!("unterminated attribute in source");
+}
+
+fn is_cfg_test_attribute(attribute: &str) -> bool {
+    let compact: String = attribute.chars().filter(|ch| !ch.is_whitespace()).collect();
+    compact == "#[cfg(test)]"
+}
+
+fn skip_rust_item(source: &str, start: usize) -> usize {
+    let bytes = source.as_bytes();
+    let len = bytes.len();
+    let mut index = start;
+    while index < len && bytes[index].is_ascii_whitespace() {
+        index += 1;
+    }
+    let ident_byte = |byte: u8| byte.is_ascii_alphanumeric() || byte == b'_';
+    if source[index..].starts_with("pub")
+        && !bytes.get(index + 3).is_some_and(|byte| ident_byte(*byte))
+    {
+        index += 3;
+        if bytes.get(index) == Some(&b'(') {
+            let mut depth = 0_usize;
+            while index < len {
+                match bytes[index] {
+                    b'(' => depth += 1,
+                    b')' => {
+                        depth -= 1;
+                        index += 1;
+                        if depth == 0 {
+                            break;
+                        }
+                        continue;
+                    }
+                    _ => {}
+                }
+                index += 1;
+            }
+        }
+        while index < len && bytes[index].is_ascii_whitespace() {
+            index += 1;
+        }
+    }
+    let keyword_start = index;
+    while index < len && ident_byte(bytes[index]) {
+        index += 1;
+    }
+    let keyword = &source[keyword_start..index];
+    let item_like = matches!(
+        keyword,
+        "fn" | "mod"
+            | "struct"
+            | "enum"
+            | "impl"
+            | "trait"
+            | "union"
+            | "use"
+            | "const"
+            | "static"
+            | "type"
+            | "extern"
+            | "macro_rules"
+            | "async"
+            | "unsafe"
+            | "auto"
+    );
+    let mut paren = 0_i32;
+    let mut bracket = 0_i32;
+    let mut brace = 0_i32;
+    let mut angle = 0_i32;
+    let mut cursor = keyword_start;
+    while cursor < len {
+        let byte = bytes[cursor];
+        match byte {
+            b'(' => paren += 1,
+            b')' => paren -= 1,
+            b'[' => bracket += 1,
+            b']' => bracket -= 1,
+            b'<' if !item_like => angle += 1,
+            b'>' if !item_like && angle > 0 => angle -= 1,
+            b'{' => brace += 1,
+            b'}' => {
+                if brace == 0 {
+                    return cursor;
+                }
+                brace -= 1;
+                if brace == 0 && paren == 0 && bracket == 0 {
+                    return cursor + 1;
+                }
+            }
+            b';' if paren == 0 && bracket == 0 && brace == 0 => return cursor + 1,
+            b',' if !item_like && paren == 0 && bracket == 0 && brace == 0 && angle == 0 => {
+                return cursor + 1;
+            }
+            _ => {}
+        }
+        cursor += 1;
+    }
+    cursor
+}
+
+fn strip_cfg_test_items(source: &str) -> String {
+    let bytes = source.as_bytes();
+    let len = bytes.len();
+    let mut out = String::with_capacity(source.len());
+    let mut index = 0;
+    while index < len {
+        if bytes[index] == b'#' && bytes.get(index + 1) == Some(&b'[') {
+            let attribute_end = matching_bracket_end(bytes, index + 1);
+            if is_cfg_test_attribute(&source[index..attribute_end]) {
+                let mut cursor = attribute_end;
+                loop {
+                    while cursor < len && bytes[cursor].is_ascii_whitespace() {
+                        cursor += 1;
+                    }
+                    if bytes.get(cursor) == Some(&b'#') && bytes.get(cursor + 1) == Some(&b'[') {
+                        cursor = matching_bracket_end(bytes, cursor + 1);
+                    } else {
+                        break;
+                    }
+                }
+                while cursor < len && bytes[cursor].is_ascii_whitespace() {
+                    cursor += 1;
+                }
+                index = skip_rust_item(source, cursor).max(cursor);
+                continue;
+            }
+            out.push_str(&source[index..attribute_end]);
+            index = attribute_end;
+            continue;
+        }
+        let ch = source[index..]
+            .chars()
+            .next()
+            .expect("index is on a character boundary");
+        out.push(ch);
+        index += ch.len_utf8();
+    }
+    out
+}
+
+fn production_source_without_tests(source: &str) -> String {
+    let masked = mask_comments_and_literals(source);
+    strip_cfg_test_items(&masked)
+}
+
+fn forbidden_pure_token_counts(
+    sources: &BTreeMap<String, String>,
+) -> BTreeMap<String, BTreeMap<String, usize>> {
+    let mut violations = BTreeMap::new();
+    for (path, source) in sources {
+        let production = production_source_without_tests(source);
+        let mut counts = BTreeMap::new();
+        for token in FORBIDDEN_PURE_TOKENS {
+            let count = production.matches(token).count();
+            if count > 0 {
+                counts.insert((*token).to_string(), count);
+            }
+        }
+        if !counts.is_empty() {
+            violations.insert(path.clone(), counts);
+        }
+    }
+    violations
+}
+
+fn load_pure_crate_sources() -> BTreeMap<String, String> {
+    let mut sources = BTreeMap::new();
+    for crate_name in ["domain", "engine"] {
+        for (path, source) in load_crate_sources(crate_name) {
+            sources.insert(format!("crates/{crate_name}/src/{path}"), source);
+        }
+    }
+    sources
+}
+
+#[test]
+fn domain_and_engine_production_code_has_no_io_or_wall_clock() {
+    let sources = load_pure_crate_sources();
+    let violations = forbidden_pure_token_counts(&sources);
+    assert!(
+        violations.is_empty(),
+        "domain/engine production code must not use I/O or wall clock:\n{violations:#?}"
+    );
+}
+
+#[test]
+fn cfg_test_stripper_ignores_test_module_io() {
+    let source = r#"
+pub fn production() -> u64 {
+    1
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn reads_file() {
+        let _ = std::fs::read_to_string("fixture");
+        let _ = std::time::SystemTime::now();
+    }
+}
+"#;
+    let stripped = production_source_without_tests(source);
+    assert!(!stripped.contains("std::fs"));
+    assert!(!stripped.contains("SystemTime"));
+    assert!(stripped.contains("pub fn production"));
+}
+
+#[test]
+fn cfg_test_stripper_detects_production_after_test_fn() {
+    let source = r#"
+#[cfg(test)]
+fn test_helper() {
+    let _ = std::fs::read_to_string("fixture");
+}
+
+#[allow(dead_code)]
+pub fn production() {
+    let _ = std::process::id();
+}
+"#;
+    let stripped = production_source_without_tests(source);
+    assert!(!stripped.contains("test_helper"));
+    assert!(!stripped.contains("std::fs"));
+    assert_eq!(stripped.matches("std::process").count(), 1);
+    assert!(stripped.contains("pub fn production"));
+}
+
+#[test]
+fn cfg_test_stripper_handles_attributes_fields_and_functions() {
+    let source = r"
+#[derive(Debug)]
+pub struct State {
+    pub kept: u32,
+    #[cfg(test)]
+    pub test_only: std::fs::File,
+    pub after_field: u32,
+}
+
+#[cfg(test)]
+#[allow(dead_code)]
+fn test_only() {
+    let _ = std::net::Ipv4Addr::LOCALHOST;
+}
+
+#[allow(dead_code)]
+pub fn after_function() {
+    let _ = std::process::id();
+}
+";
+    let stripped = production_source_without_tests(source);
+    assert!(!stripped.contains("std::fs"));
+    assert!(!stripped.contains("std::net"));
+    assert!(stripped.contains("pub after_field"));
+    assert!(stripped.contains("pub fn after_function"));
+    assert_eq!(stripped.matches("std::process").count(), 1);
+    // Ordinary attributes must remain attached to production code.
+    assert!(stripped.contains("#[derive(Debug)]"));
+    assert!(stripped.contains("#[allow(dead_code)]"));
+}

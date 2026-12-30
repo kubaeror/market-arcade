@@ -641,10 +641,461 @@ impl World {
 
 #[cfg(test)]
 mod tests {
-    use super::World;
+    use super::{World, WorldDelta};
     use crate::market::rfq::RfqRequest;
     use crate::market::state::OrderSide;
     use serde_json::Value;
+
+    fn attr_end(attr: &str) -> usize {
+        let bytes = attr.as_bytes();
+        let mut depth = 0_usize;
+        let mut in_string = false;
+        let mut index = 0_usize;
+        while index < bytes.len() {
+            if in_string {
+                if bytes[index] == b'\\' {
+                    index += 2;
+                    continue;
+                }
+                if bytes[index] == b'"' {
+                    in_string = false;
+                }
+                index += 1;
+                continue;
+            }
+            match bytes[index] {
+                b'"' => in_string = true,
+                b'[' => depth += 1,
+                b']' => {
+                    depth -= 1;
+                    if depth == 0 {
+                        return index + 1;
+                    }
+                }
+                _ => {}
+            }
+            index += 1;
+        }
+        panic!("unterminated attribute: {attr}");
+    }
+
+    fn serde_attr_has_skip(attr: &str) -> bool {
+        let Some(inner) = attr
+            .strip_prefix("#[serde(")
+            .and_then(|rest| rest.strip_suffix(")]"))
+        else {
+            return false;
+        };
+        for (index, _) in inner.match_indices("skip") {
+            let before = inner[..index].chars().next_back();
+            let after = inner[index + 4..].chars().next();
+            let ident_before = before.is_some_and(|ch| ch.is_ascii_alphanumeric() || ch == '_');
+            let ident_after = after.is_some_and(|ch| ch.is_ascii_alphanumeric() || ch == '_');
+            if !ident_before && !ident_after {
+                return true;
+            }
+        }
+        false
+    }
+
+    fn parse_world_struct_fields(source: &str) -> (Vec<String>, Vec<String>) {
+        let marker = "pub struct World {";
+        let body_start = source.find(marker).expect("World struct marker") + marker.len();
+        let bytes = source.as_bytes();
+        let mut depth = 1_usize;
+        let mut body_end = body_start;
+        while body_end < bytes.len() && depth > 0 {
+            match bytes[body_end] {
+                b'{' => depth += 1,
+                b'}' => depth -= 1,
+                _ => {}
+            }
+            if depth == 0 {
+                break;
+            }
+            body_end += 1;
+        }
+        assert_eq!(depth, 0, "World struct closing brace");
+        let body = &source[body_start..body_end];
+        let mut persisted = Vec::new();
+        let mut skipped = Vec::new();
+        let mut pending_attrs = Vec::new();
+        let mut index = 0_usize;
+        while index < body.len() {
+            let rest = &body[index..];
+            let ch = rest.chars().next().expect("non-empty rest");
+            if ch.is_whitespace() {
+                index += ch.len_utf8();
+                continue;
+            }
+            if rest.starts_with("//") {
+                index += rest.find('\n').map_or(rest.len(), |pos| pos + 1);
+                continue;
+            }
+            if rest.starts_with("#[") {
+                let end = attr_end(rest);
+                pending_attrs.push(rest[..end].to_string());
+                index += end;
+                continue;
+            }
+            let mut segment_end = 0_usize;
+            let mut angle = 0_i32;
+            let mut paren = 0_i32;
+            let mut bracket = 0_i32;
+            let segment_bytes = rest.as_bytes();
+            while segment_end < segment_bytes.len() {
+                match segment_bytes[segment_end] {
+                    b'<' => angle += 1,
+                    b'>' if angle > 0 => angle -= 1,
+                    b'(' => paren += 1,
+                    b')' => paren -= 1,
+                    b'[' => bracket += 1,
+                    b']' => bracket -= 1,
+                    b',' if angle == 0 && paren == 0 && bracket == 0 => break,
+                    _ => {}
+                }
+                segment_end += 1;
+            }
+            let segment = rest[..segment_end].trim();
+            if !segment.is_empty() {
+                let left = segment.split_once(':').expect("World field colon").0.trim();
+                let mut field_name = left;
+                if let Some(after_pub) = left.strip_prefix("pub") {
+                    let after_pub = after_pub.trim_start();
+                    if let Some(rest) = after_pub.strip_prefix('(') {
+                        let close = rest.find(')').expect("visibility closing paren");
+                        field_name = rest[close + 1..].trim();
+                    } else {
+                        field_name = after_pub.trim();
+                    }
+                }
+                assert!(!field_name.is_empty(), "empty World field name");
+                if pending_attrs.iter().any(|attr| serde_attr_has_skip(attr)) {
+                    skipped.push(field_name.to_string());
+                } else {
+                    persisted.push(field_name.to_string());
+                }
+            }
+            pending_attrs.clear();
+            index += segment_end;
+            if index < body.len() {
+                index += 1;
+            }
+        }
+        (persisted, skipped)
+    }
+
+    fn parity_world() -> World {
+        let mut world = fresh_curated_world();
+        world
+            .realism
+            .replace(crate::realism::RealismState::default());
+        world
+            .market_events
+            .replace(crate::market_events::MarketEventsState::default());
+        world
+            .forecasts
+            .replace(crate::sim::forecast::ForecastState::default());
+        world
+            .instruments
+            .replace(crate::instruments::InstrumentsState::default());
+        world.leagues.narratives = crate::world_events::state::NarrativesState::default();
+        world
+    }
+
+    fn delta_apply_and_compare(world: &mut World, mutate: impl FnOnce(&mut World)) -> WorldDelta {
+        let mut applied = world.to_snapshot_value().expect("base full snapshot");
+        let marker = world.persistence_marker();
+        let saved_revision = world.revision;
+        mutate(world);
+        world.revision = world.revision.saturating_add(1);
+        let delta = world
+            .delta_since(&marker, saved_revision)
+            .expect("delta builds")
+            .expect("mutation must produce a delta");
+        World::apply_delta_value(&mut applied, &delta).expect("delta applies to base snapshot");
+        let full = world.to_snapshot_value().expect("new full snapshot");
+        assert_eq!(
+            applied, full,
+            "delta-applied snapshot diverged from full snapshot: delta={delta:?}"
+        );
+        delta
+    }
+
+    #[test]
+    fn world_struct_persisted_fields_match_delta_inventory() {
+        let source = include_str!("mod.rs");
+        let (persisted, skipped) = parse_world_struct_fields(source);
+        let declared = World::persisted_snapshot_field_names();
+        let declared_set: std::collections::BTreeSet<&str> = declared.iter().copied().collect();
+        assert_eq!(
+            declared_set.len(),
+            declared.len(),
+            "persisted_snapshot_field_names contains duplicates"
+        );
+        let persisted_set: std::collections::BTreeSet<&str> =
+            persisted.iter().map(String::as_str).collect();
+        assert_eq!(
+            persisted_set.len(),
+            persisted.len(),
+            "World struct contains duplicate field names"
+        );
+        let missing: Vec<&str> = persisted_set.difference(&declared_set).copied().collect();
+        let extra: Vec<&str> = declared_set.difference(&persisted_set).copied().collect();
+        assert!(
+            missing.is_empty() && extra.is_empty(),
+            "World struct persisted fields and delta inventory differ: missing_from_inventory={missing:?}, extra_in_inventory={extra:?}"
+        );
+        let skipped_set: std::collections::BTreeSet<&str> =
+            skipped.iter().map(String::as_str).collect();
+        let overlap: Vec<&str> = skipped_set.intersection(&declared_set).copied().collect();
+        assert!(
+            overlap.is_empty(),
+            "serde-skipped World fields must not be declared as persisted: {overlap:?}"
+        );
+        assert!(
+            persisted_set.is_disjoint(&skipped_set),
+            "persisted and serde-skipped World fields overlap"
+        );
+    }
+
+    #[test]
+    #[allow(clippy::too_many_lines)]
+    fn snapshot_delta_parity_for_optional_fields_enabled_transitions() {
+        let mut world = parity_world();
+        world.rules.simulation.realism.enabled = true;
+        world.rules.simulation.market_events.enabled = true;
+        world.rules.simulation.narratives_enabled = true;
+        world.rules.simulation.fundamentals.enabled = true;
+        world.rules.simulation.agent_models.enabled = true;
+        world.rules.simulation.instruments.enabled = true;
+
+        let delta = delta_apply_and_compare(&mut world, |w| {
+            w.realism.sponsorships.next_contract_serial = 1;
+        });
+        assert!(delta.sets.contains_key("realism"));
+        assert!(
+            world
+                .to_snapshot_value()
+                .expect("snapshot")
+                .get("realism")
+                .is_some()
+        );
+        let delta = delta_apply_and_compare(&mut world, |w| {
+            w.realism.replace(crate::realism::RealismState::default());
+        });
+        assert!(delta.removes.iter().any(|name| name == "realism"));
+        assert!(
+            world
+                .to_snapshot_value()
+                .expect("snapshot")
+                .get("realism")
+                .is_none()
+        );
+
+        let delta = delta_apply_and_compare(&mut world, |w| {
+            w.market_events.next_serial = 1;
+        });
+        assert!(delta.sets.contains_key("market_events"));
+        assert!(
+            world
+                .to_snapshot_value()
+                .expect("snapshot")
+                .get("market_events")
+                .is_some()
+        );
+        let delta = delta_apply_and_compare(&mut world, |w| {
+            w.market_events
+                .replace(crate::market_events::MarketEventsState::default());
+        });
+        assert!(delta.removes.iter().any(|name| name == "market_events"));
+        assert!(
+            world
+                .to_snapshot_value()
+                .expect("snapshot")
+                .get("market_events")
+                .is_none()
+        );
+
+        let delta = delta_apply_and_compare(&mut world, |w| {
+            w.leagues.narratives.initialized = true;
+        });
+        assert!(delta.sets.contains_key("leagues"));
+        assert!(
+            delta
+                .sets
+                .get("leagues")
+                .and_then(Value::as_object)
+                .is_some_and(|leagues| leagues.contains_key("narratives"))
+        );
+        assert!(
+            world
+                .to_snapshot_value()
+                .expect("snapshot")
+                .get("leagues")
+                .and_then(Value::as_object)
+                .is_some_and(|leagues| leagues.contains_key("narratives"))
+        );
+        let delta = delta_apply_and_compare(&mut world, |w| {
+            w.leagues.narratives = crate::world_events::state::NarrativesState::default();
+        });
+        assert!(delta.sets.contains_key("leagues"));
+        assert!(
+            !world
+                .to_snapshot_value()
+                .expect("snapshot")
+                .get("leagues")
+                .and_then(Value::as_object)
+                .is_some_and(|leagues| leagues.contains_key("narratives"))
+        );
+
+        let delta = delta_apply_and_compare(&mut world, |w| {
+            w.forecasts.total_issued = 1;
+        });
+        assert!(delta.sets.contains_key("forecasts"));
+        assert!(
+            world
+                .to_snapshot_value()
+                .expect("snapshot")
+                .get("forecasts")
+                .is_some()
+        );
+        let delta = delta_apply_and_compare(&mut world, |w| {
+            w.forecasts
+                .replace(crate::sim::forecast::ForecastState::default());
+        });
+        assert!(delta.removes.iter().any(|name| name == "forecasts"));
+        assert!(
+            world
+                .to_snapshot_value()
+                .expect("snapshot")
+                .get("forecasts")
+                .is_none()
+        );
+
+        let delta = delta_apply_and_compare(&mut world, |w| {
+            w.instruments.next_serial = 2;
+        });
+        assert!(delta.sets.contains_key("instruments"));
+        assert!(
+            world
+                .to_snapshot_value()
+                .expect("snapshot")
+                .get("instruments")
+                .is_some()
+        );
+        let delta = delta_apply_and_compare(&mut world, |w| {
+            w.instruments
+                .replace(crate::instruments::InstrumentsState::default());
+        });
+        assert!(delta.removes.iter().any(|name| name == "instruments"));
+        assert!(
+            world
+                .to_snapshot_value()
+                .expect("snapshot")
+                .get("instruments")
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn snapshot_delta_parity_for_forecasts_and_instruments_flag_cases() {
+        for forecasts_enabled in [false, true] {
+            for instruments_enabled in [false, true] {
+                let mut world = parity_world();
+                world.rules.simulation.fundamentals.enabled = forecasts_enabled;
+                world.rules.simulation.agent_models.enabled = forecasts_enabled;
+                world.rules.simulation.instruments.enabled = instruments_enabled;
+                world.forecasts.total_issued = 1;
+                world.instruments.next_serial = 2;
+                let base = world.to_snapshot_value().expect("base snapshot");
+                assert!(base.get("forecasts").is_some());
+                assert!(base.get("instruments").is_some());
+
+                let delta = delta_apply_and_compare(&mut world, |w| {
+                    w.forecasts.total_issued = 2;
+                    w.instruments.next_serial = 3;
+                });
+                assert!(delta.sets.contains_key("forecasts"));
+                assert!(delta.sets.contains_key("instruments"));
+                let full = world.to_snapshot_value().expect("full snapshot");
+                assert_eq!(
+                    full.get("forecasts")
+                        .and_then(|value| value.get("total_issued"))
+                        .and_then(Value::as_u64),
+                    Some(2)
+                );
+                assert_eq!(
+                    full.get("instruments")
+                        .and_then(|value| value.get("next_serial"))
+                        .and_then(Value::as_u64),
+                    Some(3)
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn snapshot_delta_parity_when_disabled_features_have_persisted_state() {
+        let mut world = parity_world();
+        world.rules.simulation.realism.enabled = false;
+        world.rules.simulation.market_events.enabled = false;
+        world.rules.simulation.narratives_enabled = false;
+        world.realism.sponsorships.next_contract_serial = 1;
+        world.market_events.next_serial = 1;
+        world.leagues.narratives.initialized = true;
+        let base = world.to_snapshot_value().expect("base snapshot");
+        assert!(base.get("realism").is_none());
+        assert!(base.get("market_events").is_none());
+        assert!(
+            base.get("leagues")
+                .and_then(Value::as_object)
+                .is_some_and(|leagues| !leagues.contains_key("narratives"))
+        );
+
+        let delta = delta_apply_and_compare(&mut world, |w| {
+            w.realism.sponsorships.next_contract_serial = 2;
+        });
+        assert!(
+            delta.removes.iter().any(|name| name == "realism"),
+            "disabled realism delta must remove the field: {delta:?}"
+        );
+        assert!(!delta.sets.contains_key("realism"));
+        let delta = delta_apply_and_compare(&mut world, |w| {
+            w.market_events.next_serial = 2;
+        });
+        assert!(
+            delta.removes.iter().any(|name| name == "market_events"),
+            "disabled market_events delta must remove the field: {delta:?}"
+        );
+        assert!(!delta.sets.contains_key("market_events"));
+        let delta = delta_apply_and_compare(&mut world, |w| {
+            w.leagues.narratives.last_refresh_ms = 1;
+        });
+        assert!(delta.sets.contains_key("leagues"));
+        assert!(
+            delta
+                .sets
+                .get("leagues")
+                .and_then(Value::as_object)
+                .is_some_and(|leagues| !leagues.contains_key("narratives")),
+            "disabled narratives must be omitted from leagues delta: {delta:?}"
+        );
+
+        let delta = delta_apply_and_compare(&mut world, |w| {
+            w.realism.replace(crate::realism::RealismState::default());
+        });
+        assert!(delta.removes.iter().any(|name| name == "realism"));
+        let delta = delta_apply_and_compare(&mut world, |w| {
+            w.market_events
+                .replace(crate::market_events::MarketEventsState::default());
+        });
+        assert!(delta.removes.iter().any(|name| name == "market_events"));
+        let delta = delta_apply_and_compare(&mut world, |w| {
+            w.leagues.narratives = crate::world_events::state::NarrativesState::default();
+        });
+        assert!(delta.sets.contains_key("leagues"));
+    }
 
     #[test]
     fn operator_paused_delta_sets_and_removes_roundtrip() {
@@ -845,6 +1296,8 @@ mod tests {
             "applied_pricebook",
             "supply_ledger",
             "fundamentals",
+            "forecasts",
+            "instruments",
             "realism",
             "market_events",
             "rfq",
