@@ -427,6 +427,11 @@
       5,
       20
     ],
+    "offer_min_fvm_cents": 100,
+    "offer_max_fvm_cents": 800,
+    "offer_target_value_per_credit_cents": 20,
+    "offer_max_ev_bps_per_pass": 9000,
+    "offer_max_profile_redeemable_fvm_cents": 10000,
     "redeem_lock_ms": 21600000,
     "xp_event_caps_per_day": {
       "contract": 3000,
@@ -1032,7 +1037,7 @@
     }
   },
   "comments": {
-    "armory": "Armory Pass price, credit math (1 credit / 100 XP, cap 40) and rotation cadence per design §12.5.",
+    "armory": "Armory Pass price, credit math (1 credit / 100 XP, cap 40), rotation cadence per design §12.5 and live-FVM offer pricing/EV caps (band $1-$8, $0.20 target value per credit, at most 90% pass EV, up to $100 max profile-redeemable FVM per offer).",
     "booms": "Deterministic category/collection boom scheduler: cadence, duration window, active cap, cooldown and correction/bust chance; booms drive meta, reference/FVM, bots and promo campaigns.",
     "bots": "Active bot counts per archetype and difficulty; capital tiers bound initial funding (scaled by difficulty multipliers).",
     "clock": "One tick equals 5 game minutes; speed presets multiply real elapsed time; offline catch-up always runs at x1.",

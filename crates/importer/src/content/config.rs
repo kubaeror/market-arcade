@@ -388,6 +388,11 @@ pub struct ArmoryRules {
     pub rotation_weeks: u8,
     pub offer_cost_credits_range: Vec<u8>,
     pub offer_profile_limit_range: Vec<u8>,
+    pub offer_min_fvm_cents: i64,
+    pub offer_max_fvm_cents: i64,
+    pub offer_target_value_per_credit_cents: i64,
+    pub offer_max_ev_bps_per_pass: u64,
+    pub offer_max_profile_redeemable_fvm_cents: i64,
     pub redeem_lock_ms: u64,
     /// Daily XP caps per event type (Task 8 extension: XP earned after pass
     /// activation is credited in parallel with bounded daily caps).

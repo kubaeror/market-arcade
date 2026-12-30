@@ -90,19 +90,20 @@ pub(crate) fn rotation_has_offers(world: &World, rotation_index: u32) -> bool {
                 .catalog
                 .sku(sku)
                 .is_some_and(|meta| world.catalog.sku_meta_is_retail_sellable(meta))
+                && offer_pricing(world, sku).is_some()
         })
     });
     theme_has
-        || world
-            .catalog
-            .skus
-            .values()
-            .any(|meta| !meta.stackable && world.catalog.sku_meta_is_retail_sellable(meta))
+        || world.catalog.skus.iter().any(|(sku, meta)| {
+            !meta.stackable
+                && world.is_sku_retail_sellable(sku)
+                && offer_pricing(world, sku).is_some()
+        })
 }
 
 /// Sparse current-rotation offer membership cache used by fundamental
 /// valuation/agent paths to avoid rebuilding the offer catalog per SKU.
-#[derive(Debug, Clone, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub struct ArmoryOfferMembership {
     /// Rotation index this membership map was built for.
     pub rotation_index: u32,
@@ -115,6 +116,13 @@ pub struct ArmoryOfferMembership {
 }
 
 impl ArmoryOfferMembership {
+    /// Whether the membership cache carries no offers and can be omitted from
+    /// snapshots.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.offers.is_empty() && self.cost_credits_by_sku.is_empty()
+    }
+
     /// Whether this cache matches the world's current seed/rotation.
     #[must_use]
     pub fn matches(&self, world: &World) -> bool {
@@ -142,7 +150,7 @@ impl ArmoryOfferMembership {
 
 pub(super) fn build_current_armory_membership(world: &World) -> ArmoryOfferMembership {
     let rotation_index = super::current_rotation_index(world);
-    let offers = armory_offers(world, rotation_index);
+    let offers = generate_armory_offers(world, rotation_index);
     let cost_credits_by_sku = offers
         .iter()
         .map(|offer| (offer.sku.clone(), offer.cost_credits))
@@ -163,30 +171,56 @@ pub fn armory_credit_cost_for_sku(world: &World, sku: &str) -> Option<u64> {
     world.armory_offer_cache.cost_for(world, sku)
 }
 
-pub(crate) fn credit_cost(world: &World, seed_price_cents: i64) -> u64 {
-    let raw = if seed_price_cents <= 200 {
-        5
-    } else if seed_price_cents <= 1_000 {
-        10
-    } else if seed_price_cents <= 3_000 {
-        15
-    } else if seed_price_cents <= 8_000 {
-        20
-    } else if seed_price_cents <= 20_000 {
-        30
-    } else {
-        40
-    };
+fn offer_credit_bounds(world: &World) -> (u64, u64) {
     let range = &world.rules.armory.offer_cost_credits_range;
-    let min = u64::from(range.first().copied().unwrap_or(5).max(1));
-    let max = u64::from(
+    let first = u64::from(range.first().copied().unwrap_or(5).max(1));
+    let second = u64::from(
         range
             .get(1)
             .copied()
             .unwrap_or(40)
             .max(range.first().copied().unwrap_or(5)),
     );
-    raw.clamp(min.min(max), max.max(min))
+    (first.min(second), second.max(first))
+}
+
+fn offer_profile_limit_bounds(world: &World) -> (u64, u64) {
+    let limits = &world.rules.armory.offer_profile_limit_range;
+    let first = u64::from(limits.first().copied().unwrap_or(5).max(1));
+    let second = u64::from(
+        limits
+            .get(1)
+            .copied()
+            .unwrap_or(20)
+            .max(limits.first().copied().unwrap_or(5)),
+    );
+    (first.min(second), second.max(first))
+}
+
+/// Deterministic Armory credit cost for live/reference FVM. Returns `None`
+/// outside the configured value band or when the required credits exceed the
+/// configured offer cost ceiling (so high-value outliers are never offered at
+/// a suppressed cost).
+pub(crate) fn credit_cost_for_fvm(world: &World, fvm_cents: i64) -> Option<u64> {
+    let rules = &world.rules.armory;
+    let fvm = fvm_cents.max(1);
+    if fvm < rules.offer_min_fvm_cents || fvm > rules.offer_max_fvm_cents {
+        return None;
+    }
+    let target = i128::from(rules.offer_target_value_per_credit_cents.max(1));
+    let raw = (i128::from(fvm) + target - 1) / target;
+    let raw = u64::try_from(raw).unwrap_or(u64::MAX);
+    let (min, max) = offer_credit_bounds(world);
+    if raw > max {
+        return None;
+    }
+    Some(raw.max(min).min(max))
+}
+
+fn offer_pricing(world: &World, sku: &str) -> Option<(i64, u64)> {
+    let fvm = world.sku_fvm_cents(sku).max(1);
+    let cost = credit_cost_for_fvm(world, fvm)?;
+    Some((fvm, cost))
 }
 
 fn merge_sorted_sku_lists<'a>(lists: &[Vec<&'a String>]) -> Vec<&'a String> {
@@ -223,10 +257,32 @@ fn take_random(rng: &mut StreamRng, pool: &mut Vec<&String>) -> Option<String> {
     Some(pool.remove(index).clone())
 }
 
+/// Deterministic offer catalog for `rotation_index`: the current rotation uses
+/// its persisted rotation-start membership cache (stable across ticks and
+/// snapshot restarts), while other rotations are regenerated from the current
+/// live/reference FVM state.
+#[must_use]
+pub fn armory_offers(world: &World, rotation_index: u32) -> Vec<ArmoryOffer> {
+    let cache = &world.armory_offer_cache;
+    if cache.rotation_index == rotation_index
+        && cache.seed == world.seed
+        && super::current_rotation_index(world) == rotation_index
+        && !cache.offers.is_empty()
+    {
+        return cache.offers.clone();
+    }
+    generate_armory_offers(world, rotation_index)
+}
+
 /// Generates the deterministic offer catalog for `rotation_index`.
+///
+/// Candidate pools are filtered to retail-sellable SKUs whose live/reference
+/// FVM lies inside the configured value band and can be priced within the
+/// credit ceiling. Lists stay sorted and RNG draws keep the same deterministic
+/// unique-then-stackable-then-profile-limit order.
 #[must_use]
 #[allow(clippy::too_many_lines)]
-pub fn armory_offers(world: &World, rotation_index: u32) -> Vec<ArmoryOffer> {
+fn generate_armory_offers(world: &World, rotation_index: u32) -> Vec<ArmoryOffer> {
     let theme = theme_for(rotation_index);
     let mut rng = StreamRng::derive(world.seed, "armory_offers", u64::from(rotation_index));
     let mut unique_lists: Vec<Vec<&String>> = Vec::new();
@@ -239,6 +295,9 @@ pub fn armory_offers(world: &World, rotation_index: u32) -> Vec<ArmoryOffer> {
                 continue;
             };
             if !world.catalog.sku_meta_is_retail_sellable(meta) {
+                continue;
+            }
+            if offer_pricing(world, sku).is_none() {
                 continue;
             }
             if meta.stackable {
@@ -269,13 +328,18 @@ pub fn armory_offers(world: &World, rotation_index: u32) -> Vec<ArmoryOffer> {
         }
     }
     if chosen_unique.len() + chosen_stack.len() < ARMORY_OFFERS_PER_ROTATION {
-        // Fill from the remaining unique pool across the whole catalog if the
-        // themed categories were too small.
+        // Fill from the remaining eligible unique pool across the whole catalog
+        // if the themed categories were too small.
         let mut filler: Vec<&String> = world
             .catalog
             .skus
             .iter()
-            .filter(|(sku, meta)| !meta.stackable && world.is_sku_retail_sellable(sku))
+            .filter(|(sku, meta)| {
+                !meta.stackable
+                    && world.is_sku_retail_sellable(sku)
+                    && offer_pricing(world, sku).is_some()
+                    && !chosen_unique.iter().any(|chosen| chosen == *sku)
+            })
             .map(|(sku, _)| sku)
             .collect();
         filler.sort();
@@ -283,20 +347,15 @@ pub fn armory_offers(world: &World, rotation_index: u32) -> Vec<ArmoryOffer> {
             let Some(sku) = take_random(&mut rng, &mut filler) else {
                 break;
             };
-            if !chosen_unique.contains(&sku) {
-                chosen_unique.push(sku);
-            }
+            chosen_unique.push(sku);
         }
     }
-    let limits = &world.rules.armory.offer_profile_limit_range;
-    let min_limit = u64::from(limits.first().copied().unwrap_or(5).max(1));
-    let max_limit = u64::from(
-        limits
-            .get(1)
-            .copied()
-            .unwrap_or(20)
-            .max(limits.first().copied().unwrap_or(5)),
-    );
+    let (min_limit, max_limit) = offer_profile_limit_bounds(world);
+    let profile_fvm_cap = world
+        .rules
+        .armory
+        .offer_max_profile_redeemable_fvm_cents
+        .max(1);
     let mut offers = Vec::new();
     for sku in chosen_unique.into_iter().chain(chosen_stack) {
         let Some(meta) = world.catalog.sku(&sku) else {
@@ -305,9 +364,17 @@ pub fn armory_offers(world: &World, rotation_index: u32) -> Vec<ArmoryOffer> {
         let Some(base) = world.catalog.base(&meta.base_id) else {
             continue;
         };
+        let Some((fvm, cost_credits)) = offer_pricing(world, &sku) else {
+            continue;
+        };
+        let max_by_profile =
+            u64::try_from((i128::from(profile_fvm_cap) / i128::from(fvm.max(1))).max(1))
+                .unwrap_or(1);
+        let allowed_max = max_limit.min(max_by_profile.max(1)).max(1);
+        let allowed_min = min_limit.min(allowed_max).max(1);
         let limit = rng.range_i64(
-            i64::try_from(min_limit).unwrap_or(5),
-            i64::try_from(max_limit).unwrap_or(20).saturating_add(1),
+            i64::try_from(allowed_min).unwrap_or(1),
+            i64::try_from(allowed_max).unwrap_or(20).saturating_add(1),
         );
         let index = offers.len();
         offers.push(ArmoryOffer {
@@ -323,10 +390,10 @@ pub fn armory_offers(world: &World, rotation_index: u32) -> Vec<ArmoryOffer> {
             item_type: base.item_type.clone(),
             stackable: meta.stackable,
             qty: 1,
-            cost_credits: credit_cost(world, meta.seed_price_cents),
+            cost_credits,
             profile_limit: u64::try_from(limit)
-                .unwrap_or(min_limit)
-                .clamp(min_limit, max_limit),
+                .unwrap_or(allowed_min)
+                .clamp(allowed_min, allowed_max),
         });
         if offers.len() >= ARMORY_OFFERS_PER_ROTATION {
             break;
@@ -342,9 +409,6 @@ pub fn armory_offer_by_id(
     rotation_index: u32,
     offer_id: &str,
 ) -> Option<ArmoryOffer> {
-    if let Some(offers) = world.armory_offer_cache.offers_for(world, rotation_index) {
-        return offers.iter().find(|offer| offer.id == offer_id).cloned();
-    }
     armory_offers(world, rotation_index)
         .into_iter()
         .find(|offer| offer.id == offer_id)

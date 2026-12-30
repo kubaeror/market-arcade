@@ -334,6 +334,46 @@ fn check_lot_armory_credit_predictions(config: &Config, catalog: &Catalog) -> Re
     {
         bail!("armory bot redemption quotas must be positive");
     }
+    let armory_cost_range = &config.armory.offer_cost_credits_range;
+    if armory_cost_range.len() != 2 || armory_cost_range[0] == 0 {
+        bail!("armory offer cost range must be [min, max] with positive min");
+    }
+    if config.armory.offer_cost_credits_range[0] > config.armory.offer_cost_credits_range[1] {
+        bail!("armory offer cost range must be ordered");
+    }
+    let armory_profile_limits = &config.armory.offer_profile_limit_range;
+    if armory_profile_limits.len() != 2 || armory_profile_limits[0] == 0 {
+        bail!("armory offer profile limit range must be [min, max] with positive min");
+    }
+    if config.armory.offer_profile_limit_range[0] > config.armory.offer_profile_limit_range[1] {
+        bail!("armory offer profile limit range must be ordered");
+    }
+    if config.armory.offer_min_fvm_cents <= 0
+        || config.armory.offer_max_fvm_cents < config.armory.offer_min_fvm_cents
+        || config.armory.offer_target_value_per_credit_cents <= 0
+        || config.armory.offer_max_ev_bps_per_pass == 0
+        || config.armory.offer_max_ev_bps_per_pass > 10_000
+        || config.armory.offer_max_profile_redeemable_fvm_cents < config.armory.offer_max_fvm_cents
+    {
+        bail!("armory offer pricing bounds are invalid");
+    }
+    if i128::from(config.armory.offer_max_profile_redeemable_fvm_cents)
+        < i128::from(config.armory.offer_max_fvm_cents)
+            * i128::from(config.armory.offer_profile_limit_range[0])
+    {
+        bail!("armory profile-redeemable FVM cap below min profile limit × max offer FVM");
+    }
+    let armory_max_credits = i128::from(config.armory.offer_cost_credits_range[1]);
+    let armory_target = i128::from(config.armory.offer_target_value_per_credit_cents);
+    if i128::from(config.armory.offer_max_fvm_cents) > armory_max_credits * armory_target {
+        bail!("armory offer max FVM exceeds max credits × target value per credit");
+    }
+    if i128::from(config.armory.credits_per_pass) * armory_target * 10_000
+        > i128::from(config.armory.pass_price_cents)
+            * i128::from(config.armory.offer_max_ev_bps_per_pass)
+    {
+        bail!("armory offer EV budget exceeds pass EV multiple");
+    }
     if config.credit.max_ltv_bps != 5_000
         || config.credit.margin_call_ltv_bps != 6_500
         || config.credit.liquidation_ltv_bps != 8_000

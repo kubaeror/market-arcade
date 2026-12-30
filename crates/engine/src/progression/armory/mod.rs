@@ -92,6 +92,15 @@ impl World {
         let next = offers::build_current_armory_membership(self);
         self.armory_offer_cache = next.into();
     }
+
+    /// Preserves a valid persisted current-rotation membership cache across
+    /// snapshot hydration; refreshes only when it is absent, empty or stale.
+    pub(crate) fn hydrate_armory_offer_cache(&mut self) {
+        if self.armory_offer_cache.matches(self) {
+            return;
+        }
+        self.refresh_armory_offer_cache();
+    }
 }
 
 /// Grants actor XP (profile XP plus active Armory pass XP) for `actor_id`;

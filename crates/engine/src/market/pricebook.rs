@@ -421,6 +421,7 @@ impl crate::world::World {
         };
         self.applied_pricebook.replace(Some(summary.clone()));
         self.on_market_maker_pricebook_applied();
+        self.refresh_armory_offer_cache();
         self.revision = self.revision.saturating_add(1);
         Ok(PriceBookApplyOutcome::Applied {
             revision: self.revision,

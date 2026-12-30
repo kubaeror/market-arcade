@@ -551,6 +551,45 @@ fn flash_duration_range_must_be_positive_and_ascending() {
 }
 
 #[test]
+fn armory_offer_pricing_bounds_are_validated() {
+    let (catalog, mut bundle) = committed();
+    bundle.config.payload.armory.offer_max_fvm_cents = 801;
+    assert_invalid(
+        &catalog,
+        &bundle,
+        "armory offer max FVM exceeds max credits × target value per credit",
+    );
+
+    let (catalog, mut bundle) = committed();
+    bundle.config.payload.armory.offer_max_ev_bps_per_pass = 4_000;
+    assert_invalid(
+        &catalog,
+        &bundle,
+        "armory offer EV budget exceeds pass EV multiple",
+    );
+
+    let (catalog, mut bundle) = committed();
+    bundle
+        .config
+        .payload
+        .armory
+        .offer_max_profile_redeemable_fvm_cents = 3_999;
+    assert_invalid(
+        &catalog,
+        &bundle,
+        "armory profile-redeemable FVM cap below min profile limit × max offer FVM",
+    );
+
+    let (catalog, mut bundle) = committed();
+    bundle
+        .config
+        .payload
+        .armory
+        .offer_target_value_per_credit_cents = 0;
+    assert_invalid(&catalog, &bundle, "armory offer pricing bounds are invalid");
+}
+
+#[test]
 fn armory_challenges_require_rotation_reset_group() {
     let (catalog, mut bundle) = committed();
     for quest in &mut bundle.quests.payload.quests {
