@@ -4,18 +4,18 @@
 
 use std::collections::BTreeMap;
 
-use engine::world::WORLD_SCHEMA_VERSION;
-use persistence::delta::{
-    DELTA_FORMAT_VERSION, DELTA_HEADER_LEN, DELTA_MAGIC, StoredDelta, inspect_delta,
-};
-use persistence::{CodecError, StoreError};
+use persistence::delta::{DELTA_FORMAT_VERSION, DELTA_HEADER_LEN, DELTA_MAGIC, StoredDelta};
 use serde_json::{Value, json};
 use snapshot_codec::{
-    RawDelta, SchemaBounds, apply_delta_value, decode_delta_envelope, encode_delta_envelope,
+    CodecError, RawDelta, SchemaBounds, apply_delta_value, decode_delta_envelope,
+    encode_delta_envelope, inspect_delta,
 };
 
+const SCHEMA_VERSION: u32 = 2;
+const OLDEST_SCHEMA_VERSION: u32 = 1;
+
 fn schema_bounds() -> SchemaBounds {
-    SchemaBounds::new(1, WORLD_SCHEMA_VERSION)
+    SchemaBounds::new(OLDEST_SCHEMA_VERSION, SCHEMA_VERSION)
 }
 
 fn sample_delta(base: u64, revision: u64) -> RawDelta {
@@ -34,29 +34,21 @@ fn sample_delta(base: u64, revision: u64) -> RawDelta {
     }
 }
 
-fn codec_err(err: StoreError) -> CodecError {
-    match err {
-        StoreError::SnapshotCodec(err) => err,
-        other => panic!("expected StoreError::SnapshotCodec, got {other:?}"),
-    }
-}
-
 #[test]
 fn delta_envelope_encodes_deterministically_and_roundtrips() {
     let delta = sample_delta(7, 8);
-    let (first, meta) =
-        encode_delta_envelope(&delta, WORLD_SCHEMA_VERSION).expect("encode raw delta");
+    let (first, meta) = encode_delta_envelope(&delta, SCHEMA_VERSION).expect("encode raw delta");
     let (second, _) =
-        encode_delta_envelope(&delta, WORLD_SCHEMA_VERSION).expect("encode raw delta again");
+        encode_delta_envelope(&delta, SCHEMA_VERSION).expect("encode raw delta again");
     assert_eq!(first, second, "envelope bytes must be deterministic");
-    let stored = StoredDelta::from_encoded(first.clone(), 1_000, Some(WORLD_SCHEMA_VERSION))
+    let stored = StoredDelta::from_encoded(first.clone(), 1_000, Some(SCHEMA_VERSION))
         .expect("stored raw delta");
     assert_eq!(stored.base_revision, 7);
     assert_eq!(stored.revision, 8);
     assert!(stored.uncompressed_bytes > 0);
     assert!(stored.stored_bytes() > 0);
     assert!(stored.stored_bytes() <= stored.uncompressed_bytes + DELTA_HEADER_LEN as u64);
-    let inspected = inspect_delta(&first).unwrap();
+    let inspected = inspect_delta(&first, schema_bounds()).unwrap();
     assert_eq!(inspected.format_version, DELTA_FORMAT_VERSION);
     assert_eq!(inspected.base_revision, 7);
     assert_eq!(inspected.revision, 8);
@@ -69,7 +61,7 @@ fn delta_envelope_encodes_deterministically_and_roundtrips() {
     assert_eq!(decoded, delta);
 
     let mut value = json!({
-        "schema_version": WORLD_SCHEMA_VERSION,
+        "schema_version": SCHEMA_VERSION,
         "revision": 7,
         "snapshot_meta": {"catalog_version": "old"}
     });
@@ -79,7 +71,7 @@ fn delta_envelope_encodes_deterministically_and_roundtrips() {
     assert!(value.get("snapshot_meta").is_none());
 
     let stale = json!({
-        "schema_version": WORLD_SCHEMA_VERSION,
+        "schema_version": SCHEMA_VERSION,
         "revision": 6
     });
     let mut stale = stale;
@@ -89,22 +81,21 @@ fn delta_envelope_encodes_deterministically_and_roundtrips() {
 #[test]
 fn delta_envelope_rejects_corruption_truncation_and_bad_revisions() {
     let delta = sample_delta(2, 3);
-    let (encoded, _) =
-        encode_delta_envelope(&delta, WORLD_SCHEMA_VERSION).expect("encode raw delta");
+    let (encoded, _) = encode_delta_envelope(&delta, SCHEMA_VERSION).expect("encode raw delta");
 
     let mut bad_magic = encoded.clone();
     bad_magic[0] ^= 0xFF;
     assert!(matches!(
-        codec_err(inspect_delta(&bad_magic).unwrap_err()),
+        inspect_delta(&bad_magic, schema_bounds()).unwrap_err(),
         CodecError::InvalidMagic
     ));
 
     assert!(matches!(
-        codec_err(inspect_delta(&encoded[..DELTA_HEADER_LEN - 1]).unwrap_err()),
+        inspect_delta(&encoded[..DELTA_HEADER_LEN - 1], schema_bounds()).unwrap_err(),
         CodecError::TruncatedHeader { .. }
     ));
     assert!(matches!(
-        codec_err(inspect_delta(&encoded[..DELTA_HEADER_LEN]).unwrap_err()),
+        inspect_delta(&encoded[..DELTA_HEADER_LEN], schema_bounds()).unwrap_err(),
         CodecError::LengthMismatch { .. }
     ));
 
@@ -112,7 +103,7 @@ fn delta_envelope_rejects_corruption_truncation_and_bad_revisions() {
     let last = bad_checksum.len() - 1;
     bad_checksum[last] ^= 0x01;
     assert!(matches!(
-        codec_err(inspect_delta(&bad_checksum).unwrap_err()),
+        inspect_delta(&bad_checksum, schema_bounds()).unwrap_err(),
         CodecError::ChecksumMismatch { .. }
     ));
 
@@ -120,7 +111,7 @@ fn delta_envelope_rejects_corruption_truncation_and_bad_revisions() {
     future_schema[12..16].copy_from_slice(&u32::MAX.to_be_bytes());
     // Recompute checksum isn't needed to observe header schema rejection.
     assert!(matches!(
-        codec_err(inspect_delta(&future_schema).unwrap_err()),
+        inspect_delta(&future_schema, schema_bounds()).unwrap_err(),
         CodecError::UnsupportedSchemaVersion { .. }
     ));
 
@@ -130,7 +121,7 @@ fn delta_envelope_rejects_corruption_truncation_and_bad_revisions() {
         sets: BTreeMap::new(),
         removes: Vec::new(),
     };
-    let Err(err) = encode_delta_envelope(&invalid_order, WORLD_SCHEMA_VERSION) else {
+    let Err(err) = encode_delta_envelope(&invalid_order, SCHEMA_VERSION) else {
         panic!("equal base/revision must be rejected");
     };
     assert!(matches!(err, CodecError::InvalidRevision(_)));
@@ -144,13 +135,13 @@ fn delta_envelope_rejects_corruption_truncation_and_bad_revisions() {
         removes: Vec::new(),
     };
     let (stored, _) =
-        encode_delta_envelope(&empty, WORLD_SCHEMA_VERSION).expect("empty overwrite still encodes");
+        encode_delta_envelope(&empty, SCHEMA_VERSION).expect("empty overwrite still encodes");
     assert_eq!(
         decode_delta_envelope(&stored, schema_bounds()).unwrap(),
         empty
     );
     let mut base = json!({
-        "schema_version": WORLD_SCHEMA_VERSION,
+        "schema_version": SCHEMA_VERSION,
         "revision": 1
     });
     apply_delta_value(&mut base, &empty).unwrap();
@@ -163,7 +154,7 @@ fn delta_schema_mismatch_and_invalid_apply_leave_base_untouched() {
     mismatched_payload
         .sets
         .insert("schema_version".to_string(), json!(1));
-    let err = encode_delta_envelope(&mismatched_payload, WORLD_SCHEMA_VERSION)
+    let err = encode_delta_envelope(&mismatched_payload, SCHEMA_VERSION)
         .expect_err("payload schema mismatch must be rejected");
     assert!(matches!(err, CodecError::SchemaMismatch { .. }));
 
@@ -171,8 +162,8 @@ fn delta_schema_mismatch_and_invalid_apply_leave_base_untouched() {
     valid_payload.sets.insert("revision".to_string(), json!(2));
     valid_payload
         .sets
-        .insert("schema_version".to_string(), json!(WORLD_SCHEMA_VERSION));
-    let (encoded, _) = encode_delta_envelope(&valid_payload, WORLD_SCHEMA_VERSION)
+        .insert("schema_version".to_string(), json!(SCHEMA_VERSION));
+    let (encoded, _) = encode_delta_envelope(&valid_payload, SCHEMA_VERSION)
         .expect("matching payload schema encodes");
     assert_eq!(
         decode_delta_envelope(&encoded, schema_bounds()).unwrap(),
@@ -180,7 +171,7 @@ fn delta_schema_mismatch_and_invalid_apply_leave_base_untouched() {
     );
 
     let mut base: Value = json!({
-        "schema_version": WORLD_SCHEMA_VERSION,
+        "schema_version": SCHEMA_VERSION,
         "revision": 2,
         "world_time_ms": 5
     });

@@ -6,13 +6,24 @@
 use std::str::FromStr;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use engine::world::{OLDEST_SUPPORTED_SCHEMA_VERSION, WORLD_SCHEMA_VERSION};
 use persistence::{
     CodecError, PgWorldStore, PgWriterLock, StoreError, StoredDelta, StoredWorld,
     WRITER_ADVISORY_LOCK_KEY, WorldStore, run_migrations,
 };
-use snapshot_codec::{RawDelta, encode_delta_envelope};
+use snapshot_codec::{RawDelta, SchemaBounds, encode_delta_envelope, encode_snapshot_value};
 use sqlx::postgres::{PgConnectOptions, PgPoolOptions};
+
+const SCHEMA_VERSION: u32 = 2;
+const OLDEST_SCHEMA_VERSION: u32 = 1;
+
+fn schema_bounds() -> SchemaBounds {
+    SchemaBounds::new(OLDEST_SCHEMA_VERSION, SCHEMA_VERSION)
+}
+
+fn stored_snapshot(value: serde_json::Value, saved_at_ms: i64) -> StoredWorld {
+    let encoded = encode_snapshot_value(&value, schema_bounds()).expect("encode snapshot");
+    StoredWorld::from_encoded(encoded, saved_at_ms).expect("stored snapshot")
+}
 
 /// Serializes the ignored lock tests: they exercise the same database-scoped
 /// application advisory key and rely on exclusive ownership.
@@ -83,11 +94,10 @@ async fn postgres_roundtrip_conflict_and_clear() {
     store.clear().await.expect("clear");
     assert!(store.load().await.expect("load").is_none());
 
-    let first = StoredWorld::from_world_value(
+    let first = stored_snapshot(
         serde_json::json!({ "schema_version": 2, "revision": 2, "hello": "world" }),
         1_700_000_000_000,
-    )
-    .unwrap();
+    );
     store.save(first.clone()).await.expect("save first");
     let loaded = store.load().await.expect("load").expect("row");
     assert_eq!(loaded.revision, 2);
@@ -104,21 +114,19 @@ async fn postgres_roundtrip_conflict_and_clear() {
     assert!(loaded.uncompressed_bytes > 0);
     assert!(loaded.state.len() > persistence::SNAPSHOT_HEADER_LEN);
 
-    let stale = StoredWorld::from_world_value(
+    let stale = stored_snapshot(
         serde_json::json!({ "schema_version": 2, "revision": 2 }),
         1_700_000_000_000,
-    )
-    .unwrap();
+    );
     assert!(matches!(
         store.save(stale).await,
         Err(persistence::StoreError::RevisionConflict { .. })
     ));
 
-    let newer = StoredWorld::from_world_value(
+    let newer = stored_snapshot(
         serde_json::json!({ "schema_version": 2, "revision": 3 }),
         1_700_000_000_001,
-    )
-    .unwrap();
+    );
     store.save(newer).await.expect("save newer");
     assert_eq!(store.load().await.expect("load").unwrap().revision, 3);
     store.clear().await.expect("clear");
@@ -137,26 +145,25 @@ async fn postgres_journal_roundtrip_schema_rejection_and_atomic_clear() {
     run_migrations(&pool).await.expect("migrate");
     let store = PgWorldStore::new(pool);
     store.clear().await.expect("clear");
-    let base = StoredWorld::from_world_value(
+    let base = stored_snapshot(
         serde_json::json!({
-            "schema_version": WORLD_SCHEMA_VERSION,
+            "schema_version": SCHEMA_VERSION,
             "revision": 1,
             "value": 1
         }),
         1_000,
-    )
-    .expect("base snapshot");
+    );
     store.save(base).await.expect("save base");
 
-    let delta = stored_delta(1, 2, 2, WORLD_SCHEMA_VERSION, 1_001);
+    let delta = stored_delta(1, 2, 2, SCHEMA_VERSION, 1_001);
     store.append_delta(delta).await.expect("append delta");
     assert_eq!(store.load_journal().await.expect("journal").len(), 1);
     let loaded = store.load().await.expect("load").expect("snapshot");
     assert_eq!(loaded.revision, 2);
     assert_eq!(loaded.decoded_value().expect("value")["value"], 2);
 
-    let other_schema = OLDEST_SUPPORTED_SCHEMA_VERSION;
-    if other_schema != WORLD_SCHEMA_VERSION {
+    let other_schema = OLDEST_SCHEMA_VERSION;
+    if other_schema != SCHEMA_VERSION {
         let mismatched = stored_delta(2, 3, 3, other_schema, 1_002);
         let err = store
             .append_delta(mismatched)
@@ -171,15 +178,14 @@ async fn postgres_journal_roundtrip_schema_rejection_and_atomic_clear() {
         );
     }
 
-    let checkpoint = StoredWorld::from_world_value(
+    let checkpoint = stored_snapshot(
         serde_json::json!({
-            "schema_version": WORLD_SCHEMA_VERSION,
+            "schema_version": SCHEMA_VERSION,
             "revision": 2,
             "value": 2
         }),
         2_000,
-    )
-    .expect("checkpoint");
+    );
     store
         .save_checkpoint(checkpoint)
         .await
@@ -199,44 +205,41 @@ async fn postgres_journal_roundtrip_schema_rejection_and_atomic_clear() {
     assert!(store.load().await.expect("load").is_none());
     assert_eq!(store.journal_len().await.expect("journal len"), 0);
     let err = store
-        .append_delta(stored_delta(1, 2, 2, WORLD_SCHEMA_VERSION, 3_000))
+        .append_delta(stored_delta(1, 2, 2, SCHEMA_VERSION, 3_000))
         .await
         .expect_err("append after clear needs baseline");
     assert!(matches!(err, StoreError::Journal(_)), "{err:?}");
 
     // Concurrent initial saves on an empty table must stay optimistic: the
     // higher revision always wins regardless of scheduling.
-    let rev2 = StoredWorld::from_world_value(
+    let rev2 = stored_snapshot(
         serde_json::json!({
-            "schema_version": WORLD_SCHEMA_VERSION,
+            "schema_version": SCHEMA_VERSION,
             "revision": 2
         }),
         4_000,
-    )
-    .expect("rev2");
-    let rev3 = StoredWorld::from_world_value(
+    );
+    let rev3 = stored_snapshot(
         serde_json::json!({
-            "schema_version": WORLD_SCHEMA_VERSION,
+            "schema_version": SCHEMA_VERSION,
             "revision": 3
         }),
         4_001,
-    )
-    .expect("rev3");
+    );
     let (save2, save3) = tokio::join!(store.save(rev2), store.save(rev3));
     assert!(save3.is_ok(), "{save3:?}");
     assert!(save2.is_ok() || matches!(save2, Err(StoreError::RevisionConflict { .. })));
     assert_eq!(store.load().await.expect("load").expect("row").revision, 3);
 
     // Concurrent clear/append cannot leave orphan journal rows.
-    let base_snapshot = StoredWorld::from_world_value(
+    let base_snapshot = stored_snapshot(
         serde_json::json!({
-            "schema_version": WORLD_SCHEMA_VERSION,
+            "schema_version": SCHEMA_VERSION,
             "revision": 1,
             "value": 1
         }),
         5_000,
-    )
-    .expect("base snapshot");
+    );
     for iteration in 0..10_u64 {
         store.clear().await.expect("clear");
         store.save(base_snapshot.clone()).await.expect("seed base");
@@ -244,7 +247,7 @@ async fn postgres_journal_roundtrip_schema_rejection_and_atomic_clear() {
             1,
             2,
             2 + i64::try_from(iteration).expect("fits"),
-            WORLD_SCHEMA_VERSION,
+            SCHEMA_VERSION,
             5_001 + i64::try_from(iteration).expect("fits"),
         );
         let _ = tokio::join!(store.clear(), store.append_delta(delta));

@@ -9,13 +9,24 @@
 use std::collections::BTreeMap;
 use std::time::Duration;
 
-use engine::world::WORLD_SCHEMA_VERSION;
 use persistence::{PgWorldStore, StoredDelta, StoredWorld, WorldStore, run_migrations};
-use snapshot_codec::{RawDelta, encode_delta_envelope};
+use snapshot_codec::{RawDelta, SchemaBounds, encode_delta_envelope, encode_snapshot_value};
+
+const SCHEMA_VERSION: u32 = 2;
+const OLDEST_SCHEMA_VERSION: u32 = 1;
+
+fn schema_bounds() -> SchemaBounds {
+    SchemaBounds::new(OLDEST_SCHEMA_VERSION, SCHEMA_VERSION)
+}
+
+fn stored_snapshot(value: serde_json::Value, saved_at_ms: i64) -> StoredWorld {
+    let encoded = encode_snapshot_value(&value, schema_bounds()).expect("encode snapshot");
+    StoredWorld::from_encoded(encoded, saved_at_ms).expect("stored snapshot")
+}
 
 fn snapshot_value(revision: u64, marker: &str) -> serde_json::Value {
     serde_json::json!({
-        "schema_version": WORLD_SCHEMA_VERSION,
+        "schema_version": SCHEMA_VERSION,
         "revision": revision,
         "marker": marker,
     })
@@ -31,11 +42,11 @@ fn delta(base: u64, revision: u64, marker: &str) -> StoredDelta {
         sets,
         removes: Vec::new(),
     };
-    let (state, _) = encode_delta_envelope(&raw, WORLD_SCHEMA_VERSION).expect("encode delta");
+    let (state, _) = encode_delta_envelope(&raw, SCHEMA_VERSION).expect("encode delta");
     StoredDelta::from_encoded(
         state,
         5_000 + i64::try_from(revision).unwrap_or(0),
-        Some(WORLD_SCHEMA_VERSION),
+        Some(SCHEMA_VERSION),
     )
     .expect("delta")
 }
@@ -66,8 +77,7 @@ async fn postgres_crash_mid_commit_and_restore_from_backup_equality() {
     let store = PgWorldStore::new(pool.clone());
     store.clear().await.expect("clear prior world");
 
-    let base =
-        StoredWorld::from_world_value(snapshot_value(1, "base"), 1_000).expect("base snapshot");
+    let base = stored_snapshot(snapshot_value(1, "base"), 1_000);
     store.save(base).await.expect("save base");
     let backup_bytes = store
         .load()
@@ -84,8 +94,7 @@ async fn postgres_crash_mid_commit_and_restore_from_backup_equality() {
     let rev2 = store.load().await.expect("load rev2").expect("row rev2");
     assert_eq!(rev2.revision, 2);
     assert_eq!(rev2.decoded_value().expect("decode")["marker"], "journal-2");
-    let checkpoint = StoredWorld::from_world_value(snapshot_value(3, "checkpoint-3"), 3_000)
-        .expect("checkpoint snapshot");
+    let checkpoint = stored_snapshot(snapshot_value(3, "checkpoint-3"), 3_000);
     store
         .save_checkpoint(checkpoint)
         .await

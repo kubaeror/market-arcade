@@ -4,14 +4,20 @@
 
 use std::path::Path;
 
-use engine::world::WORLD_SCHEMA_VERSION;
-use persistence::codec::{
-    CodecError, MAX_SNAPSHOT_UNCOMPRESSED_BYTES, SNAPSHOT_CODEC_ZSTD, SNAPSHOT_COMPRESSION_LEVEL,
-    SNAPSHOT_FORMAT_VERSION, SNAPSHOT_HEADER_LEN, decode_snapshot_value, encode_snapshot_value,
-    inspect_snapshot,
-};
-use persistence::{StoreError, StoredWorld};
+use persistence::StoredWorld;
 use serde_json::{Value, json};
+use snapshot_codec::{
+    CodecError, MAX_SNAPSHOT_UNCOMPRESSED_BYTES, SNAPSHOT_CODEC_ZSTD, SNAPSHOT_COMPRESSION_LEVEL,
+    SNAPSHOT_FORMAT_VERSION, SNAPSHOT_HEADER_LEN, SchemaBounds, decode_snapshot_value,
+    encode_snapshot_value, inspect_snapshot,
+};
+
+const SCHEMA_VERSION: u32 = 2;
+const OLDEST_SCHEMA_VERSION: u32 = 1;
+
+fn schema_bounds() -> SchemaBounds {
+    SchemaBounds::new(OLDEST_SCHEMA_VERSION, SCHEMA_VERSION)
+}
 
 fn fixture_value(name: &str) -> Value {
     let path = Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -33,13 +39,6 @@ fn crc32(bytes: &[u8]) -> u32 {
     !crc
 }
 
-fn codec_err(err: StoreError) -> CodecError {
-    match err {
-        StoreError::SnapshotCodec(err) => err,
-        other => panic!("expected StoreError::SnapshotCodec, got {other:?}"),
-    }
-}
-
 fn put_u16(bytes: &mut [u8], offset: usize, value: u16) {
     bytes[offset..offset + 2].copy_from_slice(&value.to_be_bytes());
 }
@@ -56,70 +55,71 @@ fn put_u64(bytes: &mut [u8], offset: usize, value: u64) {
 #[allow(clippy::too_many_lines)]
 fn corrupt_truncated_and_unknown_envelopes_return_structured_errors() {
     let value = fixture_value("v2_current.json");
-    let bytes = encode_snapshot_value(&value).expect("encode");
+    let bounds = schema_bounds();
+    let bytes = encode_snapshot_value(&value, bounds).expect("encode");
     let payload_offset = SNAPSHOT_HEADER_LEN;
 
     assert!(matches!(
-        codec_err(decode_snapshot_value(&[]).expect_err("empty")),
+        decode_snapshot_value(&[], bounds).expect_err("empty"),
         CodecError::TruncatedHeader { .. }
     ));
     assert!(matches!(
-        codec_err(decode_snapshot_value(&bytes[..SNAPSHOT_HEADER_LEN - 1]).expect_err("short")),
+        decode_snapshot_value(&bytes[..SNAPSHOT_HEADER_LEN - 1], bounds).expect_err("short"),
         CodecError::TruncatedHeader { .. }
     ));
 
     let mut bad_magic = bytes.clone();
     bad_magic[0] ^= 0xFF;
     assert!(matches!(
-        codec_err(decode_snapshot_value(&bad_magic).expect_err("magic")),
+        decode_snapshot_value(&bad_magic, bounds).expect_err("magic"),
         CodecError::InvalidMagic
     ));
 
     let mut bad_format = bytes.clone();
     put_u16(&mut bad_format, 8, 99);
     assert!(matches!(
-        codec_err(decode_snapshot_value(&bad_format).expect_err("format")),
+        decode_snapshot_value(&bad_format, bounds).expect_err("format"),
         CodecError::UnsupportedFormatVersion { found: 99, .. }
     ));
 
     let mut bad_codec = bytes.clone();
     bad_codec[10] = 99;
     assert!(matches!(
-        codec_err(decode_snapshot_value(&bad_codec).expect_err("codec")),
+        decode_snapshot_value(&bad_codec, bounds).expect_err("codec"),
         CodecError::UnsupportedCodec { found: 99 }
     ));
 
     let mut bad_flags = bytes.clone();
     bad_flags[11] = 1;
     assert!(matches!(
-        codec_err(decode_snapshot_value(&bad_flags).expect_err("flags")),
+        decode_snapshot_value(&bad_flags, bounds).expect_err("flags"),
         CodecError::UnsupportedFlags { flags: 1 }
     ));
 
     let mut bad_schema = bytes.clone();
     put_u32(&mut bad_schema, 12, 99);
     assert!(matches!(
-        codec_err(decode_snapshot_value(&bad_schema).expect_err("schema")),
+        decode_snapshot_value(&bad_schema, bounds).expect_err("schema"),
         CodecError::UnsupportedSchemaVersion { found: 99, .. }
     ));
 
     let mut bomb = bytes.clone();
     put_u64(&mut bomb, 24, MAX_SNAPSHOT_UNCOMPRESSED_BYTES + 1);
     assert!(matches!(
-        codec_err(decode_snapshot_value(&bomb).expect_err("bomb")),
+        decode_snapshot_value(&bomb, bounds).expect_err("bomb"),
         CodecError::DecompressionBomb { .. }
     ));
 
     let mut bad_len = bytes.clone();
     put_u64(&mut bad_len, 32, (bytes.len() - payload_offset) as u64 + 1);
     assert!(matches!(
-        codec_err(decode_snapshot_value(&bad_len).expect_err("length")),
+        decode_snapshot_value(&bad_len, bounds).expect_err("length"),
         CodecError::LengthMismatch { .. }
     ));
 
     let short = &bytes[..bytes.len() - 1];
     assert!(matches!(
-        codec_err(decode_snapshot_value(short).expect_err("short payload")),
+        decode_snapshot_value(short, bounds).expect_err("short payload"),
         CodecError::LengthMismatch { .. }
     ));
 
@@ -129,9 +129,8 @@ fn corrupt_truncated_and_unknown_envelopes_return_structured_errors() {
         32,
         (bytes.len() - 1 - payload_offset) as u64,
     );
-    let truncated_error = codec_err(
-        decode_snapshot_value(&truncated_payload).expect_err("truncated payload checksum"),
-    );
+    let truncated_error =
+        decode_snapshot_value(&truncated_payload, bounds).expect_err("truncated payload checksum");
     assert!(
         matches!(truncated_error, CodecError::ChecksumMismatch { .. }),
         "unexpected truncated payload error: {truncated_error:?}"
@@ -140,35 +139,35 @@ fn corrupt_truncated_and_unknown_envelopes_return_structured_errors() {
     let mut trailing = bytes.clone();
     trailing.push(0);
     assert!(matches!(
-        codec_err(decode_snapshot_value(&trailing).expect_err("trailing")),
+        decode_snapshot_value(&trailing, bounds).expect_err("trailing"),
         CodecError::LengthMismatch { .. }
     ));
 
     let mut bad_checksum = bytes.clone();
     bad_checksum[payload_offset] ^= 0x01;
     assert!(matches!(
-        codec_err(decode_snapshot_value(&bad_checksum).expect_err("checksum")),
+        decode_snapshot_value(&bad_checksum, bounds).expect_err("checksum"),
         CodecError::ChecksumMismatch { .. }
     ));
 
     let mut bad_fingerprint = bytes.clone();
     put_u64(&mut bad_fingerprint, 40, 0);
     assert!(matches!(
-        codec_err(decode_snapshot_value(&bad_fingerprint).expect_err("fingerprint")),
+        decode_snapshot_value(&bad_fingerprint, bounds).expect_err("fingerprint"),
         CodecError::FingerprintMismatch { .. }
     ));
 
     let mut header_schema_mismatch = bytes.clone();
     put_u32(&mut header_schema_mismatch, 12, 1);
     assert!(matches!(
-        codec_err(decode_snapshot_value(&header_schema_mismatch).expect_err("schema mismatch")),
+        decode_snapshot_value(&header_schema_mismatch, bounds).expect_err("schema mismatch"),
         CodecError::SchemaMismatch { .. }
     ));
 
     let mut revision_mismatch = bytes.clone();
     put_u64(&mut revision_mismatch, 16, 999);
     assert!(matches!(
-        codec_err(decode_snapshot_value(&revision_mismatch).expect_err("revision mismatch")),
+        decode_snapshot_value(&revision_mismatch, bounds).expect_err("revision mismatch"),
         CodecError::RevisionMismatch { .. }
     ));
 
@@ -179,7 +178,7 @@ fn corrupt_truncated_and_unknown_envelopes_return_structured_errors() {
     crafted.extend_from_slice(&SNAPSHOT_FORMAT_VERSION.to_be_bytes());
     crafted.push(SNAPSHOT_CODEC_ZSTD);
     crafted.push(0);
-    crafted.extend_from_slice(&WORLD_SCHEMA_VERSION.to_be_bytes());
+    crafted.extend_from_slice(&SCHEMA_VERSION.to_be_bytes());
     crafted.extend_from_slice(&1_u64.to_be_bytes());
     crafted.extend_from_slice(&10_u64.to_be_bytes());
     crafted.extend_from_slice(&(bad_payload.len() as u64).to_be_bytes());
@@ -187,7 +186,7 @@ fn corrupt_truncated_and_unknown_envelopes_return_structured_errors() {
     crafted.extend_from_slice(&crc32(&bad_payload).to_be_bytes());
     crafted.extend_from_slice(&bad_payload);
     assert!(matches!(
-        codec_err(decode_snapshot_value(&crafted).expect_err("decompress")),
+        decode_snapshot_value(&crafted, bounds).expect_err("decompress"),
         CodecError::DecompressionFailed(_)
     ));
 }
@@ -202,7 +201,7 @@ fn invalid_json_with_bad_fingerprint_reports_fingerprint_mismatch_first() {
     crafted.extend_from_slice(&SNAPSHOT_FORMAT_VERSION.to_be_bytes());
     crafted.push(SNAPSHOT_CODEC_ZSTD);
     crafted.push(0);
-    crafted.extend_from_slice(&WORLD_SCHEMA_VERSION.to_be_bytes());
+    crafted.extend_from_slice(&SCHEMA_VERSION.to_be_bytes());
     crafted.extend_from_slice(&1_u64.to_be_bytes());
     crafted.extend_from_slice(&(uncompressed.len() as u64).to_be_bytes());
     crafted.extend_from_slice(&(compressed.len() as u64).to_be_bytes());
@@ -210,7 +209,7 @@ fn invalid_json_with_bad_fingerprint_reports_fingerprint_mismatch_first() {
     crafted.extend_from_slice(&crc32(&compressed).to_be_bytes());
     crafted.extend_from_slice(&compressed);
     assert!(matches!(
-        codec_err(decode_snapshot_value(&crafted).expect_err("bad json + bad fp")),
+        decode_snapshot_value(&crafted, schema_bounds()).expect_err("bad json + bad fp"),
         CodecError::FingerprintMismatch { .. }
     ));
 }
@@ -218,14 +217,15 @@ fn invalid_json_with_bad_fingerprint_reports_fingerprint_mismatch_first() {
 #[test]
 fn stored_world_preserves_metadata_and_decodes_after_encode() {
     let value = json!({
-        "schema_version": WORLD_SCHEMA_VERSION,
+        "schema_version": SCHEMA_VERSION,
         "revision": 7,
         "payload": {"hello": "world"}
     });
-    let stored = StoredWorld::from_world_value(value.clone(), 1234).expect("stored");
+    let state = encode_snapshot_value(&value, schema_bounds()).expect("encode");
+    let stored = StoredWorld::from_encoded(state, 1234).expect("stored");
     assert_eq!(stored.revision, 7);
     assert_eq!(stored.saved_at_ms, 1234);
-    assert_eq!(stored.schema_version, WORLD_SCHEMA_VERSION);
+    assert_eq!(stored.schema_version, SCHEMA_VERSION);
     assert_eq!(stored.format_version, SNAPSHOT_FORMAT_VERSION);
     assert_eq!(stored.codec, SNAPSHOT_CODEC_ZSTD);
     assert_eq!(
@@ -233,7 +233,7 @@ fn stored_world_preserves_metadata_and_decodes_after_encode() {
         value,
         "low-level value helper roundtrips"
     );
-    let meta = inspect_snapshot(&stored.state).expect("meta");
+    let meta = inspect_snapshot(&stored.state, schema_bounds()).expect("meta");
     assert_eq!(meta.revision, 7);
     assert_eq!(meta.uncompressed_len, stored.uncompressed_bytes);
     assert_eq!(meta.fingerprint, stored.fingerprint);
