@@ -444,19 +444,20 @@ job, so a regression fails the PR. The script prints every measured raw/gzip
 size against its budget and exits non-zero with an explicit list of exceeded
 budgets.
 
-Baseline and budgets on 2026-12-28 after the T38/T39 advanced ticket/preview
-and T56/T57 realism/event-market UI chunks (no new runtime dependencies):
+Baseline and budgets on 2026-12-30 after the web architecture refactor module
+splits (module-split chunk overhead over the 2026-12-28 baseline total JS
+2,641,394 raw / 807,852 gzip; no new runtime dependencies):
 
 | Asset | Measured raw | Budget raw | Measured gzip | Budget gzip |
 | --- | ---: | ---: | ---: | ---: |
-| Total JS (all chunks) | 2,641,394 B | 2,668,000 B | 807,852 B | 817,000 B |
+| Total JS (all chunks) | 2,674,429 B | 2,700,000 B | 816,371 B | 825,000 B |
 | Total CSS (1 file) | 198,663 B | 207,000 B | 27,962 B | 29,000 B |
-| Largest JS chunk (`assets/index-C4oQKhoQ.js`) | 481,717 B | 600,000 B | 148,310 B | 175,000 B |
-| Entry JS (`assets/index-C4oQKhoQ.js`) | 481,717 B | 600,000 B | 148,310 B | 175,000 B |
+| Largest JS chunk (`assets/index-DhVVxLRA.js`) | 482,100 B | 600,000 B | 148,355 B | 175,000 B |
+| Entry JS (`assets/index-DhVVxLRA.js`) | 482,100 B | 600,000 B | 148,355 B | 175,000 B |
 | Entry CSS (`assets/index-Bdx1FiDH.css`) | 198,663 B | 207,000 B | 27,962 B | 29,000 B |
 
-Budgets carry ~1% headroom over the measured total JS baseline (~1.1% raw /
-~1.0% gzip; CSS ~4.3% raw / ~3.8% gzip). Route/overlay code-splitting keeps
+Budgets carry ~1% headroom over the measured total JS baseline (~1.0% raw /
+~1.1% gzip; CSS ~4.3% raw / ~3.8% gzip). Route/overlay code-splitting keeps
 the entry payload down while aggregate gzip rises as chunks compress
 independently. The T25/T26 bulk preset/CSV/template components (mostly
 route-lazy chunks `BulkPresetBar`, `BulkListMarketModal` and
@@ -466,7 +467,11 @@ budget, so the total-JS budget was raised deliberately to 2,626,000 /
 measured baseline slightly to 2,613,318 / 802,168 B within that same budget,
 and the T38/T39/T56/T57 UI additions raised the measured total to
 2,641,394 / 807,852 B, so the total-JS budget was raised deliberately to
-2,668,000 / 817,000 B (no new runtime dependencies).
+2,668,000 / 817,000 B (no new runtime dependencies). The web architecture
+refactor module splits raised the measured total to 2,674,429 / 816,371 B
+(entry `index-DhVVxLRA.js` 482,100 / 148,355 B); the owner approved raising
+the total-JS budget deliberately to 2,700,000 / 825,000 B (~1% headroom; no
+new runtime dependencies).
 CSS and entry budgets also remain within their existing limits. To update after an intentional size change:
 run the build and script, confirm the increase is expected/reviewed (e.g. a
 new dependency or route), then update `BUDGETS` in
