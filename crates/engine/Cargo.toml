@@ -10,6 +10,7 @@ repository.workspace = true
 domain = { version = "0.1.0", path = "../domain" }
 serde = { workspace = true, features = ["derive", "rc"] }
 serde_json.workspace = true
+snapshot-codec = { path = "../snapshot-codec" }
 thiserror.workspace = true
 
 [lints]

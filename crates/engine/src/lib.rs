@@ -44,6 +44,7 @@ pub mod quiet;
 pub mod realism;
 pub mod scenario;
 pub mod sim;
+pub mod snapshot;
 pub mod subsystems;
 pub mod tape;
 mod tick_checkpoint;

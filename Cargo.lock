@@ -546,6 +546,7 @@ dependencies = [
  "domain",
  "serde",
  "serde_json",
+ "snapshot-codec",
  "thiserror",
 ]
 

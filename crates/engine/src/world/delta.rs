@@ -591,53 +591,8 @@ impl World {
     /// has a different revision than `delta.base_revision`, or the resulting
     /// revision does not match `delta.revision`.
     pub fn apply_delta_value(value: &mut Value, delta: &WorldDelta) -> Result<(), WorldError> {
-        if delta.revision <= delta.base_revision {
-            return Err(WorldError::Snapshot(format!(
-                "delta revision {} must be newer than base {}",
-                delta.revision, delta.base_revision
-            )));
-        }
-        if delta.removes.iter().any(|name| name == "revision") {
-            return Err(WorldError::Snapshot(
-                "delta must not remove the revision field".to_string(),
-            ));
-        }
-        let patched_revision = delta
-            .sets
-            .get("revision")
-            .and_then(Value::as_u64)
-            .ok_or_else(|| {
-                WorldError::Snapshot("delta must set its integer revision field".to_string())
-            })?;
-        if patched_revision != delta.revision {
-            return Err(WorldError::Snapshot(format!(
-                "delta revision patch {patched_revision} disagrees with header {}",
-                delta.revision
-            )));
-        }
-        let Some(object) = value.as_object_mut() else {
-            return Err(WorldError::Snapshot(
-                "delta base snapshot is not a JSON object".to_string(),
-            ));
-        };
-        let current_revision = object.get("revision").and_then(Value::as_u64);
-        if current_revision != Some(delta.base_revision) {
-            return Err(WorldError::Snapshot(format!(
-                "delta base revision mismatch: snapshot has {current_revision:?}, delta expects {}",
-                delta.base_revision
-            )));
-        }
-        for name in &delta.removes {
-            object.remove(name);
-        }
-        for (name, patch) in &delta.sets {
-            object.insert(name.clone(), patch.clone());
-        }
-        debug_assert_eq!(
-            object.get("revision").and_then(Value::as_u64),
-            Some(delta.revision)
-        );
-        Ok(())
+        crate::snapshot::apply_world_delta_to_value(value, delta)
+            .map_err(|err| WorldError::Snapshot(err.to_string()))
     }
 
     #[cfg(test)]
