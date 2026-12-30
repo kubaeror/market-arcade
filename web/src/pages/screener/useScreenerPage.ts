@@ -9,7 +9,6 @@ import type {
   ScreenerRow,
 } from '../../lib/screener'
 import {
-  SCREENER_COLUMNS,
   computeScreenAlertsFromMatches,
   defaultScreenerConfig,
   screenMatchesFromResults,
@@ -36,6 +35,9 @@ import {
 import { useToast } from '../../components/ui/ToastContext'
 import { cloneConfig, newConditionId } from '../../components/screener/screenerHelpers'
 import {
+  activeScreenerColumns,
+  collectSelectedRows,
+  countScreenMatches,
   mergeScreenAlerts,
   selectedMetaFromRow,
   validateSavedScreens,
@@ -155,13 +157,10 @@ export function useScreenerPage() {
   const hasCurrentPageData = Boolean(currentData)
   const pageRows = currentData ? currentData.items : EMPTY_ROWS
   const filteredTotal = currentData ? currentData.total : 0
-  const screenMatchCounts = useMemo(() => {
-    const counts: Record<string, number> = {}
-    for (const result of settledData?.screens ?? []) {
-      counts[result.id] = result.total
-    }
-    return counts
-  }, [settledData])
+  const screenMatchCounts = useMemo(
+    () => countScreenMatches(settledData?.screens),
+    [settledData],
+  )
 
   useResetOnChange(`${config.logic}:${JSON.stringify(config.conditions)}:${search}`, () => {
     setPage(1)
@@ -182,33 +181,13 @@ export function useScreenerPage() {
     : undefined
   const lookupBySku = useSkuLookup(offPageSelectedSkus, lookupKey, Boolean(settledData))
   const selectedRows = useMemo(
-    () =>
-      selectedSkus
-        .map((sku) => {
-          const pageRow = pageRowsBySku.get(sku)
-          if (pageRow) {
-            return selectedMetaFromRow(pageRow)
-          }
-          const lookup = lookupBySku.get(sku)
-          if (lookup) {
-            return selectedMetaFromRow({
-              sku,
-              name: lookup.name,
-              image: lookup.image,
-              rarity_color: lookup.rarity_color,
-              price_cents: lookup.best_ask_cents ?? lookup.reference_price_cents,
-              reference_price_cents: lookup.reference_price_cents,
-            })
-          }
-          return selectedBySku[sku]
-        })
-        .filter((row): row is SelectedRowMeta => Boolean(row)),
+    () => collectSelectedRows(selectedSkus, pageRowsBySku, lookupBySku, selectedBySku),
     [selectedSkus, pageRowsBySku, lookupBySku, selectedBySku],
   )
-  const activeColumns = useMemo(() => {
-    const set = new Set(config.columns)
-    return SCREENER_COLUMNS.filter((column) => set.has(column.id))
-  }, [config.columns])
+  const activeColumns = useMemo(
+    () => activeScreenerColumns(config.columns),
+    [config.columns],
+  )
 
   const updateConfig = (updater: (current: ScreenerConfig) => ScreenerConfig) => {
     setConfig((current) => updater(cloneConfig(current)))

@@ -1,4 +1,11 @@
-import type { SavedScreen, ScreenAlert, ScreenerRow } from '../../lib/screener'
+import type { MarketItemSummary } from '../../api/types'
+import type {
+  SavedScreen,
+  ScreenAlert,
+  ScreenerColumnId,
+  ScreenerRow,
+} from '../../lib/screener'
+import { SCREENER_COLUMNS } from '../../lib/screener'
 import { savedScreenValidationError } from '../../lib/screenerRules'
 
 export interface SelectedRowMeta {
@@ -43,6 +50,49 @@ export function validateSavedScreens(screens: SavedScreen[]): Record<string, str
     }
   }
   return errors
+}
+
+export function collectSelectedRows(
+  selectedSkus: string[],
+  pageRowsBySku: Map<string, ScreenerRow>,
+  lookupBySku: Map<string, MarketItemSummary>,
+  selectedBySku: Record<string, SelectedRowMeta>,
+): SelectedRowMeta[] {
+  return selectedSkus
+    .map((sku) => {
+      const pageRow = pageRowsBySku.get(sku)
+      if (pageRow) {
+        return selectedMetaFromRow(pageRow)
+      }
+      const lookup = lookupBySku.get(sku)
+      if (lookup) {
+        return selectedMetaFromRow({
+          sku,
+          name: lookup.name,
+          image: lookup.image,
+          rarity_color: lookup.rarity_color,
+          price_cents: lookup.best_ask_cents ?? lookup.reference_price_cents,
+          reference_price_cents: lookup.reference_price_cents,
+        })
+      }
+      return selectedBySku[sku]
+    })
+    .filter((row): row is SelectedRowMeta => Boolean(row))
+}
+
+export function countScreenMatches(
+  screens: readonly { id: string; total: number }[] | undefined,
+): Record<string, number> {
+  const counts: Record<string, number> = {}
+  for (const result of screens ?? []) {
+    counts[result.id] = result.total
+  }
+  return counts
+}
+
+export function activeScreenerColumns(columns: ScreenerColumnId[]) {
+  const set = new Set(columns)
+  return SCREENER_COLUMNS.filter((column) => set.has(column.id))
 }
 
 export function mergeScreenAlerts(
