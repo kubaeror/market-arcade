@@ -2087,8 +2087,11 @@ fn bots_bounded_with_long_inventory_and_order_book() {
     world.advance_ticks(72);
     let elapsed = start.elapsed();
     println!("long inventory/order-book 72 ticks: {elapsed:?}");
+    // Debug builds run this workload in parallel with the rest of bots_deep;
+    // contention can push the same ~10-12s isolated run to ~23-28s. Keep a
+    // meaningful parallel-aware debug budget while release stays strict.
     let limit_ms = if cfg!(debug_assertions) {
-        20_000
+        60_000
     } else {
         3_000
     };
