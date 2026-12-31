@@ -9,8 +9,8 @@ use super::shared::{make_entry, pick_stackable, pick_variant, sort_entries, stat
 use super::strategy::KeyStrategy;
 use super::weights::{allocate_uniform, case_group_weight, generic_group_weight};
 
-pub(super) fn build_case_table<'a>(
-    strategy: KeyStrategy<'a>,
+pub(super) fn build_case_table(
+    strategy: KeyStrategy<'_>,
     krate: &SourceCrate,
     skus: &[Sku],
 ) -> Result<Vec<DropEntry>> {
@@ -86,8 +86,8 @@ pub(super) fn build_case_table<'a>(
     Ok(entries)
 }
 
-pub(super) fn build_other_table<'a>(
-    strategy: KeyStrategy<'a>,
+pub(super) fn build_other_table(
+    strategy: KeyStrategy<'_>,
     krate: &SourceCrate,
     kind: &str,
     skus: &[Sku],

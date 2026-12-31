@@ -2,10 +2,10 @@
 //!
 //! Section mapping:
 //! - [`core`]: identity, units, clock, session, locks, difficulty, comments
-//! - [`market`]: market, valuation, market_maker, crafting
-//! - [`venues`]: vault, promos, booms, quiet_desk, lot_house, armory
+//! - [`market`]: market, valuation, `market_maker`, crafting
+//! - [`venues`]: vault, promos, booms, `quiet_desk`, `lot_house`, armory
 //! - [`economy`]: credit, predictions, leagues, provenance, lockers, bots,
-//!   fees, risk_caps
+//!   fees, `risk_caps`
 //! - [`simulation`]: simulation contract
 
 use super::Config;

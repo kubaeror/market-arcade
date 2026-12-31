@@ -6,11 +6,11 @@
 //! without floating-point arithmetic in the build path.
 //!
 //! Module layout:
-//! - [`build`]: raw response parsing, validation and deterministic `PriceBook`
+//! - `build`: raw response parsing, validation and deterministic `PriceBook`
 //!   construction (no I/O except hashing source bytes).
-//! - [`fetch`]: cache state, bounded HTTP fetch, local source reads and
+//! - `fetch`: cache state, bounded HTTP fetch, local source reads and
 //!   `import-pricebook` orchestration.
-//! - [`tests`]: unit tests for price parsing and Brotli transport.
+//! - `tests`: unit tests for price parsing and Brotli transport.
 
 mod build;
 mod fetch;

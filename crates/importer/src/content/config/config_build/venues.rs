@@ -4,6 +4,8 @@ use super::super::{
     QuietDeskRules, VaultIntake, VaultPricing, VaultRules,
 };
 
+// Authored data table: many lines of content literals, not logic.
+#[allow(clippy::too_many_lines)]
 pub(super) fn vault() -> VaultRules {
     VaultRules {
         min_buyback_margin_bps: 300,
