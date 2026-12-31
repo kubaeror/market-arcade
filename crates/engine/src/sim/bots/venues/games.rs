@@ -32,6 +32,7 @@ use crate::world::World;
 
 const EV_RATIO_BASELINE_BPS: i64 = 8_500;
 const CASE_SCAN_LIMIT: usize = 100;
+const MAX_DEMAND_SCORE_BPS: i64 = 10_000;
 
 /// One NPC demand action family. Ordered canonically for deterministic gating.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -938,7 +939,21 @@ impl World {
         let calendar_multiplier =
             self.calendar_activity_multiplier_bps(now_ms, Some(&firm.archetype), Some("games"));
         score = mul_div_sat(score, calendar_multiplier, 10_000);
-        score.saturating_add(attention_bonus).clamp(0, 10_000)
+        // Scale attention boosts by remaining headroom (or current score for
+        // negative pressure) so high base propensity/calibration cannot mask
+        // event/fundamental/promo boosts by saturating the additive term.
+        let base_score = score.clamp(0, MAX_DEMAND_SCORE_BPS);
+        let boost = attention_bonus.clamp(-MAX_DEMAND_SCORE_BPS, MAX_DEMAND_SCORE_BPS);
+        let adjusted = if boost >= 0 {
+            base_score.saturating_add(mul_div_sat(
+                MAX_DEMAND_SCORE_BPS - base_score,
+                boost,
+                MAX_DEMAND_SCORE_BPS,
+            ))
+        } else {
+            base_score.saturating_sub(mul_div_sat(base_score, -boost, MAX_DEMAND_SCORE_BPS))
+        };
+        adjusted.clamp(0, MAX_DEMAND_SCORE_BPS)
     }
 
     #[allow(clippy::too_many_arguments)]
