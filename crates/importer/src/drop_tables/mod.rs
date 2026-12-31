@@ -5,22 +5,21 @@
 //! distribution inside each rarity group. Sticker/pin capsules and souvenir
 //! packages use normalized rarity weights and are uniform within rarity.
 
-mod id;
-mod name;
 mod shared;
+mod strategy;
+mod tables;
 #[cfg(test)]
 mod tests;
 mod weights;
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use anyhow::{Result, bail};
 
 use crate::model::{BaseItem, DropEntry, Sku};
 use crate::source::SourceCrate;
-use id::{build_case_table_by_id, build_other_table_by_id};
-use name::{build_case_table, build_other_table};
-use shared::expected_base_types;
+use strategy::{KeyStrategy, validate_kind};
+use tables::{build_case_table, build_other_table};
 pub use weights::{allocate_uniform, case_group_weight, generic_group_weight, normalize_weights};
 
 /// Probability reserved for rare knife/glove outcomes in weapon cases.
@@ -41,17 +40,15 @@ pub const STAT_TRAK_CHANCE_BPS: i64 = 1_000;
 pub fn build_drop_table(
     krate: &SourceCrate,
     kind: &str,
-    bases_by_name: &std::collections::BTreeMap<&str, &BaseItem>,
+    bases_by_name: &BTreeMap<&str, &BaseItem>,
     skus: &[Sku],
 ) -> Result<Vec<DropEntry>> {
-    match expected_base_types(kind) {
-        Some(_) => {}
-        None => bail!("unsupported container kind `{kind}`"),
-    }
+    validate_kind(kind)?;
+    let strategy = KeyStrategy::Name(bases_by_name);
     if kind == "case" {
-        build_case_table(krate, bases_by_name, skus)
+        build_case_table(strategy, krate, skus)
     } else {
-        build_other_table(krate, kind, bases_by_name, skus)
+        build_other_table(strategy, krate, kind, skus)
     }
 }
 
@@ -66,16 +63,15 @@ pub fn build_drop_table(
 pub fn build_drop_table_by_id(
     krate: &SourceCrate,
     kind: &str,
-    bases_by_id: &std::collections::BTreeMap<&str, &BaseItem>,
+    bases_by_id: &BTreeMap<&str, &BaseItem>,
     skus: &[Sku],
 ) -> Result<Vec<DropEntry>> {
-    if expected_base_types(kind).is_none() {
-        bail!("unsupported container kind `{kind}`");
-    }
+    validate_kind(kind)?;
+    let strategy = KeyStrategy::Id(bases_by_id);
     if kind == "case" {
-        build_case_table_by_id(krate, bases_by_id, skus)
+        build_case_table(strategy, krate, skus)
     } else {
-        build_other_table_by_id(krate, kind, bases_by_id, skus)
+        build_other_table(strategy, krate, kind, skus)
     }
 }
 
