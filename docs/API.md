@@ -8269,7 +8269,7 @@ retained default-auction cap, `default_auction_duration_ms` (6 h) and
 `default_auction_discount_bps` (1500 bps). Validation rejects inverted or
 out-of-range bounds.
 
-Engine: `crates/engine/src/credit/insurance.rs` exposes
+Engine modules: `crates/engine/src/credit/insurance/{mod,types,policy,claims,auction_bridge}.rs`. `credit::insurance` exposes
 `insurance_quote_premium`, `fund_insurance_pool_external`,
 `open_insurance_policy`, `renew_insurance_policy`, `cancel_insurance_policy`,
 `claim_insurance_policy`, `insurance_pool_balance_cents` and
