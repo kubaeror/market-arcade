@@ -276,7 +276,7 @@ impl AgentModelState {
     }
 
     /// Clamps learned parameters and enforces the byte budget after live
-    /// writes/hydration.
+    /// writes (hydration uses `enforce_caps`/`normalize_caps` instead).
     ///
     /// This static/config-level clamp intentionally does not take
     /// `current_tick` and does not clamp `last_decision_tick`; live decision

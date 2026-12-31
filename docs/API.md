@@ -8650,7 +8650,7 @@ separate full-catalog budgets:
   (measured 4,184,687 B).
 - Curated-world engine test 7-day offline catch-up (2 016 ticks, x1): active
   release guard ≤ 90 s (historical R11 ≤ 12 s; measured 8.07 s); debug
-  one-day guard ≤ 20 s (measured ≈ 5.3 s).
+  one-day guard ≤ 90 s (same `sim_flow` limit for debug and release).
 - 30-day offline catch-up (8 640 ticks, x1, curated engine test): active
   release guard ≤ 420 s (debug ≤ 600 s; historical R11 ≤ 60 s; measured
   46.09 s); run via
