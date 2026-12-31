@@ -748,10 +748,20 @@ synthetic baseline only for genuinely unmaterialized SKUs.
 - Cross-crate schema compatibility:
   `crates/importer/tests/runtime_schema_completeness.rs` loads the committed
   pack through importer and runtime models and checks envelope/version
-  alignment, key config anchors, representative contact/quest fields and
-  counts, events/firms/office section counts and engine hydration parser
-  outputs (a high-signal compatibility check, not a full field-by-field
-  diff). `crates/domain/tests/data_files.rs` covers runtime
+  alignment, key config anchors, counts and engine hydration parser outputs,
+  plus recursive field-by-field parity: importer↔domain config payloads (only
+  documented envelope/authoring-only key and default `credit.insurance`
+  omission normalization), all seven importer authoring payloads vs committed
+  raw documents, and domain typed views vs raw subsets.
+  `crates/importer/tests/config_validator_parity.rs` differentially checks the
+  importer and domain config validators on a mutation matrix (shared hard
+  invariants, documented authoring-only divergences, safety property), and
+  `crates/importer/tests/content_docs_drift.rs` guards `docs/CONTENT.md`
+  against committed config sections and vocabulary constants. The server
+  startup path intentionally avoids an `importer` dependency
+  (`domain::content::parse_content` → `GameConfig::validate` +
+  `engine::world::validate_runtime_data`); full authoring validation remains
+  in CI/build. `crates/domain/tests/data_files.rs` covers runtime
   envelope/reference/container rejection and version alignment.
 
 ### Profile retirement and retention

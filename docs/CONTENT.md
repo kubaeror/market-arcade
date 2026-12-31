@@ -35,12 +35,21 @@ Runtime validation is layered: the API image build runs `validate` and
 the deterministic `gen-content` diff); `domain` parsers enforce shared
 envelope versions, runtime section shapes, unique quest ids and catalog
 cross-references at startup; `engine::world::validate_runtime_data` checks the
-cross-crate runtime subset; and
-`crates/importer/tests/runtime_schema_completeness.rs` compares the importer
-authoring model with the runtime schema/engine parsers across envelope
-versions, key config anchors, representative contact/quest fields and counts,
-events/firms/office section counts, and hydration parser outputs (not a full
-field-by-field diff). See `docs/ARCHITECTURE.md` ("Runtime data validation").
+cross-crate runtime subset (`domain::content::parse_content` →
+`GameConfig::validate` plus catalog/runtime checks). The server intentionally
+does not depend on `importer`; full authoring validation stays in CI/build.
+Guard tests keep the layers aligned:
+`crates/importer/tests/runtime_schema_completeness.rs` checks the original
+envelope/anchor/count/hydration assertions plus recursive field-by-field
+parity (importer↔domain config payloads after only documented
+envelope/authoring/default-insurance normalization, all seven importer
+authoring payloads vs committed raw documents, and domain typed views vs raw
+subsets); `crates/importer/tests/config_validator_parity.rs` differentially
+checks the importer and domain config validators (shared hard invariants,
+documented authoring-only divergences, safety property); and
+`crates/importer/tests/content_docs_drift.rs` keeps this document in sync with
+committed config sections and vocabulary constants. See
+`docs/ARCHITECTURE.md` ("Runtime data validation").
 
 ## Units and conventions
 
@@ -656,8 +665,9 @@ implement them — see "Engine requirements").
   for threshold kinds (`net_worth`, `contact_trust`, `league_join`) the level
   or 1 with `min_value_cents` where applicable.
 - `min_value_cents` adds a per-unit/total threshold (profit, volume, net worth).
-- `filters`: `venue[]` (market, vault_retail, vault_buyback, exchange, wanted,
-  otc, quiet, bundle, auction, liquidation), `category`, `rarity`, `base_id`,
+- `filters`: `venue[]` (`market`, `vault_retail`, `vault_buyback`, `exchange`,
+  `wanted`, `otc`, `quiet`, `bundle`, `auction`, `liquidation`), `category`,
+  `rarity`, `base_id`,
   `sku`, `wear`, `edition`, `promo`, `contact` (contact id or `trade_desk`),
   `event_kinds[]` (active world event kinds snapshot at action time, or the
   witnessed kind for `witness_event`), `source` (quiet, container, armory,
@@ -753,6 +763,9 @@ re-fires the same flash event kind inside that window.
 
 Each macro template carries `duration_range_ms` `[min_ms, max_ms]` with
 `0 < min_ms < max_ms` (same inclusive-roll semantics as flash events).
+
+Market regimes (used by event gating and prediction resolvers): `calm`, `bull`,
+`euphoria`, `fear`, `crash`, `recovery`.
 
 These are the **fixed event kinds Task 9 consumes**; news templates,
 prediction resolvers and quest `event_kinds` filters reference exactly this
