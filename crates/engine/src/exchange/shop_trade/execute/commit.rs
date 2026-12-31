@@ -1,273 +1,30 @@
-//! Atomic Vault Shop trade execution with Vault-only top-up debit, house
-//! accounting, stock/promo consumption, received-item acquisition metadata,
-//! given-item Retail Book intake, ledger/tape/MIB/progress/notification hooks.
-
 use std::collections::BTreeSet;
 
 use domain::enums::{LockKind, TradePlatform, Venue, Wallet};
 use domain::format_usd_cents;
 
 use crate::error::WorldError;
-use crate::inventory::{ItemInstance, SellPlan, StackTake};
 use crate::ledger::LedgerKind;
 use crate::market::OrderSide;
 use crate::mib::MibSignal;
 use crate::vault::state::HOUSE_RETAIL_ACTOR;
 
-use super::plan::{GiveExec, PlannedShopTrade, plan_shop_trade};
-use super::types::{
-    ShopGivenStackResult, ShopReceiveLineView, ShopReceivedLineResult, ShopTradeRequest,
-    ShopTradeResult, ShopTradeStackResult,
+use super::super::plan::{GiveExec, PlannedShopTrade};
+use super::super::types::{
+    ShopGivenStackResult, ShopReceivedLineResult, ShopTradeRequest, ShopTradeResult,
+    ShopTradeStackResult,
 };
-
-struct ReceiveInstancePlan {
-    instance_id: String,
-    sku: String,
-    house_basis_cents: i64,
-    unit_price_cents: i64,
-    line_total_cents: i64,
-    promo_id: Option<String>,
-    normal_unit_price_cents: i64,
-    promo_savings_cents: i64,
-}
-
-struct ReceiveStackPlan {
-    sku: String,
-    qty: u64,
-    takes: Vec<StackTake>,
-    house_basis_cents: i64,
-    origin: String,
-    unit_price_cents: i64,
-    line_total_cents: i64,
-    promo_id: Option<String>,
-    normal_unit_price_cents: i64,
-    promo_savings_cents: i64,
-}
-
-struct ReceiveBulkPlan {
-    sku: String,
-    qty: u64,
-    offers: Vec<ItemInstance>,
-    house_basis_cents: i64,
-    unit_price_cents: i64,
-    line_total_cents: i64,
-    promo_id: Option<String>,
-    normal_unit_price_cents: i64,
-    promo_savings_cents: i64,
-}
-
-enum ReceiveExecPlan {
-    Instance(Box<ReceiveInstancePlan>),
-    Stack(ReceiveStackPlan),
-    Bulk(ReceiveBulkPlan),
-}
-
-fn print_unit_price(line_value_cents: i64, qty: u64) -> i64 {
-    if qty == 0 {
-        return line_value_cents.max(1);
-    }
-    let qty_i = i64::try_from(qty).unwrap_or(i64::MAX).max(1);
-    let value = line_value_cents.max(0);
-    // Half-up division for display/tape per-unit valuation.
-    value
-        .saturating_add(qty_i / 2)
-        .checked_div(qty_i)
-        .unwrap_or(0)
-        .max(1)
-}
+use super::plan::{ReceiveExecPlan, build_receive_plans, print_unit_price, promo_after_state};
+use super::validate::preflight_shop_trade;
 
 #[allow(clippy::too_many_lines)]
-fn build_receive_plans(
-    world: &crate::world::World,
-    lines: &[ShopReceiveLineView],
-) -> Result<Vec<ReceiveExecPlan>, WorldError> {
-    let mut plans = Vec::with_capacity(lines.len());
-    let reserved_instance_ids: BTreeSet<String> = lines
-        .iter()
-        .filter(|line| line.kind == "instance")
-        .filter_map(|line| line.instance_id.clone())
-        .collect();
-    let mut used_offer_ids: BTreeSet<String> = BTreeSet::new();
-    for line in lines {
-        if line.kind == "instance" {
-            let instance_id = line
-                .instance_id
-                .clone()
-                .ok_or_else(|| WorldError::InvalidQty("missing receive instance id".to_string()))?;
-            let lookup = world
-                .vault_lookup_offer_instance(&instance_id)
-                .filter(|instance| {
-                    instance.owner_id == HOUSE_RETAIL_ACTOR
-                        && !instance.is_escrowed()
-                        && !instance.is_collateral()
-                        && !instance.is_locked_for(world.world_time_ms, TradePlatform::NonMarket)
-                })
-                .ok_or_else(|| WorldError::VaultOutOfStock {
-                    sku: line.sku.clone(),
-                    requested: 1,
-                    available: 0,
-                })?;
-            let house_basis_cents = lookup.cost_basis_cents.max(0);
-            plans.push(ReceiveExecPlan::Instance(Box::new(ReceiveInstancePlan {
-                instance_id,
-                sku: line.sku.clone(),
-                house_basis_cents,
-                unit_price_cents: line.unit_price_cents,
-                line_total_cents: line.line_total_cents,
-                promo_id: line.promo_id.clone(),
-                normal_unit_price_cents: line.normal_unit_price_cents,
-                promo_savings_cents: line.promo_savings_cents,
-            })));
-        } else if line.kind == "bulk" {
-            let offers: Vec<ItemInstance> = world
-                .vault_available_offer_instances_at(&line.sku, world.world_time_ms)
-                .into_iter()
-                .filter(|offer| {
-                    !reserved_instance_ids.contains(&offer.id)
-                        && !used_offer_ids.contains(&offer.id)
-                })
-                .collect();
-            let available = u64::try_from(offers.len()).unwrap_or(u64::MAX);
-            if available < line.qty {
-                return Err(WorldError::VaultOutOfStock {
-                    sku: line.sku.clone(),
-                    requested: line.qty,
-                    available,
-                });
-            }
-            let take = usize::try_from(line.qty).unwrap_or(usize::MAX);
-            let selected: Vec<ItemInstance> = offers.into_iter().take(take).collect();
-            for offer in &selected {
-                used_offer_ids.insert(offer.id.clone());
-            }
-            let house_basis_cents = selected
-                .iter()
-                .map(|offer| offer.cost_basis_cents.max(0))
-                .fold(0i64, i64::saturating_add);
-            plans.push(ReceiveExecPlan::Bulk(ReceiveBulkPlan {
-                sku: line.sku.clone(),
-                qty: line.qty,
-                offers: selected,
-                house_basis_cents,
-                unit_price_cents: line.unit_price_cents,
-                line_total_cents: line.line_total_cents,
-                promo_id: line.promo_id.clone(),
-                normal_unit_price_cents: line.normal_unit_price_cents,
-                promo_savings_cents: line.promo_savings_cents,
-            }));
-        } else {
-            let (takes, virtual_qty) = if world.vault_virtual_stock_enabled() {
-                world.vault_stack_supply_plan(&line.sku, line.qty)?
-            } else {
-                let takes = match world.plan_sell_house(
-                    HOUSE_RETAIL_ACTOR,
-                    &line.sku,
-                    true,
-                    line.qty,
-                    None,
-                )? {
-                    SellPlan::Stacks(takes) => takes,
-                    SellPlan::Instances(_) => Vec::new(),
-                };
-                (takes, 0)
-            };
-            let seed_price = world
-                .catalog
-                .sku(&line.sku)
-                .map_or(1, |meta| meta.seed_price_cents.max(1));
-            let house_basis_cents = takes
-                .iter()
-                .map(|take| take.cost_basis_cents)
-                .fold(0i64, i64::saturating_add)
-                .saturating_add(
-                    i64::try_from(virtual_qty)
-                        .unwrap_or(i64::MAX)
-                        .saturating_mul(seed_price),
-                );
-            let take_origin = takes
-                .first()
-                .and_then(|take| world.inventory.stacks.get(&take.stack_id))
-                .map(|stack| stack.effective_origin_source().to_string());
-            let origin = match take_origin {
-                Some(origin) if !origin.is_empty() => origin,
-                _ if virtual_qty > 0 => "vault_initial".to_string(),
-                _ => "vault".to_string(),
-            };
-            plans.push(ReceiveExecPlan::Stack(ReceiveStackPlan {
-                sku: line.sku.clone(),
-                qty: line.qty,
-                takes,
-                house_basis_cents,
-                origin,
-                unit_price_cents: line.unit_price_cents,
-                line_total_cents: line.line_total_cents,
-                promo_id: line.promo_id.clone(),
-                normal_unit_price_cents: line.normal_unit_price_cents,
-                promo_savings_cents: line.promo_savings_cents,
-            }));
-        }
-    }
-    Ok(plans)
-}
-
-#[allow(clippy::too_many_lines)]
-pub(super) fn execute_shop_trade_inner(
+pub(in crate::exchange::shop_trade) fn execute_shop_trade_inner(
     world: &mut crate::world::World,
     profile_id: &str,
     request: &ShopTradeRequest,
     now_ms: i64,
 ) -> Result<ShopTradeResult, WorldError> {
-    world.ensure_actor_can_act(profile_id)?;
-    let PlannedShopTrade { preview, give_exec } = plan_shop_trade(world, profile_id, request)?;
-    if preview.give_exceeds_receive {
-        return Err(WorldError::InsufficientShopValue {
-            give_value_cents: preview.give_value_cents,
-            receive_value_cents: preview.receive_value_cents,
-        });
-    }
-    if !preview.changed_lines.is_empty() {
-        return Err(WorldError::ShopTradeConflict {
-            changed_lines: preview.changed_lines,
-            new_total_cents: preview.receive_value_cents,
-            give_value_cents: preview.give_value_cents,
-            required_topup_cents: preview.required_topup_cents,
-        });
-    }
-    if preview.receive_value_cents <= 0 {
-        return Err(WorldError::InvalidAmount(
-            "shop trade receive total must be positive".to_string(),
-        ));
-    }
-    if !preview.sufficient_balance {
-        return Err(WorldError::InsufficientFunds {
-            required_cents: preview.required_topup_cents,
-            available_cents: preview.wallet_vault_cents,
-        });
-    }
-    // Preflight every SKU used by a tape print so no fallible print can run
-    // after any mutation has started (does not depend on materialization).
-    for line in &preview.give_lines {
-        if !world.market.seeds.contains_key(&line.sku) {
-            return Err(WorldError::InvalidSku(line.sku.clone()));
-        }
-    }
-    for line in &preview.receive_lines {
-        if !world.market.seeds.contains_key(&line.sku) {
-            return Err(WorldError::InvalidSku(line.sku.clone()));
-        }
-    }
-    {
-        let mut skus = BTreeSet::new();
-        for line in &preview.give_lines {
-            skus.insert(line.sku.clone());
-        }
-        for line in &preview.receive_lines {
-            skus.insert(line.sku.clone());
-        }
-        for sku in skus {
-            world.ensure_vault_house_supply(&sku)?;
-        }
-    }
+    let PlannedShopTrade { preview, give_exec } = preflight_shop_trade(world, profile_id, request)?;
     let receive_plans = build_receive_plans(world, &preview.receive_lines)?;
     let mut mutated_skus = BTreeSet::new();
     let mut tape_entry_ids = Vec::new();
@@ -970,23 +727,6 @@ pub(super) fn execute_shop_trade_inner(
     })
 }
 
-fn promo_after_state(
-    world: &crate::world::World,
-    promo_id: Option<&str>,
-) -> (Option<u64>, Option<u64>) {
-    let Some(id) = promo_id else {
-        return (None, None);
-    };
-    world
-        .vault
-        .promos
-        .iter()
-        .find(|promo| promo.id == id)
-        .map_or((None, None), |promo| {
-            (Some(promo.remaining()), Some(promo.qty_limit))
-        })
-}
-
 impl crate::world::World {
     /// Executes a Vault Shop trade: revalidates all lines/prices/promos/stock/
     /// balance up front, debits only the Vault Balance top-up, moves given
@@ -1010,7 +750,7 @@ impl crate::world::World {
         now_ms: i64,
     ) -> Result<ShopTradeResult, WorldError> {
         let backup = self.clone();
-        match execute_shop_trade_inner(self, profile_id, request, now_ms) {
+        match super::execute_shop_trade_inner(self, profile_id, request, now_ms) {
             Ok(result) => Ok(result),
             Err(err) => {
                 *self = backup;
