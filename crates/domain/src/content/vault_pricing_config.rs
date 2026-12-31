@@ -4,6 +4,7 @@ use serde::{Deserialize, Serialize};
 
 /// `vault.pricing` anchors.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct VaultPricingConfig {
     /// Maximum upward price pressure when stock is scarce (bps).
     #[serde(default = "default_3000")]

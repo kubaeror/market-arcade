@@ -11,6 +11,7 @@ use crate::error::DomainError;
 
 /// `credit` section (design §22.2).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct CreditConfig {
     /// Maximum origination LTV in bps (5000 = 50%).
     #[serde(default = "default_max_ltv")]
@@ -397,6 +398,7 @@ impl CreditConfig {
 
 /// `predictions` section (design §22.1).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct PredictionsConfig {
     /// Trading fee in bps (100 = 1%).
     #[serde(default = "default_prediction_fee")]

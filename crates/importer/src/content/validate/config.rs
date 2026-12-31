@@ -239,25 +239,29 @@ fn check_vault_and_quiet(config: &Config, catalog: &Catalog) -> Result<()> {
     if config.quiet_desk.cut_tiers_bps != [400, 350, 300, 250, 200] {
         bail!("quiet_desk.cut_tiers_bps must be [400, 350, 300, 250, 200]");
     }
-    for (list, label) in [
+    for (len, label) in [
         (
-            &config.quiet_desk.depth.max_units_per_sku_per_day,
+            config.quiet_desk.depth.max_units_per_sku_per_day.len(),
             "max_units_per_sku_per_day",
         ),
         (
-            &config.quiet_desk.depth.max_ticket_float_share_bps,
+            config.quiet_desk.depth.max_ticket_float_share_bps.len(),
             "max_ticket_float_share_bps",
         ),
         (
-            &config.quiet_desk.exposure.trust_increment_reduction_bps,
+            config
+                .quiet_desk
+                .exposure
+                .trust_increment_reduction_bps
+                .len(),
             "trust_increment_reduction_bps",
         ),
         (
-            &config.quiet_desk.leak.trust_chance_reduction_bps,
+            config.quiet_desk.leak.trust_chance_reduction_bps.len(),
             "trust_chance_reduction_bps",
         ),
     ] {
-        if list.len() != 5 {
+        if len != 5 {
             bail!("quiet_desk.{label} must have exactly 5 trust tiers");
         }
     }

@@ -8,6 +8,7 @@ use crate::error::DomainError;
 
 /// `promos` section (Batch P: CS.MONEY-style campaigns plus clearance).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct PromoConfig {
     /// Maximum concurrent live SKU promo records across active and scheduled
     /// hero campaigns, clearance and scheduled promos.

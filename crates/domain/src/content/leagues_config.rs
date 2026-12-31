@@ -4,6 +4,7 @@ use serde::{Deserialize, Serialize};
 
 /// `leagues` section (Task 9).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct LeaguesConfig {
     /// Weeks in one season (8).
     #[serde(default = "default_season_weeks")]
@@ -30,6 +31,7 @@ pub struct LeaguesConfig {
 
 /// One league division entry from config.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct LeagueDivisionConfig {
     /// Division id.
     pub id: String,

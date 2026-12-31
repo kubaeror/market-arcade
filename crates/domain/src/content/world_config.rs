@@ -10,6 +10,7 @@ use crate::error::DomainError;
 
 /// `clock` section.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct ClockConfig {
     /// Length of one game tick in milliseconds (300 000 = 5 minutes).
     pub tick_ms: u64,
@@ -29,6 +30,7 @@ const fn default_speed() -> u64 {
 
 /// `session` section.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct SessionConfig {
     /// Expected heartbeat interval in real seconds.
     pub heartbeat_seconds: u64,
@@ -38,6 +40,7 @@ pub struct SessionConfig {
 
 /// `locks` section.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct LocksConfig {
     /// Purchase lock in game milliseconds.
     pub purchase_lock_ms: u64,
@@ -51,6 +54,7 @@ pub struct LocksConfig {
 
 /// `risk_caps` section (market order/basket limits and position guards).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct RiskCapsConfig {
     /// Max position share of float in bps.
     #[serde(default = "default_max_share")]
@@ -99,6 +103,7 @@ impl Default for RiskCapsConfig {
 
 /// Default locker templates and limits from `lockers`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct LockerRules {
     /// Default lockers created for every new profile.
     pub default_lockers: Vec<LockerTemplate>,
@@ -113,6 +118,7 @@ pub struct LockerRules {
 
 /// One default locker template.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct LockerTemplate {
     /// Display name.
     pub name: String,
@@ -124,6 +130,7 @@ pub struct LockerTemplate {
 
 /// `fees` section.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct FeeRules {
     /// Exchange commission in bps.
     pub exchange_commission_bps: u64,

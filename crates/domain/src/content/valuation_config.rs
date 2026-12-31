@@ -9,7 +9,7 @@ use crate::error::DomainError;
 
 /// `market` section consumed by the order book, ladders and tape.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(default)]
+#[serde(default, deny_unknown_fields)]
 pub struct MarketConfig {
     /// Notional threshold in cents at which a tape print gets `BIG PRINT`.
     pub big_print_threshold_cents: i64,
@@ -46,6 +46,7 @@ impl Default for MarketConfig {
 
 /// Valuation configuration (Steam reference price, tape impact and FVM).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(deny_unknown_fields)]
 pub struct ValuationConfig {
     /// Reference price drift and mean-reversion parameters.
     #[serde(default)]
@@ -60,6 +61,7 @@ pub struct ValuationConfig {
 
 /// Reference price (simulated Steam Price) parameters.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct ReferenceValuation {
     /// Minimum reference/FVM price in cents.
     pub min_price_cents: i64,
@@ -87,6 +89,7 @@ impl Default for ReferenceValuation {
 
 /// Per-print tape impact parameters.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct TapeImpactValuation {
     /// Base impact as bps of the distance between trade price and reference.
     pub base_impact_bps: i64,
@@ -144,6 +147,7 @@ impl Default for TapeImpactValuation {
 
 /// Fair Value Mark blend parameters.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct FvmValuation {
     /// Minimum FVM price in cents.
     pub min_cents: i64,

@@ -11,6 +11,7 @@ use crate::money::{Bps, Micro, Money};
 
 /// One seller-fee tier.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct FeeTier {
     /// Upper gross bound in cents (exclusive); `None` means unbounded.
     pub below_gross_cents: Option<i64>,
@@ -20,6 +21,7 @@ pub struct FeeTier {
 
 /// Per-difficulty profile from `config.json`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct DifficultyProfile {
     /// Display name.
     pub name: String,

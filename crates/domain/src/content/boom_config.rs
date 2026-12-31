@@ -8,6 +8,7 @@ use crate::error::DomainError;
 
 /// `booms` section (Batch P deterministic category/collection boom scheduler).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct BoomsConfig {
     /// Enable the deterministic boom scheduler.
     #[serde(default = "default_true")]

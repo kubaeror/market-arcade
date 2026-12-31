@@ -219,7 +219,7 @@ fn check_league_divisions(config: &ContentEnvelope<Config>, firms: &Firms) -> Re
             .ok_or_else(|| {
                 anyhow::anyhow!("league division `{}` missing from config", division.id)
             })?;
-        if division.order != config_division.order {
+        if u32::from(division.order) != config_division.order {
             bail!(
                 "league division `{}` order disagrees with config",
                 division.id
@@ -233,7 +233,7 @@ fn check_league_divisions(config: &ContentEnvelope<Config>, firms: &Firms) -> Re
             config.payload.leagues.cohort_size_range[0],
             config.payload.leagues.cohort_size_range[1],
         );
-        if division.cohort_min != min || division.cohort_max != max {
+        if u16::from(division.cohort_min) != min || u16::from(division.cohort_max) != max {
             bail!(
                 "division `{}` cohort sizes disagree with config",
                 division.id

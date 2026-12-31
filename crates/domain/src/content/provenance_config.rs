@@ -10,6 +10,7 @@ use crate::error::DomainError;
 
 /// `provenance` section (rare & expensive items only).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct ProvenanceConfig {
     /// Eligible catalog rarity ids.
     #[serde(default = "default_eligible_rarities")]

@@ -8,8 +8,9 @@
 //!   fees, risk_caps
 //! - [`simulation`]: simulation contract
 
-use super::{
-    COMMITTED_GENERATED_AT, CONTENT_SCHEMA_VERSION, CONTENT_VERSION, Config, ContentEnvelope,
+use super::Config;
+use crate::content::{
+    COMMITTED_GENERATED_AT, CONTENT_SCHEMA_VERSION, CONTENT_VERSION, ContentEnvelope,
 };
 
 #[path = "../config_helpers.rs"]
@@ -36,7 +37,6 @@ pub fn build() -> ContentEnvelope<Config> {
             session: core::session(),
             locks: core::locks(),
             market: market::market(),
-            valuation: market::valuation(),
             difficulty: core::difficulty(),
             vault: venues::vault(),
             promos: venues::promos(),
@@ -52,6 +52,7 @@ pub fn build() -> ContentEnvelope<Config> {
             bots: economy::bots(),
             fees: economy::fees(),
             risk_caps: economy::risk_caps(),
+            valuation: market::valuation(),
             market_maker: market::market_maker(),
             crafting: market::crafting(),
             simulation: simulation::simulation(),

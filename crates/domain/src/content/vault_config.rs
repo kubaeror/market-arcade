@@ -29,6 +29,7 @@ pub use super::provenance_config::ProvenanceConfig;
 
 /// `vault` section (design §7.1–7.7).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(deny_unknown_fields)]
 pub struct VaultConfig {
     /// Hard guard: buyback ≤ sale × (1 − margin), in bps.
     #[serde(default = "default_min_buyback_margin")]
@@ -50,6 +51,7 @@ const fn default_min_buyback_margin() -> u64 {
 
 /// `vault.intake` anchors.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(deny_unknown_fields)]
 pub struct VaultIntakeConfig {
     /// `soft_cap = S* × k_soft`, in bps.
     #[serde(default = "default_13000")]
@@ -126,6 +128,7 @@ fn default_category_caps() -> BTreeMap<String, CategoryCapConfig> {
 
 /// Per-category stock cap.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct CategoryCapConfig {
     /// Maximum total units held in the category.
     #[serde(default = "default_120")]
@@ -160,6 +163,7 @@ const fn default_1500() -> u64 {
 
 /// Per-profile rolling intake quota.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct IntakeQuotaConfig {
     /// Rolling window length in game milliseconds (24 game hours).
     #[serde(default = "default_day_ms_u64")]
@@ -208,6 +212,7 @@ impl Default for IntakeQuotaConfig {
 
 /// Intake state thresholds and durations.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct IntakeStatesConfig {
     /// Buyback multipliers tiered while `LIMITED`, in bps.
     #[serde(default = "default_limited_multipliers")]
@@ -249,6 +254,7 @@ impl Default for IntakeStatesConfig {
 
 /// Reserve-dependent buyback step-down.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct BuybackStepDownConfig {
     /// Quote multipliers applied as the reserve depletes, in bps.
     #[serde(default = "default_reserve_multipliers")]
@@ -283,6 +289,7 @@ impl Default for BuybackStepDownConfig {
 
 /// Deterministic stock seeding and flood thresholds.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct InitialStockConfig {
     /// Initial wholesale supply stamps.
     #[serde(default = "default_3")]
@@ -335,6 +342,7 @@ impl Default for InitialStockConfig {
 
 /// `vault.house` anchors.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct HouseTreasuryConfig {
     /// Target house liquidity reserve in cents.
     #[serde(default = "default_reserve_target")]
