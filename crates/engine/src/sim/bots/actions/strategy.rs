@@ -1235,8 +1235,8 @@ impl World {
                     continue;
                 }
             } else if remaining <= 0 {
-                // Owned/free opens still require remaining weekly budget > 0
-                // (the purchase branch above handles owned opens at zero cost).
+                // Zero-cost owned/free opens skip the purchase affordability
+                // check above and are gated by this remaining > 0 check.
                 continue;
             }
             if buy_container_qty > 0
