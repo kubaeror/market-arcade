@@ -70,9 +70,11 @@ over the same shared section types:
 Canonical shared section structs reject unknown fields
 (`#[serde(deny_unknown_fields)]`) while keeping their documented serde defaults
 for legacy/partial runtime documents: authoring `Config` requires every
-top-level section, but missing nested fields now fall back to those defaults
-(previously the importer rejected missing nested fields); the importer still
-enforces all authoring semantic anchors, ranges and cross-section checks.
+top-level section, and nested fields with documented serde defaults fall back
+to those defaults when missing (previously the importer rejected all missing
+nested fields); required nested fields without a default still reject missing
+values. The importer still enforces all authoring semantic anchors, ranges and
+cross-section checks.
 `credit.insurance` is always emitted by authoring `Config` (matching committed
 `config.json` and byte-identical `gen-content`) while runtime `CreditConfig`
 omits default insurance from snapshots/fingerprints.

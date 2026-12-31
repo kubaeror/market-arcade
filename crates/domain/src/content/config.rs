@@ -31,10 +31,11 @@
 //! Existing field/section serde defaults are kept on the canonical section
 //! types for runtime backward compatibility with legacy/partial configs and
 //! the domain minimal-config fixtures. Authoring `Config` top-level fields are
-//! required (no defaults), but nested structs inherit these documented
-//! defaults, so a missing nested field falls back to its default instead of
-//! failing deserialization; the importer still enforces all authoring semantic
-//! anchors, ranges, cross-section checks and `comments`/`units` policy.
+//! required (no defaults); nested fields that declare a documented serde
+//! default fall back to that default when missing, while required nested
+//! fields without a default still reject missing values. The importer still
+//! enforces all authoring semantic anchors, ranges, cross-section checks and
+//! `comments`/`units` policy.
 //!
 //! # Credit insurance serialization exception
 //!
@@ -44,8 +45,9 @@
 //! pinned by `credit_insurance` tests). The authoring [`Config`] always emits
 //! `credit.insurance` (even when default), matching the committed
 //! `data/content/config.json` and byte-identical `gen-content` output; this is
-//! implemented with a `serialize_with` proxy that writes `CreditConfig`'s
-//! fields in declaration order and appends `insurance` last. Deserialization
+//! implemented with a `serialize_with` proxy that flattens `CreditConfig`'s
+//! fields in declaration order (with insurance shadowed to default so the
+//! runtime skip omits it) and appends `insurance` last. Deserialization
 //! accepts `insurance` present or absent on both models.
 
 use std::collections::BTreeMap;
@@ -209,44 +211,26 @@ pub struct Config {
 
 /// Serializes the authoring `credit` section with `insurance` always present.
 ///
-/// Mirrors [`CreditConfig`]'s declaration order and appends `insurance` last
-/// even when it equals the disabled default, so the authoring payload matches
-/// the committed `config.json` bytes while runtime serialization keeps
-/// omitting default insurance.
+/// Flattens [`CreditConfig`] so future field additions cannot drift from the
+/// authoring payload, then appends `insurance` last even when it equals the
+/// disabled default. The flattened base shadows `insurance` with its default
+/// so runtime `skip_serializing_if` omits it from the base and the explicit
+/// trailing field is the only `insurance` emitted.
 fn serialize_authoring_credit<S>(credit: &CreditConfig, serializer: S) -> Result<S::Ok, S::Error>
 where
     S: serde::Serializer,
 {
     #[derive(Serialize)]
     struct AuthoringCredit<'a> {
-        max_ltv_bps: u64,
-        margin_call_ltv_bps: u64,
-        liquidation_ltv_bps: u64,
-        grace_period_ms: u64,
-        origination_fee_bps: u64,
-        daily_interest_bps: &'a BTreeMap<String, u64>,
-        interest_accrual_interval_ms: u64,
-        haircut_bps: &'a BTreeMap<String, u64>,
-        liquidation_discount_bps: u64,
-        house_credit_budget_cents: i64,
-        utilization_tighten_threshold_bps: u64,
-        interbank: &'a InterbankConfig,
+        #[serde(flatten)]
+        base: &'a CreditConfig,
         insurance: &'a InsuranceConfig,
     }
 
+    let mut base = credit.clone();
+    base.insurance = InsuranceConfig::default();
     AuthoringCredit {
-        max_ltv_bps: credit.max_ltv_bps,
-        margin_call_ltv_bps: credit.margin_call_ltv_bps,
-        liquidation_ltv_bps: credit.liquidation_ltv_bps,
-        grace_period_ms: credit.grace_period_ms,
-        origination_fee_bps: credit.origination_fee_bps,
-        daily_interest_bps: &credit.daily_interest_bps,
-        interest_accrual_interval_ms: credit.interest_accrual_interval_ms,
-        haircut_bps: &credit.haircut_bps,
-        liquidation_discount_bps: credit.liquidation_discount_bps,
-        house_credit_budget_cents: credit.house_credit_budget_cents,
-        utilization_tighten_threshold_bps: credit.utilization_tighten_threshold_bps,
-        interbank: &credit.interbank,
+        base: &base,
         insurance: &credit.insurance,
     }
     .serialize(serializer)
@@ -432,9 +416,9 @@ mod tests {
     use serde_json::{Value, json};
 
     use super::{
-        ArmoryConfig, BoomsConfig, BotsConfig, ClockConfig, CraftingConfig, GameConfig,
-        LeaguesConfig, MarketConfig, PromoConfig, ProvenanceConfig, RiskCapsConfig, SessionConfig,
-        SimulationConfig, ValuationConfig,
+        ArmoryConfig, BoomsConfig, BotsConfig, ClockConfig, CraftingConfig, CreditConfig,
+        GameConfig, LeaguesConfig, MarketConfig, PromoConfig, ProvenanceConfig, RiskCapsConfig,
+        SessionConfig, SimulationConfig, ValuationConfig,
     };
     use crate::error::DomainError;
 
@@ -604,6 +588,64 @@ mod tests {
         assert_invalid(
             &config,
             "simulation.liquidity.min_desks_per_sku must be at least 2 and <= desk_shards",
+        );
+    }
+
+    #[test]
+    fn authoring_credit_serializes_insurance_last_without_drift_or_duplication() {
+        #[derive(serde::Serialize)]
+        struct CreditHolder<'a> {
+            #[serde(serialize_with = "super::serialize_authoring_credit")]
+            credit: &'a CreditConfig,
+        }
+
+        let assert_authoring_shape = |credit: &CreditConfig| {
+            let json = serde_json::to_string(&CreditHolder { credit })
+                .expect("serialize authoring credit");
+            let insurance =
+                serde_json::to_string(&credit.insurance).expect("serialize credit insurance");
+            let mut suffix = format!("\"insurance\":{insurance}");
+            suffix.push('}');
+            suffix.push('}');
+            assert!(
+                json.ends_with(&suffix),
+                "insurance must be the final authoring field: {json}"
+            );
+            assert_eq!(
+                json.matches("\"insurance\"").count(),
+                1,
+                "insurance must appear exactly once: {json}"
+            );
+            let value: Value = serde_json::from_str(&json).expect("parse authoring credit");
+            let parsed: CreditConfig =
+                serde_json::from_value(value["credit"].clone()).expect("roundtrip credit");
+            assert_eq!(&parsed, credit);
+        };
+
+        let default_credit = CreditConfig::default();
+        assert_authoring_shape(&default_credit);
+        let runtime_default =
+            serde_json::to_string(&default_credit).expect("serialize runtime default credit");
+        assert!(
+            !runtime_default.contains("\"insurance\""),
+            "runtime default credit must omit insurance: {runtime_default}"
+        );
+
+        let non_default = CreditConfig {
+            max_ltv_bps: 4_900,
+            insurance: super::InsuranceConfig {
+                enabled: true,
+                min_coverage_cents: 2_000,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        assert_authoring_shape(&non_default);
+        let runtime_non_default =
+            serde_json::to_string(&non_default).expect("serialize runtime credit");
+        assert!(
+            runtime_non_default.contains("\"insurance\""),
+            "runtime non-default insurance must stay serialized: {runtime_non_default}"
         );
     }
 }
