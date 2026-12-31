@@ -483,6 +483,13 @@ fn unboxer_specialist_opens_positive_ev_and_respects_budget() {
         .map(|stack| stack.id.clone())
         .collect();
     for id in seeded_containers {
+        // No public fixture helper removes stacks without going through real
+        // sell/burn paths. Direct removal can leave the transient owner index
+        // holding stale stack IDs until a rebuild, which is fixture-safe here:
+        // owned-stack/available-unit reads filter IDs through
+        // `inventory.stacks`, and the bot candidate/preview path resolves actual
+        // stack qty so a stale container SKU only surfaces as an unowned
+        // purchase attempt that the tiny budget blocks.
         guarded.inventory.stacks.remove(&id);
     }
     let owned_before: BTreeSet<String> = guarded

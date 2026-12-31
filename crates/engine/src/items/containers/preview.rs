@@ -250,10 +250,18 @@ struct CommonWeights {
     den: i128,
 }
 
+/// Per-target row EV models for one `(catalog, CraftingConfig)` epoch.
+///
+/// Bounded by the catalog's container drop-target SKU count: entries are only
+/// inserted for drop targets actually evaluated, and the map is cleared when
+/// the catalog identity/crafting config changes or on `World` clone (transient,
+/// snapshot-excluded cache).
 type ContainerRowModelMap = crate::util::FastHashMap<String, [Option<ContainerRowModel>; 2]>;
 
 /// Snapshot-excluded cache of static container row EV models keyed by catalog
-/// identity and crafting config, populated lazily per container floor.
+/// identity and crafting config, populated lazily per container floor. The
+/// per-epoch model map is bounded by the catalog drop-target SKU set and reset
+/// on `World` clone.
 #[derive(Default)]
 pub(crate) struct ContainerEvModelCache {
     key: Option<(usize, CraftingConfig)>,
@@ -977,5 +985,134 @@ mod tests {
                 "max-float region budget understated float {float_micro}"
             );
         }
+    }
+
+    #[test]
+    #[allow(clippy::too_many_lines)]
+    fn container_ev_model_cache_invalidates_and_resets_on_clone() {
+        use std::sync::Arc;
+
+        use crate::world::initialize_new_world;
+
+        const T0: i64 = 1_700_006_400_000;
+        let (catalog, content) = crate::test_support::load_curated_catalog_and_content();
+        let config = content.config.clone();
+        let mut world = initialize_new_world(&catalog, &content, &config, 730, T0).expect("world");
+        let target = world
+            .catalog
+            .skus
+            .iter()
+            .filter(|(_, meta)| !meta.stackable)
+            .map(|(sku, _)| sku.clone())
+            .find(|sku| {
+                container_row_expected_value_cents(
+                    &world.catalog,
+                    &world.rules.crafting,
+                    sku,
+                    false,
+                    &mut |_| 10_000,
+                ) > 10_000
+            })
+            .expect("unique drop target with attribute premium");
+
+        let initial = world.container_row_model_value(&target, false, &mut |_| 10_000);
+        assert!(
+            initial > 10_000,
+            "fixture target must carry premium: {initial}"
+        );
+        {
+            let cache = world
+                .transient_caches
+                .container_ev_models
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            assert!(cache.key.is_some(), "cache key must be populated");
+            assert!(
+                cache.models.contains_key(&target),
+                "row model must be cached for the evaluated target"
+            );
+        }
+
+        // Cache is snapshot-excluded, equality-neutral and reset on clone.
+        let snapshot = world.to_snapshot_value().expect("snapshot");
+        assert!(snapshot.get("transient_caches").is_none());
+        assert!(
+            !snapshot.to_string().contains("container_ev_models"),
+            "snapshot must not include transient container EV models"
+        );
+        let clone = world.clone();
+        assert_eq!(world, clone, "cache must not affect World equality");
+        {
+            let cache = clone
+                .transient_caches
+                .container_ev_models
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            assert!(
+                cache.key.is_none() && cache.models.is_empty(),
+                "World clone must reset the container EV row model cache"
+            );
+        }
+        assert_eq!(
+            clone.container_row_model_value(&target, false, &mut |_| 10_000),
+            initial,
+            "cold clone recomputes the same exact row model value"
+        );
+
+        // A CraftingConfig change invalidates the key and recomputes models
+        // instead of serving stale premium coefficients.
+        world
+            .rules
+            .make_mut()
+            .crafting
+            .unique_pricing
+            .total_premium_cap_bps = 0;
+        let capped = world.container_row_model_value(&target, false, &mut |_| 10_000);
+        assert_eq!(
+            capped, 10_000,
+            "crafting config change must recompute without stale premium"
+        );
+        {
+            let cache = world
+                .transient_caches
+                .container_ev_models
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            assert_eq!(
+                cache
+                    .key
+                    .as_ref()
+                    .map(|(_, crafting)| crafting.unique_pricing.total_premium_cap_bps),
+                Some(0)
+            );
+        }
+
+        // Catalog replacement (even with identical content) invalidates the
+        // pointer key; mutating the replacement re-evaluates the row model.
+        let mut catalog_world = clone;
+        assert_eq!(
+            catalog_world.container_row_model_value(&target, false, &mut |_| 10_000),
+            initial
+        );
+        let mut replaced_catalog = (*catalog_world.catalog).clone();
+        replaced_catalog
+            .skus
+            .get_mut(&target)
+            .expect("target meta")
+            .stackable = true;
+        catalog_world.catalog = Arc::new(replaced_catalog);
+        let replaced = catalog_world.container_row_model_value(&target, false, &mut |_| 10_000);
+        assert_eq!(
+            replaced, 10_000,
+            "catalog replacement must invalidate cached row models and recompute"
+        );
+        let expected_ptr = Arc::as_ptr(&catalog_world.catalog) as usize;
+        let cache = catalog_world
+            .transient_caches
+            .container_ev_models
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        assert_eq!(cache.key.as_ref().map(|(ptr, _)| *ptr), Some(expected_ptr));
+        assert!(cache.models.contains_key(&target));
     }
 }

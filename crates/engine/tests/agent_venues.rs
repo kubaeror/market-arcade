@@ -80,8 +80,12 @@ fn total_successful(world: &World) -> u64 {
 #[test]
 fn scheduler_drives_real_activity_across_all_venues_and_archetypes() {
     let mut world = enabled_world_with(730, |config| {
-        // Cover active prediction-market escrow so house buybacks retain the
-        // liquid operating depth this mixed-venue activity fixture expects.
+        // Test-only override (production default stays 20_000_000): active
+        // prediction-market escrow debits the liquid Treasury reserve, and the
+        // default target can leave the liquid reserve at its operating floor
+        // while escrow is active, pausing house buybacks until settlement.
+        // Raise the target only here so this mixed-venue fixture still covers
+        // active Vault buybacks alongside predictions.
         config.vault.house.reserve_target_cents = 36_000_000;
     })
     .0;

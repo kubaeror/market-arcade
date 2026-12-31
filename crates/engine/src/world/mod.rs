@@ -527,6 +527,9 @@ impl World {
     /// [`WorldError::Snapshot`] when the payload is malformed or has no
     /// migration path.
     pub fn from_snapshot_value(value: Value) -> Result<Self, WorldError> {
+        let supply_ledger_present = value
+            .as_object()
+            .is_some_and(|object| object.contains_key("supply_ledger"));
         let migrated = migrate_snapshot(value)?;
         let mut world: Self = serde_json::from_value(migrated)
             .map_err(|err| WorldError::Snapshot(err.to_string()))?;
@@ -538,10 +541,12 @@ impl World {
         world.rebuild_market_book_index();
         world.validate_invariants()?;
         world.validate_hydrated_money_conservation()?;
-        if world.supply_ledger.is_empty() {
+        if world.supply_ledger.is_empty() && !supply_ledger_present {
             // Legacy snapshots may omit the sparse ledger entirely; rebuild its
             // baseline from persisted storage so every accepted world is
-            // ledger-consistent before final validation or later hydration.
+            // ledger-consistent before final validation or later hydration. An
+            // explicitly present empty ledger is not legacy-omitted: validation
+            // below fails closed if it disagrees with non-empty storage.
             world.reconcile_supply_ledger_from_world()?;
         }
         world.validate_supply_ledger()?;

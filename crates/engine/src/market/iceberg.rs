@@ -44,6 +44,13 @@ impl crate::world::World {
 
     /// Internal iceberg-group cancellation with optional revision/accounting
     /// side effects for deferred tick sweeps.
+    ///
+    /// `bump_revision` increments the world revision exactly once; deferred
+    /// batch/tick sweeps pass `false` to keep revision-neutral. `refresh_accounting`
+    /// prunes terminal order history and refreshes bot accounting for `owner_id`;
+    /// deferred sweeps pass `false` and instead run
+    /// [`Self::finish_deferred_cancellations`] once per batch so cleanup and
+    /// accounting refresh happen once per affected owner.
     #[allow(clippy::too_many_arguments, clippy::too_many_lines)]
     pub(crate) fn cancel_iceberg_group_internal(
         &mut self,

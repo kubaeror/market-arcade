@@ -191,9 +191,10 @@ impl crate::world::World {
         }
     }
 
-    /// Whether `sku` has at least one open, non-iceberg automated order on
-    /// `side`. Used to skip cross-venue pricing work when a cancel sweep has
-    /// nothing it could cancel.
+    /// Whether `sku` has at least one open automated order on `side`,
+    /// including iceberg tip orders (their group cancellation is handled by
+    /// `cancel_order_internal`). Used to skip cross-venue pricing work when a
+    /// cancel sweep has nothing it could cancel.
     fn has_open_automated_order_on_side(&self, sku: &str, side: OrderSide) -> bool {
         self.market
             .book_index

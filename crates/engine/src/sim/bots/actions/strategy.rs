@@ -1235,6 +1235,8 @@ impl World {
                     continue;
                 }
             } else if remaining <= 0 {
+                // Owned/free opens still require remaining weekly budget > 0
+                // (the purchase branch above handles owned opens at zero cost).
                 continue;
             }
             if buy_container_qty > 0
@@ -2054,6 +2056,7 @@ mod tests {
 
     use super::*;
     use crate::ledger::LedgerKind;
+    use crate::market::SkuMarketState;
     use crate::market::requests::OrderRequest;
     use crate::world::initialize_new_world;
 
@@ -2417,6 +2420,106 @@ mod tests {
                 .map(|instance| instance.owner_id.clone()),
             Some(seller_b.clone()),
             "higher-priced instance B remains unsold"
+        );
+    }
+
+    #[test]
+    fn unboxer_owned_container_open_requires_positive_remaining_budget() {
+        let open_owned = |budget_cents: i64| {
+            let mut world = load_world();
+            world.ensure_bots_initialized(T0);
+            let unboxer = world
+                .bots
+                .bots
+                .values()
+                .find(|bot| bot.is_active() && bot.archetype == "unboxer_alchemist")
+                .cloned()
+                .expect("unboxer");
+            let container_sku = world
+                .catalog
+                .containers_by_sku
+                .values()
+                .find(|container| !container.requires_key && !container.drop_table.is_empty())
+                .map(|container| container.sku.clone())
+                .expect("keyless container with drops");
+            let container = world
+                .catalog
+                .container_by_sku(&container_sku)
+                .cloned()
+                .expect("container meta");
+            let target = container.drop_table[0].target_sku.clone();
+            {
+                let state = world
+                    .market
+                    .skus
+                    .entry(target.clone())
+                    .or_insert_with(|| SkuMarketState::seeded(100_000));
+                state.seed_price_cents = 100_000;
+                state.reference_price_cents = 100_000;
+                state.reference_anchor_cents = 100_000;
+                state.fvm_cents = 100_000;
+            }
+            // Mint one owned container so the path takes the zero purchase-cost
+            // ("free open") branch guarded by the remaining-budget check.
+            world
+                .mint_stack(
+                    &unboxer.actor_id,
+                    &container_sku,
+                    1,
+                    100,
+                    "test",
+                    None,
+                    None,
+                )
+                .expect("owned container");
+            if let Some(bot) = world.bots.bots.get_mut(&unboxer.id) {
+                bot.focus_skus = vec![container_sku.clone()];
+                bot.weekly_budget_cents = budget_cents;
+                bot.weekly_budget_overridden = true;
+                bot.weekly_spent_cents = 0;
+            }
+            let firm = world
+                .bots
+                .bots
+                .get(&unboxer.id)
+                .cloned()
+                .expect("firm snapshot");
+            let owned_units = |world: &World| -> u64 {
+                world
+                    .inventory
+                    .stacks
+                    .values()
+                    .filter(|stack| {
+                        stack.owner_id == unboxer.actor_id && stack.sku == container_sku
+                    })
+                    .map(|stack| stack.qty)
+                    .sum()
+            };
+            let before_units = owned_units(&world);
+            assert!(before_units >= 1);
+            let tick = u64::try_from(world.world_time_ms / world.rules.tick_ms.max(1)).unwrap_or(0);
+            let outcome = world.bot_unboxer_containers_deep(&firm, &[], tick, world.world_time_ms);
+            (outcome.opened_qty, before_units, owned_units(&world))
+        };
+
+        let (opened_zero, before_zero, after_zero) = open_owned(0);
+        assert_eq!(
+            opened_zero, 0,
+            "zero remaining budget must block owned/free container open"
+        );
+        assert_eq!(
+            after_zero, before_zero,
+            "owned container must remain unopened while remaining budget is zero"
+        );
+
+        let (opened_positive, before_positive, after_positive) = open_owned(1);
+        assert!(
+            opened_positive > 0,
+            "remaining budget > 0 must still allow owned/free open"
+        );
+        assert!(
+            after_positive < before_positive,
+            "owned container stock must be consumed when budget guard passes"
         );
     }
 }

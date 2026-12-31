@@ -19,6 +19,7 @@ use engine::predictions::{OutcomeSide, PredictionMarketStatus, PredictionTradeRe
 use engine::quiet::{
     QuietDealRequest, QuietDealStatus, QuietIndicationRequest, QuietIndicationSide,
 };
+use engine::sim::bots::BotFirm;
 use engine::vault::{BuybackLineRequest, BuybackRequest, CheckoutLineRequest, CheckoutRequest};
 use engine::venues::StackLine;
 use engine::world::World;
@@ -1060,6 +1061,23 @@ fn stale_automated_iceberg_ask_below_buyback_is_cancelled_on_tick() {
     let actor = "bot_iceberg_asker";
     engine::economy::ensure_funded_venue_seed_account(&mut world, actor, T0)
         .expect("seed automated actor");
+    // Register the automated seller as a real bot firm so the deferred cancel
+    // sweep's bot-accounting refresh path is exercised (not a no-op venue actor).
+    let firm_id = "firm_iceberg_asker";
+    world.bots.bots.insert(
+        firm_id.to_string(),
+        BotFirm {
+            id: firm_id.to_string(),
+            actor_id: actor.to_string(),
+            name: firm_id.to_string(),
+            archetype: "flipper".to_string(),
+            status: "active".to_string(),
+            weekly_budget_cents: 1_000_000_000,
+            last_net_worth_cents: -777,
+            last_unrealized_pnl_cents: -777,
+            ..BotFirm::default()
+        },
+    );
     world
         .mint_stack(actor, &sku, 2, 100, "test_iceberg_ask", None, None)
         .expect("mint seller stack");
@@ -1092,6 +1110,32 @@ fn stale_automated_iceberg_ask_below_buyback_is_cancelled_on_tick() {
             .and_then(|order| order.iceberg_id.as_deref()),
         Some(iceberg_id.as_str())
     );
+    let escrow_units =
+        |lots: &[engine::inventory::StackLot]| -> u64 { lots.iter().map(|lot| lot.qty).sum() };
+    assert_eq!(
+        escrow_units(&world.market.orders[&order_id].escrow.stack_lots),
+        1,
+        "visible tip unit must be escrowed before cancellation"
+    );
+    assert_eq!(
+        escrow_units(&world.market.icebergs[&iceberg_id].hidden_escrow.stack_lots),
+        1,
+        "hidden iceberg reserve unit must be escrowed before cancellation"
+    );
+    let inventory_units = |world: &World| -> u64 {
+        world
+            .inventory
+            .stacks
+            .values()
+            .filter(|stack| stack.owner_id == actor && stack.sku == sku)
+            .map(|stack| stack.qty)
+            .sum()
+    };
+    assert_eq!(
+        inventory_units(&world),
+        0,
+        "all minted units start in iceberg escrow"
+    );
     let before = engine::invariants::check_world(
         &world,
         &engine::invariants::InvariantScope::explicit([sku.clone()]),
@@ -1110,6 +1154,10 @@ fn stale_automated_iceberg_ask_below_buyback_is_cancelled_on_tick() {
         !order.status.is_open(),
         "stale automated iceberg ask below Vault buyback must be cancelled on tick"
     );
+    assert!(
+        order.escrow.stack_lots.is_empty() && order.escrow.cash_cents == 0,
+        "cancelled tip must clear its escrow"
+    );
     assert_eq!(
         world
             .market
@@ -1117,6 +1165,26 @@ fn stale_automated_iceberg_ask_below_buyback_is_cancelled_on_tick() {
             .get(&iceberg_id)
             .map(|group| group.status),
         Some(engine::market::IcebergStatus::Cancelled)
+    );
+    let iceberg = &world.market.icebergs[&iceberg_id];
+    assert!(
+        iceberg.hidden_escrow.stack_lots.is_empty() && iceberg.hidden_escrow.cash_cents == 0,
+        "cancelled iceberg must clear hidden escrow"
+    );
+    assert_eq!(
+        inventory_units(&world),
+        2,
+        "cancellation must return both visible tip and hidden reserve units to seller inventory"
+    );
+    let bot = world.bots.bots.get(firm_id).expect("bot firm retained");
+    let financials = world.agent_financials(actor).expect("seller financials");
+    assert_eq!(
+        bot.last_net_worth_cents, financials.net_worth_cents,
+        "deferred cancellation sweep must refresh bot net-worth accounting"
+    );
+    assert_eq!(
+        bot.last_unrealized_pnl_cents, financials.unrealized_pnl_cents,
+        "deferred cancellation sweep must refresh bot unrealized PnL"
     );
     let after = engine::invariants::check_world(
         &world,

@@ -817,6 +817,49 @@ fn legacy_snapshot_without_ledger_hydrates_and_rebuilds_from_inventory() {
 }
 
 #[test]
+fn explicit_empty_supply_ledger_with_storage_mismatch_fails_closed() {
+    let (mut world, catalog) = common::market_world(T0);
+    let profile = world
+        .create_profile("Empty Ledger Alice", Difficulty::Standard, None, T0)
+        .expect("profile");
+    let stack_sku = catalog
+        .skus
+        .iter()
+        .find(|sku| {
+            world
+                .catalog
+                .sku(&sku.id)
+                .is_some_and(|meta| meta.stackable)
+        })
+        .expect("stackable sku")
+        .id
+        .clone();
+    world
+        .mint_stack(&profile.id, &stack_sku, 2, 200, "test", None, None)
+        .expect("mint stack");
+    let mut explicit_empty = world.to_snapshot_value().expect("snapshot");
+    explicit_empty["supply_ledger"] = serde_json::json!({});
+    let err = World::from_snapshot_value(explicit_empty)
+        .expect_err("explicit empty ledger must not silently reconcile non-empty storage");
+    assert!(matches!(err, WorldError::Snapshot(_)), "{err:?}");
+    assert!(
+        err.to_string().contains("supply ledger"),
+        "structured mismatch message: {err}"
+    );
+
+    // Omitting the key remains the legacy path and still repairs the ledger.
+    let mut legacy_missing = world.to_snapshot_value().expect("snapshot");
+    legacy_missing
+        .as_object_mut()
+        .expect("snapshot object")
+        .remove("supply_ledger");
+    let legacy = World::from_snapshot_value(legacy_missing).expect("legacy missing ledger decodes");
+    legacy
+        .validate_supply_ledger()
+        .expect("legacy omitted ledger still reconciles from inventory");
+}
+
+#[test]
 fn legacy_unseeded_snapshot_with_inventory_reconciles_after_seeding_mints() {
     let (mut world, catalog) = common::market_world(T0);
     let profile = world

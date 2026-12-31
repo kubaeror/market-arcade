@@ -941,7 +941,10 @@ impl World {
         score = mul_div_sat(score, calendar_multiplier, 10_000);
         // Scale attention boosts by remaining headroom (or current score for
         // negative pressure) so high base propensity/calibration cannot mask
-        // event/fundamental/promo boosts by saturating the additive term.
+        // event/fundamental/promo boosts by saturating the additive term. A
+        // pre-boost score already clamped at MAX_DEMAND_SCORE_BPS has zero
+        // remaining headroom and stays saturated at the destination ceiling;
+        // that edge is accepted because the final score is always 0..=MAX.
         let base_score = score.clamp(0, MAX_DEMAND_SCORE_BPS);
         let boost = attention_bonus.clamp(-MAX_DEMAND_SCORE_BPS, MAX_DEMAND_SCORE_BPS);
         let adjusted = if boost >= 0 {

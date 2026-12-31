@@ -275,7 +275,14 @@ impl AgentModelState {
         total.clamp(-max_dev, max_dev)
     }
 
-    /// Clamps learned parameters after hydration/profile changes.
+    /// Clamps learned parameters and enforces the byte budget after live
+    /// writes/hydration.
+    ///
+    /// This static/config-level clamp intentionally does not take
+    /// `current_tick` and does not clamp `last_decision_tick`; live decision
+    /// callers only write scheduler ticks <= the current tick, and
+    /// future-tick clamping is enforced by `normalize_caps` on hydration and
+    /// live tick pruning (which receive `current_tick`).
     pub(crate) fn clamp_bounds(&mut self, config: &SimulationAgentModelsConfig) {
         let max_dev = i64::try_from(config.max_belief_deviation_bps)
             .unwrap_or(2_500)

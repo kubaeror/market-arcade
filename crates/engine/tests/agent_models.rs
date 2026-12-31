@@ -1215,6 +1215,96 @@ fn live_tick_pruning_expires_signals_and_preserves_snapshot_roundtrip() {
 }
 
 #[test]
+fn live_tick_pruning_clears_archived_bot_signals_and_skips_when_disabled() {
+    // Archived/former rows persisted in the bot registry must still have
+    // stale signal memory pruned on live ticks (matching hydration).
+    let mut archived_world = world_with_agent_models_enabled(true);
+    let archived_id = archived_world
+        .bots
+        .bots
+        .values()
+        .find(|bot| bot.is_active())
+        .map(|bot| bot.id.clone())
+        .expect("bot");
+    let tick = u64::try_from(archived_world.world_time_ms / archived_world.rules.tick_ms.max(1))
+        .unwrap_or(0);
+    let sku = "archived_stale_signal_sku";
+    {
+        let bot = archived_world
+            .bots
+            .bots
+            .get_mut(&archived_id)
+            .expect("archived bot row");
+        bot.status = "former".to_string();
+        bot.model_state = AgentModelState {
+            signal_memory: vec![AgentSignalMemory {
+                sku: sku.to_string(),
+                delta_bps: 500,
+                observed_tick: tick,
+                kind: AgentSignalKind::Private,
+            }],
+            ..AgentModelState::default()
+        };
+    }
+    assert!(
+        !archived_world.bots.bots[&archived_id].is_active(),
+        "fixture row must be archived/inactive"
+    );
+    let config = archived_world.rules.simulation.agent_models.clone();
+    let decay_ticks = u64::from(config.signal_decay_ticks)
+        .min(u64::from(config.memory_horizon_ticks))
+        .max(1);
+    archived_world.advance_ticks(decay_ticks + 2);
+    let archived_state = archived_world
+        .agent_model_state(&archived_id)
+        .expect("archived state");
+    assert!(
+        archived_state.signal_memory.is_empty(),
+        "archived bot stale signals must be pruned on live ticks"
+    );
+
+    // Disabled config makes the live pruning pass a strict no-op: an already
+    // recorded state is left untouched even past the decay horizon.
+    let mut disabled_world = world_with_agent_models_enabled(true);
+    let firm_id = disabled_world
+        .bots
+        .bots
+        .values()
+        .find(|bot| bot.is_active())
+        .map(|bot| bot.id.clone())
+        .expect("bot");
+    let tick = u64::try_from(disabled_world.world_time_ms / disabled_world.rules.tick_ms.max(1))
+        .unwrap_or(0);
+    assert!(disabled_world.record_agent_signal(
+        &firm_id,
+        "disabled_tick_signal_sku",
+        500,
+        AgentSignalKind::News,
+        tick
+    ));
+    let state_before = disabled_world
+        .agent_model_state(&firm_id)
+        .expect("state before disabled ticks")
+        .clone();
+    disabled_world
+        .rules
+        .make_mut()
+        .simulation
+        .agent_models
+        .enabled = false;
+    let config = disabled_world.rules.simulation.agent_models.clone();
+    let decay_ticks = u64::from(config.signal_decay_ticks)
+        .min(u64::from(config.memory_horizon_ticks))
+        .max(1);
+    disabled_world.advance_ticks(decay_ticks + 2);
+    assert_eq!(
+        disabled_world.agent_model_state(&firm_id),
+        Some(&state_before),
+        "disabled-config ticks must leave existing model state untouched"
+    );
+}
+
+#[test]
 fn decision_tick_enforces_model_byte_budget_and_snapshot_roundtrip() {
     let (mut world, firm_id, _, _) =
         isolated_market_maker_world(true, ["value_hunter", "patient_entry", "risk_averse"]);

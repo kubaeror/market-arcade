@@ -1175,11 +1175,63 @@ fn house_recap_counts_escrowed_prediction_bankroll_as_effective_reserve() {
         .saturating_sub(drain);
     assert_eq!(world.update_vault_house_tick(T0 + TICK * 2 + 1), 0);
 
+    // Closed markets still contribute their escrowed bankroll as effective
+    // reserve until settlement.
+    let (mut closed_world, _alice) = setup();
+    closed_world.ensure_prediction_markets(T0);
+    for market in closed_world.predictions.markets.values_mut() {
+        market.status = PredictionMarketStatus::Closed;
+    }
+    let closed_minted_before = closed_world.economy.minted_house_capital_cents;
+    let closed_inflows_before = closed_world.vault.house.treasury.external_inflows_cents;
+    assert_eq!(
+        closed_world.update_vault_house_tick(T0 + TICK),
+        0,
+        "closed markets must keep counting escrowed bankroll"
+    );
+    assert_eq!(
+        closed_world.economy.minted_house_capital_cents,
+        closed_minted_before
+    );
+    assert_eq!(
+        closed_world.vault.house.treasury.external_inflows_cents,
+        closed_inflows_before
+    );
+
     // Resolved markets no longer contribute bankroll to the effective reserve.
     let (mut resolved_world, _alice) = setup();
     resolved_world.ensure_prediction_markets(T0);
     for market in resolved_world.predictions.markets.values_mut() {
         market.status = PredictionMarketStatus::Resolved;
+    }
+    // Zero/negative bankroll markets must not double-count or reduce the
+    // effective reserve (bankroll contribution clamps at zero).
+    let template = resolved_world
+        .predictions
+        .markets
+        .values()
+        .next()
+        .cloned()
+        .expect("market template");
+    for (index, (id, bankroll)) in [
+        ("pred_zero_bankroll", 0_i64),
+        ("pred_negative_bankroll", -250),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let mut extra = template.clone();
+        extra.id = id.to_string();
+        extra.serial = template
+            .serial
+            .saturating_add(u64::try_from(index + 1).unwrap_or(1));
+        extra.status = PredictionMarketStatus::Closed;
+        extra.house_bankroll_cents = bankroll;
+        extra.positions.clear();
+        resolved_world
+            .predictions
+            .markets
+            .insert(id.to_string(), extra);
     }
     let liquid_shortfall = resolved_world
         .vault
