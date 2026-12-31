@@ -785,8 +785,14 @@ fn legacy_snapshot_without_ledger_hydrates_and_rebuilds_from_inventory() {
         .expect("snapshot object")
         .remove("supply_ledger");
     let mut legacy = World::from_snapshot_value(legacy_value).expect("legacy snapshot decodes");
-    assert!(legacy.supply_ledger.is_empty());
-    assert!(legacy.validate_supply_ledger().is_err());
+    legacy
+        .validate_supply_ledger()
+        .expect("legacy snapshot ledger rebuilt from inventory");
+    let pre_hydrate_record = legacy
+        .supply_ledger
+        .unique_instance(&instance_id)
+        .expect("reconstructed unique registry before hydration");
+    assert_eq!(pre_hydrate_record.sku, unique_sku);
 
     let (catalog_data, content) = common::load_catalog_and_content(&common::curated_data_dir());
     let _ = catalog_data;
@@ -850,7 +856,10 @@ fn legacy_unseeded_snapshot_with_inventory_reconciles_after_seeding_mints() {
     legacy_value["vault"]["seeded"] = serde_json::Value::Bool(false);
     legacy_value["venue_accounts"]["secondary_seeded"] = serde_json::Value::Bool(false);
     let mut legacy = World::from_snapshot_value(legacy_value).expect("legacy decodes");
-    assert!(legacy.supply_ledger.is_empty());
+    legacy
+        .validate_supply_ledger()
+        .expect("legacy ledger rebuilt from inventory before seeding");
+    assert!(!legacy.supply_ledger.is_empty());
     let (_, content) = common::load_catalog_and_content(&common::curated_data_dir());
     legacy
         .hydrate_loaded_snapshot(&catalog, &content)
@@ -899,26 +908,27 @@ fn persisted_mismatched_ledger_hydration_fails_closed_and_explicit_reconcile_rep
     assert!(world.validate_supply_ledger().is_err());
     let persisted_ledger = world.supply_ledger.clone();
     let value = world.to_snapshot_value().expect("snapshot");
-    let mut loaded = World::from_snapshot_value(value.clone()).expect("decode snapshot");
-    assert_eq!(loaded.supply_ledger, persisted_ledger);
-    let (_, content) = common::load_catalog_and_content(&common::curated_data_dir());
-    let err = loaded
-        .hydrate_loaded_snapshot(&catalog, &content)
-        .expect_err("persisted mismatched ledger fails closed on hydration");
+    let err = World::from_snapshot_value(value)
+        .expect_err("persisted mismatched ledger fails closed at decode");
     assert!(matches!(err, WorldError::Snapshot(_)), "{err:?}");
     assert!(
         err.to_string().contains("supply ledger"),
         "structured mismatch message: {err}"
     );
-    let mut repairable = World::from_snapshot_value(value).expect("decode snapshot for repair");
-    let report = repairable
+    assert_eq!(world.supply_ledger, persisted_ledger);
+    let report = world
         .reconcile_supply_ledger_from_world()
         .expect("explicit reconcile repairs mismatch");
     assert!(report.changed);
     assert!(report.burned_delta_units >= 5);
-    repairable
+    world
         .validate_supply_ledger()
         .expect("explicit reconciliation matches storage");
+    let repaired = world.to_snapshot_value().expect("repaired snapshot");
+    let loaded = World::from_snapshot_value(repaired).expect("repaired snapshot decodes");
+    loaded
+        .validate_supply_ledger()
+        .expect("repaired snapshot matches storage");
 }
 
 #[test]

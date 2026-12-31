@@ -538,6 +538,13 @@ impl World {
         world.rebuild_market_book_index();
         world.validate_invariants()?;
         world.validate_hydrated_money_conservation()?;
+        if world.supply_ledger.is_empty() {
+            // Legacy snapshots may omit the sparse ledger entirely; rebuild its
+            // baseline from persisted storage so every accepted world is
+            // ledger-consistent before final validation or later hydration.
+            world.reconcile_supply_ledger_from_world()?;
+        }
+        world.validate_supply_ledger()?;
         Ok(world)
     }
 

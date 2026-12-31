@@ -533,6 +533,19 @@ fn mutated_config_and_state_inputs_never_panic_or_break_hydration() {
 }
 
 #[test]
+fn hydrated_snapshot_with_storage_ledger_mismatch_is_rejected() {
+    let (world, _profile, _sku) = fuzz_world(733);
+    let mut broken = world.to_snapshot_value().expect("snapshot");
+    broken["inventory"]["stacks"] = json!({});
+    let err = World::from_snapshot_value(broken)
+        .expect_err("inconsistent supply ledger/storage must be rejected");
+    assert!(
+        err.to_string().contains("supply ledger"),
+        "unexpected rejection: {err}"
+    );
+}
+
+#[test]
 fn legacy_untracked_house_reserve_exemption_is_explicit_and_current_residual_rejected() {
     let fixtures =
         std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/snapshots");
