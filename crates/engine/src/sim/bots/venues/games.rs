@@ -412,7 +412,7 @@ impl World {
         firm: &BotFirm,
         tick: u64,
         hot: &[String],
-    ) -> Option<(String, i64, i64)> {
+    ) -> Option<(String, i64, i64, i64)> {
         let candidates = self.bot_unboxer_container_candidates(firm, hot, tick);
         let sku = candidates.first()?.clone();
         let preview = self
@@ -425,24 +425,42 @@ impl World {
                 },
             )
             .ok()?;
-        let container_cost = self.bot_container_cost_cents(&sku);
-        let key_cost = self
-            .catalog
-            .container_by_sku(&sku)
-            .and_then(|container| container.key_sku.clone())
-            .map_or(0, |key| self.bot_container_cost_cents(&key));
+        let container = self.catalog.container_by_sku(&sku);
+        let key_sku = container.and_then(|meta| meta.key_sku.clone());
+        let requires_key = container.is_some_and(|meta| meta.requires_key);
+        let need_container = preview.container_qty == 0;
+        let need_key = requires_key && preview.key_qty == 0;
+        // Owned/free pieces carry no replacement cost; only missing pieces
+        // bought from Vault count toward EV and estimated ticket spend.
+        let container_cost = if need_container {
+            self.bot_container_cost_cents(&sku)
+        } else {
+            0
+        };
+        let key_cost = if need_key {
+            key_sku
+                .as_deref()
+                .map_or(0, |key| self.bot_container_cost_cents(key))
+        } else {
+            0
+        };
         let replacement = container_cost.saturating_add(key_cost).max(1);
         let ev_ratio = mul_div_sat(preview.ev_per_open_cents.max(0), 10_000, replacement);
+        let buy_container_qty = if need_container { 2 } else { 0 };
+        let buy_key_qty = if need_key {
+            buy_container_qty.max(1)
+        } else {
+            0
+        };
+        let estimated_spend = container_cost
+            .saturating_mul(buy_container_qty)
+            .saturating_add(key_cost.saturating_mul(buy_key_qty));
         let mut skus = vec![sku.clone()];
-        if let Some(key) = self
-            .catalog
-            .container_by_sku(&sku)
-            .and_then(|container| container.key_sku.clone())
-        {
+        if let Some(key) = key_sku {
             skus.push(key);
         }
         let bonus = self.demand_attention_bonus(firm, &skus);
-        Some((sku, ev_ratio, bonus))
+        Some((sku, ev_ratio, bonus, estimated_spend))
     }
 
     fn demand_tradeup_preview(&self, firm: &BotFirm) -> Option<(TradeUpRequest, i64, i64)> {
@@ -745,7 +763,7 @@ impl World {
                 }
             }
             GameDemandAction::ContainerOpen => {
-                if let Some((_sku, rtp, attention)) =
+                if let Some((_sku, rtp, attention, _estimated)) =
                     self.demand_container_score_inputs(firm, tick, hot)
                 {
                     (rtp, attention)
@@ -1089,7 +1107,7 @@ impl World {
         let inputs = self.demand_container_score_inputs(firm, tick, hot);
         let (ev_ratio, attention_bonus) = inputs
             .as_ref()
-            .map_or((0, 0), |(_, ratio, bonus)| (*ratio, *bonus));
+            .map_or((0, 0), |(_, ratio, bonus, _)| (*ratio, *bonus));
         let score = self.game_demand_score_with_inputs(
             firm,
             GameDemandAction::ContainerOpen,
@@ -1101,17 +1119,7 @@ impl World {
             self.record_gated_skip();
             return;
         }
-        let estimated = inputs.map_or(0, |(sku, _, _)| {
-            let container_cost = self.bot_container_cost_cents(&sku);
-            let key_cost = self
-                .catalog
-                .container_by_sku(&sku)
-                .and_then(|container| container.key_sku.clone())
-                .map_or(0, |key| self.bot_container_cost_cents(&key));
-            container_cost
-                .saturating_mul(2)
-                .saturating_add(key_cost.saturating_mul(2))
-        });
+        let estimated = inputs.map_or(0, |(_, _, _, estimated)| estimated);
         let Some(ticket) = self.demand_ticket(
             firm,
             GameDemandAction::ContainerOpen,
