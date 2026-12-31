@@ -232,10 +232,9 @@ that every action SHA appears below.
 | --- | --- | --- | --- | --- | --- |
 | `actions/checkout` | CI (all jobs), Images (PR builds, publish), Nightly | `@v4` | `@v7` | `3d3c42e5aac5ba805825da76410c181273ba90b1` | release `v7.0.1`; sparse checkout in light jobs, `persist-credentials: false` except Nightly |
 | `actions/setup-node` | CI (`changes`, `meta`, `docs`, `web`, `e2e`, `ops-scripts`, `audit-web`), Images (`changes`), Nightly (`fuzz-analytics`) | `@v4` | `@v7` | `8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce` | release `v7.2.0`; Node 26; npm cache in web/e2e via `web/package-lock.json` |
-| `actions/upload-artifact` | CI (`web-coverage`, E2E failure report, replay matrix), Nightly (logs) | `@v4` | `@v7` | `cf430e030ddbb5b0abf93d22962f4752f3646cd9` | release `v7.0.2` |
-| `actions/download-artifact` | CI (`replay-compare`) | — | `@v8` | `9000827ccba6bdab643e8b6fd33ac0654aef8333` | release `v8.0.2`; downloads cross-platform replay fingerprint artifacts |
-| `Swatinem/rust-cache` | CI (docs guards, `rust-lint`, `rust-tests`, `rust-engine`, `rust-data`, `postgres`, `replay-matrix`, `e2e`), Nightly | `@v2` | `@v2` | `d1527c8f67ef9af357290475d4af4b0fab8f12e0` | release `v2.9.3` |
-| `dtolnay/rust-toolchain` | CI (docs guards, `rust-lint`, `rust-tests`, `rust-engine`, `rust-data`, `postgres`, `replay-matrix`, `e2e`, `audit-rust`), Nightly | `@stable` | `stable` branch commit | `e3de266d830a87de7ef0d2a8fd0427848d6e58f1` | toolchain input pinned to `1.98.1` (matches `rust-version = "1.98"`) |
+| `actions/upload-artifact` | CI (`web-coverage`, E2E failure report), Nightly (logs) | `@v4` | `@v7` | `cf430e030ddbb5b0abf93d22962f4752f3646cd9` | release `v7.0.2` |
+| `Swatinem/rust-cache` | CI (docs guards, `rust-lint`, `rust-tests`, `rust-engine`, `rust-data`, `postgres`, `replay`, `e2e`), Nightly | `@v2` | `@v2` | `d1527c8f67ef9af357290475d4af4b0fab8f12e0` | release `v2.9.3` |
+| `dtolnay/rust-toolchain` | CI (docs guards, `rust-lint`, `rust-tests`, `rust-engine`, `rust-data`, `postgres`, `replay`, `e2e`, `audit-rust`), Nightly | `@stable` | `stable` branch commit | `e3de266d830a87de7ef0d2a8fd0427848d6e58f1` | toolchain input pinned to `1.98.1` (matches `rust-version = "1.98"`) |
 | `taiki-e/install-action` | CI (`audit-rust`) | — | `@v2` | `cb21635faa06ceaf680d847699fdb2eecaf38b39` | release `v2.91.6`; installs `cargo-audit` only (does **not** support actionlint) |
 | `docker/setup-buildx-action` | Images (PR builds, publish) | — | `@v4` | `f87e5991a6d7451dcb8d9637bfbc97413f497069` | release `v4.4.1` |
 | `docker/login-action` | Images (`publish` only; never PR) | — | `@v4` | `8aa5831fb8d48d8f76594c7ddde61ae58019f550` | release `v4.8.0` |
@@ -340,9 +339,8 @@ rather than `latest` for rollback clarity.
   `pull_request_target`), `check-docs-links.mjs`, `check-doc-targets.mjs`,
   pinned `actionlint v1.7.12` (release + SHA-256 above) and PyYAML parsing of
   `ci.yml`, `images.yml`, `nightly.yml` and `.github/dependabot.yml`. Light
-  jobs (`changes`, `meta`, `docs`, `web`, `audit-web`, `replay-compare`,
-  image PR builds) use sparse checkouts (`replay-compare` sparse `scripts`);
-  code/Postgres/E2E/ops/compose jobs use full checkouts with
+  jobs (`changes`, `meta`, `docs`, `web`, `audit-web`, image PR builds) use
+  sparse checkouts; code/Postgres/E2E/ops/compose jobs use full checkouts with
   `persist-credentials: false`. No repository secrets are used in PR jobs and
   `pull_request_target` is forbidden.
 - **PostgreSQL integration job (`postgres` in `ci.yml`, when `postgres` is
