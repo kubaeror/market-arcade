@@ -470,8 +470,21 @@ fn error_codes_match_engine_docs_and_server_mapping() {
         "invalid_request must be the documented 400 validation / 422 extractor split"
     );
 
-    let engine_source =
-        fs::read_to_string(root.join("crates/engine/src/error.rs")).expect("engine error.rs");
+    let engine_error_dir = root.join("crates/engine/src/error");
+    let mut engine_error_files = Vec::new();
+    collect_rs_files(&engine_error_dir, &mut engine_error_files);
+    assert!(
+        !engine_error_files.is_empty(),
+        "engine error directory {} yielded no Rust files",
+        engine_error_dir.display()
+    );
+    let mut engine_source = String::new();
+    for file in &engine_error_files {
+        let source =
+            fs::read_to_string(file).unwrap_or_else(|err| panic!("read {}: {err}", file.display()));
+        engine_source.push_str(&source);
+        engine_source.push('\n');
+    }
     let engine = parse_engine_codes(&engine_source);
     assert!(
         engine.world_direct.len() + engine.world_special.len() >= 120,
