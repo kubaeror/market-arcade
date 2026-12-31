@@ -1,9 +1,12 @@
 //! Cross-crate content schema compatibility and parity test (audit M-4, B8-1).
 //!
-//! The importer owns the authoring/validation model while `domain`/`engine`
-//! own the runtime subset. This test keeps the original envelope/version,
-//! anchor, count and engine hydration checks, and adds recursive
-//! field-by-field parity guards on the committed data pack:
+//! The config schema is canonical in `domain::content::config` (authoring
+//! `Config` payload plus runtime `GameConfig` view sharing all section types);
+//! the importer re-exports those types and owns authoring policy. Other
+//! documents still have importer authoring models and domain runtime subsets
+//! guarded by the parity checks below. This test keeps the original
+//! envelope/version, anchor, count and engine hydration checks, and adds
+//! recursive field-by-field parity guards on the committed data pack:
 //!
 //! - importer↔domain config payloads match recursively after only documented
 //!   normalization (envelope keys, authoring-only `comments`/`units`, and the
@@ -11,7 +14,10 @@
 //! - all seven importer authoring envelopes serialize exactly to the committed
 //!   raw documents;
 //! - domain typed views match the committed raw/importer sections as typed
-//!   subsets with narrow, documented allowlists.
+//!   subsets with narrow, documented allowlists;
+//! - golden runtime fingerprint/length guards pin the runtime `GameConfig`
+//!   serialization contract, and type-identity checks pin importer aliases to
+//!   the canonical domain section types.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -1037,4 +1043,61 @@ fn domain_typed_views_match_committed_raw_subsets() {
         &raw_config,
         &runtime_bundle.config,
     );
+}
+
+#[test]
+fn committed_data_pins_golden_runtime_fingerprints() {
+    let dir = data_dir();
+    let catalog = load_catalog(&dir).expect("load committed catalog");
+    let runtime_bundle = domain::content::parse_content(&content_documents(&dir.join("content")))
+        .expect("runtime content parses");
+    let metadata =
+        engine::world::snapshot_metadata_for(&catalog, &runtime_bundle, &runtime_bundle.config)
+            .expect("runtime snapshot metadata computes");
+    assert_eq!(metadata.config_fingerprint, "a0f5789817f2f565");
+    assert_eq!(metadata.content_fingerprint, "886d6224c6010b98");
+    let game_config_json =
+        serde_json::to_vec(&runtime_bundle.config).expect("GameConfig serializes to JSON");
+    assert_eq!(game_config_json.len(), 17_651);
+}
+
+#[test]
+fn importer_config_aliases_resolve_to_canonical_domain_types() {
+    let dir = data_dir();
+    let importer_bundle = importer_bundle(&dir);
+    let config: &domain::content::config::Config = &importer_bundle.config.payload;
+    let _: &domain::content::config::Units = &config.units;
+    let _: &domain::content::config::ClockConfig = &config.clock;
+    let _: &domain::content::config::SessionConfig = &config.session;
+    let _: &domain::content::config::LocksConfig = &config.locks;
+    let _: &domain::content::config::MarketConfig = &config.market;
+    let _: &domain::content::config::VaultConfig = &config.vault;
+    let _: &domain::content::config::PromoConfig = &config.promos;
+    let _: &domain::content::config::BoomsConfig = &config.booms;
+    let _: &domain::content::config::QuietDeskConfig = &config.quiet_desk;
+    let _: &domain::content::config::LotHouseConfig = &config.lot_house;
+    let _: &domain::content::config::ArmoryConfig = &config.armory;
+    let _: &domain::content::config::CreditConfig = &config.credit;
+    let _: &domain::content::config::PredictionsConfig = &config.predictions;
+    let _: &domain::content::config::LeaguesConfig = &config.leagues;
+    let _: &domain::content::config::ProvenanceConfig = &config.provenance;
+    let _: &domain::content::config::LockerRules = &config.lockers;
+    let _: &domain::content::config::BotsConfig = &config.bots;
+    let _: &domain::content::config::VenueFeesConfig = &config.fees;
+    let _: &domain::content::config::RiskCapsConfig = &config.risk_caps;
+    let _: &domain::content::config::ValuationConfig = &config.valuation;
+    let _: &domain::content::config::MarketMakerConfig = &config.market_maker;
+    let _: &domain::content::config::CraftingConfig = &config.crafting;
+    let _: &domain::content::config::SimulationConfig = &config.simulation;
+
+    // Representative legacy importer alias names must be the same types, not
+    // parallel copies.
+    let clock: &domain::content::config::ClockConfig = &config.clock;
+    let _: &importer::content::config::Clock = clock;
+    let market: &domain::content::config::MarketConfig = &config.market;
+    let _: &importer::content::config::MarketRules = market;
+    let credit: &domain::content::config::CreditConfig = &config.credit;
+    let _: &importer::content::config::CreditRules = credit;
+    let lockers: &domain::content::config::LockerRules = &config.lockers;
+    let _: &importer::content::config::LockerRules = lockers;
 }

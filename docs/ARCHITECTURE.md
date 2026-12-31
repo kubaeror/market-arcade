@@ -48,7 +48,7 @@ snapshot APIs through the compatibility `server/src/snapshot.rs` shim over
 
 | Crate | Responsibility | Key modules |
 | --- | --- | --- |
-| `crates/domain` | Zero-I/O vocabulary and parsing: `Money` (i64 cents), `Bps`/`Micro` checked integer math, seeded `RngState`/`StreamRng`, enums (`Difficulty`, `Wallet`, `Venue`, `ContactId`, lock/objective/venue kinds), catalog/content/pricebook/games JSON schemas and validators, structured `DomainError`. No filesystem or network access. | `money.rs`, `rng.rs`, `catalog.rs`, `pricebook/`, `games/`, `config.rs`, `content/` (config, contacts, quests, events, office, firms schema), `enums/`, `error.rs` |
+| `crates/domain` | Zero-I/O vocabulary and parsing: `Money` (i64 cents), `Bps`/`Micro` checked integer math, seeded `RngState`/`StreamRng`, enums (`Difficulty`, `Wallet`, `Venue`, `ContactId`, lock/objective/venue kinds), catalog/content/pricebook/games JSON schemas and validators, structured `DomainError`. `content::config` is the canonical config schema: authoring `Config` payload plus runtime `GameConfig` view over shared section types (nested `deny_unknown_fields` with documented legacy serde defaults; authoring payload always serializes `credit.insurance`, runtime omits default insurance). No filesystem or network access. | `money.rs`, `rng.rs`, `catalog.rs`, `pricebook/`, `games/`, `config.rs`, `content/` (canonical config model, contacts, quests, events, office, firms schema), `enums/`, `error.rs` |
 | `crates/engine` | Pure deterministic game systems over one serializable `World`. All economic rules, matching, valuation, progression, bots and world events live here; every mutation is a public engine operation returning typed results/errors. | `world/` (`init.rs` world rules + initialization, `profiles.rs`, `session.rs`, `codes.rs`, `mod.rs`), `market/` (book/orders/ladder/iceberg/basket/matching/settlement/valuation hooks, candles, tape), `vault/` (pricing, intake, meta, promos, house, checkout, buyback, seed), `inventory/` (instances/stacks/escrow/locks/lockers/moves/rules/watchlist), `items/` (containers, trade-up, stickers, provenance/certification), `exchange/` (offers/OTC/partners/trade inventory query/shop trade, rich seed/backfill), `wanted/`, `quiet/` (books/indications/deals/leak/tick), `lots/` (bundle/auction/liquidation settlement), `contacts.rs`, `progression/` (contacts/trust/perks, campaign/paths, quests evaluators/rewards, achievements, Armory, events), `world_events/` (director/calendar/macro, news/Gazette/wires/rumors, rivals/challenges, analyst, leagues), `predictions/` (CPMM/tick/resolve/trade), `credit/` (Lombard/accrual/margin/liquidation), `office/`, `games/` (catalog, state, cases, upgrader, battles, results, progression, leaderboards, alerts, prizes, read_models, validation, value), `sim.rs` + `sim/` (bots, regimes/whale/float, catch-up, offline report, watchlist), `mib.rs`, `tape.rs`, `valuation*.rs`, `venues*.rs`, `catalog_index/`, `subsystems.rs`, `profile.rs`, `ledger.rs`, `codes.rs`, `error.rs` |
 | `crates/persistence` | Versioned compact snapshot/journal store and SQLx migrations: `WorldStore` trait (`load`, optimistic `save`, atomic unconditional `replace` for operator reset, `clear`, `seed`, `acquire_writer_guard`, plus the durable delta journal extension `supports_journal`/`append_delta`/`load_journal`/`journal_len`) with `PgWorldStore` and explicit `MemoryWorldStore`; single row `world_state(id=1, revision, saved_at, state BYTEA)` storing the deterministic compressed snapshot envelope and `world_journal(revision, base_revision, saved_at, state BYTEA)` storing `V730DLTA` delta envelopes; `codec.rs`/`delta.rs` keep opaque envelope rows/metadata and structural validation (format/codec/checksum/lengths/revision/positive schema, no engine schema range), and journal replay uses raw `Value` deltas + `snapshot-codec` apply; generic `V730SNAP`/`V730DLTA` framing, canonical JSON and raw patches live in `snapshot-codec`; `PgWriterLock` / `WriterGuard` enforce one PostgreSQL writer via a fixed database-scoped session advisory lock on a dedicated pooled connection held for the process lifetime (health probe/keepalive, release/close-on-drop). `Database` is the opaque connection/migration facade (no `pub use sqlx`). No `engine`/`domain` dependency in any Cargo section. Store implementations do not decide boot fallback; fail-closed startup lives in `crates/server/src/bootstrap.rs`. | `codec.rs`, `delta.rs`, `database.rs`, `db.rs`, `postgres.rs`, `store.rs`, `writer_lock.rs`, `migrations/`, `error.rs` |
 | `crates/runtime` | Transport-neutral runtime core extracted from the server: world/runtime state, opaque persistence facade and snapshot persistence bookkeeping, mutations/idempotency, events, hardening limiters, observability counters, clock/ticker/idle/catch-up/keepalive workers, SSE replay hub and off-lock snapshot preparation/fingerprinting/delta/statistics. `runtime::snapshot` owns the `World`/`WorldDelta` bridge over engine snapshot codecs plus engine-bounded schema-range validation (`inspect_*`/`encode_*`/`decode_snapshot_value`/`stored_world_from_value`). No Axum/HTTP errors/DTOs/sessions/views/server modules and no `sqlx`/`tower-http` dependencies; `test-helpers` feature unlocks test-only database seams. Snapshot APIs are re-exported by the compatibility server shim. | `lib.rs`, `state.rs`, `types.rs`, `persist.rs`, `mutations.rs`, `events.rs`, `error.rs`, `read_models.rs`, `clock/` (ticker/idle/catchup/keepalive), `hardening/`, `observability/`, `perf.rs`, `sse.rs`, `trace_util.rs`, `snapshot/` (`bridge.rs`, `delta.rs`, `fingerprint.rs`, `prepare.rs`, `stats.rs`, tests) |
@@ -752,19 +752,32 @@ synthetic baseline only for genuinely unmaterialized SKUs.
   runtime image is created; CI already runs the validators and deterministic
   `gen-content`/games generation checks.
 - Cross-crate schema compatibility:
+  the config schema is canonical in `domain::content::config`: authoring
+  `Config`/`Units` (exact committed authoring order, `deny_unknown_fields`,
+  required top-level sections, always serializing `credit.insurance`) and
+  runtime `GameConfig` (frozen field order/serde attrs for snapshot
+  fingerprints, no `units`/`comments`, unknown top-level sections ignored)
+  compose the same shared section structs. Shared section structs reject
+  unknown nested fields but keep documented serde defaults for legacy/partial
+  documents; the importer re-exports the canonical types (old names as aliases)
+  and retains authoring policy validation including `units`/`comments`.
   `crates/importer/tests/runtime_schema_completeness.rs` loads the committed
   pack through importer and runtime models and checks envelope/version
   alignment, key config anchors, counts and engine hydration parser outputs,
-  plus recursive field-by-field parity: importer↔domain config payloads (only
+  recursive field-by-field parity (importer↔domain config payloads with only
   documented envelope/authoring-only key and default `credit.insurance`
-  omission normalization), all seven importer authoring payloads vs committed
-  raw documents, and domain typed views vs raw subsets.
+  omission normalization, all seven importer authoring payloads vs committed
+  raw documents, and domain typed views vs raw subsets), golden runtime
+  `config_fingerprint`/`content_fingerprint` + `GameConfig` serialization length
+  pins, and importer→domain type identity.
   `crates/importer/tests/config_validator_parity.rs` differentially checks the
   importer and domain config validators on a mutation matrix (shared hard
   invariants, documented authoring-only divergences, safety property), and
   `crates/importer/tests/content_docs_drift.rs` guards `docs/CONTENT.md`
-  against committed config sections and vocabulary constants. The server
-  startup path intentionally avoids an `importer` dependency
+  against committed config sections and vocabulary constants. Contacts,
+  quests, events, firms, office and agent-identity schemas remain behind the
+  B8-1 parity guards and are incremental unification follow-up only.
+  The server startup path intentionally avoids an `importer` dependency
   (`domain::content::parse_content` → `GameConfig::validate` +
   `engine::world::validate_runtime_data`); full authoring validation remains
   in CI/build. `crates/domain/tests/data_files.rs` covers runtime

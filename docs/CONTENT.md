@@ -44,12 +44,43 @@ envelope/anchor/count/hydration assertions plus recursive field-by-field
 parity (importer↔domain config payloads after only documented
 envelope/authoring/default-insurance normalization, all seven importer
 authoring payloads vs committed raw documents, and domain typed views vs raw
-subsets); `crates/importer/tests/config_validator_parity.rs` differentially
+subsets), pins the golden runtime `config_fingerprint`/`content_fingerprint`
+and `GameConfig` serialization length, and verifies importer type aliases
+resolve to the canonical domain config types;
+`crates/importer/tests/config_validator_parity.rs` differentially
 checks the importer and domain config validators (shared hard invariants,
 documented authoring-only divergences, safety property); and
 `crates/importer/tests/content_docs_drift.rs` keeps this document in sync with
 committed config sections and vocabulary constants. See
 `docs/ARCHITECTURE.md` ("Runtime data validation").
+
+### Canonical config schema
+
+`domain::content::config` is the single canonical config schema with two views
+over the same shared section types:
+
+- authoring `Config` (payload without the shared envelope; exact committed
+  field order, `#[serde(deny_unknown_fields)]`, every top-level field required)
+  plus `Units`; the importer's `content::config` re-exports it and its old type
+  names as aliases, and keeps only authoring policy (generator literals and
+  validation, including the `units`/`comments` contract);
+- runtime `GameConfig` (snapshot/config-fingerprint contract; no
+  `units`/`comments`, unknown future top-level sections ignored).
+
+Canonical shared section structs reject unknown fields
+(`#[serde(deny_unknown_fields)]`) while keeping their documented serde defaults
+for legacy/partial runtime documents: authoring `Config` requires every
+top-level section, but missing nested fields now fall back to those defaults
+(previously the importer rejected missing nested fields); the importer still
+enforces all authoring semantic anchors, ranges and cross-section checks.
+`credit.insurance` is always emitted by authoring `Config` (matching committed
+`config.json` and byte-identical `gen-content`) while runtime `CreditConfig`
+omits default insurance from snapshots/fingerprints.
+
+Other content documents (`contacts.json`, `quests.json`, `events.json`,
+`office.json`, `firms.json`, `agent_identities.json`) still use importer
+authoring models vs domain typed views behind the parity guards above; their
+schema unification is incremental follow-up only while those guards stay green.
 
 ## Units and conventions
 
