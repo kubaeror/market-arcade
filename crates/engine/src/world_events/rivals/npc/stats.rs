@@ -1,19 +1,10 @@
-//! NPC-vs-NPC competition and rivalry model (T53).
-//!
-//! Derived strictly from real public activity: recent Global Tape fills and
-//! open/derived quotes attributed to active agent accounts. Stats are bounded,
-//! persisted for T31/T32/T56/T60, archived when a firm retires/bankrupts, and
-//! drive bounded reputation, order-flow (spread) and partner-priority effects.
-
-use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 
-use super::super::news::ArticleDraft;
-use super::super::state::{
-    GazetteNpcRivalRow, MAX_NPC_RIVALRY_DAILY_GUARDS, MAX_NPC_RIVALRY_FIRMS_PER_SKU,
-    MAX_NPC_RIVALRY_HISTORY, MAX_NPC_RIVALRY_PAIR_SKUS, MAX_NPC_RIVALRY_QUOTE_SKUS,
-    MAX_NPC_RIVALRY_RECORDS, MAX_NPC_RIVALRY_SKUS, NpcRivalryDailyGuard, NpcRivalryRecord,
-    NpcRivalrySnapshot, NpcRivalryStats, NpcRivalryView,
+use super::super::super::news::ArticleDraft;
+use super::super::super::state::{
+    MAX_NPC_RIVALRY_DAILY_GUARDS, MAX_NPC_RIVALRY_FIRMS_PER_SKU, MAX_NPC_RIVALRY_HISTORY,
+    MAX_NPC_RIVALRY_PAIR_SKUS, MAX_NPC_RIVALRY_QUOTE_SKUS, MAX_NPC_RIVALRY_RECORDS,
+    MAX_NPC_RIVALRY_SKUS, NpcRivalryDailyGuard, NpcRivalryRecord, NpcRivalrySnapshot,
 };
 use crate::progression::time::day_index;
 use crate::util::{FastHashMap, FastHashSet};
@@ -22,14 +13,14 @@ use crate::world::World;
 const MAX_RIVALRY_SCAN_TAPE: usize = 2_000;
 const MAX_RIVALRY_SCAN_ORDERS: usize = 500;
 const MAX_RIVALRY_STORIES_PER_REFRESH: usize = 3;
-const MAX_NPC_PARTNER_PEERS: usize = 6;
+pub(super) const MAX_NPC_PARTNER_PEERS: usize = 6;
 /// Minimum competition score before a pair drives reputation, stories or
 /// spread-tightening effects (low-score quote-only pairs still persist as
 /// rivalry stats/pairs but do not perturb market flows).
 const NPC_RIVALRY_EFFECT_MIN_SCORE: i64 = 120;
 /// Minimum competition score before a pair prioritizes a rival partner in
 /// exchange peer selection (intense rivalry threshold; bounded 0..=500 bonus).
-const NPC_RIVALRY_PARTNER_MIN_SCORE: i64 = 2_000;
+pub(super) const NPC_RIVALRY_PARTNER_MIN_SCORE: i64 = 2_000;
 
 #[derive(Default, Clone)]
 struct FirmActivity {
@@ -150,7 +141,9 @@ fn cache_remove_contribution_firm(
     }
 }
 
-fn trim_npc_rivalry_daily_guards(daily_guards: &mut BTreeMap<String, NpcRivalryDailyGuard>) {
+pub(super) fn trim_npc_rivalry_daily_guards(
+    daily_guards: &mut BTreeMap<String, NpcRivalryDailyGuard>,
+) {
     if daily_guards.len() <= MAX_NPC_RIVALRY_DAILY_GUARDS {
         return;
     }
@@ -274,7 +267,7 @@ fn compare_pair_keys(
     }
 }
 
-fn assign_ranked_skus(target: &mut Vec<String>, indices: &[u8], pair_skus: &[String]) {
+pub(super) fn assign_ranked_skus(target: &mut Vec<String>, indices: &[u8], pair_skus: &[String]) {
     for (position, &index) in indices.iter().enumerate() {
         let sku = &pair_skus[usize::from(index)];
         if let Some(slot) = target.get_mut(position) {
@@ -847,36 +840,6 @@ impl World {
         (selected, pair_skus, firm_ids)
     }
 
-    /// Borrowing equivalent of `firm_display_name` used while refreshing
-    /// persisted rivalry records (avoids a per-pair name allocation).
-    fn rivalry_firm_display_name<'a>(&'a self, firm_id: &'a str) -> Cow<'a, str> {
-        let trimmed = firm_id.trim();
-        if let Some(bot) = self.bots.bots.get(trimmed) {
-            if !bot.name.trim().is_empty() {
-                return Cow::Borrowed(&bot.name);
-            }
-            return Cow::Borrowed(firm_id);
-        }
-        if let Some(former) = self.bots.former_agents.get(trimmed) {
-            if !former.name.trim().is_empty() {
-                return Cow::Borrowed(&former.name);
-            }
-            return Cow::Borrowed(firm_id);
-        }
-        if let Some(firm) = self.leagues.content.firm(trimmed) {
-            if !firm.name.trim().is_empty() {
-                return Cow::Borrowed(&firm.name);
-            }
-            return Cow::Borrowed(firm_id);
-        }
-        if let Some(firm) = self.firm_profile(firm_id)
-            && !firm.name.trim().is_empty()
-        {
-            return Cow::Owned(firm.name);
-        }
-        Cow::Borrowed(firm_id)
-    }
-
     /// Forces a deterministic NPC rivalry refresh (public for tests/operator).
     #[allow(clippy::too_many_lines, clippy::similar_names)]
     pub fn refresh_npc_rivalries(&mut self, now_ms: i64) {
@@ -1156,8 +1119,8 @@ impl World {
             let related: Vec<String> = shared_skus.iter().take(3).cloned().collect();
             let headline =
                 format!("Rivalry watch: {a_name} and {b_name} contest {top_item} liquidity");
-            let share_a = super::super::news::format_pct_bps(record.a_liquidity_share_bps);
-            let share_b = super::super::news::format_pct_bps(record.b_liquidity_share_bps);
+            let share_a = super::super::super::news::format_pct_bps(record.a_liquidity_share_bps);
+            let share_b = super::super::super::news::format_pct_bps(record.b_liquidity_share_bps);
             let lead = match record
                 .a_liquidity_share_bps
                 .cmp(&record.b_liquidity_share_bps)
@@ -1199,10 +1162,10 @@ impl World {
                 record.shared_fill_skus.len(),
                 a_name,
                 record.a_fills,
-                super::super::news::format_usd(record.a_volume_cents),
+                super::super::super::news::format_usd(record.a_volume_cents),
                 b_name,
                 record.b_fills,
-                super::super::news::format_usd(record.b_volume_cents),
+                super::super::super::news::format_usd(record.b_volume_cents),
                 record.competition_score,
                 record.intensity_bps
             );
@@ -1261,473 +1224,5 @@ impl World {
             record_count: self.leagues.npc_rivalries.len(),
             by_firm,
         };
-    }
-
-    /// Public bounded view of top NPC rivalries with catalog display names.
-    #[must_use]
-    pub fn npc_rivalries_view(&self, limit: usize) -> Vec<NpcRivalryView> {
-        let mut records: Vec<&NpcRivalryRecord> = self.leagues.npc_rivalries.values().collect();
-        records.sort_by(|a, b| {
-            (a.status != "active")
-                .cmp(&(b.status != "active"))
-                .then_with(|| b.competition_score.cmp(&a.competition_score))
-                .then_with(|| b.last_updated_ms.cmp(&a.last_updated_ms))
-                .then_with(|| a.key.cmp(&b.key))
-        });
-        records
-            .into_iter()
-            .take(limit.clamp(1, MAX_NPC_RIVALRY_RECORDS))
-            .map(|record| self.npc_rivalry_view(record))
-            .collect()
-    }
-
-    /// Public bounded view of NPC rivalries involving one firm.
-    #[must_use]
-    pub fn npc_rivalries_for_firm(&self, firm_id: &str, limit: usize) -> Vec<NpcRivalryView> {
-        let mut records: Vec<&NpcRivalryRecord> = self
-            .leagues
-            .npc_rivalries
-            .values()
-            .filter(|record| record.firm_a == firm_id || record.firm_b == firm_id)
-            .collect();
-        records.sort_by(|a, b| {
-            (a.status != "active")
-                .cmp(&(b.status != "active"))
-                .then_with(|| b.competition_score.cmp(&a.competition_score))
-                .then_with(|| a.key.cmp(&b.key))
-        });
-        records
-            .into_iter()
-            .take(limit.clamp(1, MAX_NPC_RIVALRY_RECORDS))
-            .map(|record| self.npc_rivalry_view(record))
-            .collect()
-    }
-
-    fn npc_rivalry_view(&self, record: &NpcRivalryRecord) -> NpcRivalryView {
-        let mut shared_skus: Vec<String> = record
-            .shared_fill_skus
-            .iter()
-            .chain(record.shared_quote_skus.iter())
-            .cloned()
-            .collect();
-        shared_skus.sort();
-        shared_skus.dedup();
-        shared_skus.truncate(MAX_NPC_RIVALRY_SKUS);
-        let shared_sku_names = shared_skus
-            .iter()
-            .map(|sku| self.item_display_name(sku))
-            .collect();
-        let top_sku = record
-            .top_sku
-            .clone()
-            .filter(|sku| shared_skus.iter().any(|shared| shared == sku))
-            .or_else(|| shared_skus.first().cloned());
-        let top_sku_name = top_sku
-            .as_deref()
-            .map_or_else(String::new, |sku| self.item_display_name(sku));
-        NpcRivalryView {
-            key: record.key.clone(),
-            firm_a: record.firm_a.clone(),
-            firm_b: record.firm_b.clone(),
-            firm_a_name: self.firm_display_name(&record.firm_a),
-            firm_b_name: self.firm_display_name(&record.firm_b),
-            shared_skus,
-            shared_sku_names,
-            top_sku,
-            top_sku_name,
-            a_fills: record.a_fills,
-            b_fills: record.b_fills,
-            a_volume_cents: record.a_volume_cents,
-            b_volume_cents: record.b_volume_cents,
-            a_liquidity_share_bps: record.a_liquidity_share_bps,
-            b_liquidity_share_bps: record.b_liquidity_share_bps,
-            price_war_bps: record.price_war_bps,
-            competition_score: record.competition_score,
-            intensity_bps: record.intensity_bps,
-            status: if self.firm_is_active(&record.firm_a) && self.firm_is_active(&record.firm_b) {
-                if record.status.is_empty() {
-                    "active".to_string()
-                } else {
-                    record.status.clone()
-                }
-            } else {
-                "archived".to_string()
-            },
-            first_seen_ms: record.first_seen_ms,
-            last_updated_ms: record.last_updated_ms,
-            history_points: record.history.len(),
-        }
-    }
-
-    /// Aggregate bounded NPC rivalry stats for API/feed/read models.
-    #[must_use]
-    pub fn npc_rivalry_stats(&self) -> NpcRivalryStats {
-        let mut stats = NpcRivalryStats::default();
-        let mut shared: BTreeSet<String> = BTreeSet::new();
-        stats.total_pairs = self.leagues.npc_rivalries.len();
-        for record in self.leagues.npc_rivalries.values() {
-            if self.firm_is_active(&record.firm_a) && self.firm_is_active(&record.firm_b) {
-                stats.active_pairs = stats.active_pairs.saturating_add(1);
-            } else {
-                stats.archived_pairs = stats.archived_pairs.saturating_add(1);
-            }
-            stats.max_intensity_bps = stats.max_intensity_bps.max(record.intensity_bps);
-            shared.extend(record.shared_fill_skus.iter().cloned());
-            shared.extend(record.shared_quote_skus.iter().cloned());
-        }
-        stats.tracked_shared_skus = shared.len();
-        stats
-    }
-
-    /// Bounded spread tightening in bps driven by active rivalry pressure on
-    /// one SKU (price wars and spread competition hook for liquidity desks).
-    #[must_use]
-    pub fn npc_rivalry_spread_tightening_bps(&self, firm_id: &str, sku: &str) -> i64 {
-        let mut tightening = 0i64;
-        let index = &self.npc_rivalry_tightening_index;
-        if index.built && index.record_count == self.leagues.npc_rivalries.len() {
-            if self.firm_is_active(firm_id)
-                && let Some(keys) = index.by_firm.get(firm_id)
-            {
-                for key in keys {
-                    let Some(record) = self.leagues.npc_rivalries.get(key) else {
-                        continue;
-                    };
-                    if record.status != "active"
-                        || (record.firm_a != firm_id && record.firm_b != firm_id)
-                    {
-                        continue;
-                    }
-                    let on_sku = record.shared_fill_skus.iter().any(|value| value == sku)
-                        || record.shared_quote_skus.iter().any(|value| value == sku);
-                    if !on_sku
-                        || !self.firm_is_active(&record.firm_a)
-                        || !self.firm_is_active(&record.firm_b)
-                    {
-                        continue;
-                    }
-                    let value =
-                        (record.intensity_bps / 60 + record.price_war_bps / 50).clamp(1, 120);
-                    tightening = tightening.max(value);
-                }
-            }
-        } else {
-            for record in self.leagues.npc_rivalries.values() {
-                // Cheap participant filter before active-status and SKU matching:
-                // this runs per desk per quoted SKU, so avoid touching the firm
-                // registry for unrelated rival pairs.
-                if record.status != "active"
-                    || (record.firm_a != firm_id && record.firm_b != firm_id)
-                {
-                    continue;
-                }
-                let on_sku = record.shared_fill_skus.iter().any(|value| value == sku)
-                    || record.shared_quote_skus.iter().any(|value| value == sku);
-                if !on_sku
-                    || !self.firm_is_active(&record.firm_a)
-                    || !self.firm_is_active(&record.firm_b)
-                {
-                    continue;
-                }
-                tightening = tightening
-                    .max((record.intensity_bps / 60 + record.price_war_bps / 50).clamp(1, 120));
-            }
-        }
-        tightening
-            .saturating_add(self.agent_order_flow_bonus_bps(firm_id))
-            .clamp(0, 120)
-    }
-
-    /// Spread tightening for an actor id (resolves to its owning firm).
-    #[must_use]
-    pub fn npc_rivalry_spread_tightening_for_actor(&self, actor_id: &str, sku: &str) -> i64 {
-        self.firm_id_for_actor_alias_ref(actor_id)
-            .map_or(0, |firm_id| {
-                self.npc_rivalry_spread_tightening_bps(firm_id, sku)
-            })
-    }
-
-    fn npc_partner_bonus_between_firms(&self, firm_id: &str, partner_firm: &str) -> i64 {
-        if firm_id == partner_firm || self.leagues.npc_rivalries.is_empty() {
-            return 0;
-        }
-        let key = if firm_id <= partner_firm {
-            format!("{firm_id}|{partner_firm}")
-        } else {
-            format!("{partner_firm}|{firm_id}")
-        };
-        self.leagues
-            .npc_rivalries
-            .get(&key)
-            .filter(|record| {
-                record.status == "active"
-                    && record.competition_score >= NPC_RIVALRY_PARTNER_MIN_SCORE
-                    && self.firm_is_active(&record.firm_a)
-                    && self.firm_is_active(&record.firm_b)
-            })
-            .map_or(0, |record| (record.competition_score / 50).clamp(1, 500))
-    }
-
-    /// Bounded partner-priority bonus (bps) for two rival firms (or actor ids).
-    #[must_use]
-    pub fn npc_rivalry_partner_bonus_bps(&self, firm_id: &str, partner_actor: &str) -> i64 {
-        let Some(partner_firm) = self.firm_id_for_actor_alias_ref(partner_actor) else {
-            return 0;
-        };
-        self.npc_partner_bonus_between_firms(firm_id, partner_firm)
-    }
-
-    /// Deterministic bounded exchange peer ordering: active rival bonuses
-    /// reorder peers whenever any rival is present (including <=6 peers);
-    /// otherwise preserve the legacy deterministic rotation, then truncate.
-    #[must_use]
-    pub fn npc_partner_priority_order(
-        &self,
-        firm_id: &str,
-        firm_actor: &str,
-        peers: &[String],
-        tick_index: u64,
-        limit: usize,
-    ) -> Vec<String> {
-        let mut peers: Vec<&str> = peers
-            .iter()
-            .map(String::as_str)
-            .filter(|actor| *actor != firm_actor)
-            .collect();
-        peers.sort_unstable();
-        peers.dedup();
-        let limit = limit.clamp(1, MAX_NPC_PARTNER_PEERS);
-        if peers.is_empty() {
-            return Vec::new();
-        }
-        let scored: Vec<(i64, &str)> = peers
-            .iter()
-            .map(|actor| {
-                let peer_firm = self.firm_id_for_actor_alias_ref(actor);
-                let rival = peer_firm.map_or(0, |peer| {
-                    self.npc_partner_bonus_between_firms(firm_id, peer)
-                });
-                let reliability =
-                    peer_firm.map_or(0, |peer| self.agent_partner_reliability_bonus_bps(peer));
-                (
-                    rival.saturating_mul(1_000).saturating_add(reliability),
-                    *actor,
-                )
-            })
-            .collect();
-        let any_preference = scored.iter().any(|(score, _)| *score != 0);
-        let mut order: Vec<&str> = if any_preference {
-            let mut scored = scored;
-            scored.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(b.1)));
-            scored.into_iter().map(|(_, actor)| actor).collect()
-        } else {
-            let mut order = peers;
-            if order.len() > limit {
-                let start = usize::try_from(
-                    tick_index.wrapping_add(crate::sim::bots::fnv1a_local(firm_id.as_bytes())),
-                )
-                .unwrap_or(0)
-                    % order.len();
-                order.rotate_left(start);
-            }
-            order
-        };
-        order.truncate(limit);
-        order.into_iter().map(str::to_string).collect()
-    }
-
-    /// Gazette NPC Rival Watch rows (top active pairs, bounded).
-    #[must_use]
-    pub fn npc_rivalries_gazette_rows(&self) -> Vec<GazetteNpcRivalRow> {
-        let mut records: Vec<&NpcRivalryRecord> = self
-            .leagues
-            .npc_rivalries
-            .values()
-            .filter(|record| {
-                record.status == "active"
-                    && self.firm_is_active(&record.firm_a)
-                    && self.firm_is_active(&record.firm_b)
-            })
-            .collect();
-        records.sort_by(|a, b| {
-            b.competition_score
-                .cmp(&a.competition_score)
-                .then_with(|| a.key.cmp(&b.key))
-        });
-        records
-            .into_iter()
-            .take(10)
-            .map(|record| {
-                let top_sku = record
-                    .top_sku
-                    .clone()
-                    .or_else(|| record.shared_fill_skus.first().cloned())
-                    .or_else(|| record.shared_quote_skus.first().cloned())
-                    .unwrap_or_default();
-                GazetteNpcRivalRow {
-                    firm_a: record.firm_a.clone(),
-                    firm_b: record.firm_b.clone(),
-                    firm_a_name: self.firm_display_name(&record.firm_a),
-                    firm_b_name: self.firm_display_name(&record.firm_b),
-                    shared_skus: {
-                        let mut all: Vec<String> = record
-                            .shared_fill_skus
-                            .iter()
-                            .chain(record.shared_quote_skus.iter())
-                            .cloned()
-                            .collect();
-                        all.sort();
-                        all.dedup();
-                        all.len()
-                    },
-                    top_sku_name: if top_sku.is_empty() {
-                        "the market".to_string()
-                    } else {
-                        self.item_display_name(&top_sku)
-                    },
-                    competition_score: record.competition_score,
-                    intensity_bps: record.intensity_bps,
-                    price_war_bps: record.price_war_bps,
-                    status: record.status.clone(),
-                }
-            })
-            .collect()
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::sim::bots::{AgentStatus, BotFirm, FormerAgent, FrozenAgentMarker};
-    use crate::world::{World, initialize_new_world};
-    use crate::world_events::content::FirmProfile;
-
-    const T0: i64 = 1_700_006_400_000;
-
-    fn curated_world() -> World {
-        let (catalog, content) = crate::test_support::load_curated_catalog_and_content();
-        let config = content.config.clone();
-        initialize_new_world(&catalog, &content, &config, 730, T0).expect("world")
-    }
-
-    #[test]
-    fn daily_guard_cap_trim_matches_legacy_sort_and_remove() {
-        for extra in [1usize, 17, 113] {
-            let mut guards: BTreeMap<String, NpcRivalryDailyGuard> = BTreeMap::new();
-            let total = MAX_NPC_RIVALRY_DAILY_GUARDS + extra;
-            for index in 0..total {
-                let key = format!("firm_{:04}|firm_{:04}", index % 257, index / 257);
-                guards.insert(
-                    key,
-                    NpcRivalryDailyGuard {
-                        last_seen_ms: i64::try_from(index % 29).unwrap_or(0),
-                        last_effect_day: (index % 3 == 0).then_some(index as u64),
-                        last_story_day: (index % 5 == 0).then_some(index as u64),
-                        last_challenge_day: None,
-                    },
-                );
-            }
-            let mut legacy = guards.clone();
-            let mut legacy_keys: Vec<(i64, String)> = legacy
-                .iter()
-                .map(|(key, guard)| (guard.last_seen_ms, key.clone()))
-                .collect();
-            legacy_keys.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.cmp(&b.1)));
-            for (_, key) in legacy_keys.into_iter().take(extra) {
-                legacy.remove(&key);
-            }
-            trim_npc_rivalry_daily_guards(&mut guards);
-            assert_eq!(guards.len(), MAX_NPC_RIVALRY_DAILY_GUARDS);
-            assert_eq!(guards, legacy, "cap trim differs for extra={extra}");
-        }
-    }
-
-    #[test]
-    fn borrowing_firm_display_name_matches_legacy_display_name() {
-        let mut world = curated_world();
-        world.bots.bots.insert(
-            "firm_named".to_string(),
-            BotFirm {
-                id: "firm_named".to_string(),
-                name: "  Named Firm  ".to_string(),
-                status: "active".to_string(),
-                ..BotFirm::default()
-            },
-        );
-        world.bots.bots.insert(
-            "firm_blank".to_string(),
-            BotFirm {
-                id: "firm_blank".to_string(),
-                name: "   ".to_string(),
-                status: "active".to_string(),
-                ..BotFirm::default()
-            },
-        );
-        world.leagues.content.firms.push(FirmProfile {
-            id: "content_firm".to_string(),
-            name: "Content Firm".to_string(),
-            ..FirmProfile::default()
-        });
-        for (former_id, name) in [("former_named", " Former Firm "), ("former_blank", "   ")] {
-            let former = FormerAgent::from_bot(
-                &BotFirm {
-                    id: former_id.to_string(),
-                    actor_id: format!("actor_{former_id}"),
-                    name: name.to_string(),
-                    status: "former".to_string(),
-                    ..BotFirm::default()
-                },
-                AgentStatus::Former,
-                T0,
-            );
-            world.bots.former_agents.insert(former.id.clone(), former);
-        }
-        for (frozen_id, name) in [("frozen_named", " Frozen Firm "), ("frozen_blank", "   ")] {
-            world.bots.frozen_agents.insert(
-                frozen_id.to_string(),
-                FrozenAgentMarker {
-                    id: frozen_id.to_string(),
-                    actor_id: format!("actor_{frozen_id}"),
-                    name: name.to_string(),
-                    status: AgentStatus::Retired,
-                    is_analyst: false,
-                    archived_at_ms: T0,
-                },
-            );
-        }
-        for firm_id in [
-            "firm_named",
-            "firm_blank",
-            "content_firm",
-            "former_named",
-            "former_blank",
-            " frozen_named ",
-            "frozen_named",
-            "frozen_blank",
-            "missing_firm",
-            " missing_firm ",
-            "",
-        ] {
-            assert_eq!(
-                world.rivalry_firm_display_name(firm_id).as_ref(),
-                world.firm_display_name(firm_id),
-                "display name parity failed for {firm_id:?}"
-            );
-        }
-    }
-
-    #[test]
-    fn assign_ranked_skus_matches_collect_reference_and_reuses_slots() {
-        let pair_skus: Vec<String> = (0..12).map(|index| format!("sku_{index:02}")).collect();
-        let mut target = vec!["old_a".to_string(), "old_b".to_string()];
-        target.reserve(16);
-        for indices in [vec![0u8, 2, 4], vec![], vec![11u8, 3, 7, 1], vec![5u8]] {
-            assign_ranked_skus(&mut target, &indices, &pair_skus);
-            let expected: Vec<String> = indices
-                .iter()
-                .map(|&index| pair_skus[usize::from(index)].clone())
-                .collect();
-            assert_eq!(target, expected);
-        }
     }
 }
