@@ -202,6 +202,7 @@ fn crate_dependency_directions_are_enforced() {
             "persistence",
             "server",
             "importer",
+            "harness",
             "axum",
             "sqlx",
             "tokio",
@@ -209,16 +210,52 @@ fn crate_dependency_directions_are_enforced() {
     );
     assert_dependency_direction(
         "engine",
-        &["persistence", "server", "importer", "axum", "sqlx", "tokio"],
+        &[
+            "persistence",
+            "server",
+            "importer",
+            "harness",
+            "axum",
+            "sqlx",
+            "tokio",
+        ],
     );
     assert_dependency_direction(
         "persistence",
-        &["engine", "domain", "server", "importer", "axum"],
+        &["engine", "domain", "server", "importer", "harness", "axum"],
     );
-    assert_dependency_direction("server", &["importer"]);
+    assert_dependency_direction("server", &["importer", "harness"]);
     assert_dependency_direction(
         "runtime",
-        &["axum", "tower-http", "sqlx", "server", "importer"],
+        &[
+            "axum",
+            "tower-http",
+            "sqlx",
+            "server",
+            "importer",
+            "harness",
+        ],
+    );
+    assert_dependency_direction("importer", &["persistence", "harness"]);
+    assert_dependency_direction(
+        "harness",
+        &["persistence", "importer", "server", "axum", "sqlx"],
+    );
+}
+
+#[test]
+fn importer_normal_dependencies_exclude_persistence_and_harness() {
+    let path = repo_root().join("crates/importer/Cargo.toml");
+    let manifest =
+        fs::read_to_string(&path).unwrap_or_else(|err| panic!("read {}: {err}", path.display()));
+    let names = normal_dependency_names(&manifest);
+    assert!(
+        !names.contains("persistence"),
+        "importer normal dependencies must not include `persistence`; got {names:?}"
+    );
+    assert!(
+        !names.contains("harness"),
+        "importer normal dependencies must not include `harness`; got {names:?}"
     );
 }
 
@@ -1071,6 +1108,7 @@ fn snapshot_codec_is_pure_and_dependency_direction_is_enforced() {
             "tower-http",
             "server",
             "importer",
+            "harness",
         ],
     );
     let mut sources = BTreeMap::new();
