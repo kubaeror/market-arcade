@@ -124,9 +124,9 @@ controller performs the external GitHub push and Coolify deployment at
   suite against the deterministic test stack with axe accessibility and
   horizontal-overflow checks.
 - Tooling: `importer validate`, `validate-content`, `validate-games`,
-  deterministic `gen-content` and `gen-games` (regenerates `data/games.json` +
-  `docs/GAMES.md` and fails on drift), catalog/PriceBook importers, and the
-  headless balance harness (`vault730-harness`, `--long`).
+  `validate-pricebook`, deterministic `gen-content` and `gen-games` (regenerates
+  `data/games.json` + `docs/GAMES.md` and fails on drift), catalog/PriceBook
+  importers, and the headless balance harness (`vault730-harness`, `--long`).
 - Documentation: [`docs/DEVELOPMENT.md`](docs/DEVELOPMENT.md) (devcontainer,
   one-command local stack/seeding, local dev secrets/cookies, test commands,
   reset/teardown, troubleshooting), [`docs/DEPLOY.md`](docs/DEPLOY.md) (Coolify runbook,
@@ -285,8 +285,9 @@ examples are in `docs/API.md`.
 ## Verification and data tooling
 
 ```sh
-# Fast CI parity (excludes E2E): lint + test + content determinism +
-# both compose configs (Playwright E2E stays in make e2e)
+# Fast local checks (subset of CI, excludes E2E): lint + test + content
+# determinism + both compose configs. Broader local pass is `make ci-full`
+# (long; see docs/DEVELOPMENT.md for excluded gates).
 make check
 
 # Rust tests (server with test-helpers, other crates without), validators,
@@ -294,6 +295,19 @@ make check
 # (excludes fmt/clippy lint, content determinism, E2E, long harness/perf; see
 # DEVELOPMENT.md: make lint / make gen-content-check / make e2e / make harness-long / make perf)
 make test
+
+# Path-aware local CI helpers (approximate .github/workflows/ci.yml jobs;
+# scope/exclusions in docs/TESTING.md and docs/DEVELOPMENT.md)
+make ci-meta                    # classifier/pin/docs/guard tests + actionlint if installed
+make ci-docs                    # link/anchor + make-target checks
+make ci-plan BASE=origin/main   # show suites selected for BASE...HEAD
+make ci-backend                 # long: lint + tests + data validators + harness (no rust-engine/replay/audits)
+make ci-web                     # typecheck, lint, test:coverage, build, bundle budget (no npm audit)
+make ci-e2e                     # Playwright Chromium (long)
+TEST_DATABASE_URL=postgres://vault:vault@localhost:5432/vault make ci-postgres
+make ci-ops                     # ops script tests
+make ci-compose                 # both compose configs (dummy env)
+make ci-full                    # long: meta/docs/backend/web/e2e/ops/compose (+ci-postgres if URL); excludes engine/replay/audits/images
 
 # Format, clippy (-D warnings), web typecheck + oxlint (warnings fail)
 make lint
@@ -304,13 +318,15 @@ cargo clippy -p runtime --all-features --all-targets -- -D warnings
 cargo test -p server --features test-helpers
 cargo test --workspace --exclude server
 
-# Catalog/content/games validation and deterministic generation checks
+# Catalog/content/games/PriceBook validation and deterministic generation checks
 cargo run --locked -p importer -- validate --data-dir data
 cargo run --locked -p importer -- validate-content --data-dir data
 cargo run --locked -p importer -- validate-games --data-dir data
+cargo run --locked -p importer -- validate-pricebook --data-dir data
+make validate-pricebook
 make gen-content-check          # regenerates and asserts no diff in data/content
 make gen-games-check            # regenerates data/games.json + docs/GAMES.md; asserts no diff
-make validate-data              # validate + validate-content + validate-games
+make validate-data              # validate + validate-content + validate-games + validate-pricebook
 
 # Focused games tests (data/parity/HTTP gates; full subset in docs/TESTING.md)
 cargo test -p domain --test games --test games_data
@@ -358,20 +374,29 @@ Task 12 integration evidence lives in `crates/server/tests`:
 `docs/API.md`), and `perf.rs` (ignored release benchmark).
 `crates/engine/tests/riskless_loops.rs` covers targeted no-arbitrage loops
 (promo+buyback, Quiet cut/disposal, bundle/auction self loops, credit+
-prediction fees, container/trade-up finite EV). CI runs fmt, clippy, workspace
-tests, `validate`, `validate-content`, `validate-games`, `gen-content` and
-`gen-games` determinism diffs, the short harness, web
-typecheck/Vitest/coverage/lint/build/bundle budget,
-Playwright E2E (Chromium, axe + responsive) and `docker compose config -q`
-for both local and production compose files. A separate `Container Images` workflow builds the `api`, `web`
-and `db` Dockerfiles on pull requests (no push) and publishes them to GHCR as
-`ghcr.io/<owner>/<repo>-{api,web,db}` on `main`, `v*` tags and
-`workflow_dispatch`; see [`docs/DEPENDENCIES.md`](docs/DEPENDENCIES.md) for
-image tags, Coolify consumption notes and the dependency/migration baseline.
-A daily `Nightly` workflow runs the ignored PostgreSQL/release perf/30-day
+prediction fees, container/trade-up finite EV). CI is path-aware: a `changes`
+job classifies the diff (`scripts/ci/changed-suites.mjs`, fail-safe to full on
+unknown/empty/error) and runs only affected jobs: `docs` link/anchor + make
+target checks and guarded docs tests, `rust-lint`, targeted `rust-tests`,
+`rust-engine`, `rust-data` (`validate`, `validate-content`, `validate-games`,
+`validate-pricebook`, determinism diffs, short harness), `postgres`
+(`postgres_store`, `postgres_bootstrap`, `postgres_single_writer`), `replay`
+matrix/compare, `web` (typecheck, single `test:coverage`, lint, build, bundle
+budget), Playwright E2E (Chromium, axe + responsive), `ops-scripts`,
+`audit-rust`/`audit-web` and `compose`; `meta` always runs classifier/pin/docs
+tests, pinned `actionlint v1.7.12` and YAML parsing. **`CI Gate`** aggregates
+success/skipped (with `changes` and `meta` required to succeed). Branch
+protection/rulesets are owner-configured on `main` (not enabled by workflow
+files). A separate path-aware `Container Images` workflow builds only touched
+images on pull requests (read-only, no GHCR push, Trivy scan), publishes all
+three `api`/`web`/`db` images to GHCR as `ghcr.io/<owner>/<repo>-{api,web,db}`
+on push to `main`, `v*` tags and `workflow_dispatch`, and aggregates into
+`Images Gate`; see [`docs/DEPENDENCIES.md`](docs/DEPENDENCIES.md) for image
+tags, Coolify consumption notes and the dependency/migration baseline. A
+daily `Nightly` workflow runs the ignored PostgreSQL/release perf/30-day
 catch-up tests and the long balance harness, uploading logs as artifacts; see
-[`docs/TESTING.md`](docs/TESTING.md) for the nightly workflow, web coverage
-thresholds (enforced in PR CI) and the bundle-size budget.
+[`docs/TESTING.md`](docs/TESTING.md) for the path-aware job map, `CI Gate`
+skip logic, nightly workflow, web coverage thresholds and bundle-size budget.
 
 ```sh
 # Validate both compose manifests (production compose requires env vars to be
@@ -429,7 +454,7 @@ scripts/             post-deploy-smoke.sh, backup-db.sh, restore-db.sh, tests/te
 .devcontainer/       Ubuntu 24.04 devcontainer (Rust 1.98.1, Node 26, Docker-in-Docker)
 Dockerfile           api multi-stage build (non-root)
 web/Dockerfile       web build + Caddy serve
-.github/workflows/   CI (Rust fmt/clippy/test, validators, harness, web + E2E, both compose files) + Nightly (Postgres ignored/release perf + long harness) + Container Images (api/web/db builds on PRs, GHCR push on main/tags)
+.github/workflows/   CI (path-aware jobs + CI Gate: Rust lint/tests/engine/data, Postgres, web/E2E, audits, compose) + Nightly (Postgres ignored/release perf + long harness) + Container Images (path-aware api/web/db PR builds + Images Gate, GHCR publish on main/tags)
 ```
 
 ## Deployment

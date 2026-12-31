@@ -201,16 +201,27 @@ From the repository root:
 
 | Command | Scope |
 | --- | --- |
-| `make test` | Rust tests (`cargo test -p server --features test-helpers` + `cargo test --workspace --exclude server`), catalog/content/games validators, games generation determinism check, short harness, web typecheck/lint/Vitest/build. Excludes Rust fmt/clippy (`make lint`), content determinism, E2E, long harness/perf and compose configs. |
-| `make check` | **Fast CI parity (excludes E2E):** `lint` + `test` + `gen-content-check` + `gen-games-check` (byte-for-byte content and `data/games.json`/`docs/GAMES.md` determinism diffs) + `docker compose config -q` for both `compose.yaml` and `compose.coolify.yaml`. |
-| `make lint` | `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo clippy -p server --all-features --all-targets -- -D warnings`, web typecheck + oxlint (`--deny-warnings`). |
-| `make validate-data` | Runs `validate`, `validate-content` and `validate-games` over `data/`. |
+| `make test` | Rust tests (`cargo test -p server --features test-helpers` + `cargo test --workspace --exclude server`), catalog/content/games/PriceBook validators (`validate-pricebook`), games generation determinism check, short harness, web typecheck/lint/Vitest/build. Excludes Rust fmt/clippy (`make lint`), content determinism, E2E, long harness/perf and compose configs. |
+| `make check` | Fast local checks (subset of CI, excludes E2E): `lint` + `test` + `gen-content-check` + `docker compose config -q` for both `compose.yaml` and `compose.coolify.yaml` (`gen-games-check` already runs inside `test`). Not full CI parity — use `ci-*` targets below. |
+| `make lint` | `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo clippy -p server --all-features --all-targets -- -D warnings`, `cargo clippy -p runtime --all-features --all-targets -- -D warnings`, web typecheck + oxlint (`--deny-warnings`). |
+| `make validate-data` | Runs `validate`, `validate-content`, `validate-games` and `validate-pricebook` over `data/`. |
+| `make validate-pricebook` | Validate the committed offline PriceBook snapshot with `importer validate-pricebook --data-dir data`. |
 | `make gen-content-check` | Regenerates content and asserts no diff under `data/content`. |
 | `make gen-games-check` | Regenerates `data/games.json` + `docs/GAMES.md` and asserts no diff. |
 | `make e2e` | Playwright Chromium E2E against an isolated in-memory API (`TEST_HELPERS=1`) and Vite dev server. Requires Chromium once: `cd web && npx playwright install chromium` (or `--with-deps chromium` on Linux/CI). |
 | `make build` | Release Rust workspace build + web production build. |
 | `make harness` / `make harness-long` | Short CI harness (1 game day per difficulty, release) / long balance harness (2 simulated weeks per difficulty, release). |
 | `make perf` | Release performance benchmark (ignored test, snapshot/catch-up/x1000). |
+| `make ci-meta` | Mirrors CI `meta`: classifier/workflow-pin/docs/server-feature-guard script tests, `check-workflow-pins.mjs`, link/anchor + make-target checks, `actionlint` when installed (otherwise prints an instruction), YAML parse when PyYAML is available. |
+| `make ci-docs` | Mirrors CI `docs`: `check-docs-links.mjs` + `check-doc-targets.mjs`. |
+| `make ci-backend` | Long backend checks for `rust-lint` + `rust-tests` style + `rust-data` (not a full mirror): fmt, workspace/server/runtime-if-present clippy, server tests (`--features test-helpers` only when declared in `crates/server/Cargo.toml`, else plain), workspace-minus-server tests, data validators including PriceBook, content/games determinism, release short harness. Excludes `rust-engine` (`fuzz_mutation`, `full_sim_invariants`), replay matrix/compare, `audit-rust`/`audit-web`, Postgres, E2E and image builds. Run missing gates manually (see below). |
+| `make ci-web` | CI `web` equivalents: `typecheck`, `lint`, single `test:coverage` run, `build`, `bundle:check` in `web/`. Does not run npm audit (`audit-web`); run `npm --prefix web audit --package-lock-only --omit=dev --audit-level=high` manually. |
+| `make ci-e2e` | Mirrors CI `e2e`: `npm --prefix web run e2e` (Chromium must be installed; long). |
+| `make ci-postgres` | Mirrors CI `postgres`: requires `TEST_DATABASE_URL` (dedicated disposable DB); runs `postgres_store`, `postgres_bootstrap`, `postgres_single_writer` sequentially (`--test-threads=1` for single writer). |
+| `make ci-ops` | Mirrors CI `ops-scripts` (same tests as `make test-scripts`). |
+| `make ci-compose` | Mirrors CI `compose`: validates `compose.yaml` and `compose.coolify.yaml` with dummy env values. |
+| `make ci-full` | Broad local CI pass (long; not full parity): `ci-meta`, `ci-docs`, `ci-backend`, `ci-web`, `ci-e2e`, `ci-postgres` (only when `TEST_DATABASE_URL` is set), `ci-ops`, `ci-compose`. Excludes `rust-engine` (`fuzz_mutation`, `full_sim_invariants`), `replay-matrix`/`replay-compare` (multi-OS), `audit-rust`/`audit-web`, and image builds/Trivy; run missing gates manually (see below). |
+| `make ci-plan BASE=origin/main` | Runs the path-aware classifier on the local diff `BASE...HEAD` and prints the selected suites as JSON. |
 
 Useful targeted commands:
 
@@ -222,28 +233,66 @@ cargo test -p importer
 cargo run --locked -p importer -- validate --data-dir data
 cargo run --locked -p importer -- validate-content --data-dir data
 cargo run --locked -p importer -- validate-games --data-dir data
+cargo run --locked -p importer -- validate-pricebook --data-dir data
 cargo test -p domain --test games --test games_data
 
 # Web
 npm --prefix web run typecheck
 npm --prefix web run lint
 npm --prefix web test -- --run src/pages/market/MarketPage.test.tsx
+npm --prefix web run test:coverage
 npm --prefix web run build
+npm --prefix web run bundle:check
 
-# Full local CI-parity pass before pushing UI changes
-make check && make e2e
+# Local CI-parity pass before pushing UI changes
+make ci-plan BASE=origin/main
+make check && make ci-e2e
 ```
 
 What runs when:
 
-- **Every PR check locally:** `make check` matches CI fast gates except E2E
-  (CI runs the same fmt/clippy/workspace tests (server with `test-helpers`,
-  rest of workspace)/validators/gen-content and gen-games
-  determinism/short harness, web install/typecheck/test/lint/build
-  and both compose config validations). `make check` is the **fast CI parity
-  (excludes E2E)** target.
+CI is **path-aware** (`.github/workflows/ci.yml`): a `changes` job classifies
+the diff via `scripts/ci/changed-suites.mjs` and selects only the affected
+jobs; `CI Gate` aggregates success/skipped (with `changes` and `meta` required
+to actually succeed). Unknown paths, empty diffs, `Cargo.toml`/`Cargo.lock`,
+`.github/**` and `scripts/ci/**` fall back to the full suite. The mapping is
+summarized in [`docs/TESTING.md`](TESTING.md#path--suite-mapping-summary); use
+`make ci-plan BASE=origin/main` to see exactly which jobs a local diff would
+trigger.
+
+- **Docs-only change (`docs/TESTING.md`, etc.):** CI runs `changes`, `meta`,
+  `docs`, `CI Gate` only. Locally run `make ci-docs` and `make ci-meta`
+  (lightweight; `make check` is broader but still fast).
+- **Guarded docs (`docs/API.md`, `docs/GAMES.md`, `docs/CATALOG.md`,
+  `README.md`, `docs/ARCHITECTURE.md`, `docs/DEVELOPMENT.md`):** CI also runs
+  `docs-api-guard` or `docs-generated-guard` targeted Rust tests; locally run
+  the matching `cargo test` commands in `docs/TESTING.md`.
+- **Backend (`crates/**`, `data/**`):** selected Rust jobs run; `make
+  ci-backend` covers lint, targeted tests, validators (including
+  `validate-pricebook`), determinism and the short harness (long; excludes
+  `rust-engine` `fuzz_mutation`/`full_sim_invariants`, replay matrix/compare,
+  audits, Postgres and E2E). Run missing gates manually when relevant: `make
+  full-sim-invariants`, `cargo test --locked -p engine --test fuzz_mutation --
+  --nocapture`, `cargo audit`. Add `TEST_DATABASE_URL=... make ci-postgres`
+  for the three PostgreSQL integration tests.
+- **Web (`web/**`):** CI runs `web` + `e2e` (+ `audit-web` and `image-web` when
+  applicable); locally `make ci-web` and `make ci-e2e` (requires Chromium).
+  `make ci-web` does not run npm audit; use `npm --prefix web audit
+  --package-lock-only --omit=dev --audit-level=high` when auditing.
+- **Images/compose (`Dockerfile`, `db/**`, compose files, `.dockerignore`):**
+  CI runs `compose`/related checks and path-aware `images.yml` PR builds; use
+  `make ci-compose` and inspect the `pr-build-*` jobs (image builds/Trivy are
+  not run locally by `ci-*`).
+- **Everything / broad local pass:** `make ci-full` runs meta/docs/backend/
+  web/e2e/ops/compose sequentially (+ `ci-postgres` only when
+  `TEST_DATABASE_URL` is set; long, run in the background with a log). It is
+  not full CI parity: it excludes `rust-engine` (`fuzz_mutation`,
+  `full_sim_invariants`), `replay-matrix`/`replay-compare` (multi-OS),
+  `audit-rust`/`audit-web`, and image builds/Trivy; run those manually (see
+  commands above/below) when relevant. Nightly-only long checks are not in
+  `ci-full`.
 - **UI/E2E changes and before merge when Playwright may be affected:** run
-  `make e2e` (CI runs it in its own `e2e` job as part of the workflow, not an
+  `make e2e` or `make ci-e2e` (CI runs it in its path-aware `e2e` job, not an
   optional/continue-on-error job).
 - **Long-running manual commands:** `make harness-long` and `make perf` are
   not part of `make test`/`make check`; `.github/workflows/nightly.yml`
@@ -254,6 +303,9 @@ What runs when:
   `make gen-content-check` and `make gen-games-check` are in `make check` and
   CI; `make build` is covered by `make test` for web and by release builds for
   containers.
+- **Branch protection:** `CI Gate` (and optionally `Images Gate`) must be added
+  to a `main` ruleset by the repository owner; workflow files alone do not
+  block merges.
 
 ## 5. Seed, reset and teardown
 

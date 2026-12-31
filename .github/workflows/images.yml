@@ -11,12 +11,234 @@ permissions:
   contents: read
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  images:
-    name: Build and scan ${{ matrix.image }} image
+  changes:
+    name: Detect changed suites
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      image_api: ${{ steps.detect.outputs.image_api }}
+      image_web: ${{ steps.detect.outputs.image_web }}
+      image_db: ${{ steps.detect.outputs.image_db }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          filter: blob:none
+          sparse-checkout: |
+            scripts
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26
+      - name: Detect changed suites
+        id: detect
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          PUSH_BEFORE: ${{ github.event.before }}
+          HEAD_SHA: ${{ github.sha }}
+        run: node scripts/ci/changed-suites.mjs >> "$GITHUB_OUTPUT"
+
+  pr-build-api:
+    name: PR build and scan api image
+    needs: changes
+    if: github.event_name == 'pull_request' && needs.changes.result == 'success' && needs.changes.outputs.image_api == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          sparse-checkout: |
+            crates
+            data
+          persist-credentials: false
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - name: Extract image metadata
+        id: meta
+        uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
+        with:
+          images: ghcr.io/${{ github.repository }}-api
+          tags: |
+            type=ref,event=pr
+            type=sha,prefix=sha-
+          labels: |
+            org.opencontainers.image.title=VAULT730 api
+            org.opencontainers.image.description=VAULT730 api container image
+      - name: Build image (no push)
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          file: Dockerfile
+          push: false
+          load: true
+          sbom: false
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          cache-from: type=gha,scope=api
+          cache-to: type=gha,mode=max,scope=api
+      - name: Select built image reference
+        id: built
+        shell: bash
+        env:
+          IMAGE_TAGS: ${{ steps.meta.outputs.tags }}
+        run: |
+          ref="$(printf '%s\n' "$IMAGE_TAGS" | head -n 1)"
+          if [ -z "$ref" ]; then
+            echo "no image tag produced by metadata action" >&2
+            exit 1
+          fi
+          echo "ref=$ref" >> "$GITHUB_OUTPUT"
+      - name: Scan image for fixable HIGH/CRITICAL vulnerabilities
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          image-ref: ${{ steps.built.outputs.ref }}
+          scan-type: image
+          format: table
+          exit-code: '1'
+          ignore-unfixed: true
+          severity: HIGH,CRITICAL
+          scanners: vuln
+          hide-progress: 'true'
+          version: v0.77.0
+
+  pr-build-web:
+    name: PR build and scan web image
+    needs: changes
+    if: github.event_name == 'pull_request' && needs.changes.result == 'success' && needs.changes.outputs.image_web == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          sparse-checkout: |
+            web
+          persist-credentials: false
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - name: Extract image metadata
+        id: meta
+        uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
+        with:
+          images: ghcr.io/${{ github.repository }}-web
+          tags: |
+            type=ref,event=pr
+            type=sha,prefix=sha-
+          labels: |
+            org.opencontainers.image.title=VAULT730 web
+            org.opencontainers.image.description=VAULT730 web container image
+      - name: Build image (no push)
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          file: web/Dockerfile
+          push: false
+          load: true
+          sbom: false
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          cache-from: type=gha,scope=web
+          cache-to: type=gha,mode=max,scope=web
+      - name: Select built image reference
+        id: built
+        shell: bash
+        env:
+          IMAGE_TAGS: ${{ steps.meta.outputs.tags }}
+        run: |
+          ref="$(printf '%s\n' "$IMAGE_TAGS" | head -n 1)"
+          if [ -z "$ref" ]; then
+            echo "no image tag produced by metadata action" >&2
+            exit 1
+          fi
+          echo "ref=$ref" >> "$GITHUB_OUTPUT"
+      - name: Scan image for fixable HIGH/CRITICAL vulnerabilities
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          image-ref: ${{ steps.built.outputs.ref }}
+          scan-type: image
+          format: table
+          exit-code: '1'
+          ignore-unfixed: true
+          severity: HIGH,CRITICAL
+          scanners: vuln
+          hide-progress: 'true'
+          version: v0.77.0
+
+  pr-build-db:
+    name: PR build and scan db image
+    needs: changes
+    if: github.event_name == 'pull_request' && needs.changes.result == 'success' && needs.changes.outputs.image_db == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          sparse-checkout: |
+            db
+          persist-credentials: false
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - name: Extract image metadata
+        id: meta
+        uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
+        with:
+          images: ghcr.io/${{ github.repository }}-db
+          tags: |
+            type=ref,event=pr
+            type=sha,prefix=sha-
+          labels: |
+            org.opencontainers.image.title=VAULT730 db
+            org.opencontainers.image.description=VAULT730 db container image
+      - name: Build image (no push)
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          file: db/Dockerfile
+          push: false
+          load: true
+          sbom: false
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          cache-from: type=gha,scope=db
+          cache-to: type=gha,mode=max,scope=db
+      - name: Select built image reference
+        id: built
+        shell: bash
+        env:
+          IMAGE_TAGS: ${{ steps.meta.outputs.tags }}
+        run: |
+          ref="$(printf '%s\n' "$IMAGE_TAGS" | head -n 1)"
+          if [ -z "$ref" ]; then
+            echo "no image tag produced by metadata action" >&2
+            exit 1
+          fi
+          echo "ref=$ref" >> "$GITHUB_OUTPUT"
+      - name: Scan image for fixable HIGH/CRITICAL vulnerabilities
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          image-ref: ${{ steps.built.outputs.ref }}
+          scan-type: image
+          format: table
+          exit-code: '1'
+          ignore-unfixed: true
+          severity: HIGH,CRITICAL
+          scanners: vuln
+          hide-progress: 'true'
+          version: v0.77.0
+
+  publish:
+    name: Publish and scan ${{ matrix.image }} image
+    if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     timeout-minutes: 45
     permissions:
@@ -34,18 +256,16 @@ jobs:
             dockerfile: db/Dockerfile
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-
+        with:
+          persist-credentials: false
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
-
       - name: Log in to GitHub Container Registry
-        if: github.event_name != 'pull_request'
         uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
-
       - name: Extract image metadata
         id: meta
         uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
@@ -61,20 +281,18 @@ jobs:
           labels: |
             org.opencontainers.image.title=VAULT730 ${{ matrix.image }}
             org.opencontainers.image.description=VAULT730 ${{ matrix.image }} container image
-
-      - name: Build image
+      - name: Build and push image
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: .
           file: ${{ matrix.dockerfile }}
-          push: ${{ github.event_name != 'pull_request' }}
-          load: ${{ github.event_name == 'pull_request' }}
-          sbom: ${{ github.event_name != 'pull_request' }}
+          push: true
+          load: false
+          sbom: true
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
           cache-from: type=gha,scope=${{ matrix.image }}
           cache-to: type=gha,mode=max,scope=${{ matrix.image }}
-
       - name: Select built image reference
         id: built
         shell: bash
@@ -87,7 +305,6 @@ jobs:
             exit 1
           fi
           echo "ref=$ref" >> "$GITHUB_OUTPUT"
-
       - name: Scan image for fixable HIGH/CRITICAL vulnerabilities
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
@@ -100,3 +317,51 @@ jobs:
           scanners: vuln
           hide-progress: 'true'
           version: v0.77.0
+
+  images-gate:
+    name: Images Gate
+    needs:
+      - changes
+      - pr-build-api
+      - pr-build-web
+      - pr-build-db
+      - publish
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - name: Aggregate image build results
+        env:
+          NEEDS_JSON: ${{ toJSON(needs) }}
+          EVENT_NAME: ${{ github.event_name }}
+        run: |
+          node - <<'NODE'
+          const needs = JSON.parse(process.env.NEEDS_JSON);
+          const isPullRequest = process.env.EVENT_NAME === "pull_request";
+          const bad = [];
+          if (needs.changes?.result !== "success") {
+            bad.push(`changes=${needs.changes?.result ?? "missing"}`);
+          }
+          const requireResult = (job, allowed) => {
+            const result = needs[job]?.result ?? "missing";
+            if (!allowed.includes(result)) bad.push(`${job}=${result}`);
+          };
+          if (isPullRequest) {
+            for (const job of ["pr-build-api", "pr-build-web", "pr-build-db"]) {
+              requireResult(job, ["success", "skipped"]);
+            }
+            requireResult("publish", ["skipped"]);
+          } else {
+            for (const job of ["pr-build-api", "pr-build-web", "pr-build-db"]) {
+              requireResult(job, ["skipped"]);
+            }
+            requireResult("publish", ["success"]);
+          }
+          if (bad.length) {
+            console.error("Images Gate failed:\n" + bad.map((x) => `- ${x}`).join("\n"));
+            process.exit(1);
+          }
+          console.log("Images Gate OK");
+          NODE

@@ -40,8 +40,9 @@ external `cargo-fuzz` dependency required):
 
 Bounds: iteration count defaults to **64**, can be overridden with
 `VAULT730_FUZZ_ITERATIONS` and is clamped to **16..=512**; each test also
-asserts a wall-clock ceiling of 120 s. CI runs the default 64 iterations in a
-named step (10-minute step timeout) and nightly runs 256 release iterations in
+asserts a wall-clock ceiling of 120 s. CI `rust-engine` (selected when
+`rust_engine` is true) runs the default 64 iterations in a named step
+(10-minute step timeout) and nightly runs 256 release iterations in
 `fuzz-analytics` (15-minute step timeout).
 
 ```sh
@@ -72,7 +73,10 @@ target_os=<os>
 target_arch=<arch>
 ```
 
-CI jobs in `.github/workflows/ci.yml`:
+Path-aware CI jobs in `.github/workflows/ci.yml` (selected only when the
+`replay` suite flag is set by `scripts/ci/changed-suites.mjs`, e.g. changes to
+engine/domain/snapshot-codec, `scripts/compare_replay_fingerprints.sh`, or a
+full fallback):
 
 - `replay-matrix` runs the test on three standard GitHub-hosted runners:
   `ubuntu-latest` (Linux x86_64), `macos-latest` (macOS hosted) and

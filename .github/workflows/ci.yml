@@ -1,60 +1,315 @@
 name: CI
 
 on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
   push:
     branches: [main, "feat/*"]
-  pull_request:
+  merge_group:
   workflow_dispatch:
+    inputs:
+      mode:
+        type: choice
+        description: "full = all suites; changed = reserved (classifier currently treats dispatch as full)"
+        default: full
+        options: [full, changed]
 
 permissions:
   contents: read
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  rust:
-    name: Rust (fmt, clippy, test)
+  changes:
+    name: Detect changed suites
     runs-on: ubuntu-latest
-    # Workspace tests + validators on the full catalog exceed 90 minutes on
-    # slower runners (previous own-run 45/90-minute caps hit timeouts).
-    timeout-minutes: 150
+    timeout-minutes: 5
+    outputs:
+      full: ${{ steps.detect.outputs.full }}
+      rust_lint: ${{ steps.detect.outputs.rust_lint }}
+      rust_packages: ${{ steps.detect.outputs.rust_packages }}
+      rust_engine: ${{ steps.detect.outputs.rust_engine }}
+      rust_data: ${{ steps.detect.outputs.rust_data }}
+      postgres: ${{ steps.detect.outputs.postgres }}
+      replay: ${{ steps.detect.outputs.replay }}
+      web: ${{ steps.detect.outputs.web }}
+      e2e: ${{ steps.detect.outputs.e2e }}
+      docs: ${{ steps.detect.outputs.docs }}
+      docs_api_guard: ${{ steps.detect.outputs.docs_api_guard }}
+      docs_generated_guard: ${{ steps.detect.outputs.docs_generated_guard }}
+      ops: ${{ steps.detect.outputs.ops }}
+      audit_rust: ${{ steps.detect.outputs.audit_rust }}
+      audit_web: ${{ steps.detect.outputs.audit_web }}
+      compose: ${{ steps.detect.outputs.compose }}
+      image_api: ${{ steps.detect.outputs.image_api }}
+      image_web: ${{ steps.detect.outputs.image_web }}
+      image_db: ${{ steps.detect.outputs.image_db }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          filter: blob:none
+          sparse-checkout: |
+            scripts
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26
+      - name: Detect changed suites
+        id: detect
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          PUSH_BEFORE: ${{ github.event.before }}
+          MERGE_BASE_SHA: ${{ github.event.merge_group.base_sha }}
+          MERGE_HEAD_SHA: ${{ github.event.merge_group.head_sha }}
+          HEAD_SHA: ${{ github.sha }}
+          DISPATCH_MODE: ${{ inputs.mode }}
+        run: node scripts/ci/changed-suites.mjs >> "$GITHUB_OUTPUT"
+
+  meta:
+    name: Meta (workflow pins, classifier tests, docs checks)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          sparse-checkout: |
+            .devcontainer
+            .github
+            scripts
+            docs
+            db
+            web
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26
+      - name: Install pinned actionlint v1.7.12
+        run: |
+          set -euo pipefail
+          curl -fsSL -o /tmp/actionlint.tgz \
+            https://github.com/rhysd/actionlint/releases/download/v1.7.12/actionlint_1.7.12_linux_amd64.tar.gz
+          echo "8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8  /tmp/actionlint.tgz" | sha256sum -c -
+          mkdir -p "$RUNNER_TEMP/actionlint"
+          tar -xzf /tmp/actionlint.tgz -C "$RUNNER_TEMP/actionlint" actionlint
+          echo "$RUNNER_TEMP/actionlint" >> "$GITHUB_PATH"
+      - name: Classifier and meta script tests
+        run: |
+          node scripts/tests/test-ci-changed-suites.mjs
+          node scripts/tests/test-workflow-pins.mjs
+          node scripts/tests/test-docs-links.mjs
+          node scripts/tests/test-doc-targets.mjs
+          node scripts/tests/test-server-has-test-helpers.mjs
+      - name: Verify workflow pins and permissions
+        run: node scripts/ci/check-workflow-pins.mjs
+      - name: Verify documentation links and anchors
+        run: node scripts/ci/check-docs-links.mjs
+      - name: Verify documented make targets exist
+        run: node scripts/ci/check-doc-targets.mjs
+      - name: Lint workflows
+        run: actionlint .github/workflows/ci.yml .github/workflows/images.yml .github/workflows/nightly.yml
+      - name: Parse workflow and dependabot YAML
+        run: python3 -c "import yaml; [yaml.safe_load(open(f)) for f in ['.github/workflows/ci.yml','.github/workflows/images.yml','.github/workflows/nightly.yml','.github/dependabot.yml']]"
+
+  docs:
+    name: Docs (links, anchors, make targets)
+    needs: changes
+    if: needs.changes.result == 'success' && needs.changes.outputs.docs == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          sparse-checkout: |
+            .devcontainer
+            docs
+            scripts
+            web
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26
+      - name: Check documentation links and anchors
+        run: node scripts/ci/check-docs-links.mjs
+      - name: Check documented make targets
+        run: node scripts/ci/check-doc-targets.mjs
+
+  docs-api-guard:
+    name: Docs API guard tests
+    needs: changes
+    if: needs.changes.result == 'success' && needs.changes.outputs.docs_api_guard == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
         with:
-          # Matches workspace `rust-version`; pinned so newer stable lint sets
-          # cannot break `-D warnings` between tasks.
+          toolchain: 1.98.1
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - name: API docs inventory and games contract tests
+        run: |
+          set -euo pipefail
+          server_features=()
+          if bash scripts/ci/server-has-test-helpers.sh; then
+            server_features=(--features test-helpers)
+          else
+            echo "crates/server has no test-helpers feature on this branch; running without it"
+          fi
+          cargo test --locked -p server "${server_features[@]}" \
+            --test api_docs_inventory --test api_error_codes \
+            --test api_games_battles --test api_games_upgrader \
+            --test api_games_results
+
+  docs-generated-guard:
+    name: Docs generated guard tests
+    needs: changes
+    if: needs.changes.result == 'success' && needs.changes.outputs.docs_generated_guard == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+        with:
+          toolchain: 1.98.1
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - name: Importer games and catalog-doc tests
+        run: cargo test --locked -p importer --test games --test build_catalog
+      - name: Games generation determinism
+        run: |
+          cargo run --locked -p importer -- gen-games --data-dir data --docs-dir docs
+          git diff --exit-code -- data/games.json docs/GAMES.md
+      - name: API docs inventory
+        run: |
+          set -euo pipefail
+          server_features=()
+          if bash scripts/ci/server-has-test-helpers.sh; then
+            server_features=(--features test-helpers)
+          else
+            echo "crates/server has no test-helpers feature on this branch; running without it"
+          fi
+          cargo test --locked -p server "${server_features[@]}" --test api_docs_inventory
+
+  rust-lint:
+    name: Rust lint (fmt, clippy)
+    needs: changes
+    if: needs.changes.result == 'success' && needs.changes.outputs.rust_lint == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+        with:
           toolchain: 1.98.1
           components: rustfmt, clippy
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - name: Format check
         run: cargo fmt --all -- --check
-      - name: Clippy (warnings denied)
+      - name: Clippy workspace
         run: cargo clippy --workspace --all-targets -- -D warnings
-      - name: Clippy server all features (warnings denied)
+      - name: Clippy server all features
         run: cargo clippy -p server --all-features --all-targets -- -D warnings
-      - name: Clippy runtime all features (warnings denied)
-        run: cargo clippy -p runtime --all-features --all-targets -- -D warnings
-      - name: Tests
+      - name: Clippy runtime all features (when crate exists)
         run: |
-          cargo test -p server --features test-helpers
-          cargo test --workspace --exclude server
+          if [ -f crates/runtime/Cargo.toml ]; then
+            cargo clippy -p runtime --all-features --all-targets -- -D warnings
+          else
+            echo "crates/runtime not present on this branch; skipping runtime clippy"
+          fi
+
+  rust-tests:
+    name: Rust tests (${{ needs.changes.outputs.rust_packages }})
+    needs: changes
+    if: needs.changes.result == 'success' && needs.changes.outputs.rust_packages != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 50
+    env:
+      RUST_PACKAGES: ${{ needs.changes.outputs.rust_packages }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+        with:
+          toolchain: 1.98.1
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - name: Targeted Rust tests
+        run: |
+          set -euo pipefail
+          server_features=()
+          if bash scripts/ci/server-has-test-helpers.sh; then
+            server_features=(--features test-helpers)
+          else
+            echo "crates/server has no test-helpers feature on this branch; running server tests without it"
+          fi
+          args=()
+          if [ -n "$(printf '%s' "$RUST_PACKAGES" | tr -d ' ')" ]; then
+            read -r -a pkg_array <<< "$RUST_PACKAGES"
+            for p in "${pkg_array[@]}"; do
+              if [ "$p" = "server" ]; then
+                cargo test --locked -p server "${server_features[@]}"
+              else
+                args+=(-p "$p")
+              fi
+            done
+          fi
+          if [ "${#args[@]}" -gt 0 ]; then
+            cargo test --locked "${args[@]}"
+          fi
+
+  rust-engine:
+    name: Rust engine gates (fuzz, full-sim invariants)
+    needs: changes
+    if: needs.changes.result == 'success' && needs.changes.outputs.rust_engine == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      VAULT730_FUZZ_ITERATIONS: "64"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+        with:
+          toolchain: 1.98.1
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - name: Fuzz/mutation property suite (bounded, explicit runtime)
         timeout-minutes: 10
-        env:
-          VAULT730_FUZZ_ITERATIONS: "64"
         run: cargo test --locked -p engine --test fuzz_mutation -- --nocapture
       - name: Full-sim invariant matrix (release, fast)
         timeout-minutes: 10
         run: cargo test --locked --release -p engine --test full_sim_invariants -- --nocapture
+
+  rust-data:
+    name: Rust data validators and harness
+    needs: changes
+    if: needs.changes.result == 'success' && needs.changes.outputs.rust_data == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+        with:
+          toolchain: 1.98.1
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - name: Validate catalog data
         run: cargo run --locked -p importer -- validate --data-dir data
       - name: Validate content data
         run: cargo run --locked -p importer -- validate-content --data-dir data
       - name: Validate games data
         run: cargo run --locked -p importer -- validate-games --data-dir data
+      - name: Validate PriceBook data
+        run: cargo run --locked -p importer -- validate-pricebook --data-dir data
       - name: Content generation determinism
         run: |
           cargo run --locked -p importer -- gen-content --data-dir data
@@ -68,9 +323,11 @@ jobs:
         run: cargo run --locked --release -p harness -- --data-dir data
 
   postgres:
-    name: PostgreSQL integration (persistence, server bootstrap)
+    name: PostgreSQL integration (store, bootstrap, single writer)
+    needs: changes
+    if: needs.changes.result == 'success' && needs.changes.outputs.postgres == 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 20
     services:
       postgres:
         # Matches db/Dockerfile production base (Postgres 18.7).
@@ -90,6 +347,8 @@ jobs:
       TEST_DATABASE_URL: postgres://vault:vault@127.0.0.1:5432/vault
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
         with:
           toolchain: 1.98.1
@@ -98,11 +357,15 @@ jobs:
         run: cargo test --locked -p persistence --test postgres_store -- --ignored --nocapture
       - name: Server PostgreSQL bootstrap and restart
         run: cargo test --locked -p server --test postgres_bootstrap -- --ignored --nocapture
+      - name: PostgreSQL single-writer lock test
+        run: cargo test --locked -p server --test postgres_single_writer -- --ignored --nocapture --test-threads=1
 
   replay-matrix:
     name: Replay determinism matrix (${{ matrix.target }})
+    needs: changes
+    if: needs.changes.result == 'success' && needs.changes.outputs.replay == 'true'
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 25
+    timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
@@ -117,6 +380,8 @@ jobs:
             target: windows-x86_64
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
         with:
           toolchain: 1.98.1
@@ -137,11 +402,16 @@ jobs:
 
   replay-compare:
     name: Replay determinism cross-platform compare
-    needs: replay-matrix
+    needs: [changes, replay-matrix]
+    if: needs.changes.result == 'success' && needs.replay-matrix.result == 'success'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          sparse-checkout: |
+            scripts
+          persist-credentials: false
       - name: Download replay fingerprint artifacts
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
@@ -150,41 +420,10 @@ jobs:
       - name: Compare replay fingerprints across runners
         run: bash scripts/compare_replay_fingerprints.sh replay-artifacts 3
 
-  ops-scripts:
-    name: Ops scripts (restore drill, replay compare, sim analytics)
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version: 26
-      - name: Backup/restore/restore-drill script tests
-        run: |
-          bash scripts/tests/test-backup-restore.sh
-          bash scripts/tests/test-restore-drill.sh
-      - name: Replay fingerprint comparison script tests
-        run: bash scripts/tests/test-replay-fingerprint.sh
-      - name: Deterministic simulation analytics fixture tests
-        run: node scripts/tests/test-sim-analytics.mjs
-
-  audit:
-    name: Rust dependency audit (cargo audit)
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
-        with:
-          toolchain: 1.98.1
-      - uses: taiki-e/install-action@cb21635faa06ceaf680d847699fdb2eecaf38b39 # v2.91.6
-        with:
-          tool: cargo-audit
-      - name: cargo audit
-        run: cargo audit
-
   web:
-    name: Web (install, audit, typecheck, test, lint, build)
+    name: Web (install, typecheck, test coverage, lint, build)
+    needs: changes
+    if: needs.changes.result == 'success' && needs.changes.outputs.web == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     defaults:
@@ -192,6 +431,11 @@ jobs:
         working-directory: web
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          sparse-checkout: |
+            web
+            docs
+          persist-credentials: false
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 26
@@ -200,11 +444,10 @@ jobs:
       - name: Install
         run: npm ci
       - name: Audit production dependencies
+        if: needs.changes.outputs.audit_web == 'true'
         run: npm audit --omit=dev --audit-level=high
       - name: Typecheck
         run: npm run typecheck
-      - name: Test
-        run: npm test -- --run
       - name: Test coverage (thresholds in vite.config.ts)
         run: npm run test:coverage
       - name: Coverage summary
@@ -249,10 +492,14 @@ jobs:
 
   e2e:
     name: Web E2E (Playwright Chromium, axe + responsive)
+    needs: changes
+    if: needs.changes.result == 'success' && needs.changes.outputs.e2e == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
         with:
           toolchain: 1.98.1
@@ -279,12 +526,78 @@ jobs:
           path: web/playwright-report
           retention-days: 7
 
-  compose:
-    name: Compose config
+  ops-scripts:
+    name: Ops scripts (backup, restore drill, replay compare, sim analytics)
+    needs: changes
+    if: needs.changes.result == 'success' && needs.changes.outputs.ops == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26
+      - name: Backup/restore/restore-drill script tests
+        run: |
+          bash scripts/tests/test-backup-restore.sh
+          bash scripts/tests/test-restore-drill.sh
+      - name: Replay fingerprint comparison script tests
+        run: bash scripts/tests/test-replay-fingerprint.sh
+      - name: Deterministic simulation analytics fixture tests
+        run: node scripts/tests/test-sim-analytics.mjs
+
+  audit-rust:
+    name: Rust dependency audit (cargo audit)
+    needs: changes
+    if: needs.changes.result == 'success' && needs.changes.outputs.audit_rust == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+        with:
+          toolchain: 1.98.1
+      - uses: taiki-e/install-action@cb21635faa06ceaf680d847699fdb2eecaf38b39 # v2.91.6
+        with:
+          tool: cargo-audit
+      - name: cargo audit
+        run: cargo audit
+
+  audit-web:
+    name: Web dependency audit (npm audit)
+    needs: changes
+    if: needs.changes.result == 'success' && needs.changes.outputs.audit_web == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          sparse-checkout: |
+            web
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26
+      - name: Audit production dependencies
+        run: npm audit --package-lock-only --omit=dev --audit-level=high
+
+  compose:
+    name: Compose config
+    needs: changes
+    if: needs.changes.result == 'success' && needs.changes.outputs.compose == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - name: Validate local compose file
         run: docker compose config -q
       - name: Validate production Coolify compose file
@@ -294,3 +607,57 @@ jobs:
           OPERATOR_KEY: config-validation-only
           SESSION_SECRET: config-validation-only
         run: docker compose -f compose.coolify.yaml config -q
+
+  ci-gate:
+    name: CI Gate
+    needs:
+      - changes
+      - meta
+      - docs
+      - docs-api-guard
+      - docs-generated-guard
+      - rust-lint
+      - rust-tests
+      - rust-engine
+      - rust-data
+      - postgres
+      - replay-matrix
+      - replay-compare
+      - web
+      - e2e
+      - ops-scripts
+      - audit-rust
+      - audit-web
+      - compose
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - name: Aggregate required results
+        env:
+          NEEDS_JSON: ${{ toJSON(needs) }}
+        run: |
+          node - <<'NODE'
+          const needs = JSON.parse(process.env.NEEDS_JSON);
+          const mustPass = ["changes", "meta"];
+          const skipped = [];
+          const bad = [];
+          for (const k of mustPass) {
+            if (needs[k]?.result !== "success") bad.push(`${k}=${needs[k]?.result ?? "missing"}`);
+          }
+          for (const [k, v] of Object.entries(needs)) {
+            if (mustPass.includes(k)) continue;
+            if (v.result === "skipped") skipped.push(k);
+            else if (v.result !== "success") bad.push(`${k}=${v.result}`);
+          }
+          if (bad.length) {
+            console.error("CI Gate failed:\n" + bad.map((x) => `- ${x}`).join("\n"));
+            process.exit(1);
+          }
+          console.log("CI Gate OK (required jobs succeeded or were intentionally skipped)");
+          if (skipped.length) {
+            console.log("Skipped: " + skipped.join(", "));
+          }
+          NODE
