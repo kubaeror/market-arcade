@@ -438,6 +438,31 @@ fn count_occurrences(
         .collect()
 }
 
+fn compact_whitespace(source: &str) -> String {
+    source.chars().filter(|ch| !ch.is_whitespace()).collect()
+}
+
+fn count_occurrences_ignoring_whitespace(
+    sources: &BTreeMap<String, String>,
+    needles: &[&str],
+) -> BTreeMap<String, usize> {
+    let needles: Vec<String> = needles
+        .iter()
+        .map(|needle| compact_whitespace(needle))
+        .collect();
+    sources
+        .iter()
+        .filter_map(|(path, source)| {
+            let compact = compact_whitespace(source);
+            let count: usize = needles
+                .iter()
+                .map(|needle| compact.matches(needle).count())
+                .sum();
+            (count > 0).then(|| (path.clone(), count))
+        })
+        .collect()
+}
+
 fn allowlist_diff(
     actual: &BTreeMap<String, usize>,
     expected: &BTreeMap<String, usize>,
@@ -476,8 +501,28 @@ fn assert_route_allowlist(
     hint: &str,
 ) {
     let actual = count_occurrences(sources, needles);
+    assert_route_allowlist_counts(&actual, expected, label, hint);
+}
+
+fn assert_route_allowlist_ignoring_whitespace(
+    sources: &BTreeMap<String, String>,
+    expected: &[(&str, usize)],
+    needles: &[&str],
+    label: &str,
+    hint: &str,
+) {
+    let actual = count_occurrences_ignoring_whitespace(sources, needles);
+    assert_route_allowlist_counts(&actual, expected, label, hint);
+}
+
+fn assert_route_allowlist_counts(
+    actual: &BTreeMap<String, usize>,
+    expected: &[(&str, usize)],
+    label: &str,
+    hint: &str,
+) {
     let expected = expected_map(expected);
-    let diffs = allowlist_diff(&actual, &expected);
+    let diffs = allowlist_diff(actual, &expected);
     assert!(
         diffs.is_empty(),
         "{label} allowlist changed:\n{}\n{}",
@@ -639,7 +684,7 @@ const ROUTE_JSON_VALUE_ALLOWLIST: &[(&str, usize)] = &[
 #[test]
 fn route_json_value_allowlist_is_frozen() {
     let sources = load_route_sources();
-    assert_route_allowlist(
+    assert_route_allowlist_ignoring_whitespace(
         &sources,
         ROUTE_JSON_VALUE_ALLOWLIST,
         &["Json<Value>", "Json<serde_json::Value>"],
@@ -663,10 +708,45 @@ fn load_crate_sources(crate_name: &str) -> BTreeMap<String, String> {
 #[test]
 fn route_query_btreemap_maps_are_forbidden() {
     let sources = load_route_sources();
-    let occurrences = count_occurrences(&sources, &["Query<BTreeMap<String, String>>"]);
+    let occurrences =
+        count_occurrences_ignoring_whitespace(&sources, &["Query<BTreeMap<String, String>>"]);
     assert!(
         occurrences.is_empty(),
         "untyped `Query<BTreeMap<String, String>>` maps are forbidden; introduce typed query DTOs instead: {occurrences:?}"
+    );
+}
+
+#[test]
+fn whitespace_normalized_route_guards_detect_spaced_variants() {
+    let sources = BTreeMap::from([
+        (
+            "query.rs".to_string(),
+            "fn handler(Query< BTreeMap<String , String > >) {}\n".to_string(),
+        ),
+        (
+            "query_newline.rs".to_string(),
+            "fn handler(\n    Query<\n        BTreeMap< String,\n            String >\n    >,\n) {}\n"
+                .to_string(),
+        ),
+        (
+            "json.rs".to_string(),
+            "fn raw() -> Json< Value > { todo!() }\nfn api() -> ApiJson< serde_json :: Value > { todo!() }\n"
+                .to_string(),
+        ),
+    ]);
+    assert_eq!(
+        count_occurrences_ignoring_whitespace(&sources, &["Query<BTreeMap<String, String>>"],),
+        BTreeMap::from([
+            ("query.rs".to_string(), 1),
+            ("query_newline.rs".to_string(), 1),
+        ])
+    );
+    assert_eq!(
+        count_occurrences_ignoring_whitespace(
+            &sources,
+            &["Json<Value>", "Json<serde_json::Value>"],
+        ),
+        BTreeMap::from([("json.rs".to_string(), 2)])
     );
 }
 
@@ -1015,6 +1095,29 @@ fn is_test_only_module_path(path: &str) -> bool {
         || path.ends_with("/tests.rs")
         || path.starts_with("tests/")
         || path.contains("/tests/")
+}
+
+#[test]
+fn test_only_module_path_matches_exact_test_boundaries() {
+    for path in ["tests.rs", "sub/tests.rs", "tests/x.rs", "foo/tests/bar.rs"] {
+        assert!(
+            is_test_only_module_path(path),
+            "expected test-only module path: {path}"
+        );
+    }
+    for path in [
+        "contest.rs",
+        "foo/contest.rs",
+        "tests_support.rs",
+        "foo/tests_support.rs",
+        "tests_utils/foo.rs",
+        "tests.rs.bak",
+    ] {
+        assert!(
+            !is_test_only_module_path(path),
+            "near-miss path must stay production: {path}"
+        );
+    }
 }
 
 fn forbidden_pure_token_counts(
