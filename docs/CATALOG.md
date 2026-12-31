@@ -662,37 +662,6 @@ Key requirements come from `keys.json` reverse mappings (`crates[].id`):
 | Sealed Genesis Terminal (`crate-5176`) | `source_pack` | false | — | 17 | 0 | 10000 |
 | X-Ray P250 Package (`crate-4668`) | `source_pack` | false | — | 1 | 0 | 10000 |
 
-### Limited/unmapped containers (balance policy)
-
-Ten `cases_capsules` containers have no `PriceBook` row (9 with
-`market_hash_name: null` plus `Austin 2025 Ancient Souvenir Highlight Package`):
-the Broken Fang, Operation Riptide, Recoil, Riptide Surf Shop and Shattered Web
-sticker collections; `Rio 2022 Storage Unit with Glitter Stickers` and
-`Rio 2022 Storage Unit with Paper Stickers`; `Metal Skill Group Patch
-Collection` and `Operation Riptide Patch Collection`; and
-`Austin 2025 Ancient Souvenir Highlight Package` (SKUs `crate-4600_stack`,
-`crate-4614_stack`, `crate-4719_stack`, `crate-4729_stack`,
-`crate-4779_stack`, `crate-4783_stack`, `crate-4795_stack`,
-`crate-4871_stack`, `crate-4872_stack`, `crate-5124_highlight_stack`).
-They remain in the catalog and are tradable/listed/openable, but the engine
-classifies them deterministically as finite limited containers: Vault stock
-`1`, target `2`, soft `2`, hard `4`, with no restock, boom/capsule-flood/event
-supply, campaign top-up or promo/clearance selection. The engine keeps the
-canonical list in `engine::vault::supply::LIMITED_CONTAINER_SKUS`; adding a
-new limited container to the catalog requires updating that list.
-
-### Container EV repricing (balance)
-
-To enforce the container opening EV house-edge ceiling
-(`crafting.containers.ev_house_edge_bps` 1000), committed container seed
-prices (`seed_price_cents`) were updated for 40 container SKUs in
-`data/catalog.json` (29 fallback-only + 11 live-mapped fallbacks) and 122
-live-mapped container `median_price_cents` (plus `max_price_cents` where
-needed for ordering) entries were raised synthetically in
-`data/pricebook.json`. The heuristic table below still describes initial
-catalog generation defaults; those committed containers intentionally carry
-the repriced seeds/references documented in `docs/PRICEBOOK.md`.
-
 ## Seed price heuristics (placeholder until snapshot prices)
 
 Prices are deterministic integer-cents heuristics for the v1 simulation. They are intended

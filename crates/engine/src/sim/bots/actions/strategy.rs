@@ -1160,10 +1160,22 @@ impl World {
             let Ok(preview) = self.preview_container_open_ev(&firm.actor_id, &preview) else {
                 continue;
             };
-            let container_cost = self.bot_container_cost_cents(&sku);
-            let key_cost = key_sku
-                .as_deref()
-                .map_or(0, |key| self.bot_container_cost_cents(key));
+            let need_container = preview.container_qty == 0;
+            let need_key = container.requires_key && preview.key_qty == 0;
+            let container_cost = if need_container {
+                self.bot_container_cost_cents(&sku)
+            } else {
+                0
+            };
+            let key_cost = if need_key {
+                key_sku
+                    .as_deref()
+                    .map_or(0, |key| self.bot_container_cost_cents(key))
+            } else {
+                0
+            };
+            // Required EV only charges pieces that must be bought from Vault;
+            // owned/free inventory still needs positive EV via the max(1) floor.
             let replacement_cost = container_cost.saturating_add(key_cost).max(1);
             let finite = self.bot_finite_supply(&sku)
                 || key_sku
@@ -1187,8 +1199,6 @@ impl World {
             if preview.ev_per_open_cents < required_ev {
                 continue;
             }
-            let need_container = preview.container_qty == 0;
-            let need_key = container.requires_key && preview.key_qty == 0;
             if !need_container && !need_key && !preview.can_open {
                 continue;
             }
@@ -1218,12 +1228,16 @@ impl World {
                         .unwrap_or(i64::MAX)
                         .saturating_mul(quote_key),
                 );
+            let remaining = self.bot_budget_remaining_fresh(&firm.id, now_ms);
             if purchase_total > 0 {
-                let remaining = self.bot_budget_remaining_fresh(&firm.id, now_ms);
                 let vault_cash = self.venue_balance(&firm.actor_id, Wallet::Vault);
                 if remaining < purchase_total || vault_cash < purchase_total {
                     continue;
                 }
+            } else if remaining <= 0 {
+                // Zero-cost owned/free opens skip the purchase affordability
+                // check above and are gated by this remaining > 0 check.
+                continue;
             }
             if buy_container_qty > 0
                 && !self.bot_buy_vault_sku(&firm.id, &sku, buy_container_qty, now_ms)
@@ -1316,7 +1330,12 @@ impl World {
             let Some(ask) = quote.best_ask_cents else {
                 continue;
             };
-            let fair = self.bot_fundamental_fair_cents(&sku);
+            // Fundamental valuation may tighten the specialist cap but must
+            // never loosen it above the conservative FVM-derived bound.
+            let fair = quote
+                .fvm_cents
+                .max(1)
+                .min(self.bot_fundamental_fair_cents(&sku).max(1));
             let guard = self.bot_confidence_guard_bps(&sku);
             let tier_guard = self.bot_supply_tier_guard_bps(&sku);
             let fundamental_guard = self.bot_fundamental_pressure_guard_bps(&sku);
@@ -2037,6 +2056,7 @@ mod tests {
 
     use super::*;
     use crate::ledger::LedgerKind;
+    use crate::market::SkuMarketState;
     use crate::market::requests::OrderRequest;
     use crate::world::initialize_new_world;
 
@@ -2400,6 +2420,106 @@ mod tests {
                 .map(|instance| instance.owner_id.clone()),
             Some(seller_b.clone()),
             "higher-priced instance B remains unsold"
+        );
+    }
+
+    #[test]
+    fn unboxer_owned_container_open_requires_positive_remaining_budget() {
+        let open_owned = |budget_cents: i64| {
+            let mut world = load_world();
+            world.ensure_bots_initialized(T0);
+            let unboxer = world
+                .bots
+                .bots
+                .values()
+                .find(|bot| bot.is_active() && bot.archetype == "unboxer_alchemist")
+                .cloned()
+                .expect("unboxer");
+            let container_sku = world
+                .catalog
+                .containers_by_sku
+                .values()
+                .find(|container| !container.requires_key && !container.drop_table.is_empty())
+                .map(|container| container.sku.clone())
+                .expect("keyless container with drops");
+            let container = world
+                .catalog
+                .container_by_sku(&container_sku)
+                .cloned()
+                .expect("container meta");
+            let target = container.drop_table[0].target_sku.clone();
+            {
+                let state = world
+                    .market
+                    .skus
+                    .entry(target.clone())
+                    .or_insert_with(|| SkuMarketState::seeded(100_000));
+                state.seed_price_cents = 100_000;
+                state.reference_price_cents = 100_000;
+                state.reference_anchor_cents = 100_000;
+                state.fvm_cents = 100_000;
+            }
+            // Mint one owned container so the path takes the zero purchase-cost
+            // ("free open") branch guarded by the remaining-budget check.
+            world
+                .mint_stack(
+                    &unboxer.actor_id,
+                    &container_sku,
+                    1,
+                    100,
+                    "test",
+                    None,
+                    None,
+                )
+                .expect("owned container");
+            if let Some(bot) = world.bots.bots.get_mut(&unboxer.id) {
+                bot.focus_skus = vec![container_sku.clone()];
+                bot.weekly_budget_cents = budget_cents;
+                bot.weekly_budget_overridden = true;
+                bot.weekly_spent_cents = 0;
+            }
+            let firm = world
+                .bots
+                .bots
+                .get(&unboxer.id)
+                .cloned()
+                .expect("firm snapshot");
+            let owned_units = |world: &World| -> u64 {
+                world
+                    .inventory
+                    .stacks
+                    .values()
+                    .filter(|stack| {
+                        stack.owner_id == unboxer.actor_id && stack.sku == container_sku
+                    })
+                    .map(|stack| stack.qty)
+                    .sum()
+            };
+            let before_units = owned_units(&world);
+            assert!(before_units >= 1);
+            let tick = u64::try_from(world.world_time_ms / world.rules.tick_ms.max(1)).unwrap_or(0);
+            let outcome = world.bot_unboxer_containers_deep(&firm, &[], tick, world.world_time_ms);
+            (outcome.opened_qty, before_units, owned_units(&world))
+        };
+
+        let (opened_zero, before_zero, after_zero) = open_owned(0);
+        assert_eq!(
+            opened_zero, 0,
+            "zero remaining budget must block owned/free container open"
+        );
+        assert_eq!(
+            after_zero, before_zero,
+            "owned container must remain unopened while remaining budget is zero"
+        );
+
+        let (opened_positive, before_positive, after_positive) = open_owned(1);
+        assert!(
+            opened_positive > 0,
+            "remaining budget > 0 must still allow owned/free open"
+        );
+        assert!(
+            after_positive < before_positive,
+            "owned container stock must be consumed when budget guard passes"
         );
     }
 }

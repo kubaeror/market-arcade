@@ -64,10 +64,14 @@ impl crate::world::World {
             return Err(WorldError::OrderNotOpen);
         }
         if let Some(iceberg_id) = order.iceberg_id.clone() {
-            if !bump_revision {
-                return Err(WorldError::OrderNotOpen);
-            }
-            return self.cancel_iceberg_group(owner_id, &iceberg_id, Some(order_id), now_ms);
+            return self.cancel_iceberg_group_internal(
+                owner_id,
+                &iceberg_id,
+                Some(order_id),
+                now_ms,
+                bump_revision,
+                refresh_accounting,
+            );
         }
         let mut escrow = order.escrow.clone();
         let mut released_cents = 0i64;
@@ -135,10 +139,7 @@ impl crate::world::World {
                     let Some(order) = self.market.orders.get(&queued.order_id) else {
                         continue;
                     };
-                    if order.status.is_open()
-                        && order.iceberg_id.is_none()
-                        && self.is_registered_bot_actor(&order.owner_id)
-                    {
+                    if order.status.is_open() && self.is_registered_bot_actor(&order.owner_id) {
                         ids.push((order.owner_id.clone(), order.id.clone()));
                     }
                 }
@@ -190,9 +191,10 @@ impl crate::world::World {
         }
     }
 
-    /// Whether `sku` has at least one open, non-iceberg automated order on
-    /// `side`. Used to skip cross-venue pricing work when a cancel sweep has
-    /// nothing it could cancel.
+    /// Whether `sku` has at least one open automated order on `side`,
+    /// including iceberg tip orders (their group cancellation is handled by
+    /// `cancel_order_internal`). Used to skip cross-venue pricing work when a
+    /// cancel sweep has nothing it could cancel.
     fn has_open_automated_order_on_side(&self, sku: &str, side: OrderSide) -> bool {
         self.market
             .book_index
@@ -205,7 +207,6 @@ impl crate::world::World {
                             .get(&queued.order_id)
                             .is_some_and(|order| {
                                 order.status.is_open()
-                                    && order.iceberg_id.is_none()
                                     && self.is_automated_market_actor(&order.owner_id)
                             })
                     })
@@ -246,10 +247,7 @@ impl crate::world::World {
                     let Some(order) = self.market.orders.get(&queued.order_id) else {
                         continue;
                     };
-                    if order.status.is_open()
-                        && order.iceberg_id.is_none()
-                        && self.is_automated_market_actor(&order.owner_id)
-                    {
+                    if order.status.is_open() && self.is_automated_market_actor(&order.owner_id) {
                         ids.push((order.owner_id.clone(), order.id.clone()));
                     }
                 }
@@ -330,10 +328,7 @@ impl crate::world::World {
                     let Some(order) = self.market.orders.get(&queued.order_id) else {
                         continue;
                     };
-                    if order.status.is_open()
-                        && order.iceberg_id.is_none()
-                        && self.is_automated_market_actor(&order.owner_id)
-                    {
+                    if order.status.is_open() && self.is_automated_market_actor(&order.owner_id) {
                         ids.push((order.owner_id.clone(), order.id.clone()));
                     }
                 }
@@ -384,10 +379,7 @@ impl crate::world::World {
                     let Some(order) = self.market.orders.get(&queued.order_id) else {
                         continue;
                     };
-                    if order.status.is_open()
-                        && order.iceberg_id.is_none()
-                        && self.is_registered_bot_actor(&order.owner_id)
-                    {
+                    if order.status.is_open() && self.is_registered_bot_actor(&order.owner_id) {
                         ids.push((order.owner_id.clone(), order.id.clone()));
                     }
                 }

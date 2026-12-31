@@ -5,6 +5,7 @@ mod open;
 mod preview;
 
 pub use open::{ContainerOpenResult, ContainerOutcome};
+pub(crate) use preview::ContainerEvModelCache;
 pub use preview::{
     ContainerOddsEntry, ContainerPreview, container_ev_per_open_for_catalog,
     container_ev_per_open_with_price, container_ev_within_ceiling,

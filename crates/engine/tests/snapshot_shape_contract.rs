@@ -32,6 +32,7 @@ const EXPECTED_TOP_LEVEL_KEYS: &[&str] = &[
     "deadlines",
     "economy",
     "exchange",
+    "fundamentals",
     "idempotency",
     "inventory",
     "last_catchup",

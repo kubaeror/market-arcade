@@ -23,6 +23,7 @@ pub(crate) struct TransientCaches {
     derived_fast: Mutex<DerivedFastCache>,
     sku_fvm: Mutex<SkuFvmCache>,
     container_floors: Mutex<ContainerFloorCache>,
+    pub(crate) container_ev_models: Mutex<crate::items::containers::ContainerEvModelCache>,
     derived_history: Mutex<DerivedHistoryCache>,
     derived_noise_origins: Mutex<DerivedNoiseCache>,
     pub(crate) npc_tape: Mutex<crate::world_events::rivals::npc::RivalryTapeCache>,
@@ -111,6 +112,7 @@ struct SkuFvmCache {
 struct ContainerFloorCache {
     epoch: Option<SkuFvmEpoch>,
     by_sku: FastHashMap<String, Option<i64>>,
+    basis_by_sku: FastHashMap<String, i64>,
 }
 
 impl DerivedFastCache {
@@ -646,6 +648,7 @@ impl World {
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         if cache.epoch != Some(epoch) {
             cache.by_sku.clear();
+            cache.basis_by_sku.clear();
             cache.epoch = Some(epoch);
         }
         if cache.by_sku.len() >= 4_096 && !cache.by_sku.contains_key(sku) {
@@ -653,6 +656,30 @@ impl World {
         }
         cache.by_sku.insert(sku.to_string(), value);
         value
+    }
+
+    /// Shares one per-tick container EV drop-target price-basis map across
+    /// every container floor computed in the same FVM/reference epoch. The map
+    /// is cleared with the floor cache on any epoch change or clone reset.
+    pub(crate) fn with_container_floor_basis<R>(
+        &self,
+        compute: impl FnOnce(&mut FastHashMap<String, i64>) -> R,
+    ) -> R {
+        let epoch = SkuFvmEpoch {
+            base: DerivedFastCache::epoch_for(self),
+            market: self.market.identity(),
+        };
+        let mut cache = self
+            .transient_caches
+            .container_floors
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if cache.epoch != Some(epoch) {
+            cache.by_sku.clear();
+            cache.basis_by_sku.clear();
+            cache.epoch = Some(epoch);
+        }
+        compute(&mut cache.basis_by_sku)
     }
 
     /// Cached pure baseline derived state for an untouched SKU at the current

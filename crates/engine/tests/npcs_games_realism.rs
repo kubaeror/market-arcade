@@ -880,6 +880,31 @@ fn npc_game_demand_scores_respond_to_ev_price_regime_and_config_deterministicall
         pressured > baseline_restored,
         "fundamental pressure must raise demand ({pressured} vs {baseline_restored})"
     );
+
+    // Negative attention bonus (oversupply/minted pressure) lowers demand and
+    // remains clamped to the 0..=10_000 score range.
+    for sku in &drop_skus {
+        world.fundamentals.skus.insert(
+            sku.clone(),
+            SkuFundamentalFlow {
+                minted_units: 1_000_000,
+                burned_units: 0,
+                demand_events: 4,
+                notional_cents: 10_000,
+            },
+        );
+    }
+    let pressured_down = world
+        .game_demand_score_bps(actor, "case_open", 42)
+        .expect("negative-pressure score");
+    assert!(
+        pressured_down < baseline_restored,
+        "negative attention bonus must lower demand ({pressured_down} vs {baseline_restored})"
+    );
+    assert!(
+        (0..=10_000).contains(&pressured_down),
+        "negative pressure score must stay clamped: {pressured_down}"
+    );
     world.fundamentals.skus.clear();
 
     // Active event boom raises demand attention deterministically.
@@ -1122,12 +1147,21 @@ fn npc_game_demand_fresh_sim_runs_real_economy_paths_with_caps_and_conservation(
         "container consumption delta {container_burned} vs opens {}",
         metrics.container_opens
     );
-    let sticker_flow = world
-        .fundamental_flow("sticker-34_stack")
-        .expect("sticker flow recorded");
+    // Category-level lower bound is valid: sticker crafts are the only path
+    // that burns sticker supply units (`record_burn(..., "sticker_craft")`),
+    // scrapes record demand/notional flow without a second burn (the sticker
+    // was already burned at craft time), and a craft may apply multiple
+    // stickers per action so burned units >= successful crafts.
+    let sticker_burned: u64 = world
+        .catalog
+        .skus_in_category("stickers")
+        .iter()
+        .filter_map(|sku| world.fundamental_flow(sku))
+        .map(|flow| flow.burned_units)
+        .sum();
     assert!(
-        sticker_flow.burned_units >= metrics.sticker_crafts,
-        "sticker consumption delta {sticker_flow:?} vs crafts {}",
+        sticker_burned >= metrics.sticker_crafts,
+        "sticker consumption delta {sticker_burned} vs crafts {}",
         metrics.sticker_crafts
     );
     assert!(
