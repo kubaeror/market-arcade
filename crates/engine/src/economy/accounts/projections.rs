@@ -1,94 +1,13 @@
-//! Live per-agent accounting projection (Task T12).
-//!
-//! [`AgentFinancials`] is computed on demand from canonical wallets, escrow
-//! ledgers, inventory marks, credit debt and tracked PnL/fee aggregates. The
-//! projection is updated immediately on wallet/inventory settlement mutations
-//! via [`World::refresh_agent_accounting`] so leaderboard, rival and public
-//! profile views never wait for the periodic 72-tick maintenance pass.
-
 use std::collections::HashMap;
-use std::fmt;
-use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 
 use domain::Wallet;
 
-use crate::cow::CowSlotIdentity;
+use super::indexes::AccountingIndexView;
 use crate::sim::bots::BotFirm;
 use crate::valuation::mul_div_sat;
 use crate::world::World;
-
-#[derive(Clone)]
-struct DetachedStackLot {
-    sku: String,
-    qty: u64,
-    basis_cents: i64,
-}
-
-struct AccountingPartition {
-    identity: CowSlotIdentity,
-    escrow_extra: HashMap<String, i64>,
-    detached_stacks: HashMap<String, Vec<DetachedStackLot>>,
-}
-
-/// Transient per-partition cache of venue escrow/detached inventory scans
-/// used by [`World::agent_financials`]. Ignored for snapshot/equality/clone
-/// semantics; refreshed lazily when a relevant partition changes.
-#[derive(Default)]
-pub(crate) struct AccountingIndexCache {
-    wanted: Option<Arc<AccountingPartition>>,
-    lots: Option<Arc<AccountingPartition>>,
-    quiet: Option<Arc<AccountingPartition>>,
-    rfq: Option<Arc<AccountingPartition>>,
-}
-
-struct AccountingIndexView<'a> {
-    parts: [&'a AccountingPartition; 4],
-}
-
-impl AccountingIndexView<'_> {
-    fn escrow_extra(&self, actor_id: &str) -> i64 {
-        self.parts.iter().fold(0i64, |total, part| {
-            total.saturating_add(part.escrow_extra.get(actor_id).copied().unwrap_or(0))
-        })
-    }
-
-    fn visit_detached_stacks(&self, actor_id: &str, mut visit: impl FnMut(&DetachedStackLot)) {
-        for part in self.parts {
-            if let Some(lots) = part.detached_stacks.get(actor_id) {
-                for lot in lots {
-                    visit(lot);
-                }
-            }
-        }
-    }
-}
-
-impl Clone for AccountingIndexCache {
-    fn clone(&self) -> Self {
-        Self {
-            wanted: self.wanted.clone(),
-            lots: self.lots.clone(),
-            quiet: self.quiet.clone(),
-            rfq: self.rfq.clone(),
-        }
-    }
-}
-
-impl PartialEq for AccountingIndexCache {
-    fn eq(&self, _other: &Self) -> bool {
-        true
-    }
-}
-
-impl Eq for AccountingIndexCache {}
-
-impl fmt::Debug for AccountingIndexCache {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter.write_str("AccountingIndexCache")
-    }
-}
 
 /// Live per-agent financial projection.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -144,7 +63,7 @@ pub(crate) struct AccountingValuationMemo {
 }
 
 impl AccountingValuationMemo {
-    fn sku_fvm_cents(&self, world: &World, sku: &str) -> i64 {
+    pub(super) fn sku_fvm_cents(&self, world: &World, sku: &str) -> i64 {
         if let Some(value) = self.sku_fvm.borrow().get(sku).copied() {
             return value;
         }
@@ -158,7 +77,7 @@ impl AccountingValuationMemo {
     }
 }
 
-fn stack_value_cents(
+pub(super) fn stack_value_cents(
     world: &World,
     sku: &str,
     valuation_memo: Option<&AccountingValuationMemo>,
@@ -169,7 +88,10 @@ fn stack_value_cents(
     }
 }
 
-fn instance_value_cents(world: &World, instance: &crate::inventory::ItemInstance) -> i64 {
+pub(super) fn instance_value_cents(
+    world: &World,
+    instance: &crate::inventory::ItemInstance,
+) -> i64 {
     crate::vault::pricing::instance_cashout_value_cents(world, instance).max(1)
 }
 
@@ -196,7 +118,7 @@ fn prediction_totals(world: &World, actor_id: &str) -> (i64, i64) {
 }
 
 #[allow(clippy::too_many_lines)]
-fn inventory_totals(
+pub(super) fn inventory_totals(
     world: &World,
     actor_id: &str,
     accounting_index: Option<&AccountingIndexView<'_>>,
@@ -412,194 +334,6 @@ fn base_weekly_risk_bps(risk_profile: &str) -> i64 {
 }
 
 impl World {
-    fn accounting_index(&self) -> Option<AccountingIndexView<'_>> {
-        let wanted = self.accounting_index_cache.wanted.as_deref()?;
-        let lots = self.accounting_index_cache.lots.as_deref()?;
-        let quiet = self.accounting_index_cache.quiet.as_deref()?;
-        let rfq = self.accounting_index_cache.rfq.as_deref()?;
-        if wanted.identity == self.wanted_cache_identity()
-            && lots.identity == self.lots.identity()
-            && quiet.identity == self.quiet.identity()
-            && rfq.identity == self.rfq.identity()
-        {
-            Some(AccountingIndexView {
-                parts: [wanted, lots, quiet, rfq],
-            })
-        } else {
-            None
-        }
-    }
-
-    #[allow(clippy::too_many_lines)]
-    fn ensure_accounting_index_cache(&mut self) {
-        let wanted_id = self.wanted_cache_identity();
-        if self
-            .accounting_index_cache
-            .wanted
-            .as_deref()
-            .is_none_or(|part| part.identity != wanted_id)
-        {
-            let mut escrow_extra: HashMap<String, i64> = HashMap::new();
-            let wanted_lower = self
-                .venue_expiry_cursors
-                .wanted_ads
-                .as_deref()
-                .map_or(std::ops::Bound::Unbounded, std::ops::Bound::Included);
-            for (_, ad) in self
-                .wanted
-                .ads
-                .range::<str, _>((wanted_lower, std::ops::Bound::Unbounded))
-            {
-                if ad.poster_profile_id.is_none() && ad.status == crate::wanted::WantedStatus::Open
-                {
-                    let amount = ad.escrow_remaining_cents.max(0);
-                    if amount > 0 {
-                        if let Some(entry) = escrow_extra.get_mut(&ad.poster_id) {
-                            *entry = entry.saturating_add(amount);
-                        } else {
-                            escrow_extra.insert(ad.poster_id.clone(), amount);
-                        }
-                    }
-                }
-            }
-            self.accounting_index_cache.wanted = Some(Arc::new(AccountingPartition {
-                identity: wanted_id,
-                escrow_extra,
-                detached_stacks: HashMap::new(),
-            }));
-        }
-        let lots_id = self.lots.identity();
-        if self
-            .accounting_index_cache
-            .lots
-            .as_deref()
-            .is_none_or(|part| part.identity != lots_id)
-        {
-            let mut escrow_extra: HashMap<String, i64> = HashMap::new();
-            let mut detached_stacks: HashMap<String, Vec<DetachedStackLot>> = HashMap::new();
-            let lots_lower = self
-                .venue_expiry_cursors
-                .lots_live
-                .as_deref()
-                .map_or(std::ops::Bound::Unbounded, std::ops::Bound::Included);
-            for (_, lot) in self
-                .lots
-                .lots
-                .range::<str, _>((lots_lower, std::ops::Bound::Unbounded))
-            {
-                for bid in &lot.bids {
-                    if bid.status == crate::lots::LotBidStatus::Active {
-                        let amount = bid.amount_cents.max(0);
-                        if amount > 0 {
-                            if let Some(entry) = escrow_extra.get_mut(&bid.bidder_id) {
-                                *entry = entry.saturating_add(amount);
-                            } else {
-                                escrow_extra.insert(bid.bidder_id.clone(), amount);
-                            }
-                        }
-                    }
-                }
-                if lot.is_live() {
-                    for item in &lot.items {
-                        if item.kind == "stack" && item.qty > 0 {
-                            let detached =
-                                if let Some(detached) = detached_stacks.get_mut(&lot.owner_id) {
-                                    detached
-                                } else {
-                                    detached_stacks.entry(lot.owner_id.clone()).or_default()
-                                };
-                            detached.push(DetachedStackLot {
-                                sku: item.sku.clone(),
-                                qty: item.qty,
-                                basis_cents: item.cost_basis_cents.max(0),
-                            });
-                        }
-                    }
-                }
-            }
-            self.accounting_index_cache.lots = Some(Arc::new(AccountingPartition {
-                identity: lots_id,
-                escrow_extra,
-                detached_stacks,
-            }));
-        }
-        let quiet_id = self.quiet.identity();
-        if self
-            .accounting_index_cache
-            .quiet
-            .as_deref()
-            .is_none_or(|part| part.identity != quiet_id)
-        {
-            let mut escrow_extra: HashMap<String, i64> = HashMap::new();
-            let mut detached_stacks: HashMap<String, Vec<DetachedStackLot>> = HashMap::new();
-            let quiet_lower = self
-                .venue_expiry_cursors
-                .quiet_deals
-                .as_deref()
-                .map_or(std::ops::Bound::Unbounded, std::ops::Bound::Included);
-            for (_, deal) in self
-                .quiet
-                .deals
-                .range::<str, _>((quiet_lower, std::ops::Bound::Unbounded))
-            {
-                let Some(escrow) = &deal.escrow else {
-                    continue;
-                };
-                let locked = escrow.locked_cash_cents.max(0);
-                if locked > 0 {
-                    if let Some(entry) = escrow_extra.get_mut(&deal.profile_id) {
-                        *entry = entry.saturating_add(locked);
-                    } else {
-                        escrow_extra.insert(deal.profile_id.clone(), locked);
-                    }
-                }
-                for lot in &escrow.stack_lots {
-                    if lot.qty > 0 {
-                        let detached =
-                            if let Some(detached) = detached_stacks.get_mut(&deal.profile_id) {
-                                detached
-                            } else {
-                                detached_stacks.entry(deal.profile_id.clone()).or_default()
-                            };
-                        detached.push(DetachedStackLot {
-                            sku: lot.sku.clone(),
-                            qty: lot.qty,
-                            basis_cents: lot.cost_basis_cents.max(0),
-                        });
-                    }
-                }
-            }
-            self.accounting_index_cache.quiet = Some(Arc::new(AccountingPartition {
-                identity: quiet_id,
-                escrow_extra,
-                detached_stacks,
-            }));
-        }
-        let rfq_id = self.rfq.identity();
-        if self
-            .accounting_index_cache
-            .rfq
-            .as_deref()
-            .is_none_or(|part| part.identity != rfq_id)
-        {
-            let mut escrow_extra: HashMap<String, i64> = HashMap::new();
-            for quote in self.rfq.quotes.values() {
-                if quote.status == "open" {
-                    let amount = quote.escrow.cash_cents.max(0);
-                    if amount > 0 {
-                        let entry = escrow_extra.entry(quote.provider_id.clone()).or_insert(0);
-                        *entry = entry.saturating_add(amount);
-                    }
-                }
-            }
-            self.accounting_index_cache.rfq = Some(Arc::new(AccountingPartition {
-                identity: rfq_id,
-                escrow_extra,
-                detached_stacks: HashMap::new(),
-            }));
-        }
-    }
-
     /// Live [`AgentFinancials`] projection for a profile, bot or venue actor.
     /// Returns `None` for unknown actors.
     #[must_use]
@@ -905,146 +639,4 @@ pub fn refresh_agent_accounting(world: &mut World, actor_id: &str) -> Option<Age
 #[must_use]
 pub fn agent_risk_budget(world: &World, firm: &BotFirm) -> i64 {
     world.agent_risk_budget(firm)
-}
-
-#[cfg(test)]
-mod tests {
-    use domain::enums::Difficulty;
-
-    use super::*;
-    use crate::world::initialize_new_world;
-
-    const T0: i64 = 1_700_006_400_000;
-
-    fn test_world() -> World {
-        let (catalog, content) = crate::test_support::load_curated_catalog_and_content();
-        let config = content.config.clone();
-        initialize_new_world(&catalog, &content, &config, 730, T0).expect("world")
-    }
-
-    #[test]
-    fn inventory_totals_match_indexed_and_full_scan_paths() {
-        let mut world = test_world();
-        let alice = world
-            .create_profile("Alice", Difficulty::Standard, None, T0)
-            .expect("profile")
-            .id;
-        let unique = world
-            .catalog
-            .skus
-            .iter()
-            .filter(|(sku, meta)| !meta.stackable && world.is_sku_tradable(sku))
-            .min_by_key(|(sku, meta)| (meta.seed_price_cents, (*sku).clone()))
-            .map(|(sku, _)| sku.clone())
-            .expect("tradable unique sku");
-        let meta = world.catalog.sku(&unique).cloned().expect("meta");
-        world
-            .mint_instance(
-                &alice,
-                &unique,
-                100_000,
-                meta.wear.clone(),
-                meta.edition.clone(),
-                1_000,
-                "test",
-                None,
-                None,
-            )
-            .expect("mint unique");
-        let stack = world
-            .catalog
-            .skus
-            .iter()
-            .filter(|(sku, meta)| meta.stackable && world.is_sku_tradable(sku))
-            .min_by_key(|(sku, meta)| (meta.seed_price_cents, (*sku).clone()))
-            .map(|(sku, _)| sku.clone())
-            .expect("tradable stack sku");
-        world
-            .mint_stack(&alice, &stack, 3, 3_000, "test", None, None)
-            .expect("mint stack");
-
-        assert!(world.inventory.owner_index.is_some());
-        let instance = world
-            .inventory
-            .instances
-            .values()
-            .find(|instance| instance.owner_id == alice)
-            .expect("minted unique instance");
-        let stack = world
-            .inventory
-            .stacks
-            .values()
-            .find(|stack| stack.owner_id == alice)
-            .expect("minted stack");
-        let expected_value = instance_value_cents(&world, instance).saturating_add(
-            stack_value_cents(&world, &stack.sku, None)
-                .saturating_mul(i64::try_from(stack.qty).expect("stack qty")),
-        );
-        let indexed = inventory_totals(&world, &alice, None, None);
-        assert_eq!(indexed, (expected_value, 4_000));
-
-        world.inventory.clear_owner_index_for_test();
-        let scanned = inventory_totals(&world, &alice, None, None);
-        assert_eq!(
-            indexed, scanned,
-            "indexed and full-scan inventory totals must match"
-        );
-    }
-
-    #[test]
-    fn maintenance_valuation_memo_matches_uncached_refresh() {
-        let mut base = test_world();
-        base.ensure_bots_initialized(T0);
-        let actors: Vec<String> = base
-            .bots
-            .bots
-            .values()
-            .filter(|bot| bot.is_active())
-            .take(12)
-            .map(|bot| bot.actor_id.clone())
-            .collect();
-        assert!(!actors.is_empty(), "expected active bots");
-        let mut memo_world = base.clone();
-        let mut plain_world = base.clone();
-        let memo = AccountingValuationMemo::default();
-        for actor in &actors {
-            let memo_fin =
-                memo_world.refresh_agent_accounting_with_valuation_memo(actor, Some(&memo));
-            let plain_fin = plain_world.refresh_agent_accounting(actor);
-            assert_eq!(memo_fin, plain_fin, "accounting divergence for {actor}");
-        }
-        assert_eq!(
-            memo_world, plain_world,
-            "memoized and uncached refreshes must produce identical worlds"
-        );
-
-        // Clearing the memo after a valuation-input mutation restores fresh
-        // SKU values while an uncleared memo keeps its pass-local value.
-        let sku = base
-            .catalog
-            .skus
-            .keys()
-            .next()
-            .cloned()
-            .expect("catalog sku");
-        let before = memo.sku_fvm_cents(&memo_world, &sku);
-        let next_units = memo_world
-            .supply_ledger
-            .sku_supply(&sku)
-            .map_or(0, |supply| supply.lazy_house_issued_units)
-            .saturating_add(123);
-        memo_world
-            .supply_ledger
-            .make_mut()
-            .skus
-            .entry(sku.clone())
-            .or_default()
-            .lazy_house_issued_units = next_units;
-        assert_eq!(memo.sku_fvm_cents(&memo_world, &sku), before);
-        memo.clear();
-        assert_eq!(
-            memo.sku_fvm_cents(&memo_world, &sku),
-            memo_world.sku_fvm_cents(&sku)
-        );
-    }
 }
