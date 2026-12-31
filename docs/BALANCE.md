@@ -641,8 +641,11 @@ Measured on the development container. Final Trade+Catalog+perf integration
 run: `cargo test --release -p engine --test sim_flow throughput_budget --
 --nocapture` (`1 806 ms` 1 game day, `11 204 ms` 7-day catch-up; isolated
 pre-Trade+ perf run measured `1 487 ms` / `9 452 ms`). These R11 numbers and
-the `≤ 12 s` / `≤ 2.5 s` engine budgets are historical measurements of the
-curated 4,108-SKU test world, not the production `data/` catalog.
+the historical `≤ 12 s` / `≤ 2.5 s` engine budgets are measurements of the
+curated 4,108-SKU test world, not the production `data/` catalog. The active
+hardware-calibrated `sim_flow` release guards are wider than the historical R11
+numbers: `≤ 15 s` for the x1000 one-day batch, `≤ 90 s` for 7-day catch-up and
+`≤ 420 s` for 30-day catch-up (see `docs/TESTING.md`).
 
 The server perf test (`crates/server/tests/perf.rs`) runs the current
 38,330-SKU production catalog (seed 730, 1,000 active agents) and has separate
@@ -652,19 +655,24 @@ snapshot `< 32 MiB`. Measured full-catalog release runs after the container-EV
 hot-path fixes: 7-day catch-up `222.6–314.6 s`, one-day batch `37.2–56.9 s`,
 canonical JSON `59,126,450 B` (~56.4 MiB), compressed snapshot `4,184,687 B`.
 The 38,330-SKU catalog is 9.3× larger than the curated world, and the A4
-full-catalog stage profile was already ~65 ms/tick (~131 s per 7-day catch-up),
-so the curated budgets are not reachable for this workload without changing
-the scenario.
+full-catalog stage profile measured on the earlier full-catalog workload was
+already ~65 ms/tick (~131 s per 7-day catch-up). That A4 reference predates the
+later supply/bot/model feature load and the container-EV hot-path fixes, so it
+is not a direct like-for-like target for the current catch-up run; the current
+measured `222.6–314.6 s` range (~110–156 ms/tick average) reflects that heavier
+workload and shared-host variance, and the `≤ 600 s` budget keeps ~2× headroom.
+In either case the curated `≤ 12 s` / `≤ 2.5 s` budgets are not reachable for
+the full-catalog scenario without changing the scenario.
 
 | Check | Final measured | Budget / note |
 | --- | ---: | --- |
-| 7-day offline catch-up (2 016 ticks, x1) | **11 204 ms** curated engine test (pre-Trade+ 9 452 ms); **222.6–314.6 s** full-catalog server perf | curated engine ≤ 12 s (R11), debug guard ≤ 20 s/day; full-catalog server perf ≤ 600 s |
-| x1000 game-day tick batch (288 ticks) | **1 806 ms** curated engine test (pre-Trade+ 1 487 ms); **37.2–56.9 s** full-catalog server perf | curated engine ≤ 2.5 s, debug ≤ 20 s; full-catalog server perf ≤ 120 s |
+| 7-day offline catch-up (2 016 ticks, x1) | **11 204 ms** curated engine test (pre-Trade+ 9 452 ms); **222.6–314.6 s** full-catalog server perf | historical R11 curated engine ≤ 12 s, active `sim_flow` release guard ≤ 90 s; full-catalog server perf ≤ 600 s |
+| x1000 game-day tick batch (288 ticks) | **1 806 ms** curated engine test (pre-Trade+ 1 487 ms); **37.2–56.9 s** full-catalog server perf | historical R11 curated engine ≤ 2.5 s, active `sim_flow` release guard ≤ 15 s (debug ≤ 120 s); full-catalog server perf ≤ 120 s |
 | Snapshot JSON size | curated harness **~19.0–19.3 MB** 1-day / **~23.0–24.0 MB** 14-day; full-catalog 7-day **~56.4 MiB** canonical JSON | bounded histories; full-catalog server perf asserts `< 96 MiB` canonical JSON and `< 32 MiB` compressed stored snapshot (`4.18 MB` measured) |
 | Snapshot encode (`serde_json::to_vec`, average of 5) | **13 ms** (12 ms) curated; **105–165 ms** full-catalog canonical JSON | small; snapshot row fits JSONB comfortably |
 | Snapshot decode (`from_slice` + `World::from_snapshot_value`) | **85 ms** (87 ms) curated; **640–846 ms** full-catalog | load once at startup |
 | In-memory `WorldStore` save + load | **68 ms** (54 ms) curated; **162–194 ms** full-catalog | includes move/clone of snapshot value in test |
-| 30-day offline catch-up (engine test, existing evidence from Task 11) | 46.09 s | release ≤ 60 s; `cargo test --release -p engine --test sim_flow release_30_day --ignored --nocapture` |
+| 30-day offline catch-up (engine test, existing evidence from Task 11) | 46.09 s | historical R11 release ≤ 60 s; active `sim_flow` release guard ≤ 420 s (debug ≤ 600 s); `cargo test --release -p engine --test sim_flow release_30_day --ignored --nocapture` |
 | T48 1,000-agent staged scheduler (24 ticks, 100 actions/tick, debug) | **17.8–19.9 s** (`speed_fairness` debug runs; 100 agent slots visited/tick at both 1k and 2k active) | test asserts debug < 60 s, release < 8 s; bounded 48-SKU book and ≤256 quiet inventory visits/tick |
 
 Snapshot histories are bounded as described in `docs/ARCHITECTURE.md` (Global

@@ -21,12 +21,15 @@ const T0: i64 = 7 * DAY_MS * 1000;
 // 1,000 active agents). The historical 12 s / 2.5 s / 32 MB budgets in
 // `docs/BALANCE.md` R11 were measured on the curated 4,108-SKU engine world;
 // once the full source catalog expanded `data/` by ~9.3x, a full-catalog tick
-// was already ~65 ms in the A4 profile (~131 s per 7-day catch-up), the full
-// harness measured ~105 s per simulated day, and the 7-day canonical JSON
-// snapshot is ~59 MB. Budgets are calibrated with ~2x headroom over the
-// measured full-catalog release runs (222.6-314.6 s catch-up, 37.2-56.9 s per
-// day under shared-host load) after restoring the container-EV/campaign hot
-// paths, while keeping the nightly `rust-slow` step (20 min cap) safe.
+// was already ~65 ms in the earlier A4 stage profile (~131 s per 7-day
+// catch-up); that A4 workload reference predates later supply/bot/model load
+// and the container-EV/campaign fixes, so it is a lower-bound reference rather
+// than a like-for-like target. The full harness measured ~105 s per simulated
+// day and the 7-day canonical JSON snapshot is ~59 MB. Budgets are calibrated
+// with ~2x headroom over the measured full-catalog release runs (222.6-314.6 s
+// catch-up, ~110-156 ms/tick average, and 37.2-56.9 s per day under shared-host
+// load) after restoring the container-EV/campaign hot paths, while keeping
+// the nightly `rust-slow` step (20 min cap) safe.
 const RELEASE_CATCHUP_7D_BUDGET: Duration = Duration::from_secs(600);
 const RELEASE_DAY_BUDGET: Duration = Duration::from_secs(120);
 const MAX_SNAPSHOT_JSON_BYTES: usize = 96 * 1024 * 1024;
