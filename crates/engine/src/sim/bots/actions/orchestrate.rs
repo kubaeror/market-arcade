@@ -63,6 +63,7 @@ impl World {
         observer(BotStage::BookCacheInit, TickStagePhase::End);
         observer(BotStage::SignalBoardRefresh, TickStagePhase::Start);
         self.refresh_agent_signal_board();
+        self.prune_agent_model_state(tick_end_ms);
         observer(BotStage::SignalBoardRefresh, TickStagePhase::End);
         observer(BotStage::SchedulerIndex, TickStagePhase::Start);
         let (scheduler_index_rebuilds, active_agents_scanned) =

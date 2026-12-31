@@ -1162,6 +1162,59 @@ fn zero_belief_deviation_caps_profiles_and_state() {
 }
 
 #[test]
+fn live_tick_pruning_expires_signals_and_preserves_snapshot_roundtrip() {
+    let mut world = world_with_agent_models_enabled(true);
+    let firm_id = world
+        .bots
+        .bots
+        .values()
+        .find(|bot| bot.is_active())
+        .map(|bot| bot.id.clone())
+        .expect("bot");
+    let tick = u64::try_from(world.world_time_ms / world.rules.tick_ms.max(1)).unwrap_or(0);
+    let sku = "expired_signal_regression_sku";
+    assert!(world.record_agent_signal(&firm_id, sku, 900, AgentSignalKind::Private, tick));
+    assert!(
+        world
+            .agent_model_state(&firm_id)
+            .expect("state")
+            .signal_memory
+            .iter()
+            .any(|entry| entry.sku == sku),
+        "recorded signal must be visible before it expires"
+    );
+    let config = world.rules.simulation.agent_models.clone();
+    let decay_ticks = u64::from(config.signal_decay_ticks)
+        .min(u64::from(config.memory_horizon_ticks))
+        .max(1);
+    world.advance_ticks(decay_ticks + 2);
+    let state = world.agent_model_state(&firm_id).expect("state");
+    assert!(
+        state.signal_memory.iter().all(|entry| entry.sku != sku),
+        "live ticks must prune signals past the decay horizon"
+    );
+    assert!(
+        state.signal_memory.iter().all(|entry| {
+            entry.observed_tick <= tick + decay_ticks + 2
+                && tick + decay_ticks + 2 - entry.observed_tick <= decay_ticks
+        }),
+        "live signal memory must stay inside the decay window"
+    );
+    let value = world.to_snapshot_value().expect("snapshot");
+    let decoded = World::from_snapshot_value(value.clone()).expect("decode snapshot");
+    let reencoded = decoded.to_snapshot_value().expect("reencode snapshot");
+    assert_eq!(
+        value, reencoded,
+        "live pruning keeps snapshot decode/reencode canonical"
+    );
+    assert_eq!(
+        world.agent_model_state(&firm_id),
+        decoded.agent_model_state(&firm_id),
+        "model state must survive snapshot roundtrip after live pruning"
+    );
+}
+
+#[test]
 fn generated_population_profiles_are_distinct_bounded_and_snapshot_safe() {
     let mut first = enabled_world(730);
     let mut second = enabled_world(730);
