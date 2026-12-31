@@ -230,7 +230,9 @@ jobs:
     needs: changes
     if: needs.changes.result == 'success' && needs.changes.outputs.rust_packages != ''
     runs-on: ubuntu-latest
-    timeout-minutes: 50
+    # Full workspace debug suites (engine, importer, persistence, server) exceed
+    # 50 min on hosted runners; keep the pre-path-aware 150-minute budget.
+    timeout-minutes: 150
     env:
       RUST_PACKAGES: ${{ needs.changes.outputs.rust_packages }}
     steps:
