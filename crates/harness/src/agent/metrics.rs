@@ -2,7 +2,7 @@
 
 use std::collections::BTreeMap;
 
-use crate::harness::invariants::{
+use crate::invariants::{
     HARNESS_INVARIANT_SAMPLE_LIMIT, HarnessDeepMetrics, HarnessInvariantMetrics,
     assert_harness_invariants,
 };
@@ -62,7 +62,7 @@ pub(super) fn assert_invariants(
     }
     let invariants =
         assert_harness_invariants(world, "agent simulation", HARNESS_INVARIANT_SAMPLE_LIMIT)?;
-    let deep = crate::harness::invariants::check_deep_invariants(world, "agent simulation")?;
+    let deep = crate::invariants::check_deep_invariants(world, "agent simulation")?;
     Ok((invariants, deep))
 }
 

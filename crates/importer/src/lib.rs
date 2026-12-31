@@ -23,7 +23,6 @@ pub mod docs;
 pub mod drop_tables;
 pub mod fetch;
 pub mod games;
-pub mod harness;
 pub mod images;
 pub mod import;
 pub mod model;

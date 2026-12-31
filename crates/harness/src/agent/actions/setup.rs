@@ -12,7 +12,7 @@ use engine::world::{World, initialize_new_world};
 
 use super::activity::prediction_buy;
 use super::{ScriptProfile, T0};
-use crate::harness::HARNESS_SEED;
+use crate::HARNESS_SEED;
 
 pub(super) fn set_contact_level(
     world: &mut World,
@@ -129,7 +129,7 @@ pub(super) fn buy_stack(
         .ok_or_else(|| engine::WorldError::InvalidQty("no stack purchased".to_string()))
 }
 
-pub(in crate::harness::agent) fn theme_average_fvm(world: &World, skus: &BTreeSet<String>) -> i64 {
+pub(in crate::agent) fn theme_average_fvm(world: &World, skus: &BTreeSet<String>) -> i64 {
     if skus.is_empty() {
         return 0;
     }
@@ -144,10 +144,7 @@ pub(in crate::harness::agent) fn theme_average_fvm(world: &World, skus: &BTreeSe
     if count == 0 { 0 } else { total / count }
 }
 
-pub(in crate::harness::agent) fn record_vault_states(
-    world: &World,
-    state: &mut ScriptProfile,
-) -> u64 {
+pub(in crate::agent) fn record_vault_states(world: &World, state: &mut ScriptProfile) -> u64 {
     let mut non_open = 0u64;
     for (sku, vault_state) in &world.vault.skus {
         let current = vault_state.intake_state;
@@ -164,7 +161,7 @@ pub(in crate::harness::agent) fn record_vault_states(
     non_open
 }
 
-pub(in crate::harness::agent) fn setup_world(
+pub(in crate::agent) fn setup_world(
     catalog: &Catalog,
     content: &ContentBundle,
     difficulty: Difficulty,

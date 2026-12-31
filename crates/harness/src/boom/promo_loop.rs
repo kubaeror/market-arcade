@@ -7,7 +7,7 @@ use engine::economy::{ExternalFundingKind, fund_external_contribution};
 use engine::world::{World, initialize_new_world};
 
 use super::metrics::{PromoLoopMetrics, T0};
-use crate::harness::invariants::{
+use crate::invariants::{
     HARNESS_INVARIANT_SAMPLE_LIMIT, assert_harness_invariants,
     check_deep_invariants_allowing_clock_gap,
 };

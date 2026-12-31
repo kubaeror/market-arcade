@@ -6,7 +6,7 @@ use std::time::Instant;
 
 use domain::content::config::GameConfig;
 use engine::world::initialize_new_world;
-use importer::harness::{
+use harness::{
     HARNESS_SEED, HarnessOptions, HarnessPopulation, check_harness_invariants_full, load_data,
     run_boom_scenario, run_harness,
 };

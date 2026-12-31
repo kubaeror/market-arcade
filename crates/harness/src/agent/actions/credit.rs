@@ -9,7 +9,7 @@ use engine::world::World;
 use super::{ScriptProfile, T0};
 
 #[allow(clippy::too_many_lines)]
-pub(in crate::harness::agent) fn attempt_credit_and_bundle(
+pub(in crate::agent) fn attempt_credit_and_bundle(
     world: &mut World,
     state: &mut ScriptProfile,
 ) -> Result<(), String> {

@@ -2,7 +2,7 @@
 //!
 //! Task T37 introduced the engine registry (`engine::invariants`) as the single
 //! source of truth for cross-venue conservation, escrow/lock, book,
-//! anti-arbitrage and credit checks. The importer harness consumes the same
+//! anti-arbitrage and credit checks. The harness consumes the same
 //! registry here, reports per-scenario check/sample metrics, and exposes the
 //! bounded helpers for T58 soak/CI reuse.
 

@@ -4,7 +4,7 @@ use domain::enums::TradePlatform;
 use engine::market::requests::OrderRequest;
 use engine::world::World;
 
-pub(in crate::harness::agent) fn market_trade(world: &mut World, profile: &str, now_ms: i64) {
+pub(in crate::agent) fn market_trade(world: &mut World, profile: &str, now_ms: i64) {
     let mut candidates: Vec<String> = world.bots.hot_skus.clone();
     if candidates.is_empty() {
         candidates = world
@@ -48,11 +48,7 @@ pub(in crate::harness::agent) fn market_trade(world: &mut World, profile: &str, 
     }
 }
 
-pub(in crate::harness::agent) fn market_sell_if_unlocked(
-    world: &mut World,
-    profile: &str,
-    now_ms: i64,
-) {
+pub(in crate::agent) fn market_sell_if_unlocked(world: &mut World, profile: &str, now_ms: i64) {
     let mut candidates: Vec<String> = world.bots.hot_skus.clone();
     candidates.extend(world.catalog.skus.keys().cloned());
     for sku in candidates {

@@ -56,7 +56,7 @@ mod tests {
 
     #[test]
     fn quiet_fixture_uses_existing_prices_without_rewriting_market_marks() {
-        let (catalog, content) = crate::harness::load_data(&data_dir()).expect("data");
+        let (catalog, content) = crate::load_data(&data_dir()).expect("data");
         let (mut world, state) =
             setup_world(&catalog, &content, Difficulty::Standard).expect("world");
         // Advance past the first indication expiry so a second deterministic
@@ -82,7 +82,7 @@ mod tests {
 
     #[test]
     fn credit_fixture_books_external_inflow_and_repays_loan() {
-        let (catalog, content) = crate::harness::load_data(&data_dir()).expect("data");
+        let (catalog, content) = crate::load_data(&data_dir()).expect("data");
         let (mut world, mut state) =
             setup_world(&catalog, &content, Difficulty::Standard).expect("world");
         assert!(state.injected_external_inflow_cents > 0);

@@ -11,7 +11,7 @@ use engine::vault::{BuybackLineRequest, BuybackRequest, IntakeState};
 use engine::world::{World, initialize_new_world};
 
 use super::StressMetrics;
-use crate::harness::invariants::{
+use crate::invariants::{
     HARNESS_INVARIANT_SAMPLE_LIMIT, HarnessInvariantMetrics, assert_harness_invariants,
     check_deep_invariants,
 };

@@ -5,12 +5,7 @@ use engine::progression::armory;
 use engine::quiet::{QuietIndicationRequest, QuietIndicationSide};
 use engine::world::World;
 
-pub(in crate::harness::agent) fn prediction_buy(
-    world: &mut World,
-    profile: &str,
-    index: u32,
-    now_ms: i64,
-) {
+pub(in crate::agent) fn prediction_buy(world: &mut World, profile: &str, index: u32, now_ms: i64) {
     let market_id = world
         .predictions
         .markets
@@ -39,7 +34,7 @@ pub(in crate::harness::agent) fn prediction_buy(
     );
 }
 
-pub(in crate::harness::agent) fn quiet_buy_indication(
+pub(in crate::agent) fn quiet_buy_indication(
     world: &mut World,
     profile: &str,
     now_ms: i64,
@@ -118,10 +113,7 @@ pub(in crate::harness::agent) fn quiet_buy_indication(
     false
 }
 
-pub(in crate::harness::agent) fn reachable_armory_offer(
-    world: &World,
-    profile: &str,
-) -> Option<String> {
+pub(in crate::agent) fn reachable_armory_offer(world: &World, profile: &str) -> Option<String> {
     let credits = world.armory_credits_for(profile);
     let rotation = armory::current_rotation_index(world);
     armory::armory_offers(world, rotation)

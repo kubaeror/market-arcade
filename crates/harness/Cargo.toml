@@ -1,0 +1,23 @@
+[package]
+name = "harness"
+description = "VAULT730 headless balance/invariant harness library and CLI"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+clap = { workspace = true }
+domain = { version = "0.1.0", path = "../domain" }
+engine = { version = "0.1.0", path = "../engine" }
+serde.workspace = true
+serde_json.workspace = true
+snapshot-codec = { version = "0.1.0", path = "../snapshot-codec" }
+
+[[bin]]
+name = "vault730-harness"
+path = "src/main.rs"
+
+[lints]
+workspace = true

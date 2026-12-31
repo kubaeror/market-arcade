@@ -427,7 +427,7 @@ impl HarnessReport {
     }
 }
 
-/// Loads catalog + content from a data directory (importer-side I/O).
+/// Loads catalog + content from a data directory (harness-side I/O).
 ///
 /// # Errors
 ///

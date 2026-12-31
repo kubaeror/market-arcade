@@ -3,7 +3,7 @@
 use engine::world::World;
 use serde::Serialize;
 
-use crate::harness::HarnessInvariantMetrics;
+use crate::HarnessInvariantMetrics;
 
 pub(super) const T0: i64 = 7 * 86_400_000 * 1000;
 

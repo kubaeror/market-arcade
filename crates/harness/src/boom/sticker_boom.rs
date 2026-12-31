@@ -6,7 +6,7 @@ use domain::enums::Difficulty;
 use engine::world::{World, initialize_new_world};
 
 use super::metrics::{BoomMetrics, T0, avg_demand, avg_fvm, avg_reference, bps_change};
-use crate::harness::invariants::{
+use crate::invariants::{
     HARNESS_INVARIANT_SAMPLE_LIMIT, assert_harness_invariants, check_deep_invariants,
 };
 
