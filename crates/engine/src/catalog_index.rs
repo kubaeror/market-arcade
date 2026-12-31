@@ -291,9 +291,10 @@ pub struct CatalogIndex {
     /// Whether all knife/glove bases have no collection (legacy covert pool rule).
     #[serde(skip, default)]
     pub trade_up_blade_collections_missing: bool,
-    /// Precomputed `(base_id, wear, edition) -> sku_id` variant lookup.
+    /// Precomputed `base_id -> [(wear, edition, sku_id)]` variant lookup
+    /// (avoids per-lookup key allocations on container EV hot paths).
     #[serde(skip, default)]
-    pub variant_skus: BTreeMap<(String, String, String), String>,
+    pub variant_skus: BTreeMap<String, Vec<(String, String, String)>>,
     /// Lazily filtered tradable SKUs per category (derived cache; never persisted).
     #[serde(skip, default)]
     pub tradable_category_skus: Arc<OnceLock<BTreeMap<String, Vec<String>>>>,
@@ -660,12 +661,15 @@ impl CatalogIndex {
             }
         }
         self.trade_up_output_bases = trade_up_output_bases;
-        let mut variant_skus = BTreeMap::new();
+        let mut variant_skus: BTreeMap<String, Vec<(String, String, String)>> = BTreeMap::new();
         for (sku_id, meta) in &self.skus {
             if let (Some(wear), Some(edition)) = (meta.wear.as_deref(), meta.edition.as_deref()) {
-                variant_skus
-                    .entry((meta.base_id.clone(), wear.to_string(), edition.to_string()))
-                    .or_insert_with(|| sku_id.clone());
+                let variants = variant_skus.entry(meta.base_id.clone()).or_default();
+                if !variants.iter().any(|(existing_wear, existing_edition, _)| {
+                    existing_wear == wear && existing_edition == edition
+                }) {
+                    variants.push((wear.to_string(), edition.to_string(), sku_id.clone()));
+                }
             }
         }
         self.variant_skus = variant_skus;
@@ -1149,12 +1153,15 @@ impl CatalogIndex {
     /// catalogs lacking derived indexes).
     #[must_use]
     pub fn variant_sku(&self, base_id: &str, wear: &str, edition: &str) -> Option<&str> {
-        let key = (base_id.to_string(), wear.to_string(), edition.to_string());
-        if let Some(sku) = self.variant_skus.get(&key) {
-            return Some(sku.as_str());
-        }
         if !self.variant_skus.is_empty() {
-            return None;
+            return self.variant_skus.get(base_id).and_then(|variants| {
+                variants
+                    .iter()
+                    .find_map(|(existing_wear, existing_edition, sku)| {
+                        (existing_wear == wear && existing_edition == edition)
+                            .then_some(sku.as_str())
+                    })
+            });
         }
         if self.skus.is_empty() {
             return None;

@@ -220,19 +220,77 @@ fn draw_region_probability(
     probability
 }
 
-#[allow(clippy::too_many_arguments)]
-fn unique_row_expected_value_cents(
+/// One precomputed container drop-row target EV model. Static probability,
+/// variant resolution and premium coefficients depend only on catalog
+/// metadata and crafting rules, so they are built once per target and reused
+/// across ticks; only resolved target prices vary per evaluation.
+#[derive(Clone)]
+enum ContainerRowModel {
+    Direct {
+        sku: String,
+    },
+    Weighted {
+        terms: Vec<ContainerEvTerm>,
+        common: Option<CommonWeights>,
+    },
+}
+
+#[derive(Clone)]
+struct ContainerEvTerm {
+    sku: String,
+    value_num: i128,
+    value_den: i128,
+    prob_num: i128,
+    prob_den: i128,
+}
+
+#[derive(Clone)]
+struct CommonWeights {
+    weights: Vec<i128>,
+    den: i128,
+}
+
+type ContainerRowModelMap = crate::util::FastHashMap<String, [Option<ContainerRowModel>; 2]>;
+
+/// Snapshot-excluded cache of static container row EV models keyed by catalog
+/// identity and crafting config, populated lazily per container floor.
+#[derive(Default)]
+pub(crate) struct ContainerEvModelCache {
+    key: Option<(usize, CraftingConfig)>,
+    models: ContainerRowModelMap,
+}
+
+fn checked_common_weights(terms: &[ContainerEvTerm]) -> Option<CommonWeights> {
+    let mut den = 1_i128;
+    for term in terms {
+        if term.prob_den <= 0 || term.prob_num <= 0 {
+            return None;
+        }
+        let common = gcd_i128(den, term.prob_den).max(1);
+        den = (den / common).checked_mul(term.prob_den)?;
+    }
+    let weights = terms
+        .iter()
+        .map(|term| term.prob_num.checked_mul(den / term.prob_den))
+        .collect::<Option<Vec<_>>>()?;
+    Some(CommonWeights { weights, den })
+}
+
+fn build_container_row_model(
     catalog: &CatalogIndex,
     crafting: &CraftingConfig,
     target_sku: &str,
     is_stat_trak: bool,
-    price_of: &mut impl FnMut(&str) -> i64,
-) -> i64 {
+) -> ContainerRowModel {
     let Some(meta) = catalog.sku(target_sku) else {
-        return price_of(target_sku).max(1);
+        return ContainerRowModel::Direct {
+            sku: target_sku.to_string(),
+        };
     };
     if meta.stackable || sku_is_floatless_unique(meta) {
-        return price_of(target_sku).max(1);
+        return ContainerRowModel::Direct {
+            sku: target_sku.to_string(),
+        };
     }
     let edition = meta.edition.clone().unwrap_or_else(|| {
         if is_stat_trak {
@@ -259,20 +317,19 @@ fn unique_row_expected_value_cents(
             },
             |(num, den)| Frac::new(num, den),
         );
-    let mut total = Frac::ZERO;
+    let mut terms = Vec::with_capacity(WEAR_REGIONS.len());
     for (wear, region_lo, region_hi) in WEAR_REGIONS {
         let probability = draw_region_probability(lo, hi, authored_range, region_lo, region_hi);
         if probability.num == 0 {
             continue;
         }
-        let resolved_sku = if meta.wear.as_deref() == Some(wear) {
+        let sku = if meta.wear.as_deref() == Some(wear) {
             target_sku.to_string()
         } else {
             catalog
                 .variant_sku(&meta.base_id, wear, &edition)
                 .map_or_else(|| target_sku.to_string(), str::to_string)
         };
-        let base_price = price_of(&resolved_sku).max(1);
         // Conservative low-float budget: use the highest float premium in
         // this resolved wear region (lower bound) plus the exact expected
         // pattern premium. Both are capped by the shared attribute cap.
@@ -282,20 +339,74 @@ fn unique_row_expected_value_cents(
         if premium.num > cap.saturating_mul(premium.den) {
             premium = Frac::new(cap, 1);
         }
-        let value_num = i128::from(base_price).saturating_mul(
-            i128::from(10_000)
-                .saturating_mul(premium.den)
-                .saturating_add(premium.num),
-        );
+        let value_num = i128::from(10_000)
+            .saturating_mul(premium.den)
+            .saturating_add(premium.num);
         let value_den = i128::from(10_000).saturating_mul(premium.den);
-        let value = Frac::new(value_num, value_den).ceil_i64().max(1);
-        let contribution_num = probability
-            .num
-            .checked_mul(i128::from(value))
-            .unwrap_or(i128::MAX);
-        total = total.add(Frac::new(contribution_num, probability.den));
+        terms.push(ContainerEvTerm {
+            sku,
+            value_num,
+            value_den,
+            prob_num: probability.num,
+            prob_den: probability.den,
+        });
     }
-    total.ceil_i64().max(1)
+    let common = checked_common_weights(&terms);
+    ContainerRowModel::Weighted { terms, common }
+}
+
+fn eval_container_row_model(
+    model: &ContainerRowModel,
+    price_of: &mut impl FnMut(&str) -> i64,
+) -> i64 {
+    match model {
+        ContainerRowModel::Direct { sku } => price_of(sku).max(1),
+        ContainerRowModel::Weighted { terms, common } => {
+            let term_value = |term: &ContainerEvTerm, price_of: &mut dyn FnMut(&str) -> i64| {
+                let base_price = i128::from(price_of(&term.sku).max(1));
+                let value_num = base_price.saturating_mul(term.value_num);
+                let rounded = value_num
+                    .saturating_add(term.value_den.saturating_sub(1))
+                    .checked_div(term.value_den)
+                    .unwrap_or(i128::MAX)
+                    .max(0);
+                i64::try_from(rounded).unwrap_or(i64::MAX).max(1)
+            };
+            if let Some(common) = common {
+                let mut total_num = 0_i128;
+                let mut overflow = false;
+                for (term, weight) in terms.iter().zip(&common.weights) {
+                    let value = i128::from(term_value(term, price_of));
+                    let Some(next) = weight
+                        .checked_mul(value)
+                        .and_then(|contribution| total_num.checked_add(contribution))
+                    else {
+                        overflow = true;
+                        break;
+                    };
+                    total_num = next;
+                }
+                if !overflow {
+                    let rounded = total_num
+                        .saturating_add(common.den.saturating_sub(1))
+                        .checked_div(common.den)
+                        .unwrap_or(i128::MAX)
+                        .max(0);
+                    return i64::try_from(rounded).unwrap_or(i64::MAX).max(1);
+                }
+            }
+            let mut total = Frac::ZERO;
+            for term in terms {
+                let value = term_value(term, price_of);
+                let contribution_num = term
+                    .prob_num
+                    .checked_mul(i128::from(value))
+                    .unwrap_or(i128::MAX);
+                total = total.add(Frac::new(contribution_num, term.prob_den));
+            }
+            total.ceil_i64().max(1)
+        }
+    }
 }
 
 /// Expected outcome value in cents for one container row target using a
@@ -309,13 +420,8 @@ pub fn container_row_expected_value_cents(
     is_stat_trak: bool,
     price_of: &mut impl FnMut(&str) -> i64,
 ) -> i64 {
-    let Some(meta) = catalog.sku(target_sku) else {
-        return price_of(target_sku).max(1);
-    };
-    if meta.stackable || sku_is_floatless_unique(meta) {
-        return price_of(target_sku).max(1);
-    }
-    unique_row_expected_value_cents(catalog, crafting, target_sku, is_stat_trak, price_of)
+    let model = build_container_row_model(catalog, crafting, target_sku, is_stat_trak);
+    eval_container_row_model(&model, price_of)
 }
 
 /// Shared container opening EV per open in cents over a catalog index using a
@@ -394,23 +500,13 @@ fn entry_estimated_value(
     row: &crate::catalog_index::DropRow,
 ) -> (i64, Option<i64>) {
     let mut price_of = |sku: &str| world.sku_fvm_cents(sku).max(1);
-    let normal = container_row_expected_value_cents(
-        &world.catalog,
-        &world.rules.crafting,
-        &row.target_sku,
-        false,
-        &mut price_of,
-    )
-    .max(1);
+    let normal = world
+        .container_row_model_value(&row.target_sku, false, &mut price_of)
+        .max(1);
     let stattrak = row.stat_trak_sku.as_deref().map(|sku| {
-        container_row_expected_value_cents(
-            &world.catalog,
-            &world.rules.crafting,
-            sku,
-            true,
-            &mut price_of,
-        )
-        .max(1)
+        world
+            .container_row_model_value(sku, true, &mut price_of)
+            .max(1)
     });
     (normal, stattrak)
 }
@@ -446,21 +542,84 @@ fn container_drop_ev_cents(
 pub fn container_ev_per_open_with_price(
     world: &crate::world::World,
     container: &crate::catalog_index::ContainerMeta,
-    price_of: impl FnMut(&str) -> i64,
+    mut price_of: impl FnMut(&str) -> i64,
 ) -> i64 {
-    container_ev_per_open_for_catalog(&world.catalog, &world.rules.crafting, container, price_of)
+    world.with_container_ev_models(|models| {
+        let mut total = 0_i64;
+        for row in &container.drop_table {
+            if !world.catalog.sku_is_tradable(&row.target_sku) {
+                continue;
+            }
+            let normal = world
+                .container_row_model_value_in(models, &row.target_sku, false, &mut price_of)
+                .max(1);
+            let stattrak = row.stat_trak_sku.as_deref().map(|sku| {
+                world
+                    .container_row_model_value_in(models, sku, true, &mut price_of)
+                    .max(1)
+            });
+            total = total.saturating_add(container_drop_ev_cents(normal, stattrak, row));
+        }
+        total
+    })
 }
 
 impl crate::world::World {
-    /// Current EV price basis for container targets: current preview FVM
-    /// clamped up to the market reference so a temporary FVM dip cannot lower
-    /// the sale floor below the reference-basis ceiling.
-    fn container_ev_price_basis_cents(&self, sku: &str) -> i64 {
-        let fvm = self.sku_fvm_cents(sku).max(1);
-        match self.market_reference_price(sku) {
-            Ok(reference) => fvm.max(reference.max(1)),
-            Err(_) => fvm,
+    fn with_container_ev_models<R>(
+        &self,
+        compute: impl FnOnce(&mut ContainerRowModelMap) -> R,
+    ) -> R {
+        let catalog_ptr = std::sync::Arc::as_ptr(&self.catalog) as usize;
+        let mut cache = self
+            .transient_caches
+            .container_ev_models
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let same_key = cache
+            .key
+            .as_ref()
+            .is_some_and(|(ptr, crafting)| *ptr == catalog_ptr && crafting == &self.rules.crafting);
+        if !same_key {
+            cache.models.clear();
+            cache.key = Some((catalog_ptr, self.rules.crafting.clone()));
         }
+        compute(&mut cache.models)
+    }
+
+    fn container_row_model_value_in(
+        &self,
+        models: &mut ContainerRowModelMap,
+        target_sku: &str,
+        is_stat_trak: bool,
+        price_of: &mut impl FnMut(&str) -> i64,
+    ) -> i64 {
+        let slots = if let Some(slots) = models.get_mut(target_sku) {
+            slots
+        } else {
+            models.insert(target_sku.to_string(), [None, None]);
+            models.get_mut(target_sku).expect("model slot inserted")
+        };
+        let slot = &mut slots[usize::from(is_stat_trak)];
+        if slot.is_none() {
+            *slot = Some(build_container_row_model(
+                &self.catalog,
+                &self.rules.crafting,
+                target_sku,
+                is_stat_trak,
+            ));
+        }
+        eval_container_row_model(slot.as_ref().expect("model initialized"), price_of)
+    }
+
+    fn container_row_model_value(
+        &self,
+        target_sku: &str,
+        is_stat_trak: bool,
+        price_of: &mut impl FnMut(&str) -> i64,
+    ) -> i64 {
+        self.with_container_ev_models(|models| {
+            self.container_row_model_value_in(models, target_sku, is_stat_trak, price_of)
+        })
     }
 
     /// Minimum Vault container sale price in cents required to keep the
@@ -468,6 +627,7 @@ impl crate::world::World {
     /// for non-container SKUs. Results are memoized in the snapshot-excluded
     /// transient cache keyed by the complete FVM/reference epoch so repeated
     /// campaign/deals/quotes reads within one market state share the EV pass.
+    #[allow(clippy::too_many_lines)]
     #[must_use]
     pub fn container_sale_floor_cents(&self, sku: &str) -> Option<i64> {
         if self.catalog.container_by_sku(sku).is_none()
@@ -480,20 +640,59 @@ impl crate::world::World {
                 .catalog
                 .container_by_sku(sku)
                 .or_else(|| self.catalog.container_by_id(sku))?;
-            let mut price_of = |other: &str| self.container_ev_price_basis_cents(other);
-            let ev = container_ev_per_open_with_price(self, container, &mut price_of);
-            let required_acquisition = container_open_required_acquisition_cents(
-                ev,
-                self.rules.crafting.containers.ev_house_edge_bps,
-            );
-            let key_reference = if container.requires_key {
-                container.key_sku.as_deref().map_or(0, |key| {
-                    self.market_reference_price(key).unwrap_or(1).max(1)
-                })
-            } else {
-                0
-            };
-            Some(required_acquisition.saturating_sub(key_reference).max(1))
+            // Container EV spans hundreds of drop-target variants (each wear
+            // region resolves to another SKU). Evaluate untouched targets with
+            // one shared pure baseline context instead of per-SKU locked
+            // transient caches, whose epoch/entry churn dominates catch-up.
+            self.with_container_floor_basis(|basis_by_sku| {
+                let context = crate::valuation::dynamics::DerivedBaselineContext::for_world(self);
+                let event_shocks = self.event_shock_bps_map();
+                let mut price_of = |other: &str| {
+                    if let Some(value) = basis_by_sku.get(other) {
+                        return *value;
+                    }
+                    let value = if self.market.skus.contains_key(other) {
+                        // Touched targets keep authoritative FVM/reference precedence.
+                        let fvm = self.sku_fvm_cents(other).max(1);
+                        match self.market_reference_price(other) {
+                            Ok(reference) => fvm.max(reference.max(1)),
+                            Err(_) => fvm,
+                        }
+                    } else if let Some(seed) = self.market.seeds.get(other) {
+                        let pressure = self
+                            .supply_ledger_pressure_bps(other)
+                            .saturating_add(self.fundamental_pressure_bps(other));
+                        let shock = event_shocks.get(other).copied().unwrap_or(0);
+                        context
+                            .untouched_fvm_cents(
+                                other,
+                                seed.seed_price_cents,
+                                seed.liquidity_tier.as_str(),
+                                self.market.supply_tiers.get(other).copied(),
+                                pressure,
+                                shock,
+                            )
+                            .max(1)
+                    } else {
+                        1
+                    };
+                    basis_by_sku.insert(other.to_string(), value);
+                    value
+                };
+                let ev = container_ev_per_open_with_price(self, container, &mut price_of);
+                let required_acquisition = container_open_required_acquisition_cents(
+                    ev,
+                    self.rules.crafting.containers.ev_house_edge_bps,
+                );
+                let key_reference = if container.requires_key {
+                    container.key_sku.as_deref().map_or(0, |key| {
+                        self.market_reference_price(key).unwrap_or(1).max(1)
+                    })
+                } else {
+                    0
+                };
+                Some(required_acquisition.saturating_sub(key_reference).max(1))
+            })
         })
     }
 
