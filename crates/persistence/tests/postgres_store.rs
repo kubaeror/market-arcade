@@ -3,15 +3,14 @@
 //! Run with a reachable database URL:
 //! `TEST_DATABASE_URL=postgres://vault:vault@localhost:5432/vault cargo test -p persistence -- --ignored`
 
-use std::str::FromStr;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use persistence::{
-    CodecError, PgWorldStore, PgWriterLock, StoreError, StoredDelta, StoredWorld,
-    WRITER_ADVISORY_LOCK_KEY, WorldStore, run_migrations,
+    CodecError, Database, PgWriterLock, StoreError, StoredDelta, StoredWorld,
+    WRITER_ADVISORY_LOCK_KEY,
 };
 use snapshot_codec::{RawDelta, SchemaBounds, encode_delta_envelope, encode_snapshot_value};
-use sqlx::postgres::{PgConnectOptions, PgPoolOptions};
+use sqlx::postgres::PgPoolOptions;
 
 const SCHEMA_VERSION: u32 = 2;
 const OLDEST_SCHEMA_VERSION: u32 = 1;
@@ -37,15 +36,25 @@ fn test_database_url() -> String {
         .expect("set TEST_DATABASE_URL or DATABASE_URL")
 }
 
-async fn test_pool() -> sqlx::PgPool {
-    let url = test_database_url();
-    persistence::db::connect(&url).await.expect("connect")
+async fn test_database() -> Database {
+    Database::connect(&test_database_url())
+        .await
+        .expect("connect")
 }
 
-async fn acquire_with_retry(pool: &sqlx::PgPool) -> Result<PgWriterLock, StoreError> {
+async fn test_pool() -> sqlx::PgPool {
+    PgPoolOptions::new()
+        .max_connections(5)
+        .acquire_timeout(Duration::from_secs(5))
+        .connect(&test_database_url())
+        .await
+        .expect("connect")
+}
+
+async fn acquire_with_retry(database: &Database) -> Result<PgWriterLock, StoreError> {
     let deadline = tokio::time::Instant::now() + Duration::from_secs(3);
     loop {
-        match PgWriterLock::acquire(pool).await {
+        match database.acquire_writer_lock().await {
             Ok(lock) => return Ok(lock),
             Err(StoreError::WriterLockHeld { .. }) if tokio::time::Instant::now() < deadline => {
                 tokio::time::sleep(Duration::from_millis(25)).await;
@@ -53,6 +62,11 @@ async fn acquire_with_retry(pool: &sqlx::PgPool) -> Result<PgWriterLock, StoreEr
             Err(err) => return Err(err),
         }
     }
+}
+
+fn url_with_query(url: &str, query: &str) -> String {
+    let separator = if url.contains('?') { '&' } else { '?' };
+    format!("{url}{separator}{query}")
 }
 
 fn unique_suffix() -> u128 {
@@ -88,9 +102,9 @@ async fn postgres_roundtrip_conflict_and_clear() {
     let url = std::env::var("TEST_DATABASE_URL")
         .or_else(|_| std::env::var("DATABASE_URL"))
         .expect("set TEST_DATABASE_URL or DATABASE_URL");
-    let pool = persistence::db::connect(&url).await.expect("connect");
-    run_migrations(&pool).await.expect("migrate");
-    let store = PgWorldStore::new(pool);
+    let database = Database::connect(&url).await.expect("connect");
+    database.run_migrations().await.expect("migrate");
+    let store = database.open_store();
     store.clear().await.expect("clear");
     assert!(store.load().await.expect("load").is_none());
 
@@ -141,9 +155,9 @@ async fn postgres_journal_roundtrip_schema_rejection_and_atomic_clear() {
     let url = std::env::var("TEST_DATABASE_URL")
         .or_else(|_| std::env::var("DATABASE_URL"))
         .expect("set TEST_DATABASE_URL or DATABASE_URL");
-    let pool = persistence::db::connect(&url).await.expect("connect");
-    run_migrations(&pool).await.expect("migrate");
-    let store = PgWorldStore::new(pool);
+    let database = Database::connect(&url).await.expect("connect");
+    database.run_migrations().await.expect("migrate");
+    let store = database.open_store();
     store.clear().await.expect("clear");
     let base = stored_snapshot(
         serde_json::json!({
@@ -270,16 +284,18 @@ async fn postgres_journal_roundtrip_schema_rejection_and_atomic_clear() {
 #[ignore = "requires a reachable PostgreSQL database (TEST_DATABASE_URL)"]
 async fn writer_lock_serializes_release_reacquire_and_drop() {
     let _serial = LOCK_TESTS.lock().await;
-    let pool = test_pool().await;
+    let database = test_database().await;
 
-    let first = PgWriterLock::acquire(&pool)
+    let first = database
+        .acquire_writer_lock()
         .await
         .expect("first lock succeeds");
     assert!(first.is_healthy());
     assert_eq!(first.key(), WRITER_ADVISORY_LOCK_KEY);
     first.check_health().await.expect("lock health ok");
 
-    let err = PgWriterLock::acquire(&pool)
+    let err = database
+        .acquire_writer_lock()
         .await
         .expect_err("second lock must be refused");
     match err {
@@ -299,11 +315,12 @@ async fn writer_lock_serializes_release_reacquire_and_drop() {
     ));
     first.release().await.expect("release is idempotent");
 
-    let second = PgWriterLock::acquire(&pool)
+    let second = database
+        .acquire_writer_lock()
         .await
         .expect("reacquire after explicit release");
     drop(second);
-    let third = acquire_with_retry(&pool)
+    let third = acquire_with_retry(&database)
         .await
         .expect("drop releases session lock by closing its connection");
     third.release().await.expect("release third lock");
@@ -321,6 +338,7 @@ fn err_message() -> String {
 async fn writer_lock_connection_close_without_unlock_releases_session_lock() {
     let _serial = LOCK_TESTS.lock().await;
     let pool = test_pool().await;
+    let database = test_database().await;
 
     let mut raw = pool.acquire().await.expect("checkout raw connection");
     let acquired: bool = sqlx::query_scalar("SELECT pg_try_advisory_lock($1)")
@@ -333,7 +351,7 @@ async fn writer_lock_connection_close_without_unlock_releases_session_lock() {
         .await
         .expect("close connection without unlocking");
 
-    let guard = acquire_with_retry(&pool)
+    let guard = acquire_with_retry(&database)
         .await
         .expect("session close without unlock releases advisory lock");
     guard.release().await.expect("release");
@@ -345,7 +363,9 @@ async fn writer_lock_is_database_scoped_not_schema_scoped() {
     let _serial = LOCK_TESTS.lock().await;
     let url = test_database_url();
     let pool = test_pool().await;
-    let guard = PgWriterLock::acquire(&pool)
+    let database = test_database().await;
+    let guard = database
+        .acquire_writer_lock()
         .await
         .expect("base database lock");
     let suffix = unique_suffix();
@@ -357,16 +377,12 @@ async fn writer_lock_is_database_scoped_not_schema_scoped() {
         .execute(&pool)
         .await
         .expect("create temporary schema");
-    let schema_options = PgConnectOptions::from_str(&url)
-        .expect("parse database URL")
-        .options([("search_path", schema.as_str())]);
-    let schema_pool = PgPoolOptions::new()
-        .max_connections(2)
-        .connect_with(schema_options)
+    let schema_url = url_with_query(&url, &format!("options[search_path]={schema}"));
+    let schema_database = Database::connect(&schema_url)
         .await
         .expect("connect with alternate schema");
-    let schema_result = PgWriterLock::acquire(&schema_pool).await;
-    schema_pool.close().await;
+    let schema_result = schema_database.acquire_writer_lock().await;
+    drop(schema_database);
     sqlx::query(&format!("DROP SCHEMA {schema}"))
         .execute(&pool)
         .await
@@ -388,15 +404,11 @@ async fn writer_lock_is_database_scoped_not_schema_scoped() {
             .execute(&pool)
             .await
             .expect("create temporary database");
-        let other_options = PgConnectOptions::from_str(&url)
-            .expect("parse database URL")
-            .database(&db_name);
-        let other_pool = PgPoolOptions::new()
-            .max_connections(2)
-            .connect_with(other_options)
+        let other_url = url_with_query(&url, &format!("dbname={db_name}"));
+        let other_database = Database::connect(&other_url)
             .await
             .expect("connect to temporary database");
-        let other_result = PgWriterLock::acquire(&other_pool).await;
+        let other_result = other_database.acquire_writer_lock().await;
         let other_healthy = other_result.as_ref().is_ok_and(PgWriterLock::is_healthy);
         if let Ok(other) = &other_result {
             other
@@ -404,7 +416,7 @@ async fn writer_lock_is_database_scoped_not_schema_scoped() {
                 .await
                 .expect("release distinct database lock");
         }
-        other_pool.close().await;
+        drop(other_database);
         sqlx::query(&format!("DROP DATABASE {db_name} WITH (FORCE)"))
             .execute(&pool)
             .await

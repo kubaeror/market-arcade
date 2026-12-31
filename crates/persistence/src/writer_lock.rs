@@ -83,7 +83,7 @@ impl PgWriterLock {
     /// Returns [`StoreError::WriterLockHeld`] when another session already
     /// holds the application lock, or a database/lock-lost error when the
     /// connection or lock query fails.
-    pub async fn acquire(pool: &PgPool) -> Result<Self, StoreError> {
+    pub(crate) async fn acquire(pool: &PgPool) -> Result<Self, StoreError> {
         Self::acquire_with_key(pool, WRITER_ADVISORY_LOCK_KEY).await
     }
 
@@ -93,7 +93,7 @@ impl PgWriterLock {
     /// # Errors
     ///
     /// Same as [`Self::acquire`].
-    pub async fn acquire_with_key(pool: &PgPool, key: i64) -> Result<Self, StoreError> {
+    pub(crate) async fn acquire_with_key(pool: &PgPool, key: i64) -> Result<Self, StoreError> {
         let mut connection = tokio::time::timeout(LOCK_OP_TIMEOUT, pool.acquire())
             .await
             .map_err(|_| {

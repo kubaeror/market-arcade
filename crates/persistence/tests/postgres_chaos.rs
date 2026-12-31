@@ -9,7 +9,7 @@
 use std::collections::BTreeMap;
 use std::time::Duration;
 
-use persistence::{PgWorldStore, StoredDelta, StoredWorld, WorldStore, run_migrations};
+use persistence::{Database, StoredDelta, StoredWorld};
 use snapshot_codec::{RawDelta, SchemaBounds, encode_delta_envelope, encode_snapshot_value};
 
 const SCHEMA_VERSION: u32 = 2;
@@ -51,11 +51,30 @@ fn delta(base: u64, revision: u64, marker: &str) -> StoredDelta {
     .expect("delta")
 }
 
-async fn connect(url: &str) -> sqlx::PgPool {
+async fn connect_pool(url: &str) -> sqlx::PgPool {
     let mut last_err = None;
     for _ in 0..20 {
-        match persistence::db::connect(url).await {
+        match sqlx::postgres::PgPoolOptions::new()
+            .max_connections(5)
+            .acquire_timeout(Duration::from_secs(5))
+            .connect(url)
+            .await
+        {
             Ok(pool) => return pool,
+            Err(err) => {
+                last_err = Some(err);
+                tokio::time::sleep(Duration::from_millis(250)).await;
+            }
+        }
+    }
+    panic!("could not connect to throwaway test database: {last_err:?}");
+}
+
+async fn connect_database(url: &str) -> Database {
+    let mut last_err = None;
+    for _ in 0..20 {
+        match Database::connect(url).await {
+            Ok(database) => return database,
             Err(err) => {
                 last_err = Some(err);
                 tokio::time::sleep(Duration::from_millis(250)).await;
@@ -72,9 +91,10 @@ async fn postgres_crash_mid_commit_and_restore_from_backup_equality() {
     let url = std::env::var("TEST_DATABASE_URL")
         .or_else(|_| std::env::var("DATABASE_URL"))
         .expect("set TEST_DATABASE_URL or DATABASE_URL");
-    let pool = connect(&url).await;
-    run_migrations(&pool).await.expect("migrate");
-    let store = PgWorldStore::new(pool.clone());
+    let pool = connect_pool(&url).await;
+    let database = connect_database(&url).await;
+    database.run_migrations().await.expect("migrate");
+    let store = database.open_store();
     store.clear().await.expect("clear prior world");
 
     let base = stored_snapshot(snapshot_value(1, "base"), 1_000);
@@ -148,9 +168,10 @@ async fn postgres_crash_mid_commit_and_restore_from_backup_equality() {
     // server-side PostgreSQL process/state is intentionally not restarted in
     // this test; true server restart is covered by the nightly service/runbook).
     pool.close().await;
-    let pool2 = connect(&url).await;
-    run_migrations(&pool2).await.expect("ensure migrations");
-    let store2 = PgWorldStore::new(pool2.clone());
+    let pool2 = connect_pool(&url).await;
+    let database2 = connect_database(&url).await;
+    database2.run_migrations().await.expect("ensure migrations");
+    let store2 = database2.open_store();
     let after_reconnect = store2
         .load()
         .await

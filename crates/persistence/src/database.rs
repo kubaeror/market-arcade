@@ -14,6 +14,7 @@ use crate::db;
 use crate::error::StoreError;
 use crate::postgres::{PgWorldStore, run_migrations as run_postgres_migrations};
 use crate::store::WorldStore;
+use crate::writer_lock::PgWriterLock;
 
 const CONNECT_MAX_CONNECTIONS: u32 = 5;
 const CONNECT_ACQUIRE_TIMEOUT: Duration = Duration::from_secs(5);
@@ -142,6 +143,18 @@ impl Database {
     #[must_use]
     pub fn open_store(&self) -> Arc<dyn WorldStore> {
         Arc::new(PgWorldStore::new(self.pool.clone()))
+    }
+
+    /// Acquires the fixed application writer lock on a dedicated pooled
+    /// connection.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::WriterLockHeld`] when another session already
+    /// holds the application lock, or a database/lock-lost error when the
+    /// connection or lock query fails.
+    pub async fn acquire_writer_lock(&self) -> Result<PgWriterLock, StoreError> {
+        PgWriterLock::acquire(&self.pool).await
     }
 }
 

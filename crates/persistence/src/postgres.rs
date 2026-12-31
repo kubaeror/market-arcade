@@ -20,28 +20,22 @@ pub const STORE_TX_LOCK_KEY: i64 = 0x5641_554C_5437_3331;
 /// # Errors
 ///
 /// Returns [`StoreError::Migration`] when a migration fails.
-pub async fn run_migrations(pool: &PgPool) -> Result<(), StoreError> {
+pub(crate) async fn run_migrations(pool: &PgPool) -> Result<(), StoreError> {
     sqlx::migrate!("./migrations").run(pool).await?;
     Ok(())
 }
 
 /// PostgreSQL-backed world snapshot store (`world_state` single row).
 #[derive(Debug, Clone)]
-pub struct PgWorldStore {
+pub(crate) struct PgWorldStore {
     pool: PgPool,
 }
 
 impl PgWorldStore {
     /// Wraps an existing pool. Run [`run_migrations`] before first use.
     #[must_use]
-    pub fn new(pool: PgPool) -> Self {
+    pub(crate) fn new(pool: PgPool) -> Self {
         Self { pool }
-    }
-
-    /// Access to the underlying pool.
-    #[must_use]
-    pub fn pool(&self) -> &PgPool {
-        &self.pool
     }
 }
 

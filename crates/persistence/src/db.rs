@@ -10,7 +10,7 @@ use sqlx::PgPool;
 ///
 /// Returns the underlying [`sqlx::Error`] when the URL is invalid or the
 /// database cannot be reached within the acquire timeout.
-pub async fn connect(url: &str) -> Result<PgPool, sqlx::Error> {
+pub(crate) async fn connect(url: &str) -> Result<PgPool, sqlx::Error> {
     sqlx::postgres::PgPoolOptions::new()
         .max_connections(5)
         .acquire_timeout(Duration::from_secs(5))
@@ -24,7 +24,7 @@ pub async fn connect(url: &str) -> Result<PgPool, sqlx::Error> {
 /// a dead or unreachable database therefore flips `/api/health` to
 /// `database: "unavailable"` rather than hanging the request.
 #[must_use]
-pub async fn is_healthy(pool: &PgPool) -> bool {
+pub(crate) async fn is_healthy(pool: &PgPool) -> bool {
     let probe = async {
         sqlx::query_scalar::<_, i32>("SELECT 1")
             .fetch_one(pool)
