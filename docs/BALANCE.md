@@ -640,18 +640,30 @@ and no guaranteed buyback profit after the promo purchase.
 Measured on the development container. Final Trade+Catalog+perf integration
 run: `cargo test --release -p engine --test sim_flow throughput_budget --
 --nocapture` (`1 806 ms` 1 game day, `11 204 ms` 7-day catch-up; isolated
-pre-Trade+ perf run measured `1 487 ms` / `9 452 ms`). The server perf test
-(`crates/server/tests/perf.rs`) keeps the same release budgets; harness
-snapshots grew with the expanded 4 108-SKU catalog.
+pre-Trade+ perf run measured `1 487 ms` / `9 452 ms`). These R11 numbers and
+the `≤ 12 s` / `≤ 2.5 s` engine budgets are historical measurements of the
+curated 4,108-SKU test world, not the production `data/` catalog.
+
+The server perf test (`crates/server/tests/perf.rs`) runs the current
+38,330-SKU production catalog (seed 730, 1,000 active agents) and has separate
+full-catalog release budgets: 7-day offline catch-up `≤ 600 s`, x1000 one-day
+batch `≤ 120 s`, canonical JSON snapshot `< 96 MiB`, and compressed stored
+snapshot `< 32 MiB`. Measured full-catalog release runs after the container-EV
+hot-path fixes: 7-day catch-up `222.6–314.6 s`, one-day batch `37.2–56.9 s`,
+canonical JSON `59,126,450 B` (~56.4 MiB), compressed snapshot `4,184,687 B`.
+The 38,330-SKU catalog is 9.3× larger than the curated world, and the A4
+full-catalog stage profile was already ~65 ms/tick (~131 s per 7-day catch-up),
+so the curated budgets are not reachable for this workload without changing
+the scenario.
 
 | Check | Final measured | Budget / note |
 | --- | ---: | --- |
-| 7-day offline catch-up (2 016 ticks, x1) | **11 204 ms** (final Trade+Catalog+perf engine test; pre-Trade+ 9 452 ms) | release ≤ 12 s (R11); debug guard in engine tests ≤ 20 s/day |
-| x1000 game-day tick batch (288 ticks) | **1 806 ms** (pre-Trade+ 1 487 ms) | R11 target ≤ 2.5 s; test asserts `<= 2.5 s`; debug ≤ 20 s |
-| Snapshot JSON size (harness worlds) | **~19.0–19.3 MB** 1-day; **~23.0–24.0 MB** 14-day | bounded histories; server snapshot test asserts < 32 MB |
-| Snapshot encode (`serde_json::to_vec`, average of 5) | **13 ms** (12 ms) | small; snapshot row fits JSONB comfortably |
-| Snapshot decode (`from_slice` + `World::from_snapshot_value`) | **85 ms** (87 ms) | load once at startup |
-| In-memory `WorldStore` save + load | **68 ms** (54 ms) | includes move/clone of snapshot value in test |
+| 7-day offline catch-up (2 016 ticks, x1) | **11 204 ms** curated engine test (pre-Trade+ 9 452 ms); **222.6–314.6 s** full-catalog server perf | curated engine ≤ 12 s (R11), debug guard ≤ 20 s/day; full-catalog server perf ≤ 600 s |
+| x1000 game-day tick batch (288 ticks) | **1 806 ms** curated engine test (pre-Trade+ 1 487 ms); **37.2–56.9 s** full-catalog server perf | curated engine ≤ 2.5 s, debug ≤ 20 s; full-catalog server perf ≤ 120 s |
+| Snapshot JSON size | curated harness **~19.0–19.3 MB** 1-day / **~23.0–24.0 MB** 14-day; full-catalog 7-day **~56.4 MiB** canonical JSON | bounded histories; full-catalog server perf asserts `< 96 MiB` canonical JSON and `< 32 MiB` compressed stored snapshot (`4.18 MB` measured) |
+| Snapshot encode (`serde_json::to_vec`, average of 5) | **13 ms** (12 ms) curated; **105–165 ms** full-catalog canonical JSON | small; snapshot row fits JSONB comfortably |
+| Snapshot decode (`from_slice` + `World::from_snapshot_value`) | **85 ms** (87 ms) curated; **640–846 ms** full-catalog | load once at startup |
+| In-memory `WorldStore` save + load | **68 ms** (54 ms) curated; **162–194 ms** full-catalog | includes move/clone of snapshot value in test |
 | 30-day offline catch-up (engine test, existing evidence from Task 11) | 46.09 s | release ≤ 60 s; `cargo test --release -p engine --test sim_flow release_30_day --ignored --nocapture` |
 | T48 1,000-agent staged scheduler (24 ticks, 100 actions/tick, debug) | **17.8–19.9 s** (`speed_fairness` debug runs; 100 agent slots visited/tick at both 1k and 2k active) | test asserts debug < 60 s, release < 8 s; bounded 48-SKU book and ≤256 quiet inventory visits/tick |
 
@@ -661,8 +673,10 @@ orders, ledger tail 5 000, per-profile journal/notifications/story/contact
 messages/progression history, regime/index history 600, whale alerts 200,
 float estimates 120, quiet ledger/leaks, lot bid history, latest Offline Report
 per profile, watchlist seen-promo history). These bounds keep 7-day and
-14-day snapshots bounded (~19–24 MB with the expanded 4,108-SKU catalog, as
-in the table above) without unbounded growth during long catch-ups.
+14-day curated snapshots bounded (~19–24 MB with the expanded 4,108-SKU
+catalog, as in the table above) and the 38,330-SKU full-catalog 7-day snapshot
+at ~56 MiB canonical JSON / ~4.2 MB compressed without unbounded growth during
+long catch-ups.
 
 ### Stage A baseline (A0, HEAD 5633eeee)
 
@@ -700,8 +714,11 @@ was **~678.6 s** (11m19s), so this test stays ignored for routine runs.
   and off the async executor. Release build snapshot encode remains ~13 ms
   (table above) and `tests/perf.rs` now also prints `world_clone_avg_ms`,
   `snapshot_to_value_avg_ms` and `snapshot_fingerprint_avg_ms`; exact
-  serialized bytes still match `serde_json::to_vec` and stay `<32 MB`
-  (verified by `api_persistence_efficiency.rs` and the perf test).
+  serialized bytes still match `serde_json::to_vec` and stay within the
+  full-catalog budget (`< 96 MiB` canonical JSON, measured `59,126,450 B` for
+  the 7-day 38,330-SKU world; compressed stored snapshot `< 32 MiB`, measured
+  `4,184,687 B`; verified by `api_persistence_efficiency.rs` and the perf
+  test).
 - **Instrumentation:** `AppState::persistence_metrics()` exposes save
   attempted/succeeded/failed/skipped-unchanged/skipped-stale, tick
   requests/coalesced/flushes, last total/serialize/store-save ms, serialized
