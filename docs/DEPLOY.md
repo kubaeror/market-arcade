@@ -803,7 +803,12 @@ builds the three Dockerfiles and, on pushes to `main`, `v*` tags and
 - `ghcr.io/<owner>/<repo>-web` (`web/Dockerfile`)
 - `ghcr.io/<owner>/<repo>-db` (`db/Dockerfile`)
 
-Pull requests build all three images without pushing. Tags include `latest`
+Pull requests are path-aware: only touched images are built by the
+read-only `pr-build-api` / `pr-build-web` / `pr-build-db` jobs (no GHCR login
+or push, `load: true`, Trivy scan) and aggregated by `Images Gate`; pushes to
+`main`, `v*` tags and `workflow_dispatch` run the `publish` job, which builds
+and pushes all three images (SBOM + Trivy) with `packages: write` limited to
+that job. Tags include `latest`
 (default branch), `main`/branch tags on branch pushes, `sha-<short>` and
 semver tags from `v*` releases (`workflow_dispatch` on a non-default branch
 produces `sha-*`; on the default branch it also updates `latest`). GHCR
@@ -818,15 +823,17 @@ repository's compose file still builds from source and no Coolify change is
 made here. See [`docs/DEPENDENCIES.md`](DEPENDENCIES.md) for the full
 action/base-image audit.
 
-Pull requests load each built image into the runner's Docker daemon and run a
-Trivy vulnerability scan that fails on fixable HIGH/CRITICAL findings (no
-push). Push builds attach an SBOM attestation (`sbom: true`) and are scanned
-after publication; workflow actions are pinned by commit SHA. The `CI`
-workflow also runs PostgreSQL integration tests
-(`persistence/tests/postgres_store.rs` and
-`crates/server/tests/postgres_bootstrap.rs`) against a Postgres 18 service,
-`cargo audit` (with documented ignores for two optional SQLx drivers not
-enabled in this workspace) and `npm audit --omit=dev --audit-level=high`; see
+Pull requests load each touched image into the runner's Docker daemon and
+run a Trivy vulnerability scan that fails on fixable HIGH/CRITICAL findings
+(no push). Publish builds attach an SBOM attestation (`sbom: true`) and are
+scanned after publication; workflow actions are pinned by commit SHA. The
+path-aware `CI` workflow also runs PostgreSQL integration tests
+(`persistence/tests/postgres_store.rs`,
+`crates/server/tests/postgres_bootstrap.rs` and
+`crates/server/tests/postgres_single_writer.rs`) against a Postgres 18
+service when `postgres` changes are selected, path-aware `cargo audit` (with
+documented ignores for two optional SQLx drivers not enabled in this
+workspace) and `npm audit --omit=dev --audit-level=high`; see
 [`docs/DEPENDENCIES.md`](DEPENDENCIES.md) for details.
 
 Remaining container hardening is intentionally not applied here and should be

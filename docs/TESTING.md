@@ -5,22 +5,172 @@ and how to run/update them locally. For dependency/action pins see
 [`DEPENDENCIES.md`](DEPENDENCIES.md); for deployment checks see
 [`DEPLOY.md`](DEPLOY.md).
 
-## Gate overview
+## Gate overview (path-aware CI)
 
-| Gate | Where | Trigger | Notes |
-| --- | --- | --- | --- |
-| Rust fmt, clippy, workspace tests, catalog/content/games validators, content/games determinism, short balance harness (release), full-sim invariant matrix (release) | `ci.yml` → `rust` | PR, push `main`/`feat/*`, dispatch | Required PR gate; full-sim release step timeout 10m |
-| PostgreSQL integration (`postgres_store`, `postgres_bootstrap`) | `ci.yml` → `postgres` | same | Pinned Postgres 18 service, throwaway creds |
-| `cargo audit` + `npm audit --omit=dev --audit-level=high` | `ci.yml` → `audit`, `web` | same | See `DEPENDENCIES.md` for audit ignores |
-| Web typecheck, Vitest, **coverage thresholds**, lint, build, **bundle budget** | `ci.yml` → `web` | same | Coverage artifact `web-coverage` + job summary |
-| Playwright E2E (Chromium, axe, responsive) | `ci.yml` → `e2e` | same | Serial deterministic stack; HTML report on failure |
-| Compose config validation (local + production) | `ci.yml` → `compose` | same | Dummy env values only |
-| Container image builds/scans | `images.yml` | PR, push `main`/`v*`, dispatch | Trivy HIGH/CRITICAL gate; GHCR push on non-PR |
-| Nightly long tests, release benchmarks, long harness, extended soak, chaos/restore drills, fuzz/analytics | `nightly.yml` | Daily `03:17 UTC` + dispatch (`extended-30d` option) | Logs uploaded as artifacts (14-day retention) |
+`CI` (`.github/workflows/ci.yml`) is path-aware, fail-safe and aggregates into
+one stable check, **`CI Gate`**. Triggers: `pull_request`
+(`opened`/`synchronize`/`reopened`/`ready_for_review`), `push` to `main` and
+`feat/*`, `merge_group`, and `workflow_dispatch` (`mode` input: `full` default
+or `changed`; the classifier currently treats dispatch as full regardless).
+Concurrency cancels older runs only on pull requests.
 
-All workflows use `permissions: contents: read` (images adds
-`packages: write` for pushes), action SHAs pinned to the versions in
-`DEPENDENCIES.md`, and explicit job/step timeouts.
+The `changes` job runs `scripts/ci/changed-suites.mjs` (Node 26, no third-party
+dependencies) over the diff and outputs suite flags. No workflow-level
+`paths` filters are used, so skipped jobs stay `skipped` instead of leaving
+required checks `pending`. Anything unknown, empty, invalid or a git/manifest
+error falls back to `full=true` (every suite runs). The authoritative mapping
+is the script plus `scripts/tests/test-ci-changed-suites.mjs`, which runs in
+`meta` on every run.
+
+### Jobs (`ci.yml`)
+
+| Job | Condition | What it runs |
+| --- | --- | --- |
+| `changes` | always | Classifies changed files; sparse checkout (`scripts`), no `data/` |
+| `meta` | always (must succeed) | Classifier/pin/docs/server-feature-guard script tests, `check-workflow-pins.mjs`, `check-docs-links.mjs`, `check-doc-targets.mjs`, pinned `actionlint v1.7.12`, PyYAML parse of all three workflows + `dependabot.yml`; sparse checkout |
+| `docs` | `docs` | Link/anchor checker and documented `make` target checker |
+| `docs-api-guard` | `docs_api_guard` (`docs/API.md`) | Server API docs/error/games contract tests (`api_docs_inventory`, `api_error_codes`, `api_games_{battles,upgrader,results}`); adds `--features test-helpers` only when declared in `crates/server/Cargo.toml` (backend B2+) |
+| `docs-generated-guard` | `docs_generated_guard` (`docs/GAMES.md`, `docs/CATALOG.md`, `README.md`, `docs/ARCHITECTURE.md`, `docs/DEVELOPMENT.md`) | Importer `games`/`build_catalog` tests, `gen-games` drift diff, `api_docs_inventory` (same conditional `test-helpers` feature) |
+| `rust-lint` | `rust_lint` | `cargo fmt --all -- --check`, workspace clippy, `server --all-features` clippy, `runtime --all-features` clippy when `crates/runtime` exists |
+| `rust-tests` | `rust_packages != ''` | `cargo test --locked -p <pkg>` for selected workspace packages (`server` first; adds `--features test-helpers` only when declared in `crates/server/Cargo.toml`, otherwise runs without it) |
+| `rust-engine` | `rust_engine` | Bounded `fuzz_mutation` (64 iterations) and release `full_sim_invariants` |
+| `rust-data` | `rust_data` | `validate`, `validate-content`, `validate-games`, **`validate-pricebook`**; content/games determinism diffs; release short harness |
+| `postgres` | `postgres` | Pinned Postgres 18 service, throwaway creds: `postgres_store`, `postgres_bootstrap`, **`postgres_single_writer`** (`--test-threads=1`) |
+| `replay-matrix` | `replay` | Linux/macOS/Windows replay fingerprint matrix (upload artifacts) |
+| `replay-compare` | `changes` + `replay-matrix` succeeded | Downloads and compares fingerprints (`scripts/compare_replay_fingerprints.sh`) |
+| `web` | `web` | Sparse web+docs checkout; `npm ci`; conditional `audit_web` audit; typecheck; single **`npm run test:coverage`** run (replaces separate test+coverage); coverage summary/artifact; lint; build; bundle budget |
+| `e2e` | `e2e` | Playwright Chromium full suite (axe + responsive); report uploaded on failure |
+| `ops-scripts` | `ops` | Backup/restore/restore-drill, replay-compare, sim-analytics script tests |
+| `audit-rust` | `audit_rust` | `cargo audit` (toolchain + pinned `taiki-e/install-action`, policy in `.cargo/audit.toml`) |
+| `audit-web` | `audit_web` | `npm audit --package-lock-only --omit=dev --audit-level=high` (sparse `web` checkout) |
+| `compose` | `compose` | `docker compose config -q` for local and Coolify compose with dummy env |
+| `ci-gate` | always (`if: always()`) | `CI Gate` aggregate check (see below) |
+
+Every conditional job has `needs: changes` and
+`if: needs.changes.result == 'success' && needs.changes.outputs.<flag> == 'true'`
+(`rust-tests`: `rust_packages != ''`; `replay-compare` additionally requires
+`replay-matrix` success). Every job has an explicit timeout, and every action
+is pinned to a 40-char SHA documented in `DEPENDENCIES.md`.
+
+### `CI Gate` — skipped vs pending
+
+`CI Gate` runs `if: always()` with no checkout and inspects `needs`:
+
+- `changes` and `meta` must be `success` (never skipped/cancelled/failed);
+- every other job may be `success` or `skipped`; any `failure`, `cancelled` or
+  `timed_out` fails the gate.
+
+So a docs-only PR runs `changes`, `meta`, `docs`, `CI Gate` (plus the skipped
+jobs shown as `skipped` in the UI) and passes; a broken classifier or failed
+`meta` fails the gate even though dependent jobs skip. **Branch protection is
+not configured by workflow files:** `main` rulesets/required status checks
+must be configured by the repository owner (recommended required checks:
+`CI Gate`, and `Images Gate` if images are mandatory). Until the owner enables
+that ruleset, failures are reported but do not block merges; `CI Gate` is the
+single stable check name to require.
+
+### Path → suite mapping summary
+
+Authoritative rules live in `scripts/ci/changed-suites.mjs`:
+
+- `crates/domain/**`, `crates/engine/**`, `crates/snapshot-codec/**`,
+  `crates/persistence/**`, `crates/runtime/**`, `crates/server/**`,
+  `crates/importer/**` select their reverse-dependency closure in
+  `rust_packages`; any crate change sets `rust_lint` + `image_api`. Engine /
+  domain / snapshot-codec also set `rust_engine` + `replay`; engine / domain /
+  importer set `rust_data`; persistence / runtime / server / engine / domain /
+  snapshot-codec set `postgres` + `e2e`; importer alone does not trigger
+  Postgres/E2E/replay. `crates/<unknown>/**` fails safe to full.
+- `data/catalog.json`, `data/games.json`, `data/pricebook.json`,
+  `data/content/**` → all of domain/engine/importer/server packages,
+  `rust_engine`, `rust_data`, `e2e`, `image_api`; `data/images/**` →
+  `rust_data` + `image_api` only; any other `data/**` → full.
+- `docs/API.md` → `docs` + `docs_api_guard`; `docs/GAMES.md`,
+  `docs/CATALOG.md`, `README.md`, `docs/ARCHITECTURE.md`,
+  `docs/DEVELOPMENT.md` → `docs` + `docs_generated_guard`; other `docs/**`,
+  `web/README.md`, root `*.md` → `docs` (light) only.
+- `web/src/**`, `web/public/**`, `web/package.json`, `web/package-lock.json`,
+  web configs/scripts → `web` + `e2e` + `image_web` (`web/package.json` and
+  `web/package-lock.json` also `audit_web`; no glob — other `web/package*.json`
+  names do not match);
+  `web/e2e/start-api.sh` → `web` + `e2e` + `server` package (no `image_web`);
+  other `web/e2e/**` → `web` + `e2e`; `web/Dockerfile` → `image_web` +
+  `compose` only.
+- `scripts/**` (outside `scripts/ci/**`) → `ops`; `scripts/compare_replay_fingerprints.sh`
+  also `replay`; `scripts/ci/**` and `.github/**` → **full**;
+  `Cargo.toml`/`Cargo.lock` and crate manifests → full (plus `audit_rust`);
+  `testdata/**` → all packages + `rust_engine` + `postgres`;
+  `compose.yaml`, `compose.coolify.yaml`, `Caddyfile`, `Dockerfile`, `db/**` →
+  `compose` (plus `image_api` for `Dockerfile`, `image_web` for `Caddyfile`,
+  `image_db` + `postgres` for `db/**`); `.dockerignore` → `compose` + all three
+  image flags.
+- Unknown paths, empty diffs, invalid refs/events and git/manifest errors →
+  full (`full=true`, every flag true, `rust_packages` = all workspace members).
+  `workflow_dispatch` is always full; `merge_group` classifies base..head when
+  both SHAs are present, otherwise full.
+
+Local CI helper targets approximate the jobs but are **not a complete parity
+mirror**: `make ci-meta`, `make ci-docs`, `make ci-backend` (long),
+`make ci-web`, `make ci-e2e`, `make ci-postgres` (requires
+`TEST_DATABASE_URL`), `make ci-ops`, `make ci-compose`, `make ci-full` (long;
+includes Postgres only with `TEST_DATABASE_URL`), and
+`make ci-plan BASE=origin/main` to print what the local diff would trigger.
+`make ci-backend` covers fmt/clippy/workspace+server tests/validators/
+determinism/short harness but excludes `rust-engine` (`fuzz_mutation`,
+`full_sim_invariants`), replay matrix/compare, audits, Postgres, E2E and
+image builds; `make ci-web` does not run npm audits; `make ci-full` runs
+meta/docs/backend/web/e2e/ops/compose (+ `ci-postgres` when
+`TEST_DATABASE_URL` is set) and excludes `rust-engine`, `replay-matrix`/
+`replay-compare` (multi-OS), `audit-rust`/`audit-web` and image builds/Trivy.
+Run the missing gates manually when needed, e.g. `make full-sim-invariants`,
+`cargo test --locked -p engine --test fuzz_mutation -- --nocapture`,
+`cargo audit`, `npm --prefix web audit --omit=dev --audit-level=high` (see
+commands below), and the GitHub image workflow/Trivy.
+
+Meta checks are dependency-free Node scripts (plus the small
+`server-has-test-helpers.sh` guard): `test-ci-changed-suites.mjs`,
+`test-workflow-pins.mjs`, `test-server-has-test-helpers.mjs`,
+`check-workflow-pins.mjs` (40-hex action pins,
+permissions, timeouts, Postgres/Rust/Node pin consistency, documented action
+SHAs), `test-docs-links.mjs` / `check-docs-links.mjs` (local links/anchors),
+and `test-doc-targets.mjs` / `check-doc-targets.mjs` (`make` targets in docs
+exist in the Makefile). `actionlint` is not supported by
+`taiki-e/install-action`; the `meta` job downloads the pinned official
+`v1.7.12` Linux binary release, verifies its SHA-256 (`8aca8db9...`) and puts
+it on `PATH`. Locally, `make ci-meta` runs `actionlint` when installed and
+otherwise prints an instruction; the pinned release URL/hash are in
+`DEPENDENCIES.md`.
+
+### Container images workflow (`images.yml`)
+
+- Triggers: `pull_request`, push to `main` and `v*` tags, `workflow_dispatch`.
+- Own `changes` job (same classifier, sparse `scripts` checkout).
+- **Pull requests:** path-aware read-only `pr-build-api` / `pr-build-web` /
+  `pr-build-db` jobs (`contents: read`, sparse checkout per image, no GHCR
+  login/push) build only touched images with `load: true` and scan with Trivy.
+- **Non-PR (`push`/tags/dispatch):** `publish` always builds/pushes all three
+  images with `packages: write` (only this job may write), GHCR login, SBOM
+  attestation, and Trivy scan; `pr-build-*` stay skipped.
+- **`Images Gate`** (`if: always()`): `changes` must succeed; on PR
+  `pr-build-*` may be `success` or `skipped` and `publish` must be `skipped`;
+  on non-PR `publish` must succeed and `pr-build-*` must be `skipped`; any
+  failed/cancelled job fails the gate. The owner must add `Images Gate` to the
+  `main` ruleset if image builds should block merges.
+
+### Nightly
+
+`nightly.yml` is unchanged by the path-aware rework and intentionally has no
+path filters: nightly long tests, release benchmarks, long harness, extended
+soak, chaos/restore drills and fuzz/analytics run on schedule/dispatch. Known
+follow-ups outside this CI rework remain: stabilizing the currently red
+nightly `fuzz-analytics` (256-iteration release fuzz) and `rust-slow`
+(server perf) jobs, and adding a periodic scheduled dependency audit.
+
+All workflows use top-level `permissions: contents: read` (only the images
+`publish` job adds `packages: write`), no `pull_request_target`, no repository
+secrets, action SHAs pinned to versions documented in `DEPENDENCIES.md`, and
+explicit job timeouts. Light jobs use sparse checkouts and
+`persist-credentials: false`.
 
 ## Nightly workflow (`nightly.yml`)
 
@@ -87,11 +237,13 @@ Jobs:
   --test fuzz_mutation -- --nocapture`, step timeout 15 minutes; default
   workspace run uses 64 iterations) plus replay-fingerprint comparison and
   deterministic simulation analytics fixture-script tests; logs uploaded as
-  `nightly-fuzz-analytics-logs` (14-day retention). CI `rust` runs the same
-  bounded fuzz suite explicitly (64 iterations, 10-minute step timeout), the
-  `ops-scripts` job validates all stub/analytics scripts (10 minutes), and the
+  `nightly-fuzz-analytics-logs` (14-day retention). CI `rust-engine` runs the
+  same bounded fuzz suite explicitly when `rust_engine` is selected (64
+  iterations, 10-minute step timeout), the `ops-scripts` job validates all
+  stub/analytics scripts when `ops` is selected (10 minutes), and the
   `replay-matrix`/`replay-compare` jobs fingerprint Linux/macOS/Windows hosted
-  runners and compare artifacts (25-minute matrix / 5-minute compare).
+  runners and compare artifacts when `replay` is selected (20-minute matrix /
+  5-minute compare).
 
 T62 operation details (restore drill, RTO/RPO, alert thresholds and operator
 steps) live in [`docs/RUNBOOKS.md`](RUNBOOKS.md). Nightly runs only deterministic
@@ -110,7 +262,7 @@ tests below; the heavy 14/30-day soak tiers are nightly/CI-only.
   fixture house-reserve exemption explicitly tested while corrupted current
   conservation is rejected). Iterations default 64
   (`VAULT730_FUZZ_ITERATIONS` clamped 16..=512), 120 s ceiling per test; CI
-  `rust` explicit step 64 iterations/10-minute timeout; nightly
+  `rust-engine` explicit step 64 iterations/10-minute timeout; nightly
   `fuzz-analytics` release step 256 iterations/15-minute timeout.
 - **Cross-platform replay determinism:** `crates/engine/tests/replay_determinism.rs`
   emits canonical 16-hex FNV-1a fingerprint over sorted JSON for fixed
@@ -267,20 +419,26 @@ npm --prefix web run e2e -- e2e/09-games.spec.ts
 
 Gate wiring:
 
-- `make validate-data` runs `validate`, `validate-content` and `validate-games`;
-  `make test` also runs `cargo test --workspace` and `gen-games-check`
-  (regenerates and asserts byte-identical `data/games.json` + `docs/GAMES.md`);
-  `make check` adds `lint`, `gen-content-check`, `gen-games-check` and both
-  compose config validations.
-- `.github/workflows/ci.yml` `rust` job runs fmt/clippy/workspace tests,
-  `validate`, `validate-content`, `validate-games`, content and games
-  generation determinism diffs and the short balance harness. The `web` job
-  runs typecheck/Vitest/coverage/lint/build/bundle-size; `e2e` runs Playwright.
+- `make validate-data` runs `validate`, `validate-content`, `validate-games`
+  and `validate-pricebook`; `make test` also runs `cargo test --workspace`,
+  `validate-pricebook`, and `gen-games-check` (regenerates and asserts
+  byte-identical `data/games.json` + `docs/GAMES.md`); `make check` adds
+  `lint`, `gen-content-check` and both compose config validations (`test`
+  already runs `gen-games-check`; it is not duplicated as a `check`
+  prerequisite).
+- `.github/workflows/ci.yml` is path-aware: `rust-lint` runs fmt/clippy,
+  `rust-tests` runs the selected workspace packages, `rust-engine` runs
+  fuzz/full-sim invariants, `rust-data` runs `validate`, `validate-content`,
+  `validate-games`, `validate-pricebook`, content and games generation
+  determinism diffs and the short balance harness. The `web` job runs
+  typecheck/single `test:coverage`/lint/build/bundle-size when `web` is
+  selected; `e2e` runs Playwright when `e2e` is selected. `CI Gate` aggregates
+  all jobs (see the gate overview above).
 - `Dockerfile` builds `vault730-importer` in the build stage and runs
   `validate` + `validate-content` + `validate-games` over `data/` before the
   runtime image bakes `/data` (including `games.json`) read-only.
 - `.github/workflows/nightly.yml` runs release/ignored slow tests and the long
-  balance harness; full workspace/coverage/E2E gates stay in PR CI.
+  balance harness; path-aware PR gates stay in CI (`CI Gate`/`Images Gate`).
 
 Curated-vs-full isolation:
 
@@ -325,7 +483,10 @@ the serial Playwright stack:
 The exhaustive new Playwright spec matrix for every economy-depth page/flow is
 recorded as post-release backlog in [`docs/DEFERRED.md`](DEFERRED.md); the
 existing Chromium E2E suite and all web Vitest/coverage/typecheck/lint/build/
-bundle gates remain the release gates. CI runs the full web gate on every PR.
+bundle gates remain the release gates. Path-aware CI runs the full web gate
+(`web` + `e2e`) whenever a change is classified as `web`/`e2e` (web source,
+config, package/lockfile, web scripts/e2e paths etc.; `web/README.md` is
+docs-only and does not select `web`/`e2e` jobs).
 Vitest `testTimeout` is 15 s (vs the 5 s default) so heavy jsdom interaction
 suites do not flake on loaded shared runners; assertions and coverage
 thresholds are unchanged.
@@ -480,7 +641,8 @@ Chunk filenames are content-hashed, so the script identifies entries from
 
 - It requires `llvm-tools-preview` and `cargo-llvm-cov` in CI plus a complete
   instrumented rebuild of all five workspace crates and their integration
-  tests, which is costly alongside the existing `rust`/`postgres` jobs.
+  tests, which is costly alongside the existing split Rust jobs
+  (`rust-lint`/`rust-tests`/`rust-engine`/`rust-data`) and `postgres`.
 - The workspace has no baseline yet, and several paths are ignored/perf tests
   that need the Postgres service (nightly) rather than the standard PR test
   run, so a simple threshold now would be noisy or misleading.
@@ -510,6 +672,13 @@ Measured next step (after the nightly workflow has run green for a few days):
 - **Server test flake hygiene:** fixed-sleep/poll helpers in some server tests
   and ignored-test coverage reporting are tracked separately.
 - **Rust coverage:** deferred as described above.
+- **Branch protection/ruleset:** owner-configured on `main` (required
+  `CI Gate`, optionally `Images Gate`); not enabled by workflow files and not
+  done in the CI rework.
+- **Nightly P0 red jobs:** `fuzz-analytics` (256-iteration release fuzz) and
+  `rust-slow` (server perf) are currently red on `main` and are tracked for a
+  separate fix; nightly was intentionally left unchanged by the path-aware CI
+  rework. A periodic scheduled dependency audit in nightly is a P1 follow-up.
 - **Nightly artifact inspection:** if a nightly step fails, download the
   matching `nightly-rust-logs` / `nightly-harness-logs` /
   `nightly-harness-long-logs` artifact and check the captured output; local
@@ -533,7 +702,8 @@ why.
 
 ```sh
 # Quick gates
-make validate-data
+make validate-data                  # validate + validate-content + validate-games + validate-pricebook
+make validate-pricebook
 make gen-games-check
 npm --prefix web run typecheck
 npm --prefix web run lint
@@ -542,6 +712,24 @@ npm --prefix web run test:coverage
 npm --prefix web run build
 npm --prefix web run bundle:check
 make bundle-check
+
+# Local CI helpers (approximate path-aware jobs; see docs/DEVELOPMENT.md for exclusions)
+make ci-meta
+make ci-docs
+make ci-plan BASE=origin/main
+make ci-backend                     # long: lint + targeted workspace tests + data + harness
+make ci-web
+make ci-e2e                         # Chromium installed; long
+TEST_DATABASE_URL=postgres://vault:vault@127.0.0.1:5432/vault make ci-postgres
+make ci-ops
+make ci-compose
+make ci-full                        # long: ci-meta/docs/backend/web/e2e/ops/compose (+ ci-postgres if URL set)
+
+# Gates not covered by ci-backend/ci-full (run manually when needed)
+make full-sim-invariants
+cargo test --locked -p engine --test fuzz_mutation -- --nocapture
+cargo audit
+npm --prefix web audit --omit=dev --audit-level=high
 
 # Nightly-style long checks (release, slow)
 cargo test --locked -p engine --test soak_extended -- --nocapture
@@ -563,8 +751,14 @@ TEST_DATABASE_URL=postgres://vault:vault@127.0.0.1:5432/vault \
   cargo test --locked --release -p persistence --test postgres_store -- --ignored --nocapture
 TEST_DATABASE_URL=postgres://vault:vault@127.0.0.1:5432/vault \
   cargo test --locked --release -p server --test postgres_bootstrap -- --ignored --nocapture
+TEST_DATABASE_URL=postgres://vault:vault@127.0.0.1:5432/vault \
+  cargo test --locked --release -p server --test postgres_single_writer -- --ignored --nocapture --test-threads=1
 
 # Workflow/config validation
+# make ci-meta runs the Node/pin/docs checks plus actionlint if installed
+# (CI installs pinned actionlint v1.7.12 from its official release; see
+# docs/DEPENDENCIES.md for URL and SHA-256).
+make ci-meta
 python3 -c "import yaml; [yaml.safe_load(open(f)) for f in ['.github/workflows/ci.yml','.github/workflows/images.yml','.github/workflows/nightly.yml','.github/dependabot.yml']]"
 actionlint .github/workflows/ci.yml .github/workflows/images.yml .github/workflows/nightly.yml
 docker compose config -q
