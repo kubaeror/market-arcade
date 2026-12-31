@@ -64,10 +64,14 @@ impl crate::world::World {
             return Err(WorldError::OrderNotOpen);
         }
         if let Some(iceberg_id) = order.iceberg_id.clone() {
-            if !bump_revision {
-                return Err(WorldError::OrderNotOpen);
-            }
-            return self.cancel_iceberg_group(owner_id, &iceberg_id, Some(order_id), now_ms);
+            return self.cancel_iceberg_group_internal(
+                owner_id,
+                &iceberg_id,
+                Some(order_id),
+                now_ms,
+                bump_revision,
+                refresh_accounting,
+            );
         }
         let mut escrow = order.escrow.clone();
         let mut released_cents = 0i64;
@@ -135,10 +139,7 @@ impl crate::world::World {
                     let Some(order) = self.market.orders.get(&queued.order_id) else {
                         continue;
                     };
-                    if order.status.is_open()
-                        && order.iceberg_id.is_none()
-                        && self.is_registered_bot_actor(&order.owner_id)
-                    {
+                    if order.status.is_open() && self.is_registered_bot_actor(&order.owner_id) {
                         ids.push((order.owner_id.clone(), order.id.clone()));
                     }
                 }
@@ -205,7 +206,6 @@ impl crate::world::World {
                             .get(&queued.order_id)
                             .is_some_and(|order| {
                                 order.status.is_open()
-                                    && order.iceberg_id.is_none()
                                     && self.is_automated_market_actor(&order.owner_id)
                             })
                     })
@@ -246,10 +246,7 @@ impl crate::world::World {
                     let Some(order) = self.market.orders.get(&queued.order_id) else {
                         continue;
                     };
-                    if order.status.is_open()
-                        && order.iceberg_id.is_none()
-                        && self.is_automated_market_actor(&order.owner_id)
-                    {
+                    if order.status.is_open() && self.is_automated_market_actor(&order.owner_id) {
                         ids.push((order.owner_id.clone(), order.id.clone()));
                     }
                 }
@@ -330,10 +327,7 @@ impl crate::world::World {
                     let Some(order) = self.market.orders.get(&queued.order_id) else {
                         continue;
                     };
-                    if order.status.is_open()
-                        && order.iceberg_id.is_none()
-                        && self.is_automated_market_actor(&order.owner_id)
-                    {
+                    if order.status.is_open() && self.is_automated_market_actor(&order.owner_id) {
                         ids.push((order.owner_id.clone(), order.id.clone()));
                     }
                 }
@@ -384,10 +378,7 @@ impl crate::world::World {
                     let Some(order) = self.market.orders.get(&queued.order_id) else {
                         continue;
                     };
-                    if order.status.is_open()
-                        && order.iceberg_id.is_none()
-                        && self.is_registered_bot_actor(&order.owner_id)
-                    {
+                    if order.status.is_open() && self.is_registered_bot_actor(&order.owner_id) {
                         ids.push((order.owner_id.clone(), order.id.clone()));
                     }
                 }

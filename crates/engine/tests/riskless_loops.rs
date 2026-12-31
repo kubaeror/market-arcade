@@ -1038,6 +1038,234 @@ fn vault_buy_then_exchange_cashout_is_unprofitable_on_every_difficulty() {
 }
 
 #[test]
+fn stale_automated_iceberg_ask_below_buyback_is_cancelled_on_tick() {
+    let (mut world, _) = common::market_world(T0);
+    world.bots.bots.clear();
+    let sku = world
+        .catalog
+        .skus
+        .iter()
+        .filter(|(sku, meta)| meta.stackable && world.is_sku_retail_sellable(sku))
+        .find_map(|(sku, _)| {
+            let quote = engine::vault::sku_quote(&world, sku, None).ok()?;
+            let buyback = quote.buyback_cents?;
+            (buyback > 1).then(|| sku.clone())
+        })
+        .expect("stackable SKU with buyback");
+    let buyback = engine::vault::sku_quote(&world, &sku, None)
+        .expect("quote")
+        .buyback_cents
+        .expect("buyback");
+    let ask = buyback - 1;
+    let actor = "bot_iceberg_asker";
+    engine::economy::ensure_funded_venue_seed_account(&mut world, actor, T0)
+        .expect("seed automated actor");
+    world
+        .mint_stack(actor, &sku, 2, 100, "test_iceberg_ask", None, None)
+        .expect("mint seller stack");
+    let placed = world
+        .place_order(
+            actor,
+            &OrderRequest {
+                kind: "iceberg".to_string(),
+                side: "sell".to_string(),
+                sku: sku.clone(),
+                price_cents: Some(ask),
+                qty: 2,
+                tip_qty: Some(1),
+                ..OrderRequest::default()
+            },
+            world.world_time_ms,
+        )
+        .expect("place automated iceberg ask");
+    assert!(
+        placed.trades.is_empty(),
+        "fixture ask must rest without crossing"
+    );
+    let order_id = placed.order.id.clone();
+    let iceberg_id = placed.iceberg.expect("iceberg view").id;
+    assert_eq!(
+        world
+            .market
+            .orders
+            .get(&order_id)
+            .and_then(|order| order.iceberg_id.as_deref()),
+        Some(iceberg_id.as_str())
+    );
+    let before = engine::invariants::check_world(
+        &world,
+        &engine::invariants::InvariantScope::explicit([sku.clone()]),
+    );
+    assert!(
+        !before.passed()
+            && before
+                .first_failure()
+                .is_some_and(|failure| failure.contains("cross_venue_no_riskless_cross")),
+        "fixture must start with a stale automated iceberg ask below Vault buyback: {:?}",
+        before.first_failure()
+    );
+    world.advance_ticks(1);
+    let order = world.market.orders.get(&order_id).expect("order retained");
+    assert!(
+        !order.status.is_open(),
+        "stale automated iceberg ask below Vault buyback must be cancelled on tick"
+    );
+    assert_eq!(
+        world
+            .market
+            .icebergs
+            .get(&iceberg_id)
+            .map(|group| group.status),
+        Some(engine::market::IcebergStatus::Cancelled)
+    );
+    let after = engine::invariants::check_world(
+        &world,
+        &engine::invariants::InvariantScope::explicit([sku.clone()]),
+    );
+    assert!(
+        after.passed(),
+        "post-tick invariants must pass: {:?}",
+        after.first_failure()
+    );
+}
+
+#[test]
+fn prediction_settlement_reserve_release_sweeps_stale_automated_ask() {
+    let (mut world, _) = common::market_world(T0);
+    world.bots.bots.clear();
+    assert!(
+        world.ensure_prediction_markets(T0) > 0,
+        "fixture needs active prediction markets"
+    );
+    let market_id = world
+        .predictions
+        .markets
+        .keys()
+        .next()
+        .cloned()
+        .expect("prediction market");
+    let total_house_cash = world.vault.house.treasury.reserve_cents.saturating_add(
+        world
+            .predictions
+            .markets
+            .values()
+            .map(|market| market.house_bankroll_cents.max(0))
+            .fold(0i64, i64::saturating_add),
+    );
+    let target = world.vault.house.treasury.target_cents.max(1);
+    let warning_bps =
+        i64::try_from(world.rules.vault.intake.step_down.warning_threshold_bps).unwrap_or(5_000);
+    let warning_reserve = engine::valuation::mul_div_sat(target, warning_bps, 10_000);
+    assert!(
+        total_house_cash > warning_reserve,
+        "fixture house cash {total_house_cash} must exceed warning reserve {warning_reserve}"
+    );
+    let reserve = engine::valuation::mul_div_sat(warning_reserve, 7_900, 10_000)
+        .max(
+            world
+                .rules
+                .vault
+                .house
+                .reserve_min_operating_cents
+                .saturating_add(1),
+        )
+        .min(total_house_cash.saturating_sub(1));
+    let bankroll = total_house_cash.saturating_sub(reserve);
+    world.vault.house.treasury.reserve_cents = reserve;
+    for market in world.predictions.markets.values_mut() {
+        market.house_bankroll_cents = 0;
+    }
+    let resolve_time = T0 + 300_000;
+    let market = world
+        .predictions
+        .markets
+        .get_mut(&market_id)
+        .expect("prediction market");
+    market.house_bankroll_cents = bankroll;
+    market.status = PredictionMarketStatus::Open;
+    market.created_at_ms = T0;
+    market.close_at_ms = resolve_time;
+    market.resolve_at_ms = resolve_time;
+    world.world_time_ms = resolve_time;
+    let mut settled_preview = world.clone();
+    settled_preview.on_predictions_tick(resolve_time);
+    assert!(
+        settled_preview.vault_reserve_cents() > reserve,
+        "settlement must release escrowed bankroll into Treasury reserve"
+    );
+    let (sku, ask) = world
+        .catalog
+        .skus
+        .iter()
+        .filter(|(sku, meta)| meta.stackable && world.is_sku_retail_sellable(sku))
+        .find_map(|(sku, _)| {
+            let old_quote = engine::vault::sku_quote(&world, sku, None).ok()?;
+            let new_quote = engine::vault::sku_quote(&settled_preview, sku, None).ok()?;
+            let old_buyback = old_quote.buyback_cents?;
+            let new_buyback = new_quote.buyback_cents?;
+            if new_buyback <= old_buyback {
+                return None;
+            }
+            let ask = new_buyback.saturating_sub(1);
+            if ask < old_buyback {
+                return None;
+            }
+            let best_bid = world.quote(sku, None).ok()?.best_bid_cents.unwrap_or(0);
+            (best_bid < ask).then(|| (sku.clone(), ask))
+        })
+        .expect("SKU with buyback raised by reserve release and resting ask");
+    let actor = "bot_prediction_asker";
+    engine::economy::ensure_funded_venue_seed_account(&mut world, actor, T0)
+        .expect("seed automated actor");
+    world
+        .mint_stack(actor, &sku, 1, 100, "test_prediction_ask", None, None)
+        .expect("mint seller stack");
+    let placed = world
+        .place_order(
+            actor,
+            &OrderRequest {
+                kind: "limit".to_string(),
+                side: "sell".to_string(),
+                sku: sku.clone(),
+                price_cents: Some(ask),
+                qty: 1,
+                ..OrderRequest::default()
+            },
+            world.world_time_ms,
+        )
+        .expect("place automated ask");
+    assert!(placed.trades.is_empty(), "fixture ask must rest");
+    let order_id = placed.order.id;
+    let before = engine::invariants::check_world(
+        &world,
+        &engine::invariants::InvariantScope::explicit([sku.clone()]),
+    );
+    assert!(
+        before.passed(),
+        "pre-settlement fixture must be clean: {:?}",
+        before.first_failure()
+    );
+    world.on_predictions_tick(resolve_time);
+    assert!(
+        world
+            .market
+            .orders
+            .get(&order_id)
+            .is_some_and(|order| !order.status.is_open()),
+        "prediction settlement reserve release must cancel stale automated ask"
+    );
+    let after = engine::invariants::check_world(
+        &world,
+        &engine::invariants::InvariantScope::explicit([sku]),
+    );
+    assert!(
+        after.passed(),
+        "post-settlement invariants must pass: {:?}",
+        after.first_failure()
+    );
+}
+
+#[test]
 fn exchange_item_for_cash_charges_commission_on_partner_topup() {
     let (mut world, alice) = setup("ItemToCash");
     world
