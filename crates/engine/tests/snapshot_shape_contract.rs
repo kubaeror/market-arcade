@@ -189,22 +189,46 @@ fn reset_optional_fields(world: &mut World) {
     world.snapshot_meta = None;
     world.speed_epoch = 0;
     world.operator_paused = false;
-    world.deadlines.replace(Default::default());
-    world.market_maker.replace(Default::default());
-    world.liquidity.replace(Default::default());
+    world
+        .deadlines
+        .replace(engine::sim::DeadlineState::default());
+    world
+        .market_maker
+        .replace(engine::market::MarketMakerVenueState::default());
+    world
+        .liquidity
+        .replace(engine::market::LiquidityState::default());
     world.applied_pricebook.replace(None);
-    world.supply_ledger.replace(Default::default());
-    world.fundamentals.replace(Default::default());
-    world.forecasts.replace(Default::default());
-    world.instruments.replace(Default::default());
-    world.realism.replace(Default::default());
-    world.market_events.replace(Default::default());
-    world.economy.replace(Default::default());
-    world.auto_buy.replace(Default::default());
-    world.rfq.replace(Default::default());
-    world.games.replace(Default::default());
-    world.armory_offer_cache.replace(Default::default());
-    world.leagues.narratives = Default::default();
+    world
+        .supply_ledger
+        .replace(engine::inventory::SupplyLedger::default());
+    world
+        .fundamentals
+        .replace(engine::valuation::FundamentalFlowState::default());
+    world
+        .forecasts
+        .replace(engine::sim::forecast::ForecastState::default());
+    world
+        .instruments
+        .replace(engine::instruments::InstrumentsState::default());
+    world
+        .realism
+        .replace(engine::realism::RealismState::default());
+    world
+        .market_events
+        .replace(engine::market_events::MarketEventsState::default());
+    world
+        .economy
+        .replace(engine::economy::EconomyState::default());
+    world
+        .auto_buy
+        .replace(engine::auto_buy::AutoBuyState::default());
+    world.rfq.replace(engine::market::rfq::RfqState::default());
+    world.games.replace(engine::games::GamesState::default());
+    world
+        .armory_offer_cache
+        .replace(engine::progression::armory::offers::ArmoryOfferMembership::default());
+    world.leagues.narratives = engine::world_events::NarrativesState::default();
 }
 
 fn defaulted_optional_world() -> World {
@@ -379,6 +403,7 @@ fn optional_persisted_field_inventory_is_pinned() {
 }
 
 #[test]
+#[allow(clippy::too_many_lines)]
 fn snapshot_delta_parity_for_every_optional_persisted_field() {
     type Mutation = fn(&mut World);
     let cases: &[(&str, Mutation, Mutation)] = &[
@@ -400,24 +425,36 @@ fn snapshot_delta_parity_for_every_optional_persisted_field() {
         (
             "deadlines",
             |world| world.deadlines.make_mut().ticks = 1,
-            |world| world.deadlines.replace(Default::default()),
+            |world| {
+                world
+                    .deadlines
+                    .replace(engine::sim::DeadlineState::default());
+            },
         ),
         (
             "market_maker",
             |world| world.market_maker.make_mut().seeded = true,
-            |world| world.market_maker.replace(Default::default()),
+            |world| {
+                world
+                    .market_maker
+                    .replace(engine::market::MarketMakerVenueState::default());
+            },
         ),
         (
             "liquidity",
             |world| world.liquidity.make_mut().enabled = true,
-            |world| world.liquidity.replace(Default::default()),
+            |world| {
+                world
+                    .liquidity
+                    .replace(engine::market::LiquidityState::default());
+            },
         ),
         (
             "applied_pricebook",
             |world| {
                 world
                     .applied_pricebook
-                    .replace(Some(sample_applied_pricebook()))
+                    .replace(Some(sample_applied_pricebook()));
             },
             |world| world.applied_pricebook.replace(None),
         ),
@@ -429,37 +466,65 @@ fn snapshot_delta_parity_for_every_optional_persisted_field() {
                     engine::inventory::SkuSupply::default(),
                 );
             },
-            |world| world.supply_ledger.replace(Default::default()),
+            |world| {
+                world
+                    .supply_ledger
+                    .replace(engine::inventory::SupplyLedger::default());
+            },
         ),
         (
             "fundamentals",
             |world| world.fundamentals.make_mut().supply_shocks_recorded = 1,
-            |world| world.fundamentals.replace(Default::default()),
+            |world| {
+                world
+                    .fundamentals
+                    .replace(engine::valuation::FundamentalFlowState::default());
+            },
         ),
         (
             "forecasts",
             |world| world.forecasts.make_mut().total_issued = 1,
-            |world| world.forecasts.replace(Default::default()),
+            |world| {
+                world
+                    .forecasts
+                    .replace(engine::sim::forecast::ForecastState::default());
+            },
         ),
         (
             "instruments",
             |world| world.instruments.make_mut().settled_count = 1,
-            |world| world.instruments.replace(Default::default()),
+            |world| {
+                world
+                    .instruments
+                    .replace(engine::instruments::InstrumentsState::default());
+            },
         ),
         (
             "realism",
             |world| world.realism.make_mut().sponsorships.next_contract_serial = 1,
-            |world| world.realism.replace(Default::default()),
+            |world| {
+                world
+                    .realism
+                    .replace(engine::realism::RealismState::default());
+            },
         ),
         (
             "market_events",
             |world| world.market_events.make_mut().next_serial = 1,
-            |world| world.market_events.replace(Default::default()),
+            |world| {
+                world
+                    .market_events
+                    .replace(engine::market_events::MarketEventsState::default());
+            },
         ),
         (
             "economy",
             |world| world.economy.make_mut().external_issuance_cents = 1,
-            |world| world.economy.replace(Default::default()),
+            |world| {
+                world
+                    .economy
+                    .replace(engine::economy::EconomyState::default());
+            },
         ),
         (
             "auto_buy",
@@ -472,7 +537,11 @@ fn snapshot_delta_parity_for_every_optional_persisted_field() {
                     .or_default()
                     .insert("rule".to_string(), sample_auto_buy_rule());
             },
-            |world| world.auto_buy.replace(Default::default()),
+            |world| {
+                world
+                    .auto_buy
+                    .replace(engine::auto_buy::AutoBuyState::default());
+            },
         ),
         (
             "rfq",
@@ -484,12 +553,16 @@ fn snapshot_delta_parity_for_every_optional_persisted_field() {
                     .requests
                     .insert("rfq_000001".to_string(), sample_rfq_request(now_ms));
             },
-            |world| world.rfq.replace(Default::default()),
+            |world| {
+                world.rfq.replace(engine::market::rfq::RfqState::default());
+            },
         ),
         (
             "games",
             |world| world.games.make_mut().next_serial = 2,
-            |world| world.games.replace(Default::default()),
+            |world| {
+                world.games.replace(engine::games::GamesState::default());
+            },
         ),
         (
             "armory_offer_cache",
@@ -500,7 +573,11 @@ fn snapshot_delta_parity_for_every_optional_persisted_field() {
                     .cost_credits_by_sku
                     .insert("offer-sku".to_string(), 5);
             },
-            |world| world.armory_offer_cache.replace(Default::default()),
+            |world| {
+                world
+                    .armory_offer_cache
+                    .replace(engine::progression::armory::offers::ArmoryOfferMembership::default());
+            },
         ),
     ];
     let mut table_keys: Vec<&str> = cases.iter().map(|(key, _, _)| *key).collect();

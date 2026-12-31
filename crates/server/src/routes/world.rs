@@ -249,6 +249,12 @@ impl QueryParamSource for NotificationsQuery {
     }
 }
 
+/// Lists the authenticated profile's notifications with optional filters.
+///
+/// # Errors
+///
+/// Returns an [`ApiError`] when the session is invalid or query filters are
+/// malformed.
 pub async fn notifications(
     State(state): State<AppState>,
     headers: HeaderMap,

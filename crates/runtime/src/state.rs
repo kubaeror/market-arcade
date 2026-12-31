@@ -408,6 +408,10 @@ impl RuntimeState {
 
     /// Actively probes the writer guard immediately before a store write so a
     /// lost advisory-lock connection cannot slip through the keepalive window.
+    ///
+    /// # Errors
+    ///
+    /// Returns HTTP 503 `writer_lock_lost` when the guard health probe fails.
     pub async fn probe_writer_lock_writable(&self) -> Result<(), RuntimeError> {
         if let Some(guard) = &self.writer_guard {
             let was_healthy = guard.is_healthy();

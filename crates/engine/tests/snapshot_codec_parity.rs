@@ -2,7 +2,7 @@
 //!
 //! Exercises the engine `snapshot` World wrappers over `snapshot-codec`:
 //! golden current snapshot roundtrip, deterministic zstd encoding, schema
-//! bounds/error parity, v1 migration and WorldDelta encode/decode/apply.
+//! bounds/error parity, v1 migration and `WorldDelta` encode/decode/apply.
 
 mod common;
 

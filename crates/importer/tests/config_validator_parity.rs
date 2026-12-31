@@ -111,8 +111,8 @@ fn committed_config_is_accepted_by_importer_and_domain() {
     );
 }
 
-fn shared_mutations() -> Vec<(&'static str, fn(&mut Value))> {
-    let cases: Vec<(&'static str, fn(&mut Value))> = vec![
+fn shared_mutations() -> Vec<ConfigMutation> {
+    let cases: Vec<ConfigMutation> = vec![
         ("clock.tick_ms=0", |value| {
             value["clock"]["tick_ms"] = json!(0);
         }),
@@ -226,8 +226,8 @@ fn shared_config_hard_invariants_are_rejected_by_both_validators() {
     }
 }
 
-fn documented_divergences() -> Vec<(&'static str, fn(&mut Value))> {
-    let cases: Vec<(&'static str, fn(&mut Value))> = vec![
+fn documented_divergences() -> Vec<ConfigMutation> {
+    let cases: Vec<ConfigMutation> = vec![
         ("non-USD currency rejected by authoring rule", |value| {
             value["currency"] = json!("EUR");
         }),

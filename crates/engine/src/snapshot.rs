@@ -825,22 +825,46 @@ mod tests {
         world.snapshot_meta = None;
         world.speed_epoch = 0;
         world.operator_paused = false;
-        world.deadlines.replace(Default::default());
-        world.market_maker.replace(Default::default());
-        world.liquidity.replace(Default::default());
+        world
+            .deadlines
+            .replace(crate::sim::DeadlineState::default());
+        world
+            .market_maker
+            .replace(crate::market::MarketMakerVenueState::default());
+        world
+            .liquidity
+            .replace(crate::market::LiquidityState::default());
         world.applied_pricebook.replace(None);
-        world.supply_ledger.replace(Default::default());
-        world.fundamentals.replace(Default::default());
-        world.forecasts.replace(Default::default());
-        world.instruments.replace(Default::default());
-        world.realism.replace(Default::default());
-        world.market_events.replace(Default::default());
-        world.economy.replace(Default::default());
-        world.auto_buy.replace(Default::default());
-        world.rfq.replace(Default::default());
-        world.games.replace(Default::default());
-        world.armory_offer_cache.replace(Default::default());
-        world.leagues.narratives = Default::default();
+        world
+            .supply_ledger
+            .replace(crate::inventory::SupplyLedger::default());
+        world
+            .fundamentals
+            .replace(crate::valuation::fundamental::FundamentalFlowState::default());
+        world
+            .forecasts
+            .replace(crate::sim::forecast::ForecastState::default());
+        world
+            .instruments
+            .replace(crate::instruments::InstrumentsState::default());
+        world
+            .realism
+            .replace(crate::realism::RealismState::default());
+        world
+            .market_events
+            .replace(crate::market_events::MarketEventsState::default());
+        world
+            .economy
+            .replace(crate::economy::EconomyState::default());
+        world
+            .auto_buy
+            .replace(crate::auto_buy::AutoBuyState::default());
+        world.rfq.replace(crate::market::rfq::RfqState::default());
+        world.games.replace(crate::games::GamesState::default());
+        world
+            .armory_offer_cache
+            .replace(crate::progression::armory::ArmoryOfferMembership::default());
+        world.leagues.narratives = crate::world_events::NarrativesState::default();
     }
 
     fn minimal_optional_world() -> World {

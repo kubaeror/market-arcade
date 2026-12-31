@@ -174,7 +174,8 @@ fn golden_current_snapshot_envelope_and_uncompressed_bytes_are_pinned() {
     assert_eq!(stored.state.len(), SNAPSHOT_ENVELOPE_LEN);
     assert_eq!(
         stored.state.len(),
-        SNAPSHOT_HEADER_LEN + SNAPSHOT_COMPRESSED_LEN as usize
+        SNAPSHOT_HEADER_LEN
+            + usize::try_from(SNAPSHOT_COMPRESSED_LEN).expect("compressed len fits usize")
     );
     assert!(snapshot_within_size_target(&stored.state));
 
@@ -285,7 +286,8 @@ fn golden_sample_delta_envelope_and_applied_snapshot_are_pinned() {
     assert_eq!(stored.state.len(), DELTA_ENVELOPE_LEN);
     assert_eq!(
         stored.state.len(),
-        DELTA_HEADER_LEN + DELTA_COMPRESSED_LEN as usize
+        DELTA_HEADER_LEN
+            + usize::try_from(DELTA_COMPRESSED_LEN).expect("compressed len fits usize")
     );
 
     let expected_meta = DeltaEnvelopeMeta {

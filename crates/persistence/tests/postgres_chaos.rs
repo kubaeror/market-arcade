@@ -19,8 +19,8 @@ fn schema_bounds() -> SchemaBounds {
     SchemaBounds::new(OLDEST_SCHEMA_VERSION, SCHEMA_VERSION)
 }
 
-fn stored_snapshot(value: serde_json::Value, saved_at_ms: i64) -> StoredWorld {
-    let encoded = encode_snapshot_value(&value, schema_bounds()).expect("encode snapshot");
+fn stored_snapshot(value: &serde_json::Value, saved_at_ms: i64) -> StoredWorld {
+    let encoded = encode_snapshot_value(value, schema_bounds()).expect("encode snapshot");
     StoredWorld::from_encoded(encoded, saved_at_ms).expect("stored snapshot")
 }
 
@@ -97,7 +97,7 @@ async fn postgres_crash_mid_commit_and_restore_from_backup_equality() {
     let store = database.open_store();
     store.clear().await.expect("clear prior world");
 
-    let base = stored_snapshot(snapshot_value(1, "base"), 1_000);
+    let base = stored_snapshot(&snapshot_value(1, "base"), 1_000);
     store.save(base).await.expect("save base");
     let backup_bytes = store
         .load()
@@ -114,7 +114,7 @@ async fn postgres_crash_mid_commit_and_restore_from_backup_equality() {
     let rev2 = store.load().await.expect("load rev2").expect("row rev2");
     assert_eq!(rev2.revision, 2);
     assert_eq!(rev2.decoded_value().expect("decode")["marker"], "journal-2");
-    let checkpoint = stored_snapshot(snapshot_value(3, "checkpoint-3"), 3_000);
+    let checkpoint = stored_snapshot(&snapshot_value(3, "checkpoint-3"), 3_000);
     store
         .save_checkpoint(checkpoint)
         .await

@@ -19,8 +19,8 @@ fn schema_bounds() -> SchemaBounds {
     SchemaBounds::new(OLDEST_SCHEMA_VERSION, SCHEMA_VERSION)
 }
 
-fn stored_snapshot(value: serde_json::Value, saved_at_ms: i64) -> StoredWorld {
-    let encoded = encode_snapshot_value(&value, schema_bounds()).expect("encode snapshot");
+fn stored_snapshot(value: &serde_json::Value, saved_at_ms: i64) -> StoredWorld {
+    let encoded = encode_snapshot_value(value, schema_bounds()).expect("encode snapshot");
     StoredWorld::from_encoded(encoded, saved_at_ms).expect("stored snapshot")
 }
 
@@ -109,7 +109,7 @@ async fn postgres_roundtrip_conflict_and_clear() {
     assert!(store.load().await.expect("load").is_none());
 
     let first = stored_snapshot(
-        serde_json::json!({ "schema_version": 2, "revision": 2, "hello": "world" }),
+        &serde_json::json!({ "schema_version": 2, "revision": 2, "hello": "world" }),
         1_700_000_000_000,
     );
     store.save(first.clone()).await.expect("save first");
@@ -129,7 +129,7 @@ async fn postgres_roundtrip_conflict_and_clear() {
     assert!(loaded.state.len() > persistence::SNAPSHOT_HEADER_LEN);
 
     let stale = stored_snapshot(
-        serde_json::json!({ "schema_version": 2, "revision": 2 }),
+        &serde_json::json!({ "schema_version": 2, "revision": 2 }),
         1_700_000_000_000,
     );
     assert!(matches!(
@@ -138,7 +138,7 @@ async fn postgres_roundtrip_conflict_and_clear() {
     ));
 
     let newer = stored_snapshot(
-        serde_json::json!({ "schema_version": 2, "revision": 3 }),
+        &serde_json::json!({ "schema_version": 2, "revision": 3 }),
         1_700_000_000_001,
     );
     store.save(newer).await.expect("save newer");
@@ -160,7 +160,7 @@ async fn postgres_journal_roundtrip_schema_rejection_and_atomic_clear() {
     let store = database.open_store();
     store.clear().await.expect("clear");
     let base = stored_snapshot(
-        serde_json::json!({
+        &serde_json::json!({
             "schema_version": SCHEMA_VERSION,
             "revision": 1,
             "value": 1
@@ -193,7 +193,7 @@ async fn postgres_journal_roundtrip_schema_rejection_and_atomic_clear() {
     }
 
     let checkpoint = stored_snapshot(
-        serde_json::json!({
+        &serde_json::json!({
             "schema_version": SCHEMA_VERSION,
             "revision": 2,
             "value": 2
@@ -227,14 +227,14 @@ async fn postgres_journal_roundtrip_schema_rejection_and_atomic_clear() {
     // Concurrent initial saves on an empty table must stay optimistic: the
     // higher revision always wins regardless of scheduling.
     let rev2 = stored_snapshot(
-        serde_json::json!({
+        &serde_json::json!({
             "schema_version": SCHEMA_VERSION,
             "revision": 2
         }),
         4_000,
     );
     let rev3 = stored_snapshot(
-        serde_json::json!({
+        &serde_json::json!({
             "schema_version": SCHEMA_VERSION,
             "revision": 3
         }),
@@ -247,7 +247,7 @@ async fn postgres_journal_roundtrip_schema_rejection_and_atomic_clear() {
 
     // Concurrent clear/append cannot leave orphan journal rows.
     let base_snapshot = stored_snapshot(
-        serde_json::json!({
+        &serde_json::json!({
             "schema_version": SCHEMA_VERSION,
             "revision": 1,
             "value": 1

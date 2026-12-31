@@ -12,8 +12,9 @@
 //! Persistence is engine/domain-independent: snapshots and deltas are opaque
 //! envelope bytes/values validated structurally, raw journal replay uses
 //! `snapshot-codec`, and engine schema-range validation plus World hydration
-//! live in `runtime::snapshot` and the engine snapshot module. SQLx is an internal
-//! implementation detail (no `pub use sqlx` and no public sqlx signatures);
+//! live in `runtime::snapshot` and the engine snapshot module. `SQLx` is an
+//! internal implementation detail (no `pub use sqlx` and no public sqlx
+//! signatures);
 //! higher layers use the opaque [`Database`] handle and [`WorldStore`]
 //! abstraction.
 

@@ -17,8 +17,8 @@ fn schema_bounds() -> SchemaBounds {
     SchemaBounds::new(OLDEST_SCHEMA_VERSION, SCHEMA_VERSION)
 }
 
-fn stored_snapshot(value: Value, saved_at_ms: i64) -> StoredWorld {
-    let encoded = encode_snapshot_value(&value, schema_bounds()).expect("encode snapshot");
+fn stored_snapshot(value: &Value, saved_at_ms: i64) -> StoredWorld {
+    let encoded = encode_snapshot_value(value, schema_bounds()).expect("encode snapshot");
     StoredWorld::from_encoded(encoded, saved_at_ms).expect("stored snapshot")
 }
 
@@ -54,7 +54,7 @@ fn delta(base: u64, revision: u64, marker: &str) -> StoredDelta {
 #[tokio::test]
 async fn restore_from_backup_equality_after_mutations_and_corruption_rejection() {
     let store = MemoryWorldStore::new();
-    let original = stored_snapshot(snapshot_value(1, "backup"), 1_000);
+    let original = stored_snapshot(&snapshot_value(1, "backup"), 1_000);
     store.save(original.clone()).await.expect("save baseline");
 
     // Back up the exact persisted envelope bytes and metadata (as a dump would
@@ -77,7 +77,7 @@ async fn restore_from_backup_equality_after_mutations_and_corruption_rejection()
         live.decoded_value().expect("v")["marker"],
         json!("mutation-2")
     );
-    let checkpoint = stored_snapshot(snapshot_value(4, "checkpoint"), 3_000);
+    let checkpoint = stored_snapshot(&snapshot_value(4, "checkpoint"), 3_000);
     store.save(checkpoint).await.expect("save checkpoint");
     assert_eq!(store.load().await.expect("load").unwrap().revision, 4);
 

@@ -170,7 +170,8 @@ fn journal_replay_equivalent_fixture_matches_pinned_b4_1_results() {
     assert_eq!(delta_meta.format_version, DELTA_FORMAT_VERSION);
     assert_eq!(
         stored_delta.state.len(),
-        DELTA_HEADER_LEN + delta_meta.compressed_len as usize
+        DELTA_HEADER_LEN
+            + usize::try_from(delta_meta.compressed_len).expect("compressed len fits usize")
     );
 
     let decoded_delta = decode_world_delta(&stored_delta.state).expect("decode delta");
@@ -218,13 +219,13 @@ fn schema_bounds_and_schema_mismatch_parity_match_existing_expectations() {
                 .contains("unsupported snapshot schema version 99")
         );
     }
-    assert!(
-        codec_err(inspect_snapshot(&encoded).expect_err("future inspect"))
-            == CodecError::UnsupportedSchemaVersion {
-                found: 99,
-                minimum: OLDEST_SUPPORTED_SCHEMA_VERSION,
-                maximum: WORLD_SCHEMA_VERSION,
-            }
+    assert_eq!(
+        codec_err(inspect_snapshot(&encoded).expect_err("future inspect")),
+        CodecError::UnsupportedSchemaVersion {
+            found: 99,
+            minimum: OLDEST_SUPPORTED_SCHEMA_VERSION,
+            maximum: WORLD_SCHEMA_VERSION,
+        }
     );
 
     // Equivalent of postgres_store.rs:152-154: a delta encoded with a

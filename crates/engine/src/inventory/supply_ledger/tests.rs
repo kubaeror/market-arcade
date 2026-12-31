@@ -1,6 +1,6 @@
 use super::*;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Bound;
 
 use domain::enums::{Difficulty, LockScope};
@@ -298,7 +298,7 @@ fn made_instance(id: &str, sku: &str, owner_id: &str) -> ItemInstance {
         pattern_tier: None,
         stickers: Vec::new(),
         locker_id: None,
-        provenance: Default::default(),
+        provenance: crate::items::InstanceProvenance::default(),
         promo_purchase: false,
     }
 }
@@ -441,7 +441,7 @@ fn made_lot(id: &str, owner_id: &str, status: LotStatus, items: Vec<LotItem>) ->
         end_at_ms: 1_700_006_500_000,
         extensions: 0,
         bids: Vec::new(),
-        watchers: Default::default(),
+        watchers: BTreeSet::default(),
         listing_fee_cents: 0,
         source: "test".to_string(),
         reason: None,
