@@ -41,11 +41,40 @@ pub(crate) fn validate(catalog: &Catalog, envelope: &ContentEnvelope<Config>) ->
     config.credit.interbank.validate()?;
     config.credit.insurance.validate()?;
     config.simulation.validate()?;
+    check_cross_section_consistency(config)?;
     for (key, value) in &config.comments {
         if !is_safe_id(key) {
             bail!("config comment key `{key}` is not a safe id");
         }
         check_text(value, "config comment", 400)?;
+    }
+    Ok(())
+}
+
+/// Cross-section checks mirroring `domain::content::config::GameConfig::validate`:
+/// the selected trade-hold profile must agree with the purchase lock, and the
+/// league season length must agree with the calendar season length.
+fn check_cross_section_consistency(config: &Config) -> Result<()> {
+    let order_profile = &config.simulation.order_profile;
+    if order_profile.trade_hold_profile == "game_30m"
+        && order_profile.trade_hold_ms != config.locks.purchase_lock_ms
+    {
+        bail!(
+            "simulation.order_profile.trade_hold_ms must equal locks.purchase_lock_ms for trade_hold_profile `game_30m`"
+        );
+    }
+    if order_profile.trade_hold_profile == "realism_7d"
+        && order_profile.realism_trade_hold_ms <= config.locks.purchase_lock_ms
+    {
+        bail!(
+            "simulation.order_profile.realism_trade_hold_ms must exceed locks.purchase_lock_ms for trade_hold_profile `realism_7d`"
+        );
+    }
+    let league_season_days = u64::from(config.leagues.season_weeks.max(1)) * 7;
+    if u64::from(config.simulation.calendar.season_days) != league_season_days
+        || config.leagues.season_weeks == 0
+    {
+        bail!("simulation.calendar.season_days must equal leagues.season_weeks * 7");
     }
     Ok(())
 }

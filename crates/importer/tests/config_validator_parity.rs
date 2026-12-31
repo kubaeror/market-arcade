@@ -10,9 +10,8 @@
 //!   serde defaults for partial/legacy documents);
 //! - the safety property `domain rejects => importer rejects` (equivalently
 //!   `importer accepts => domain accepts`) for the shared matrix and
-//!   divergences;
-//! - two known gaps where importer currently accepts while domain rejects are
-//!   pinned explicitly for follow-up (test-only B8-1 batch).
+//!   divergences; any unexplained importer-accepted/domain-rejected case
+//!   fails these assertions.
 
 use std::path::{Path, PathBuf};
 
@@ -169,6 +168,33 @@ fn shared_mutations() -> Vec<(&'static str, fn(&mut Value))> {
         ("locks.purchase_lock_ms=0", |value| {
             value["locks"]["purchase_lock_ms"] = json!(0);
         }),
+        (
+            "simulation.order_profile game_30m trade_hold_ms != locks.purchase_lock_ms",
+            |value| {
+                value["simulation"]["order_profile"]["trade_hold_ms"] = json!(123);
+            },
+        ),
+        (
+            "simulation.order_profile realism_7d realism_trade_hold_ms <= locks.purchase_lock_ms",
+            |value| {
+                value["simulation"]["order_profile"]["trade_hold_profile"] = json!("realism_7d");
+                value["simulation"]["order_profile"]["trade_hold_ms"] = json!(100);
+                value["simulation"]["order_profile"]["realism_trade_hold_ms"] = json!(1_800_000);
+            },
+        ),
+        (
+            "simulation.calendar.season_days != leagues.season_weeks * 7",
+            |value| {
+                value["simulation"]["calendar"]["season_days"] = json!(7);
+            },
+        ),
+        (
+            "leagues.season_weeks=0 with calendar.season_days=7 zero-week guard",
+            |value| {
+                value["leagues"]["season_weeks"] = json!(0);
+                value["simulation"]["calendar"]["season_days"] = json!(7);
+            },
+        ),
     ];
     cases
 }
@@ -262,49 +288,5 @@ fn documented_authoring_only_divergences_match_expected_layers() {
             "documented divergence `{name}`: domain must accept, got {domain:?}"
         );
         assert_no_authored_valid_runtime_invalid_gap(name, &importer, &domain);
-    }
-}
-
-#[test]
-fn known_importer_cross_check_gaps_are_pinned_for_follow_up() {
-    let dir = data_dir();
-    let catalog = load_catalog(&dir).expect("load catalog");
-    let bundle = load_content(&dir.join("content")).expect("load content");
-    let base = committed_raw_config(&dir);
-
-    let gaps: Vec<(&'static str, fn(&mut Value))> = vec![
-        ("simulation.order_profile.trade_hold_ms mismatch", |value| {
-            value["simulation"]["order_profile"]["trade_hold_ms"] = json!(123);
-        }),
-        (
-            "simulation.calendar.season_days vs leagues.season_weeks mismatch",
-            |value| {
-                value["simulation"]["calendar"]["season_days"] = json!(7);
-            },
-        ),
-    ];
-
-    // KNOWN GAP (reported in B8-1 report): `validate-content`/importer config
-    // validation does not currently run the two cross-section checks that
-    // `domain::content::config::GameConfig::validate` performs
-    // (`trade_hold_ms == locks.purchase_lock_ms` for `game_30m` and
-    // `calendar.season_days == leagues.season_weeks * 7`), so authored
-    // configs with these mismatches pass the importer but are rejected by the
-    // runtime validator. B8-1 is tests/docs only and must not change
-    // validator behavior; this test pins the current behavior so the gap is
-    // visible and fails loudly once either validator changes.
-    for (name, mutation) in gaps {
-        let raw = mutate_config(&base, mutation);
-        let importer = importer_validate_config(&catalog, &bundle, &raw);
-        let domain = domain_validate_config(&raw);
-
-        assert!(
-            importer.is_ok(),
-            "KNOWN GAP `{name}` changed: importer now rejects ({importer:?}); update the pinned gap test and report allowlist"
-        );
-        assert!(
-            domain.is_err(),
-            "KNOWN GAP `{name}` changed: domain now accepts; remove the pinned gap test"
-        );
     }
 }
