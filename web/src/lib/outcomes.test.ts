@@ -1,11 +1,16 @@
 import { describe, expect, it } from 'vitest'
 
+import type { GameOutcomeRef } from '../api/games'
 import type { ContainerOutcome } from '../api/types'
 import { buildBulkListingModel } from './marketListing'
 import {
+  commonBlockReasons,
   listingEntriesFromGameOutcomes,
   listingEntriesFromOutcomes,
+  marketBlockReasons,
   moveSourcesFromOutcomes,
+  outcomeRefsFor,
+  sellBlockReasons,
   sellCandidatesFromOutcomes,
 } from './outcomes'
 
@@ -160,5 +165,77 @@ describe('outcome helpers', () => {
     expect(sell[0]?.variantLine).not.toContain('0.0000')
     const moves = moveSourcesFromOutcomes(outcomes, new Map())
     expect(moves[0]?.variantLine).not.toContain('0.0000')
+  })
+})
+
+function outcomeRef(overrides: Partial<GameOutcomeRef> = {}): GameOutcomeRef {
+  return {
+    kind: 'instance',
+    item_id: 'inst_1',
+    sku: 'skin-ak-redline_ft_normal',
+    estimated_value_cents: 2_000,
+    ...overrides,
+  }
+}
+
+describe('game outcome sell helpers', () => {
+  it('dedupes repeated canonical stack refs with summed qty and keeps unique instances', () => {
+    const refs = outcomeRefsFor([
+      outcomeRef({ kind: 'stack', item_id: 'stk_1', sku: 'case-1' }),
+      outcomeRef({ kind: 'stack', item_id: 'stk_1', sku: 'case-1' }),
+      outcomeRef({ kind: 'instance', item_id: 'inst_1' }),
+      outcomeRef({ kind: 'instance', item_id: 'inst_1' }),
+      outcomeRef({ kind: 'instance', item_id: 'inst_2' }),
+    ])
+    expect(refs).toEqual([
+      { kind: 'stack', item_id: 'stk_1', qty: 2 },
+      { kind: 'instance', item_id: 'inst_1', qty: 1 },
+      { kind: 'instance', item_id: 'inst_2', qty: 1 },
+    ])
+  })
+
+  it('reports common block reasons for promo, unavailable and missing SKU outcomes', () => {
+    expect(
+      commonBlockReasons(
+        outcomeRef({ promo: true, available: false, unavailable_reason: 'Already sold' }),
+      ),
+    ).toEqual([
+      'Promo purchase cannot be sold through game result actions',
+      'Already sold',
+    ])
+    expect(commonBlockReasons(outcomeRef({ sku: '  ' }))).toEqual(['Missing SKU'])
+    expect(commonBlockReasons(outcomeRef())).toEqual([])
+  })
+
+  it('applies platform-specific lock block reasons and ignores expired locks', () => {
+    const now = 1_766_210_000_000
+    const unlock = now + 60_000
+    const marketLocked = outcomeRef({
+      locked: true,
+      lock_scope: 'market',
+      unlock_at_ms: unlock,
+    })
+    expect(sellBlockReasons(marketLocked, now)).toEqual([])
+    expect(marketBlockReasons(marketLocked, now)).toEqual([
+      expect.stringContaining('Locked on Market'),
+    ])
+
+    const vaultLocked = outcomeRef({
+      locked: true,
+      lock_scope: 'non_market',
+      unlock_at_ms: unlock,
+    })
+    expect(marketBlockReasons(vaultLocked, now)).toEqual([])
+    expect(sellBlockReasons(vaultLocked, now)).toEqual([
+      expect.stringContaining('Locked on Vault/Trade'),
+    ])
+
+    const expired = outcomeRef({
+      locked: true,
+      lock_scope: 'both',
+      unlock_at_ms: now - 1,
+    })
+    expect(sellBlockReasons(expired, now)).toEqual([])
+    expect(marketBlockReasons(expired, now)).toEqual([])
   })
 })

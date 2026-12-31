@@ -1,240 +1,65 @@
-import { useEffect, useMemo, useState } from 'react'
-import { ChevronDown, ChevronUp, PackageOpen, Search } from 'lucide-react'
+import { PackageOpen, Search } from 'lucide-react'
 
-import type { InventoryItem } from '../../api/types'
 import { cn } from '../../lib/cn'
-import { editionLabel, wearLabel } from '../../lib/catalogFacets'
-import { formatFloatMicro, formatUsd } from '../../lib/format'
+import { cardFromInventoryItem } from '../../lib/trade'
 import {
-  clearSelection,
-  mergeStackLockMetadata,
-  selectionUnitCount,
   setSelectionStackQty,
   toggleSelectionInstance,
-  type ItemSelection,
 } from '../../lib/items'
+import { NON_TRADABLE_REASON } from '../../lib/tradability'
 import {
-  expandGroup,
-  groupBySku,
-  ownedItemRef,
-  selectGroupSubset,
-  type ItemGroup,
-} from '../../lib/grouping'
-import { isItemTradable, NON_TRADABLE_REASON, countNonTradableItems, filterTradableItems } from '../../lib/tradability'
-import {
-  isAvailableForNonMarket,
-  isListedOrEscrowed,
-  isLockedForNonMarket,
-} from '../../lib/locks'
-import { cardFromInventoryItem, type TradeCardData } from '../../lib/trade'
-import {
-  selectAllEligibleInventory,
   selectAllScopeLabel,
-  selectionValueCents,
 } from '../../lib/pickerSelection'
 import { InventoryPickerToolbar } from '../inventory/InventoryPickerToolbar'
-import { QuantityStepper } from '../ui/QuantityControls'
-import { SearchInput } from '../ui/SearchInput'
-import { Select } from '../ui/Select'
 import { SkeletonGrid } from '../ui/Skeleton'
 import { EmptyState, InlineEmpty, InlineError } from '../ui/States'
 import { TradeItemCard } from './TradeItemCard'
+import { TradeInventoryFilters } from './TradeInventoryFilters'
+import { TradeInventoryGroupCard } from './TradeInventoryGroupCard'
+import { isInventoryCardAvailable } from './tradeInventoryModel'
+import {
+  useTradeInventoryPanel,
+  type TradeInventoryPanelProps,
+} from './useTradeInventoryPanel'
 
-export interface TradeInventoryPanelProps {
-  items: InventoryItem[]
-  selection: ItemSelection
-  onChange: (next: ItemSelection) => void
-  worldTimeMs: number
-  loading?: boolean
-  error?: unknown
-  onRetry?: () => void
-  favorites?: Set<string>
-  onToggleFavorite?: (sku: string) => void
-  onInspect?: (cards: TradeCardData[], index: number) => void
-  bulkMode?: boolean
-}
+export type { TradeInventoryPanelProps }
 
-function isInventoryCardAvailable(item: InventoryItem, worldTimeMs: number): boolean {
-  return isAvailableForNonMarket(item, worldTimeMs)
-}
-
-function replaceGroupInstances(
-  selection: ItemSelection,
-  groupItemIds: string[],
-  nextIds: string[],
-): ItemSelection {
-  const removed = new Set(groupItemIds)
-  const kept = selection.instances.filter((id) => !removed.has(id))
-  const merged = [...kept]
-  for (const id of nextIds) {
-    if (!merged.includes(id)) {
-      merged.push(id)
-    }
-  }
-  return { ...selection, instances: merged }
-}
-
-export function TradeInventoryPanel({
-  items,
-  selection,
-  onChange,
-  worldTimeMs,
-  loading = false,
-  error,
-  onRetry,
-  favorites,
-  onToggleFavorite,
-  onInspect,
-  bulkMode = false,
-}: TradeInventoryPanelProps) {
-  const [search, setSearch] = useState('')
-  const [statusFilter, setStatusFilter] = useState('all')
-  const [sort, setSort] = useState('value_desc')
-  const [expandedSkus, setExpandedSkus] = useState<Set<string>>(() => new Set())
-  const hiddenNonTradable = useMemo(() => countNonTradableItems(items), [items])
-  const tradableItems = useMemo(() => filterTradableItems(items), [items])
-
-  // Merge available stack rows sharing a SKU into one selectable card so the
-  // UI never shows duplicate stack cards with the same selection state.
-  const normalizedItems = useMemo(() => {
-    const mergedStacks = new Map<string, InventoryItem>()
-    const out: InventoryItem[] = []
-    for (const item of tradableItems) {
-      if (item.kind !== 'stack' || !isInventoryCardAvailable(item, worldTimeMs)) {
-        out.push(item)
-        continue
-      }
-      const existing = mergedStacks.get(item.sku)
-      if (existing) {
-        const merged = mergeStackLockMetadata(existing, item, worldTimeMs)
-        mergedStacks.set(item.sku, merged)
-        const index = out.findIndex((entry) => entry.kind === 'stack' && entry.sku === item.sku && entry === existing)
-        if (index >= 0) {
-          out[index] = merged
-        }
-      } else {
-        const copy = { ...item }
-        mergedStacks.set(item.sku, copy)
-        out.push(copy)
-      }
-    }
-    return out
-  }, [tradableItems, worldTimeMs])
-
-  const availableStackQty = useMemo(() => {
-    const map = new Map<string, number>()
-    for (const item of normalizedItems) {
-      if (item.kind === 'stack' && isInventoryCardAvailable(item, worldTimeMs)) {
-        map.set(item.sku, (map.get(item.sku) ?? 0) + item.qty)
-      }
-    }
-    return map
-  }, [normalizedItems, worldTimeMs])
-
-  useEffect(() => {
-    let next = selection
-    for (const line of selection.stacks) {
-      const maxQty = Math.max(0, availableStackQty.get(line.sku) ?? 0)
-      if (line.qty > maxQty) {
-        next = setSelectionStackQty(next, line.sku, maxQty, maxQty)
-      }
-    }
-    if (next !== selection) {
-      onChange(next)
-    }
-  }, [availableStackQty, onChange, selection])
-
-  const filteredItems = useMemo(() => {
-    const needle = search.trim().toLowerCase()
-    const list = normalizedItems.filter((item) => {
-      if (statusFilter === 'available' && !isInventoryCardAvailable(item, worldTimeMs)) {
-        return false
-      }
-      if (statusFilter === 'locked' && !isLockedForNonMarket(item, worldTimeMs)) {
-        return false
-      }
-      if (statusFilter === 'listed' && !isListedOrEscrowed(item)) {
-        return false
-      }
-      if (!needle) {
-        return true
-      }
-      return `${item.name} ${item.base_name} ${item.sku} ${item.category_name} ${item.collection_name ?? ''} ${item.wear ?? ''} ${item.edition ?? ''}`
-        .toLowerCase()
-        .includes(needle)
-    })
-    return [...list].sort((a, b) => {
-      if (sort === 'name') {
-        return a.name.localeCompare(b.name)
-      }
-      if (sort === 'value_asc') {
-        return a.unit_value_cents - b.unit_value_cents
-      }
-      return b.unit_value_cents - a.unit_value_cents
-    })
-  }, [normalizedItems, search, statusFilter, sort, worldTimeMs])
-
-  const groups = useMemo(
-    () => groupBySku(filteredItems, { nowMs: worldTimeMs }),
-    [filteredItems, worldTimeMs],
-  )
-
-  const orderedGroups = useMemo(() => {
-    const sorted = [...groups]
-    sorted.sort((a, b) => {
-      const firstA = a.items[0]
-      const firstB = b.items[0]
-      if (sort === 'name') {
-        return a.displayName.localeCompare(b.displayName)
-      }
-      if (sort === 'value_asc') {
-        return (firstA?.unit_value_cents ?? 0) - (firstB?.unit_value_cents ?? 0)
-      }
-      return (firstB?.unit_value_cents ?? 0) - (firstA?.unit_value_cents ?? 0)
-    })
-    return sorted
-  }, [groups, sort])
-
-  const selectedUnits = selectionUnitCount(selection)
-  const selectedValueCents = useMemo(
-    () => selectionValueCents(selection, normalizedItems),
-    [selection, normalizedItems],
-  )
-  const selectAllSelection = useMemo(
-    () => selectAllEligibleInventory(filteredItems, { mode: 'give', nowMs: worldTimeMs }),
-    [filteredItems, worldTimeMs],
-  )
-  const selectableUnits = selectionUnitCount(selectAllSelection)
-  const hasActiveFilter = search.trim() !== '' || statusFilter !== 'all'
-
-  const selectAllVisible = () => {
-    onChange(selectAllSelection)
-  }
-
-  const toggleExpanded = (sku: string) => {
-    setExpandedSkus((current) => {
-      const next = new Set(current)
-      if (next.has(sku)) {
-        next.delete(sku)
-      } else {
-        next.add(sku)
-      }
-      return next
-    })
-  }
-
-  const selectGroup = (group: ItemGroup<InventoryItem>, qty: number) => {
-    const groupIds = group.instances.map(ownedItemRef)
-    const subset = selectGroupSubset(group, qty, 'give', { nowMs: worldTimeMs })
-    onChange(replaceGroupInstances(selection, groupIds, subset.instanceIds))
-  }
-
-  const inspectCards = filteredItems.map((entry) =>
-    cardFromInventoryItem({
-      ...entry,
-      qty: entry.kind === 'instance' ? 1 : entry.qty,
-    }),
-  )
+export function TradeInventoryPanel(props: TradeInventoryPanelProps) {
+  const {
+    items,
+    selection,
+    onChange,
+    worldTimeMs,
+    loading,
+    error,
+    onRetry,
+    favorites,
+    onToggleFavorite,
+    onInspect,
+    bulkMode,
+    search,
+    setSearch,
+    statusFilter,
+    setStatusFilter,
+    sort,
+    setSort,
+    expandedSkus,
+    hiddenNonTradable,
+    tradableItems,
+    normalizedItems,
+    availableStackQty,
+    filteredItems,
+    orderedGroups,
+    selectedUnits,
+    selectedValueCents,
+    selectableUnits,
+    hasActiveFilter,
+    selectAllVisible,
+    clearAllSelection,
+    toggleExpanded,
+    selectGroup,
+    inspectCards,
+  } = useTradeInventoryPanel(props)
 
   return (
     <div className="flex min-w-0 flex-col gap-2.5" data-testid="trade-inventory-panel">
@@ -247,7 +72,7 @@ export function TradeInventoryPanel({
       </div>
       <InventoryPickerToolbar
         onSelectAll={selectAllVisible}
-        onClear={() => onChange(clearSelection())}
+        onClear={clearAllSelection}
         selectLabel={selectAllScopeLabel(hasActiveFilter)}
         selectDisabled={selectableUnits === 0}
         clearDisabled={selectedUnits === 0}
@@ -264,38 +89,14 @@ export function TradeInventoryPanel({
           {NON_TRADABLE_REASON}
         </p>
       )}
-      <SearchInput
-        value={search}
-        onChange={setSearch}
-        placeholder="Search inventory…"
-        aria-label="Search your inventory"
-        inputSize="sm"
+      <TradeInventoryFilters
+        search={search}
+        setSearch={setSearch}
+        statusFilter={statusFilter}
+        setStatusFilter={setStatusFilter}
+        sort={sort}
+        setSort={setSort}
       />
-      <div className="grid grid-cols-2 gap-1.5">
-        <Select
-          aria-label="Filter inventory status"
-          size="sm"
-          value={statusFilter}
-          onChange={setStatusFilter}
-          options={[
-            { value: 'all', label: 'All items' },
-            { value: 'available', label: 'Available' },
-            { value: 'locked', label: 'Locked on Vault/Trade' },
-            { value: 'listed', label: 'Listed' },
-          ]}
-        />
-        <Select
-          aria-label="Sort inventory"
-          size="sm"
-          value={sort}
-          onChange={setSort}
-          options={[
-            { value: 'value_desc', label: 'Value high → low' },
-            { value: 'value_asc', label: 'Value low → high' },
-            { value: 'name', label: 'Name A–Z' },
-          ]}
-        />
-      </div>
 
       {loading && items.length === 0 ? (
         <SkeletonGrid count={6} label="Loading your inventory" columnsClassName="grid-cols-2 gap-2" variant="skin" />
@@ -441,154 +242,23 @@ export function TradeInventoryPanel({
               )
             }
 
-            const expanded = expandedSkus.has(group.sku)
-            const groupIds = group.instances.map(ownedItemRef)
-            const selectedCount = groupIds.filter((id) => selection.instances.includes(id)).length
-            const available = group.instances.some((item) =>
-              isInventoryCardAvailable(item, worldTimeMs),
-            )
-            const expandedEntries = expanded
-              ? expandGroup(group, { nowMs: worldTimeMs })
-              : []
             return (
-              <div
+              <TradeInventoryGroupCard
                 key={`group:${group.sku}`}
-                data-testid="trade-group-card"
-                data-group-sku={group.sku}
-                className={cn(!available && 'select-none')}
-              >
-                <TradeItemCard
-                  item={cardFromInventoryItem({ ...first, qty: 1 })}
-                  mode="inventory"
-                  selected={selectedCount > 0}
-                  disabled={!available}
-                  worldTimeMs={worldTimeMs}
-                  onToggle={() => {
-                    if (!available) {
-                      return
-                    }
-                    if (selectedCount > 0) {
-                      onChange(replaceGroupInstances(selection, groupIds, []))
-                    } else {
-                      selectGroup(group, group.qty)
-                    }
-                  }}
-                  favorite={Boolean(favorites?.has(first.sku))}
-                  onToggleFavorite={
-                    onToggleFavorite ? () => onToggleFavorite(first.sku) : undefined
-                  }
-                  onInspect={
-                    onInspect
-                      ? () => onInspect(inspectCards, filteredItems.indexOf(first))
-                      : undefined
-                  }
-                  bulkMode={bulkMode}
-                  badgeText={`×${group.qty}`}
-                  extraContent={
-                    <div className="mt-2 space-y-1.5" data-testid="trade-group-controls">
-                      <div className="flex flex-wrap items-center justify-between gap-1.5">
-                        <span className="num text-micro text-text3">
-                          Selected{' '}
-                          <span className="font-semibold text-text">{selectedCount}</span> of{' '}
-                          <span className="font-semibold text-text">{group.qty}</span>
-                        </span>
-                        <button
-                          type="button"
-                          onClick={() => toggleExpanded(group.sku)}
-                          aria-expanded={expanded}
-                          aria-label={`${expanded ? 'Hide' : 'Show'} ${group.qty} instances of ${group.displayName}`}
-                          className="inline-flex items-center gap-1 rounded-md border border-line bg-raised/70 px-1.5 py-0.75 text-micro font-medium text-text2 transition-colors hover:border-lavender/45 hover:text-lavender"
-                        >
-                          {expanded ? (
-                            <ChevronUp className="size-3" aria-hidden />
-                          ) : (
-                            <ChevronDown className="size-3" aria-hidden />
-                          )}
-                          {expanded ? 'Hide instances' : 'Show instances'}
-                        </button>
-                      </div>
-                      {selectedCount > 0 && (
-                        <div className="border-t border-line/70 pt-1.5">
-                          <p className="num mb-1 text-micro text-text3" data-testid="trade-selected-qty">
-                            Selected {selectedCount} of {group.qty}
-                          </p>
-                          <QuantityStepper
-                            value={selectedCount}
-                            min={1}
-                            max={group.qty}
-                            onChange={(qty) => selectGroup(group, qty)}
-                            label={`${group.displayName} quantity`}
-                            showSlider={group.qty > 10}
-                            quickMax={false}
-                            className="[&_button]:size-6 [&_button]:rounded-md [&_input]:h-6 [&_input]:w-9 [&_input]:text-body-lg"
-                          />
-                        </div>
-                      )}
-                      {expanded && (
-                        <div
-                          className="space-y-1 border-t border-line/70 pt-1.5"
-                          data-testid="trade-group-instances"
-                        >
-                          {expandedEntries.map((entry, index) => {
-                            const ref = ownedItemRef(entry.item)
-                            const eligible =
-                              isInventoryCardAvailable(entry.item, worldTimeMs) &&
-                              isItemTradable(entry.item)
-                            const checked = selection.instances.includes(ref)
-                            const floatText =
-                              entry.floatMicro != null ? formatFloatMicro(entry.floatMicro) : null
-                            const variant = [
-                              wearLabel(entry.item.wear),
-                              editionLabel(entry.item.edition),
-                            ]
-                              .filter(Boolean)
-                              .join(' · ')
-                            return (
-                              <label
-                                key={ref}
-                                data-testid="trade-group-instance-row"
-                                data-instance-id={ref}
-                                className={cn(
-                                  'flex cursor-pointer items-center gap-2 rounded-md border px-2 py-1 text-micro transition-colors',
-                                  checked
-                                    ? 'border-lavender/45 bg-lavender/[0.06]'
-                                    : 'border-line/80 bg-bg/40',
-                                  !eligible && 'cursor-not-allowed opacity-55',
-                                )}
-                              >
-                                <input
-                                  type="checkbox"
-                                  checked={checked}
-                                  disabled={!eligible}
-                                  onChange={() => {
-                                    if (!eligible) {
-                                      return
-                                    }
-                                    onChange(toggleSelectionInstance(selection, ref))
-                                  }}
-                                  aria-label={`Select ${group.displayName} instance ${
-                                    floatText ?? index + 1
-                                  }`}
-                                  className="size-3.5 shrink-0 accent-lavender"
-                                />
-                                <span className="num w-[54px] shrink-0 font-semibold text-text">
-                                  {floatText ?? '—'}
-                                </span>
-                                <span className="min-w-0 flex-1 truncate text-text2">
-                                  {variant || '—'}
-                                </span>
-                                <span className="num shrink-0 text-text">
-                                  {formatUsd(entry.unitValueCents)}
-                                </span>
-                              </label>
-                            )
-                          })}
-                        </div>
-                      )}
-                    </div>
-                  }
-                />
-              </div>
+                group={group}
+                selection={selection}
+                onChange={onChange}
+                worldTimeMs={worldTimeMs}
+                favorites={favorites}
+                onToggleFavorite={onToggleFavorite}
+                onInspect={onInspect}
+                bulkMode={bulkMode}
+                expanded={expandedSkus.has(group.sku)}
+                toggleExpanded={toggleExpanded}
+                selectGroup={selectGroup}
+                inspectCards={inspectCards}
+                filteredItems={filteredItems}
+              />
             )
           })}
         </div>

@@ -9,7 +9,9 @@ import {
   applyPriceOffsetCents,
   defaultProfilePreferences,
   filterBySkuFilters,
+  parseFilterTerms,
   parseProfilePreferencesState,
+  parseQtyCap,
   sortBulkGroups,
   validateBulkPreset,
   validateProfilePreferences,
@@ -171,5 +173,26 @@ describe('bulkPresets application helpers', () => {
     expect(rarityDesc).toEqual(['skin-b_ft_normal', 'skin-a_ft_normal', 'crate-b_stack'])
     const liquidityDesc = sortBulkGroups(groups, 'liquidity', 'desc', metrics).map((g) => g.sku)
     expect(liquidityDesc).toEqual(['skin-a_ft_normal', 'skin-b_ft_normal', 'crate-b_stack'])
+  })
+})
+
+describe('bulk preset input parsing', () => {
+  it('splits SKU filter terms on commas and newlines and drops blanks', () => {
+    expect(parseFilterTerms('case-1, awp\n  case-2 ,, \n')).toEqual([
+      'case-1',
+      'awp',
+      'case-2',
+    ])
+    expect(parseFilterTerms('  , \n ')).toEqual([])
+  })
+
+  it('parses only whole-number group quantity caps between 1 and 10,000', () => {
+    expect(parseQtyCap(' 5 ')).toBe(5)
+    expect(parseQtyCap('10000')).toBe(10_000)
+    expect(parseQtyCap('0')).toBeNull()
+    expect(parseQtyCap('10001')).toBeNull()
+    expect(parseQtyCap('1.5')).toBeNull()
+    expect(parseQtyCap('')).toBeNull()
+    expect(parseQtyCap('-2')).toBeNull()
   })
 })

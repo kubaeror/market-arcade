@@ -6,6 +6,8 @@ import { queryKeys } from '../api/queryKeys'
 import {
   LIVE_INVALIDATION_DELAYS_MS,
   LiveInvalidationScheduler,
+  SKIP_INVALIDATION_ROOTS,
+  TICK_STATIC_ROOTS,
   invalidateForScope,
   shouldInvalidateQuery,
 } from './liveInvalidation'
@@ -60,6 +62,92 @@ describe('live query invalidation scope', () => {
     expect(spy).toHaveBeenLastCalledWith()
     invalidateForScope(client, 'revision')
     expect(spy.mock.calls.at(-1)?.[0]).toMatchObject({ predicate: expect.any(Function) })
+  })
+})
+
+describe('query key roots and SSE scope', () => {
+  it('exposes root entries with the legacy literal arrays', () => {
+    expect(queryKeys.tapeRoot).toEqual(['tape'])
+    expect(queryKeys.pedigreeRoot).toEqual(['pedigree'])
+    expect(queryKeys.leaderboardRoot).toEqual(['leaderboard'])
+    expect(queryKeys.operatorRoot).toEqual(['operator'])
+    expect(queryKeys.market.itemsRoot).toEqual(['market', 'items'])
+    expect(queryKeys.market.detailRoot).toEqual(['market', 'detail'])
+    expect(queryKeys.market.bookRoot).toEqual(['market', 'book'])
+    expect(queryKeys.market.tradesRoot).toEqual(['market', 'trades'])
+    expect(queryKeys.market.candlesRoot).toEqual(['market', 'candles'])
+    expect(queryKeys.market.orderProfile).toEqual(['market', 'order-profile'])
+    expect(queryKeys.exchangeTradeRoot).toEqual(['exchange', 'trade'])
+    expect(queryKeys.games.upgraderTargetsRoot).toEqual(['games', 'upgrader', 'targets'])
+  })
+
+  it('keeps parameterized keys prefixed by their root entries', () => {
+    expect(queryKeys.tape({})[0]).toBe('tape')
+    expect(queryKeys.tape({ sku: 'x' })).toEqual([...queryKeys.tapeRoot, { sku: 'x' }])
+    expect(queryKeys.pedigree('inst_1')).toEqual([...queryKeys.pedigreeRoot, 'inst_1'])
+    expect(queryKeys.leaderboard({ type: 'all', limit: 25 })).toEqual([
+      ...queryKeys.leaderboardRoot,
+      { type: 'all', limit: 25 },
+    ])
+    expect(queryKeys.operator('world')).toEqual([...queryKeys.operatorRoot, 'world'])
+    expect(queryKeys.market.items({})).toEqual([...queryKeys.market.itemsRoot, {}])
+    expect(queryKeys.market.detail('sku_1')).toEqual([...queryKeys.market.detailRoot, 'sku_1'])
+    expect(queryKeys.market.book('sku_1')).toEqual([...queryKeys.market.bookRoot, 'sku_1'])
+    expect(queryKeys.market.trades('sku_1')).toEqual([
+      ...queryKeys.market.tradesRoot,
+      'sku_1',
+      {},
+    ])
+    expect(queryKeys.market.candles('sku_1', '5m')).toEqual([
+      ...queryKeys.market.candlesRoot,
+      'sku_1',
+      '5m',
+    ])
+    expect(queryKeys.exchangeTrade({})).toEqual([...queryKeys.exchangeTradeRoot, {}])
+    expect(queryKeys.games.targets({ q: 'x' })).toEqual([
+      ...queryKeys.games.upgraderTargetsRoot,
+      { q: 'x' },
+    ])
+  })
+
+  it('preserves skip roots, tick-static roots and special cases', () => {
+    expect([...SKIP_INVALIDATION_ROOTS].sort()).toEqual([
+      'actors',
+      'bootstrap',
+      'operator',
+      'screener',
+      'trade-journal',
+    ])
+    expect([...TICK_STATIC_ROOTS].sort()).toEqual([
+      'collections',
+      'contacts',
+      'journal',
+      'offline-report',
+      'paths',
+      'pedigree',
+      'profiles',
+      'quests',
+    ])
+    expect(shouldInvalidateQuery('tick', queryKeys.tradeJournal)).toBe(false)
+    expect(shouldInvalidateQuery('revision', queryKeys.tradeJournal)).toBe(false)
+    expect(shouldInvalidateQuery('tick', queryKeys.operatorRoot)).toBe(false)
+    expect(shouldInvalidateQuery('revision', queryKeys.operatorRoot)).toBe(false)
+    expect(shouldInvalidateQuery('tick', queryKeys.bootstrap)).toBe(false)
+    expect(shouldInvalidateQuery('revision', queryKeys.bootstrap)).toBe(false)
+    expect(shouldInvalidateQuery('tick', queryKeys.screener)).toBe(false)
+    expect(shouldInvalidateQuery('revision', queryKeys.screener)).toBe(false)
+    expect(shouldInvalidateQuery('tick', queryKeys.actors)).toBe(false)
+    expect(shouldInvalidateQuery('revision', queryKeys.actors)).toBe(false)
+    expect(shouldInvalidateQuery('tick', ['market', 'facets'])).toBe(false)
+    expect(shouldInvalidateQuery('revision', ['market', 'facets'])).toBe(true)
+    for (const root of TICK_STATIC_ROOTS) {
+      expect(shouldInvalidateQuery('tick', [root])).toBe(false)
+      expect(shouldInvalidateQuery('revision', [root])).toBe(true)
+    }
+    expect(shouldInvalidateQuery('tick', queryKeys.tapeRoot)).toBe(true)
+    expect(shouldInvalidateQuery('tick', queryKeys.market.itemsRoot)).toBe(true)
+    expect(shouldInvalidateQuery('tick', queryKeys.market.orderProfile)).toBe(true)
+    expect(shouldInvalidateQuery('session', queryKeys.operatorRoot)).toBe(true)
   })
 })
 
