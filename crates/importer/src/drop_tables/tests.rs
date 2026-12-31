@@ -3,8 +3,9 @@ use std::collections::BTreeMap;
 use crate::model::{BaseItem, Sku};
 use crate::source::{SourceCrate, SourceCrateItem, SourceRarity};
 
+use super::strategy::KeyStrategy;
 use super::weights::allocate_group_bps;
-use super::{build_drop_table, build_drop_table_by_id, check_drop_table_sum};
+use super::{RARE_SPECIAL_BPS, build_drop_table, build_drop_table_by_id, check_drop_table_sum};
 
 fn source_rarity(id: &str) -> SourceRarity {
     SourceRarity {
@@ -306,4 +307,147 @@ fn build_container_drop_table_is_deterministic_and_strategies_agree() {
     assert_eq!(by_name.len(), 2);
     assert_eq!(by_name, by_id);
     check_drop_table_sum(&by_name).unwrap();
+}
+
+#[test]
+fn name_strategy_skips_unresolved_and_wrong_type_outcomes() {
+    let (mut krate, mut bases, skus) = case_fixture();
+    bases.push(base_item(
+        "sticker-wrong",
+        "Sticker | Wrong Type",
+        "sticker",
+        "stickers",
+        "rarity_rare",
+        true,
+    ));
+    let bases_by_name: BTreeMap<&str, &BaseItem> = bases
+        .iter()
+        .map(|base| (base.name.as_str(), base))
+        .collect();
+    let baseline = build_drop_table(&krate, "case", &bases_by_name, &skus).unwrap();
+
+    krate.contains.push(crate_item(
+        "missing-regular",
+        "Missing Regular Skin",
+        "rarity_rare_weapon",
+    ));
+    krate.contains.push(crate_item(
+        "sticker-wrong",
+        "Sticker | Wrong Type",
+        "rarity_rare",
+    ));
+    krate.contains_rare.push(crate_item(
+        "missing-rare",
+        "Missing Rare Knife",
+        "rarity_ancient_weapon",
+    ));
+    krate.contains_rare.push(crate_item(
+        "skin-ak",
+        "AK-47 | Test",
+        "rarity_ancient_weapon",
+    ));
+
+    let by_name = build_drop_table(&krate, "case", &bases_by_name, &skus).unwrap();
+    assert_eq!(by_name, baseline);
+}
+
+#[test]
+fn id_strategy_reports_exact_outcome_errors() {
+    let (krate, bases, skus) = case_fixture();
+    let bases_by_id: BTreeMap<&str, &BaseItem> =
+        bases.iter().map(|base| (base.id.as_str(), base)).collect();
+
+    let mut unknown_regular = krate.clone();
+    unknown_regular.contains.push(crate_item(
+        "missing-regular",
+        "Missing",
+        "rarity_rare_weapon",
+    ));
+    let err = build_drop_table_by_id(&unknown_regular, "case", &bases_by_id, &skus).unwrap_err();
+    assert_eq!(
+        err.to_string(),
+        "container `crate-case` outcome references unknown source item `missing-regular`"
+    );
+
+    let mut unknown_rare = krate.clone();
+    unknown_rare.contains_rare.push(crate_item(
+        "missing-rare",
+        "Missing",
+        "rarity_ancient_weapon",
+    ));
+    let err = build_drop_table_by_id(&unknown_rare, "case", &bases_by_id, &skus).unwrap_err();
+    assert_eq!(
+        err.to_string(),
+        "case `Test Case` rare outcome references unknown source item `missing-rare`"
+    );
+
+    let mut non_knife_rare = krate.clone();
+    non_knife_rare.contains_rare.push(crate_item(
+        "skin-ak",
+        "AK-47 | Test",
+        "rarity_ancient_weapon",
+    ));
+    let err = build_drop_table_by_id(&non_knife_rare, "case", &bases_by_id, &skus).unwrap_err();
+    assert_eq!(
+        err.to_string(),
+        "case `Test Case` rare outcome `skin-ak` is not a knife/glove skin"
+    );
+
+    let (mut capsule, mut capsule_bases, capsule_skus) = capsule_fixture();
+    capsule_bases.push(base_item(
+        "skin-wrong",
+        "Wrong Skin",
+        "skin",
+        "rifles",
+        "rarity_rare_weapon",
+        false,
+    ));
+    capsule
+        .contains
+        .push(crate_item("skin-wrong", "Wrong Skin", "rarity_rare_weapon"));
+    let capsule_bases_by_id: BTreeMap<&str, &BaseItem> = capsule_bases
+        .iter()
+        .map(|base| (base.id.as_str(), base))
+        .collect();
+    let err = build_drop_table_by_id(
+        &capsule,
+        "sticker_capsule",
+        &capsule_bases_by_id,
+        &capsule_skus,
+    )
+    .unwrap_err();
+    assert_eq!(
+        err.to_string(),
+        "container `crate-capsule` outcome `skin-wrong` has type `skin`, expected sticker"
+    );
+}
+
+#[test]
+fn rare_bps_depends_on_strategy_and_rejects_huge_counts() {
+    let (krate, bases, _skus) = case_fixture();
+    let bases_by_name: BTreeMap<&str, &BaseItem> = bases
+        .iter()
+        .map(|base| (base.name.as_str(), base))
+        .collect();
+    let bases_by_id: BTreeMap<&str, &BaseItem> =
+        bases.iter().map(|base| (base.id.as_str(), base)).collect();
+    let name_strategy = KeyStrategy::Name(&bases_by_name);
+    let id_strategy = KeyStrategy::Id(&bases_by_id);
+
+    assert_eq!(name_strategy.rare_bps(&krate, 0).unwrap(), 0);
+    assert_eq!(
+        name_strategy.rare_bps(&krate, 27).unwrap(),
+        RARE_SPECIAL_BPS
+    );
+    assert_eq!(id_strategy.rare_bps(&krate, 0).unwrap(), 0);
+    assert_eq!(id_strategy.rare_bps(&krate, 1).unwrap(), RARE_SPECIAL_BPS);
+    assert_eq!(id_strategy.rare_bps(&krate, 26).unwrap(), RARE_SPECIAL_BPS);
+    assert_eq!(id_strategy.rare_bps(&krate, 27).unwrap(), 27);
+    assert_eq!(id_strategy.rare_bps(&krate, 9_999).unwrap(), 9_999);
+
+    let err = id_strategy.rare_bps(&krate, 10_000).unwrap_err();
+    assert_eq!(
+        err.to_string(),
+        "case `Test Case` has too many rare outcomes"
+    );
 }
