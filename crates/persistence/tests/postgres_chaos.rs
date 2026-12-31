@@ -9,12 +9,24 @@
 use std::collections::BTreeMap;
 use std::time::Duration;
 
-use engine::world::{WORLD_SCHEMA_VERSION, WorldDelta};
-use persistence::{PgWorldStore, StoredDelta, StoredWorld, WorldStore, run_migrations};
+use persistence::{Database, StoredDelta, StoredWorld};
+use snapshot_codec::{RawDelta, SchemaBounds, encode_delta_envelope, encode_snapshot_value};
+
+const SCHEMA_VERSION: u32 = 2;
+const OLDEST_SCHEMA_VERSION: u32 = 1;
+
+fn schema_bounds() -> SchemaBounds {
+    SchemaBounds::new(OLDEST_SCHEMA_VERSION, SCHEMA_VERSION)
+}
+
+fn stored_snapshot(value: &serde_json::Value, saved_at_ms: i64) -> StoredWorld {
+    let encoded = encode_snapshot_value(value, schema_bounds()).expect("encode snapshot");
+    StoredWorld::from_encoded(encoded, saved_at_ms).expect("stored snapshot")
+}
 
 fn snapshot_value(revision: u64, marker: &str) -> serde_json::Value {
     serde_json::json!({
-        "schema_version": WORLD_SCHEMA_VERSION,
+        "schema_version": SCHEMA_VERSION,
         "revision": revision,
         "marker": marker,
     })
@@ -24,24 +36,45 @@ fn delta(base: u64, revision: u64, marker: &str) -> StoredDelta {
     let mut sets = BTreeMap::new();
     sets.insert("revision".to_string(), serde_json::json!(revision));
     sets.insert("marker".to_string(), serde_json::json!(marker));
-    StoredDelta::from_world_delta(
-        &WorldDelta {
-            base_revision: base,
-            revision,
-            sets,
-            removes: Vec::new(),
-        },
-        WORLD_SCHEMA_VERSION,
+    let raw = RawDelta {
+        base_revision: base,
+        revision,
+        sets,
+        removes: Vec::new(),
+    };
+    let (state, _) = encode_delta_envelope(&raw, SCHEMA_VERSION).expect("encode delta");
+    StoredDelta::from_encoded(
+        state,
         5_000 + i64::try_from(revision).unwrap_or(0),
+        Some(SCHEMA_VERSION),
     )
     .expect("delta")
 }
 
-async fn connect(url: &str) -> sqlx::PgPool {
+async fn connect_pool(url: &str) -> sqlx::PgPool {
     let mut last_err = None;
     for _ in 0..20 {
-        match persistence::db::connect(url).await {
+        match sqlx::postgres::PgPoolOptions::new()
+            .max_connections(5)
+            .acquire_timeout(Duration::from_secs(5))
+            .connect(url)
+            .await
+        {
             Ok(pool) => return pool,
+            Err(err) => {
+                last_err = Some(err);
+                tokio::time::sleep(Duration::from_millis(250)).await;
+            }
+        }
+    }
+    panic!("could not connect to throwaway test database: {last_err:?}");
+}
+
+async fn connect_database(url: &str) -> Database {
+    let mut last_err = None;
+    for _ in 0..20 {
+        match Database::connect(url).await {
+            Ok(database) => return database,
             Err(err) => {
                 last_err = Some(err);
                 tokio::time::sleep(Duration::from_millis(250)).await;
@@ -58,13 +91,13 @@ async fn postgres_crash_mid_commit_and_restore_from_backup_equality() {
     let url = std::env::var("TEST_DATABASE_URL")
         .or_else(|_| std::env::var("DATABASE_URL"))
         .expect("set TEST_DATABASE_URL or DATABASE_URL");
-    let pool = connect(&url).await;
-    run_migrations(&pool).await.expect("migrate");
-    let store = PgWorldStore::new(pool.clone());
+    let pool = connect_pool(&url).await;
+    let database = connect_database(&url).await;
+    database.run_migrations().await.expect("migrate");
+    let store = database.open_store();
     store.clear().await.expect("clear prior world");
 
-    let base =
-        StoredWorld::from_world_value(snapshot_value(1, "base"), 1_000).expect("base snapshot");
+    let base = stored_snapshot(&snapshot_value(1, "base"), 1_000);
     store.save(base).await.expect("save base");
     let backup_bytes = store
         .load()
@@ -81,8 +114,7 @@ async fn postgres_crash_mid_commit_and_restore_from_backup_equality() {
     let rev2 = store.load().await.expect("load rev2").expect("row rev2");
     assert_eq!(rev2.revision, 2);
     assert_eq!(rev2.decoded_value().expect("decode")["marker"], "journal-2");
-    let checkpoint = StoredWorld::from_world_value(snapshot_value(3, "checkpoint-3"), 3_000)
-        .expect("checkpoint snapshot");
+    let checkpoint = stored_snapshot(&snapshot_value(3, "checkpoint-3"), 3_000);
     store
         .save_checkpoint(checkpoint)
         .await
@@ -136,9 +168,10 @@ async fn postgres_crash_mid_commit_and_restore_from_backup_equality() {
     // server-side PostgreSQL process/state is intentionally not restarted in
     // this test; true server restart is covered by the nightly service/runbook).
     pool.close().await;
-    let pool2 = connect(&url).await;
-    run_migrations(&pool2).await.expect("ensure migrations");
-    let store2 = PgWorldStore::new(pool2.clone());
+    let pool2 = connect_pool(&url).await;
+    let database2 = connect_database(&url).await;
+    database2.run_migrations().await.expect("ensure migrations");
+    let store2 = database2.open_store();
     let after_reconnect = store2
         .load()
         .await

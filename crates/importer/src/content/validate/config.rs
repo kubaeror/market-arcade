@@ -41,11 +41,40 @@ pub(crate) fn validate(catalog: &Catalog, envelope: &ContentEnvelope<Config>) ->
     config.credit.interbank.validate()?;
     config.credit.insurance.validate()?;
     config.simulation.validate()?;
+    check_cross_section_consistency(config)?;
     for (key, value) in &config.comments {
         if !is_safe_id(key) {
             bail!("config comment key `{key}` is not a safe id");
         }
         check_text(value, "config comment", 400)?;
+    }
+    Ok(())
+}
+
+/// Cross-section checks mirroring `domain::content::config::GameConfig::validate`:
+/// the selected trade-hold profile must agree with the purchase lock, and the
+/// league season length must agree with the calendar season length.
+fn check_cross_section_consistency(config: &Config) -> Result<()> {
+    let order_profile = &config.simulation.order_profile;
+    if order_profile.trade_hold_profile == "game_30m"
+        && order_profile.trade_hold_ms != config.locks.purchase_lock_ms
+    {
+        bail!(
+            "simulation.order_profile.trade_hold_ms must equal locks.purchase_lock_ms for trade_hold_profile `game_30m`"
+        );
+    }
+    if order_profile.trade_hold_profile == "realism_7d"
+        && order_profile.realism_trade_hold_ms <= config.locks.purchase_lock_ms
+    {
+        bail!(
+            "simulation.order_profile.realism_trade_hold_ms must exceed locks.purchase_lock_ms for trade_hold_profile `realism_7d`"
+        );
+    }
+    let league_season_days = u64::from(config.leagues.season_weeks.max(1)) * 7;
+    if u64::from(config.simulation.calendar.season_days) != league_season_days
+        || config.leagues.season_weeks == 0
+    {
+        bail!("simulation.calendar.season_days must equal leagues.season_weeks * 7");
     }
     Ok(())
 }
@@ -207,28 +236,51 @@ fn check_vault_and_quiet(config: &Config, catalog: &Catalog) -> Result<()> {
     if config.vault.intake.states.resume_threshold_bps >= 10_000 {
         bail!("resume_threshold_bps must stay below soft_cap (10000)");
     }
+    check_quiet_desk(config)
+}
+
+fn check_quiet_desk(config: &Config) -> Result<()> {
     if config.quiet_desk.cut_tiers_bps != [400, 350, 300, 250, 200] {
         bail!("quiet_desk.cut_tiers_bps must be [400, 350, 300, 250, 200]");
     }
-    for (list, label) in [
+    for (label, values) in [
+        ("cut_tiers_bps", &config.quiet_desk.cut_tiers_bps),
         (
-            &config.quiet_desk.depth.max_units_per_sku_per_day,
+            "buy_premium_range_bps",
+            &config.quiet_desk.buy_premium_range_bps,
+        ),
+        (
+            "sell_discount_range_bps",
+            &config.quiet_desk.sell_discount_range_bps,
+        ),
+    ] {
+        if values.iter().any(|value| *value < 0) {
+            bail!("quiet_desk.{label} entries must be non-negative");
+        }
+    }
+    for (len, label) in [
+        (
+            config.quiet_desk.depth.max_units_per_sku_per_day.len(),
             "max_units_per_sku_per_day",
         ),
         (
-            &config.quiet_desk.depth.max_ticket_float_share_bps,
+            config.quiet_desk.depth.max_ticket_float_share_bps.len(),
             "max_ticket_float_share_bps",
         ),
         (
-            &config.quiet_desk.exposure.trust_increment_reduction_bps,
+            config
+                .quiet_desk
+                .exposure
+                .trust_increment_reduction_bps
+                .len(),
             "trust_increment_reduction_bps",
         ),
         (
-            &config.quiet_desk.leak.trust_chance_reduction_bps,
+            config.quiet_desk.leak.trust_chance_reduction_bps.len(),
             "trust_chance_reduction_bps",
         ),
     ] {
-        if list.len() != 5 {
+        if len != 5 {
             bail!("quiet_desk.{label} must have exactly 5 trust tiers");
         }
     }
@@ -237,6 +289,42 @@ fn check_vault_and_quiet(config: &Config, catalog: &Catalog) -> Result<()> {
         || exposure.max < exposure.cooling_off_threshold
     {
         bail!("exposure thresholds must satisfy resume < cooling_off <= max");
+    }
+    for (label, value) in [
+        ("max", exposure.max),
+        ("cooling_off_threshold", exposure.cooling_off_threshold),
+        ("resume_threshold", exposure.resume_threshold),
+        ("decay_per_game_day", exposure.decay_per_game_day),
+        (
+            "base_increment_per_trade",
+            exposure.base_increment_per_trade,
+        ),
+        (
+            "counterparty_risk_increment",
+            exposure.counterparty_risk_increment,
+        ),
+    ] {
+        if !(0..=255).contains(&value) {
+            bail!("quiet_desk.exposure.{label} must be within 0..=255");
+        }
+    }
+    if exposure
+        .trust_increment_reduction_bps
+        .iter()
+        .any(|value| *value < 0)
+    {
+        bail!("quiet_desk.exposure.trust_increment_reduction_bps entries must be non-negative");
+    }
+    let leak = &config.quiet_desk.leak;
+    if leak.base_chance_bps < 0 || leak.chance_per_exposure_point_bps < 0 {
+        bail!("quiet_desk.leak base chance and per-exposure increment must be non-negative");
+    }
+    if leak
+        .trust_chance_reduction_bps
+        .iter()
+        .any(|value| *value < 0)
+    {
+        bail!("quiet_desk.leak.trust_chance_reduction_bps entries must be non-negative");
     }
     Ok(())
 }
@@ -422,9 +510,23 @@ fn check_leagues(config: &Config) -> Result<()> {
         if division.order == 0 || !orders.insert(division.order) {
             bail!("league division `{}` has invalid order", division.id);
         }
+        if division.order > 255 {
+            bail!("league division `{}` order must be <= 255", division.id);
+        }
         if !is_safe_id(&division.id) {
             bail!("league division id `{}` is not safe", division.id);
         }
+    }
+    if config
+        .leagues
+        .cohort_size_range
+        .iter()
+        .any(|value| *value > 255)
+    {
+        bail!("leagues.cohort_size_range entries must be <= 255");
+    }
+    if config.leagues.inactivity_action_threshold > 255 {
+        bail!("leagues.inactivity_action_threshold must be <= 255");
     }
     Ok(())
 }
@@ -440,6 +542,20 @@ fn check_provenance_lockers(config: &Config, catalog: &Catalog) -> Result<()> {
     }
     if config.lockers.default_lockers.len() < 4 || config.lockers.max_lockers > 12 {
         bail!("lockers must default to at least 4 and cap at 12");
+    }
+    if config.lockers.max_lockers > 255 {
+        bail!("lockers.max_lockers must be <= 255");
+    }
+    if config.lockers.max_auto_file_rules > 255 {
+        bail!("lockers.max_auto_file_rules must be <= 255");
+    }
+    if config
+        .lockers
+        .default_auto_file_rules
+        .iter()
+        .any(|rule| !rule.is_string())
+    {
+        bail!("lockers.default_auto_file_rules entries must be strings");
     }
     for locker in &config.lockers.default_lockers {
         check_text(&locker.name, "locker name", 40)?;

@@ -1,8 +1,54 @@
-//! Top-level `config.json` envelope and cross-section validation.
+//! Canonical `config.json` schema: authoring payload, runtime view and
+//! cross-section validation.
 //!
 //! Section types live in focused submodules and are re-exported here so
-//! existing `content::config::*` imports stay stable. Unknown sections are
-//! ignored so the engine never rejects data added for a later subsystem.
+//! existing `content::config::*` imports stay stable.
+//!
+//! # Canonical model (single source of truth)
+//!
+//! - [`Config`] is the complete **authoring payload** (everything except the
+//!   shared `schema_version`/`content_version`/`generated_at` envelope). The
+//!   importer's `gen-content` builder serializes it through
+//!   `ContentEnvelope<Config>`; the importer keeps authoring policy, plan
+//!   validation and the `comments`/`units` checks.
+//! - [`GameConfig`] is the runtime view parsed by `domain::content`
+//!   (`ContentBundle::config`). Its top-level field order and serde
+//!   attributes are frozen because the snapshot `config_fingerprint` hashes
+//!   its serialization; it has no `units`/`comments` and ignores unknown
+//!   future top-level sections.
+//! - Both views embed the same canonical section types (no duplicate structs
+//!   in the importer).
+//!
+//! # `deny_unknown_fields` and defaults
+//!
+//! Every canonical shared section struct rejects unknown fields
+//! (`#[serde(deny_unknown_fields)]`), matching the importer's historical
+//! authoring strictness for nested sections. [`GameConfig`] itself keeps no
+//! top-level `deny_unknown_fields` so additive top-level sections remain
+//! forward-compatible, while authoring [`Config`] requires every top-level
+//! field and rejects unknown keys.
+//!
+//! Existing field/section serde defaults are kept on the canonical section
+//! types for runtime backward compatibility with legacy/partial configs and
+//! the domain minimal-config fixtures. Authoring `Config` top-level fields are
+//! required (no defaults); nested fields that declare a documented serde
+//! default fall back to that default when missing, while required nested
+//! fields without a default still reject missing values. The importer still
+//! enforces all authoring semantic anchors, ranges, cross-section checks and
+//! `comments`/`units` policy.
+//!
+//! # Credit insurance serialization exception
+//!
+//! Runtime [`CreditConfig`] keeps
+//! `#[serde(default, skip_serializing_if = "InsuranceConfig::is_default")]` so
+//! default insurance is omitted from runtime snapshots/fingerprints (contract
+//! pinned by `credit_insurance` tests). The authoring [`Config`] always emits
+//! `credit.insurance` (even when default), matching the committed
+//! `data/content/config.json` and byte-identical `gen-content` output; this is
+//! implemented with a `serialize_with` proxy that flattens `CreditConfig`'s
+//! fields in declaration order (with insurance shadowed to default so the
+//! runtime skip omits it) and appends `insurance` last. Deserialization
+//! accepts `insurance` present or absent on both models.
 
 use std::collections::BTreeMap;
 
@@ -37,7 +83,7 @@ pub use valuation_config::{
 mod market_maker_config;
 pub use market_maker_config::{MarketMakerConfidencePenalty, MarketMakerConfig};
 
-#[path = "simulation_config.rs"]
+#[path = "simulation_config/mod.rs"]
 mod simulation_config;
 pub use simulation_config::{
     CALENDAR_VENUE_IDS, DEFAULT_POPULATION_BANDS, MAX_CALENDAR_MULTIPLIER_BPS,
@@ -62,11 +108,17 @@ pub use super::agent::{
     MIN_ARCHETYPE_LABELS, MIN_BIO_TEMPLATES, MIN_FIRST_NAME_PARTS, MIN_NAME_PREFIXES,
     MIN_NAME_SUFFIXES, MIN_SECOND_NAME_PARTS, MIN_TAGLINE_TEMPLATES, MIN_TRAIT_VOCABULARY,
 };
+pub use super::crafting_config::{
+    ContainerCraftConfig, CraftingConfig, StickerCraftConfig, TradeUpConfig, UniquePricingConfig,
+};
+pub use super::provenance_config::ProvenanceConfig;
 pub use super::special_config::{
     CreditConfig, InsuranceConfig, InterbankConfig, PredictionsConfig,
 };
 pub use super::vault_config::{
-    BoomsConfig, CraftingConfig, PromoConfig, ProvenanceConfig, VaultConfig,
+    BoomsConfig, BuybackStepDownConfig, CategoryCapConfig, HouseTreasuryConfig, InitialStockConfig,
+    IntakeQuotaConfig, IntakeStatesConfig, PromoConfig, VaultConfig, VaultIntakeConfig,
+    VaultPricingConfig,
 };
 pub use super::venue_config::{
     LotHouseConfig, QuietDepthConfig, QuietDeskConfig, QuietExposureConfig, QuietLeakConfig,
@@ -98,7 +150,98 @@ where
     }
 }
 
-/// Top-level `config.json` document (envelope plus Task 4 sections).
+/// Declared units for the authoring config document (`units` section).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Units {
+    /// Currency/amount unit (`usd_cents`).
+    pub money: String,
+    /// Rate unit (`bps`).
+    pub rates: String,
+    /// Float unit (`micro`).
+    pub floats: String,
+    /// Duration unit (`game_ms`).
+    pub duration: String,
+    /// Weight unit (`bps`).
+    pub weights: String,
+}
+
+/// Full authoring `config.json` payload (everything except the shared
+/// `schema_version`/`content_version`/`generated_at` envelope).
+///
+/// Field order is the committed authoring order, so serializing this payload
+/// through the shared content envelope reproduces `data/content/config.json`
+/// byte-for-byte. See the module docs for the authoring/runtime view split,
+/// `deny_unknown_fields`/defaults decision and the `credit.insurance`
+/// serialization exception.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Config {
+    pub game: String,
+    pub currency: String,
+    pub units: Units,
+    pub clock: ClockConfig,
+    pub session: SessionConfig,
+    pub locks: LocksConfig,
+    pub market: MarketConfig,
+    pub difficulty: BTreeMap<String, DifficultyProfile>,
+    pub vault: VaultConfig,
+    pub promos: PromoConfig,
+    pub booms: BoomsConfig,
+    pub quiet_desk: QuietDeskConfig,
+    pub lot_house: LotHouseConfig,
+    pub armory: ArmoryConfig,
+    /// Credit anchors with authoring serialization that always includes
+    /// `insurance` (runtime [`CreditConfig`] omits default insurance).
+    #[serde(serialize_with = "serialize_authoring_credit")]
+    pub credit: CreditConfig,
+    pub predictions: PredictionsConfig,
+    pub leagues: LeaguesConfig,
+    pub provenance: ProvenanceConfig,
+    pub lockers: LockerRules,
+    pub bots: BotsConfig,
+    pub fees: VenueFeesConfig,
+    pub risk_caps: RiskCapsConfig,
+    pub valuation: ValuationConfig,
+    pub market_maker: MarketMakerConfig,
+    pub crafting: CraftingConfig,
+    pub simulation: SimulationConfig,
+    pub comments: BTreeMap<String, String>,
+}
+
+/// Serializes the authoring `credit` section with `insurance` always present.
+///
+/// Flattens [`CreditConfig`] so future field additions cannot drift from the
+/// authoring payload, then appends `insurance` last even when it equals the
+/// disabled default. The flattened base shadows `insurance` with its default
+/// so runtime `skip_serializing_if` omits it from the base and the explicit
+/// trailing field is the only `insurance` emitted.
+fn serialize_authoring_credit<S>(credit: &CreditConfig, serializer: S) -> Result<S::Ok, S::Error>
+where
+    S: serde::Serializer,
+{
+    #[derive(Serialize)]
+    struct AuthoringCredit<'a> {
+        #[serde(flatten)]
+        base: &'a CreditConfig,
+        insurance: &'a InsuranceConfig,
+    }
+
+    let mut base = credit.clone();
+    base.insurance = InsuranceConfig::default();
+    AuthoringCredit {
+        base: &base,
+        insurance: &credit.insurance,
+    }
+    .serialize(serializer)
+}
+
+/// Top-level `config.json` runtime document (envelope plus Task 4 sections).
+///
+/// Field order, names, types and serde attributes are frozen because the
+/// snapshot `config_fingerprint` hashes its serialization. Unknown top-level
+/// sections are ignored for forward compatibility; nested section structs
+/// reject unknown fields.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct GameConfig {
     /// Content schema version; must be `1`.
@@ -273,9 +416,9 @@ mod tests {
     use serde_json::{Value, json};
 
     use super::{
-        ArmoryConfig, BoomsConfig, BotsConfig, ClockConfig, CraftingConfig, GameConfig,
-        LeaguesConfig, MarketConfig, PromoConfig, ProvenanceConfig, RiskCapsConfig, SessionConfig,
-        SimulationConfig, ValuationConfig,
+        ArmoryConfig, BoomsConfig, BotsConfig, ClockConfig, CraftingConfig, CreditConfig,
+        GameConfig, LeaguesConfig, MarketConfig, PromoConfig, ProvenanceConfig, RiskCapsConfig,
+        SessionConfig, SimulationConfig, ValuationConfig,
     };
     use crate::error::DomainError;
 
@@ -445,6 +588,64 @@ mod tests {
         assert_invalid(
             &config,
             "simulation.liquidity.min_desks_per_sku must be at least 2 and <= desk_shards",
+        );
+    }
+
+    #[test]
+    fn authoring_credit_serializes_insurance_last_without_drift_or_duplication() {
+        #[derive(serde::Serialize)]
+        struct CreditHolder<'a> {
+            #[serde(serialize_with = "super::serialize_authoring_credit")]
+            credit: &'a CreditConfig,
+        }
+
+        let assert_authoring_shape = |credit: &CreditConfig| {
+            let json = serde_json::to_string(&CreditHolder { credit })
+                .expect("serialize authoring credit");
+            let insurance =
+                serde_json::to_string(&credit.insurance).expect("serialize credit insurance");
+            let mut suffix = format!("\"insurance\":{insurance}");
+            suffix.push('}');
+            suffix.push('}');
+            assert!(
+                json.ends_with(&suffix),
+                "insurance must be the final authoring field: {json}"
+            );
+            assert_eq!(
+                json.matches("\"insurance\"").count(),
+                1,
+                "insurance must appear exactly once: {json}"
+            );
+            let value: Value = serde_json::from_str(&json).expect("parse authoring credit");
+            let parsed: CreditConfig =
+                serde_json::from_value(value["credit"].clone()).expect("roundtrip credit");
+            assert_eq!(&parsed, credit);
+        };
+
+        let default_credit = CreditConfig::default();
+        assert_authoring_shape(&default_credit);
+        let runtime_default =
+            serde_json::to_string(&default_credit).expect("serialize runtime default credit");
+        assert!(
+            !runtime_default.contains("\"insurance\""),
+            "runtime default credit must omit insurance: {runtime_default}"
+        );
+
+        let non_default = CreditConfig {
+            max_ltv_bps: 4_900,
+            insurance: super::InsuranceConfig {
+                enabled: true,
+                min_coverage_cents: 2_000,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        assert_authoring_shape(&non_default);
+        let runtime_non_default =
+            serde_json::to_string(&non_default).expect("serialize runtime credit");
+        assert!(
+            runtime_non_default.contains("\"insurance\""),
+            "runtime non-default insurance must stay serialized: {runtime_non_default}"
         );
     }
 }

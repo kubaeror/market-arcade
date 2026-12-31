@@ -3,23 +3,30 @@
 use std::collections::BTreeMap;
 
 use axum::Json;
-use axum::extract::{Path, Query, State};
+use axum::extract::{Path, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::Response;
 use engine::event_log::CommandLogMeta;
 use engine::market::OrderStatusFilter;
+use serde::Deserialize;
 
 use crate::dto::market::{
     CancelOrderResponse, MarketOrderRequestDto, MyOrdersResponse, OrderPreviewResponse,
     PlaceOrderResponse,
 };
 use crate::error::ApiError;
-use crate::extract::ApiJson;
+use crate::extract::{ApiJson, ApiQuery};
 use crate::idempotency::{idempotency_key, into_http_response, request_hash, response_value};
 use crate::routes::market::{
     broadcast_market_revision, mutation_claims, verified_owner, verified_read_owner,
 };
 use crate::state::{AppState, now_ms};
+
+#[derive(Debug, Deserialize)]
+pub struct MyOrdersQuery {
+    #[serde(default)]
+    pub status: Option<String>,
+}
 
 /// `POST /api/market/orders/preview` — requires active session cookie; does
 /// not mutate state or persist.
@@ -167,14 +174,14 @@ pub async fn cancel_order(
 pub async fn my_orders(
     State(state): State<AppState>,
     headers: HeaderMap,
-    Query(query): Query<BTreeMap<String, String>>,
+    ApiQuery(query): ApiQuery<MyOrdersQuery>,
 ) -> Result<Json<MyOrdersResponse>, ApiError> {
     let claims = mutation_claims(&state, &headers)?;
-    let filter = match query
-        .get("status")
-        .map(|value| value.trim().to_ascii_lowercase())
+    let status = query
+        .status
         .as_deref()
-    {
+        .map(|value| value.trim().to_ascii_lowercase());
+    let filter = match status.as_deref() {
         None | Some("" | "all") => OrderStatusFilter::All,
         Some("open") => OrderStatusFilter::Open,
         Some("history") => OrderStatusFilter::History,

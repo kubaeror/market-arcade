@@ -1,10 +1,87 @@
 //! VAULT730 item list query parsing.
 
-use std::collections::BTreeMap;
+use serde::Deserialize;
 
 use crate::error::ApiError;
 use crate::routes::market::{query_bool, query_i64};
-use crate::routes::pagination::{MAX_FILTER_QUERY_BYTES, parse_filter_query, parse_page_request};
+use crate::routes::pagination::{
+    MAX_FILTER_QUERY_BYTES, QueryParamSource, parse_filter_query, parse_page_request,
+};
+
+#[derive(Debug, Deserialize)]
+pub struct VaultListQuery {
+    #[serde(default)]
+    sort: Option<String>,
+    #[serde(default)]
+    intake_state: Option<String>,
+    #[serde(default)]
+    categories: Option<String>,
+    #[serde(default)]
+    category: Option<String>,
+    #[serde(default)]
+    rarity: Option<String>,
+    #[serde(default)]
+    collection: Option<String>,
+    #[serde(default)]
+    wear: Option<String>,
+    #[serde(default)]
+    edition: Option<String>,
+    #[serde(default)]
+    search: Option<String>,
+    #[serde(default)]
+    min_price_cents: Option<String>,
+    #[serde(default)]
+    max_price_cents: Option<String>,
+    #[serde(default)]
+    min_discount_bps: Option<String>,
+    #[serde(default)]
+    only_sale: Option<String>,
+    #[serde(default)]
+    only_promo: Option<String>,
+    #[serde(default)]
+    below_steam: Option<String>,
+    #[serde(default)]
+    only_below_steam: Option<String>,
+    #[serde(default)]
+    in_stock: Option<String>,
+    #[serde(default)]
+    limit: Option<String>,
+    #[serde(default)]
+    per_page: Option<String>,
+    #[serde(default)]
+    page: Option<String>,
+    #[serde(default)]
+    cursor: Option<String>,
+}
+
+impl QueryParamSource for VaultListQuery {
+    fn query_param(&self, key: &str) -> Option<&str> {
+        match key {
+            "sort" => self.sort.as_deref(),
+            "intake_state" => self.intake_state.as_deref(),
+            "categories" => self.categories.as_deref(),
+            "category" => self.category.as_deref(),
+            "rarity" => self.rarity.as_deref(),
+            "collection" => self.collection.as_deref(),
+            "wear" => self.wear.as_deref(),
+            "edition" => self.edition.as_deref(),
+            "search" => self.search.as_deref(),
+            "min_price_cents" => self.min_price_cents.as_deref(),
+            "max_price_cents" => self.max_price_cents.as_deref(),
+            "min_discount_bps" => self.min_discount_bps.as_deref(),
+            "only_sale" => self.only_sale.as_deref(),
+            "only_promo" => self.only_promo.as_deref(),
+            "below_steam" => self.below_steam.as_deref(),
+            "only_below_steam" => self.only_below_steam.as_deref(),
+            "in_stock" => self.in_stock.as_deref(),
+            "limit" => self.limit.as_deref(),
+            "per_page" => self.per_page.as_deref(),
+            "page" => self.page.as_deref(),
+            "cursor" => self.cursor.as_deref(),
+            _ => None,
+        }
+    }
+}
 
 pub(super) struct ListFilters {
     pub(super) category: Option<String>,
@@ -28,7 +105,9 @@ pub(super) struct ListFilters {
     pub(super) cursor: Option<String>,
 }
 
-pub(super) fn parse_filters(query: &BTreeMap<String, String>) -> Result<ListFilters, ApiError> {
+pub(super) fn parse_filters<Q: QueryParamSource + ?Sized>(
+    query: &Q,
+) -> Result<ListFilters, ApiError> {
     let sort = parse_filter_query(query, "sort", MAX_FILTER_QUERY_BYTES)?
         .unwrap_or_else(|| "name".to_string())
         .to_ascii_lowercase();
@@ -60,7 +139,7 @@ pub(super) fn parse_filters(query: &BTreeMap<String, String>) -> Result<ListFilt
             format!("unknown intake state `{state}`"),
         ));
     }
-    let categories = match query.get("categories") {
+    let categories = match query.query_param("categories") {
         Some(raw) => {
             if raw.len() > 1_000 {
                 return Err(ApiError::bad_request(

@@ -9,7 +9,7 @@
 //! request body returns `409 idempotency_key_reused`.
 
 use axum::Json;
-use axum::http::HeaderMap;
+use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use serde::Serialize;
 
@@ -95,5 +95,6 @@ pub fn response_value<T: Serialize>(response: &T) -> Result<serde_json::Value, A
 /// Converts a committed or replayed idempotent mutation into an HTTP response.
 #[must_use]
 pub fn into_http_response(commit: IdempotentCommit) -> Response {
-    (commit.status, Json(commit.body)).into_response()
+    let status = StatusCode::from_u16(commit.status).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR);
+    (status, Json(commit.body)).into_response()
 }

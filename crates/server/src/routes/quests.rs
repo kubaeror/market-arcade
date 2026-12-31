@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 
 use axum::Json;
 use axum::Router;
-use axum::extract::{Path, Query, State};
+use axum::extract::{Path, State};
 use axum::http::HeaderMap;
 use axum::routing::{get, post};
 use engine::progression::paths::{self, CampaignProgress, PathView};
@@ -14,11 +14,12 @@ use serde_json::json;
 
 use crate::dto::vault::RevisionEnvelope;
 use crate::error::ApiError;
-use crate::extract::ApiJson;
+use crate::extract::{ApiJson, ApiQuery};
 use crate::routes::market::{
     broadcast_market_revision, mutation_claims, optional_viewer, query_bool, query_i64,
     verified_owner,
 };
+use crate::routes::pagination::QueryParamSource;
 use crate::state::AppState;
 
 /// Quest/path/journal sub-router (paths relative to `/api`).
@@ -77,27 +78,61 @@ fn require_viewer(
         .ok_or_else(|| ApiError::unauthorized("A valid session cookie is required"))
 }
 
+#[derive(Debug, Deserialize)]
+struct QuestsQuery {
+    #[serde(default)]
+    group: Option<String>,
+    #[serde(default)]
+    category: Option<String>,
+    #[serde(default)]
+    status: Option<String>,
+    #[serde(default)]
+    giver: Option<String>,
+    #[serde(default)]
+    path: Option<String>,
+    #[serde(default)]
+    chapter: Option<String>,
+    #[serde(default)]
+    tracked: Option<String>,
+}
+
+impl QueryParamSource for QuestsQuery {
+    fn query_param(&self, key: &str) -> Option<&str> {
+        match key {
+            "group" => self.group.as_deref(),
+            "category" => self.category.as_deref(),
+            "status" => self.status.as_deref(),
+            "giver" => self.giver.as_deref(),
+            "path" => self.path.as_deref(),
+            "chapter" => self.chapter.as_deref(),
+            "tracked" => self.tracked.as_deref(),
+            _ => None,
+        }
+    }
+}
+
 #[allow(clippy::too_many_lines)]
 async fn list_quests(
     State(state): State<AppState>,
     headers: HeaderMap,
-    Query(query): Query<BTreeMap<String, String>>,
+    ApiQuery(query): ApiQuery<QuestsQuery>,
 ) -> Result<Json<serde_json::Value>, ApiError> {
     let world = state.world.lock().await;
     let owner = require_viewer(&state, &headers, &world)?;
     let group_filter = query
-        .get("group")
-        .or_else(|| query.get("category"))
+        .group
+        .as_deref()
+        .or(query.category.as_deref())
         .map(|value| value.trim().to_lowercase());
-    let status_filter: Option<Vec<String>> = query.get("status").map(|value| {
+    let status_filter: Option<Vec<String>> = query.status.as_deref().map(|value| {
         value
             .split(',')
             .map(|part| part.trim().to_lowercase())
             .filter(|part| !part.is_empty())
             .collect()
     });
-    let giver_filter = query.get("giver").map(|value| value.trim().to_string());
-    let path_filter = query.get("path").map(|value| value.trim().to_string());
+    let giver_filter = query.giver.as_deref().map(|value| value.trim().to_string());
+    let path_filter = query.path.as_deref().map(|value| value.trim().to_string());
     let chapter_filter = query_i64(&query, "chapter")?;
     let only_tracked = query_bool(&query, "tracked")?;
     let items: Vec<QuestView> = world

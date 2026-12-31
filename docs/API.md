@@ -2444,7 +2444,7 @@ active_agents_before, active_agents_after, active_delta, by_archetype, warning
 
 Operator-auth bounded event/command trace and time-travel replay debugger
 (T51). The engine records every committed mutation/operator command into a
-bounded structured log (`crates/engine/src/event_log.rs`): monotonic `seq`,
+bounded structured log (`crates/engine/src/event_log/`): monotonic `seq`,
 `revision`, `tick`, `world_time_ms`, sanitized `command`, optional
 `agent_id`/`account_id`/`venue`/`amount_cents`, sanitized `refs` (sensitive
 keys such as tokens, cookies, sessions, secrets, passwords and keys are stored
@@ -6129,12 +6129,15 @@ symlinks before opening.
 
 ## Test helpers (non-production, `TEST_HELPERS=1`)
 
-When the server binary starts with env `TEST_HELPERS=1` (never in production,
-compose/Coolify leave it unset), a small `/api/test/*` route set is registered
-so the E2E/frontend test suites (Task 17) can seed deterministic worlds without
-waiting for normal gameplay. When `TEST_HELPERS` is unset or not exactly `1`,
-every `/api/test/*` path returns the standard `404 not_found` envelope and the
-router does not contain those handlers. Helpers bypass normal UI flows but
+When the server binary is built with `--features test-helpers` and starts with
+env `TEST_HELPERS=1` (never in production, compose/Coolify leave it unset), a
+small `/api/test/*` route set is registered so the E2E/frontend test suites
+(Task 17) can seed deterministic worlds without waiting for normal gameplay.
+The default build compiles no helper handlers; when the feature is enabled but
+`TEST_HELPERS` is unset or not exactly `1`, every `/api/test/*` path returns
+the standard `404 not_found` envelope and the router does not contain those
+handlers (feature-off requests also fall through to the standard `404
+not_found`). Helpers bypass normal UI flows but
 still mutate through the engine/server state and persist snapshots; they never
 expose secrets, cookies or raw world snapshots. Errors use the standard
 envelope (`400 invalid_*`, `404 profile_not_found`/`sku_not_found`, `409
@@ -8206,7 +8209,7 @@ by default, tiny fixtures stay disabled): `agent_hooks_enabled`,
 `max_open_loans_per_borrower`. Validity bounds/rate-order/tenor/principal/caps
 are validated at config load.
 
-Engine: `crates/engine/src/credit/interbank.rs` exposes
+Engine modules: `crates/engine/src/credit/interbank/{mod,types,pricing,offers,loans,collateral,tick}.rs`. `credit::interbank` exposes
 `open_interbank_offer`, `cancel_interbank_offer`, `draw_interbank_loan`,
 `repay_interbank_loan`, `on_interbank_tick` (called from `on_credit_tick`;
 gates internally on `credit.interbank.enabled`), `interbank_quote_risk_rate`,
@@ -8266,7 +8269,7 @@ retained default-auction cap, `default_auction_duration_ms` (6 h) and
 `default_auction_discount_bps` (1500 bps). Validation rejects inverted or
 out-of-range bounds.
 
-Engine: `crates/engine/src/credit/insurance.rs` exposes
+Engine modules: `crates/engine/src/credit/insurance/{mod,types,policy,claims,auction_bridge}.rs`. `credit::insurance` exposes
 `insurance_quote_premium`, `fund_insurance_pool_external`,
 `open_insurance_policy`, `renew_insurance_policy`, `cancel_insurance_policy`,
 `claim_insurance_policy`, `insurance_pool_balance_cents` and
@@ -8380,7 +8383,7 @@ invalid_instrument`, `404 instrument_not_found`, `409 instrument_disabled`,
 `409 instrument_cap_exceeded`) and exposes the additive money-supply field
 above.
 
-- **T44 deep fundamentals** (`crates/engine/src/valuation/fundamental.rs`,
+- **T44 deep fundamentals** (`crates/engine/src/valuation/fundamental/`,
   `crates/engine/src/sim/{forecast,hedge}.rs`): `simulation.fundamentals`
   gains optional booleans `demand_cycles_enabled` and
   `forecast_tracking_enabled` (both default false and omitted from serialized
@@ -8398,7 +8401,7 @@ above.
   trim over-cap SKU exposure through normal Market IOC sells with real
   accounts/fees/ledger and rebalance cadence (omitted defaults/disabled
   configs return `None` and mutate nothing).
-- **T45 derivative instruments** (`crates/engine/src/instruments.rs`): optional
+- **T45 derivative instruments** (`crates/engine/src/instruments/`): optional
   `simulation.instruments` config section (default disabled and omitted from
   serialized defaults) with `max_instruments`, `max_basket_legs`,
   `max_position_cents`, `max_pool_cents`, `max_payout_cents`, `fee_bps` and

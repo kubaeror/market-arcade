@@ -3,14 +3,26 @@
 //! Run with a reachable database URL:
 //! `TEST_DATABASE_URL=postgres://vault:vault@localhost:5432/vault cargo test -p persistence -- --ignored`
 
-use std::str::FromStr;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use persistence::{
-    CodecError, PgWorldStore, PgWriterLock, StoreError, StoredDelta, StoredWorld,
-    WRITER_ADVISORY_LOCK_KEY, WorldStore, run_migrations,
+    CodecError, Database, PgWriterLock, StoreError, StoredDelta, StoredWorld,
+    WRITER_ADVISORY_LOCK_KEY,
 };
-use sqlx::postgres::{PgConnectOptions, PgPoolOptions};
+use snapshot_codec::{RawDelta, SchemaBounds, encode_delta_envelope, encode_snapshot_value};
+use sqlx::postgres::PgPoolOptions;
+
+const SCHEMA_VERSION: u32 = 2;
+const OLDEST_SCHEMA_VERSION: u32 = 1;
+
+fn schema_bounds() -> SchemaBounds {
+    SchemaBounds::new(OLDEST_SCHEMA_VERSION, SCHEMA_VERSION)
+}
+
+fn stored_snapshot(value: &serde_json::Value, saved_at_ms: i64) -> StoredWorld {
+    let encoded = encode_snapshot_value(value, schema_bounds()).expect("encode snapshot");
+    StoredWorld::from_encoded(encoded, saved_at_ms).expect("stored snapshot")
+}
 
 /// Serializes the ignored lock tests: they exercise the same database-scoped
 /// application advisory key and rely on exclusive ownership.
@@ -24,15 +36,25 @@ fn test_database_url() -> String {
         .expect("set TEST_DATABASE_URL or DATABASE_URL")
 }
 
-async fn test_pool() -> sqlx::PgPool {
-    let url = test_database_url();
-    persistence::db::connect(&url).await.expect("connect")
+async fn test_database() -> Database {
+    Database::connect(&test_database_url())
+        .await
+        .expect("connect")
 }
 
-async fn acquire_with_retry(pool: &sqlx::PgPool) -> Result<PgWriterLock, StoreError> {
+async fn test_pool() -> sqlx::PgPool {
+    PgPoolOptions::new()
+        .max_connections(5)
+        .acquire_timeout(Duration::from_secs(5))
+        .connect(&test_database_url())
+        .await
+        .expect("connect")
+}
+
+async fn acquire_with_retry(database: &Database) -> Result<PgWriterLock, StoreError> {
     let deadline = tokio::time::Instant::now() + Duration::from_secs(3);
     loop {
-        match PgWriterLock::acquire(pool).await {
+        match database.acquire_writer_lock().await {
             Ok(lock) => return Ok(lock),
             Err(StoreError::WriterLockHeld { .. }) if tokio::time::Instant::now() < deadline => {
                 tokio::time::sleep(Duration::from_millis(25)).await;
@@ -42,10 +64,35 @@ async fn acquire_with_retry(pool: &sqlx::PgPool) -> Result<PgWriterLock, StoreEr
     }
 }
 
+fn url_with_query(url: &str, query: &str) -> String {
+    let separator = if url.contains('?') { '&' } else { '?' };
+    format!("{url}{separator}{query}")
+}
+
 fn unique_suffix() -> u128 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0, |duration| duration.as_nanos())
+}
+
+fn stored_delta(
+    base_revision: u64,
+    revision: u64,
+    value: i64,
+    schema_version: u32,
+    saved_at_ms: i64,
+) -> StoredDelta {
+    let mut sets = std::collections::BTreeMap::new();
+    sets.insert("revision".to_string(), serde_json::json!(revision));
+    sets.insert("value".to_string(), serde_json::json!(value));
+    let raw = RawDelta {
+        base_revision,
+        revision,
+        sets,
+        removes: Vec::new(),
+    };
+    let (state, _) = encode_delta_envelope(&raw, schema_version).expect("encode delta");
+    StoredDelta::from_encoded(state, saved_at_ms, Some(schema_version)).expect("stored delta")
 }
 
 #[tokio::test]
@@ -55,17 +102,16 @@ async fn postgres_roundtrip_conflict_and_clear() {
     let url = std::env::var("TEST_DATABASE_URL")
         .or_else(|_| std::env::var("DATABASE_URL"))
         .expect("set TEST_DATABASE_URL or DATABASE_URL");
-    let pool = persistence::db::connect(&url).await.expect("connect");
-    run_migrations(&pool).await.expect("migrate");
-    let store = PgWorldStore::new(pool);
+    let database = Database::connect(&url).await.expect("connect");
+    database.run_migrations().await.expect("migrate");
+    let store = database.open_store();
     store.clear().await.expect("clear");
     assert!(store.load().await.expect("load").is_none());
 
-    let first = StoredWorld::from_world_value(
-        serde_json::json!({ "schema_version": 2, "revision": 2, "hello": "world" }),
+    let first = stored_snapshot(
+        &serde_json::json!({ "schema_version": 2, "revision": 2, "hello": "world" }),
         1_700_000_000_000,
-    )
-    .unwrap();
+    );
     store.save(first.clone()).await.expect("save first");
     let loaded = store.load().await.expect("load").expect("row");
     assert_eq!(loaded.revision, 2);
@@ -82,21 +128,19 @@ async fn postgres_roundtrip_conflict_and_clear() {
     assert!(loaded.uncompressed_bytes > 0);
     assert!(loaded.state.len() > persistence::SNAPSHOT_HEADER_LEN);
 
-    let stale = StoredWorld::from_world_value(
-        serde_json::json!({ "schema_version": 2, "revision": 2 }),
+    let stale = stored_snapshot(
+        &serde_json::json!({ "schema_version": 2, "revision": 2 }),
         1_700_000_000_000,
-    )
-    .unwrap();
+    );
     assert!(matches!(
         store.save(stale).await,
         Err(persistence::StoreError::RevisionConflict { .. })
     ));
 
-    let newer = StoredWorld::from_world_value(
-        serde_json::json!({ "schema_version": 2, "revision": 3 }),
+    let newer = stored_snapshot(
+        &serde_json::json!({ "schema_version": 2, "revision": 3 }),
         1_700_000_000_001,
-    )
-    .unwrap();
+    );
     store.save(newer).await.expect("save newer");
     assert_eq!(store.load().await.expect("load").unwrap().revision, 3);
     store.clear().await.expect("clear");
@@ -111,48 +155,30 @@ async fn postgres_journal_roundtrip_schema_rejection_and_atomic_clear() {
     let url = std::env::var("TEST_DATABASE_URL")
         .or_else(|_| std::env::var("DATABASE_URL"))
         .expect("set TEST_DATABASE_URL or DATABASE_URL");
-    let pool = persistence::db::connect(&url).await.expect("connect");
-    run_migrations(&pool).await.expect("migrate");
-    let store = PgWorldStore::new(pool);
+    let database = Database::connect(&url).await.expect("connect");
+    database.run_migrations().await.expect("migrate");
+    let store = database.open_store();
     store.clear().await.expect("clear");
-    let base = StoredWorld::from_world_value(
-        serde_json::json!({
-            "schema_version": engine::world::WORLD_SCHEMA_VERSION,
+    let base = stored_snapshot(
+        &serde_json::json!({
+            "schema_version": SCHEMA_VERSION,
             "revision": 1,
             "value": 1
         }),
         1_000,
-    )
-    .expect("base snapshot");
+    );
     store.save(base).await.expect("save base");
 
-    let delta_value = |base_revision: u64, revision: u64, value: i64| {
-        let mut sets = std::collections::BTreeMap::new();
-        sets.insert("revision".to_string(), serde_json::json!(revision));
-        sets.insert("value".to_string(), serde_json::json!(value));
-        engine::world::WorldDelta {
-            base_revision,
-            revision,
-            sets,
-            removes: Vec::new(),
-        }
-    };
-    let delta = StoredDelta::from_world_delta(
-        &delta_value(1, 2, 2),
-        engine::world::WORLD_SCHEMA_VERSION,
-        1_001,
-    )
-    .expect("delta");
+    let delta = stored_delta(1, 2, 2, SCHEMA_VERSION, 1_001);
     store.append_delta(delta).await.expect("append delta");
     assert_eq!(store.load_journal().await.expect("journal").len(), 1);
     let loaded = store.load().await.expect("load").expect("snapshot");
     assert_eq!(loaded.revision, 2);
     assert_eq!(loaded.decoded_value().expect("value")["value"], 2);
 
-    let other_schema = engine::world::OLDEST_SUPPORTED_SCHEMA_VERSION;
-    if other_schema != engine::world::WORLD_SCHEMA_VERSION {
-        let mismatched = StoredDelta::from_world_delta(&delta_value(2, 3, 3), other_schema, 1_002)
-            .expect("mixed-schema envelope");
+    let other_schema = OLDEST_SCHEMA_VERSION;
+    if other_schema != SCHEMA_VERSION {
+        let mismatched = stored_delta(2, 3, 3, other_schema, 1_002);
         let err = store
             .append_delta(mismatched)
             .await
@@ -166,15 +192,14 @@ async fn postgres_journal_roundtrip_schema_rejection_and_atomic_clear() {
         );
     }
 
-    let checkpoint = StoredWorld::from_world_value(
-        serde_json::json!({
-            "schema_version": engine::world::WORLD_SCHEMA_VERSION,
+    let checkpoint = stored_snapshot(
+        &serde_json::json!({
+            "schema_version": SCHEMA_VERSION,
             "revision": 2,
             "value": 2
         }),
         2_000,
-    )
-    .expect("checkpoint");
+    );
     store
         .save_checkpoint(checkpoint)
         .await
@@ -194,60 +219,51 @@ async fn postgres_journal_roundtrip_schema_rejection_and_atomic_clear() {
     assert!(store.load().await.expect("load").is_none());
     assert_eq!(store.journal_len().await.expect("journal len"), 0);
     let err = store
-        .append_delta(
-            StoredDelta::from_world_delta(
-                &delta_value(1, 2, 2),
-                engine::world::WORLD_SCHEMA_VERSION,
-                3_000,
-            )
-            .expect("delta"),
-        )
+        .append_delta(stored_delta(1, 2, 2, SCHEMA_VERSION, 3_000))
         .await
         .expect_err("append after clear needs baseline");
     assert!(matches!(err, StoreError::Journal(_)), "{err:?}");
 
     // Concurrent initial saves on an empty table must stay optimistic: the
     // higher revision always wins regardless of scheduling.
-    let rev2 = StoredWorld::from_world_value(
-        serde_json::json!({
-            "schema_version": engine::world::WORLD_SCHEMA_VERSION,
+    let rev2 = stored_snapshot(
+        &serde_json::json!({
+            "schema_version": SCHEMA_VERSION,
             "revision": 2
         }),
         4_000,
-    )
-    .expect("rev2");
-    let rev3 = StoredWorld::from_world_value(
-        serde_json::json!({
-            "schema_version": engine::world::WORLD_SCHEMA_VERSION,
+    );
+    let rev3 = stored_snapshot(
+        &serde_json::json!({
+            "schema_version": SCHEMA_VERSION,
             "revision": 3
         }),
         4_001,
-    )
-    .expect("rev3");
+    );
     let (save2, save3) = tokio::join!(store.save(rev2), store.save(rev3));
     assert!(save3.is_ok(), "{save3:?}");
     assert!(save2.is_ok() || matches!(save2, Err(StoreError::RevisionConflict { .. })));
     assert_eq!(store.load().await.expect("load").expect("row").revision, 3);
 
     // Concurrent clear/append cannot leave orphan journal rows.
-    let base_snapshot = StoredWorld::from_world_value(
-        serde_json::json!({
-            "schema_version": engine::world::WORLD_SCHEMA_VERSION,
+    let base_snapshot = stored_snapshot(
+        &serde_json::json!({
+            "schema_version": SCHEMA_VERSION,
             "revision": 1,
             "value": 1
         }),
         5_000,
-    )
-    .expect("base snapshot");
+    );
     for iteration in 0..10_u64 {
         store.clear().await.expect("clear");
         store.save(base_snapshot.clone()).await.expect("seed base");
-        let delta = StoredDelta::from_world_delta(
-            &delta_value(1, 2, 2 + i64::try_from(iteration).expect("fits")),
-            engine::world::WORLD_SCHEMA_VERSION,
+        let delta = stored_delta(
+            1,
+            2,
+            2 + i64::try_from(iteration).expect("fits"),
+            SCHEMA_VERSION,
             5_001 + i64::try_from(iteration).expect("fits"),
-        )
-        .expect("delta");
+        );
         let _ = tokio::join!(store.clear(), store.append_delta(delta));
         let loaded = store
             .load()
@@ -268,16 +284,18 @@ async fn postgres_journal_roundtrip_schema_rejection_and_atomic_clear() {
 #[ignore = "requires a reachable PostgreSQL database (TEST_DATABASE_URL)"]
 async fn writer_lock_serializes_release_reacquire_and_drop() {
     let _serial = LOCK_TESTS.lock().await;
-    let pool = test_pool().await;
+    let database = test_database().await;
 
-    let first = PgWriterLock::acquire(&pool)
+    let first = database
+        .acquire_writer_lock()
         .await
         .expect("first lock succeeds");
     assert!(first.is_healthy());
     assert_eq!(first.key(), WRITER_ADVISORY_LOCK_KEY);
     first.check_health().await.expect("lock health ok");
 
-    let err = PgWriterLock::acquire(&pool)
+    let err = database
+        .acquire_writer_lock()
         .await
         .expect_err("second lock must be refused");
     match err {
@@ -297,11 +315,12 @@ async fn writer_lock_serializes_release_reacquire_and_drop() {
     ));
     first.release().await.expect("release is idempotent");
 
-    let second = PgWriterLock::acquire(&pool)
+    let second = database
+        .acquire_writer_lock()
         .await
         .expect("reacquire after explicit release");
     drop(second);
-    let third = acquire_with_retry(&pool)
+    let third = acquire_with_retry(&database)
         .await
         .expect("drop releases session lock by closing its connection");
     third.release().await.expect("release third lock");
@@ -319,6 +338,7 @@ fn err_message() -> String {
 async fn writer_lock_connection_close_without_unlock_releases_session_lock() {
     let _serial = LOCK_TESTS.lock().await;
     let pool = test_pool().await;
+    let database = test_database().await;
 
     let mut raw = pool.acquire().await.expect("checkout raw connection");
     let acquired: bool = sqlx::query_scalar("SELECT pg_try_advisory_lock($1)")
@@ -331,7 +351,7 @@ async fn writer_lock_connection_close_without_unlock_releases_session_lock() {
         .await
         .expect("close connection without unlocking");
 
-    let guard = acquire_with_retry(&pool)
+    let guard = acquire_with_retry(&database)
         .await
         .expect("session close without unlock releases advisory lock");
     guard.release().await.expect("release");
@@ -343,7 +363,9 @@ async fn writer_lock_is_database_scoped_not_schema_scoped() {
     let _serial = LOCK_TESTS.lock().await;
     let url = test_database_url();
     let pool = test_pool().await;
-    let guard = PgWriterLock::acquire(&pool)
+    let database = test_database().await;
+    let guard = database
+        .acquire_writer_lock()
         .await
         .expect("base database lock");
     let suffix = unique_suffix();
@@ -355,16 +377,12 @@ async fn writer_lock_is_database_scoped_not_schema_scoped() {
         .execute(&pool)
         .await
         .expect("create temporary schema");
-    let schema_options = PgConnectOptions::from_str(&url)
-        .expect("parse database URL")
-        .options([("search_path", schema.as_str())]);
-    let schema_pool = PgPoolOptions::new()
-        .max_connections(2)
-        .connect_with(schema_options)
+    let schema_url = url_with_query(&url, &format!("options[search_path]={schema}"));
+    let schema_database = Database::connect(&schema_url)
         .await
         .expect("connect with alternate schema");
-    let schema_result = PgWriterLock::acquire(&schema_pool).await;
-    schema_pool.close().await;
+    let schema_result = schema_database.acquire_writer_lock().await;
+    drop(schema_database);
     sqlx::query(&format!("DROP SCHEMA {schema}"))
         .execute(&pool)
         .await
@@ -386,15 +404,11 @@ async fn writer_lock_is_database_scoped_not_schema_scoped() {
             .execute(&pool)
             .await
             .expect("create temporary database");
-        let other_options = PgConnectOptions::from_str(&url)
-            .expect("parse database URL")
-            .database(&db_name);
-        let other_pool = PgPoolOptions::new()
-            .max_connections(2)
-            .connect_with(other_options)
+        let other_url = url_with_query(&url, &format!("dbname={db_name}"));
+        let other_database = Database::connect(&other_url)
             .await
             .expect("connect to temporary database");
-        let other_result = PgWriterLock::acquire(&other_pool).await;
+        let other_result = other_database.acquire_writer_lock().await;
         let other_healthy = other_result.as_ref().is_ok_and(PgWriterLock::is_healthy);
         if let Ok(other) = &other_result {
             other
@@ -402,7 +416,7 @@ async fn writer_lock_is_database_scoped_not_schema_scoped() {
                 .await
                 .expect("release distinct database lock");
         }
-        other_pool.close().await;
+        drop(other_database);
         sqlx::query(&format!("DROP DATABASE {db_name} WITH (FORCE)"))
             .execute(&pool)
             .await

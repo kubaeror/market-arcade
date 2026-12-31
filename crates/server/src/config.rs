@@ -19,8 +19,9 @@ use crate::hardening::{
     DEFAULT_MUTATIONS_PER_MINUTE, DEFAULT_OPERATOR_AUTH_GLOBAL_MAX_FAILURES,
     DEFAULT_OPERATOR_AUTH_MAX_FAILURES, DEFAULT_OPERATOR_AUTH_WINDOW_SECS,
     DEFAULT_READS_PER_MINUTE, DEFAULT_REQUEST_TIMEOUT_SECS, DEFAULT_SESSION_MAX_AGE_HOURS,
-    DEFAULT_SSE_MAX_SUBSCRIBERS, HardeningConfig,
+    DEFAULT_SSE_MAX_SUBSCRIBERS, HardeningConfig, HardeningLimitsConfig,
 };
+use runtime::Database;
 
 /// Default HTTP listen port when `PORT` is unset or empty.
 pub const DEFAULT_PORT: u16 = 8080;
@@ -239,82 +240,6 @@ fn validate_secret(
     Ok(value)
 }
 
-/// Rejects query-string keys that `SQLx`'s URL parser would only log and ignore
-/// (potentially logging values such as mistyped credentials). Keeps the
-/// allowlist in sync with `sqlx-postgres` `PgConnectOptions::parse_from_url`.
-fn validate_database_query_keys(value: &str) -> Result<(), ConfigError> {
-    let Some((_, after_question)) = value.split_once('?') else {
-        return Ok(());
-    };
-    let query = after_question.split('#').next().unwrap_or("");
-    for pair in query.split('&').filter(|pair| !pair.is_empty()) {
-        let key = pair.split_once('=').map_or(pair, |(key, _)| key).trim();
-        let allowed = matches!(
-            key,
-            "sslmode"
-                | "ssl-mode"
-                | "sslrootcert"
-                | "ssl-root-cert"
-                | "ssl-ca"
-                | "sslcert"
-                | "ssl-cert"
-                | "sslkey"
-                | "ssl-key"
-                | "statement-cache-capacity"
-                | "host"
-                | "hostaddr"
-                | "port"
-                | "dbname"
-                | "user"
-                | "password"
-                | "application_name"
-                | "options"
-        ) || key
-            .strip_prefix("options[")
-            .and_then(|rest| rest.strip_suffix(']'))
-            .is_some_and(|inner| !inner.is_empty());
-        if !allowed {
-            return Err(ConfigError::new(
-                "DATABASE_URL",
-                "contains an unsupported query parameter",
-            ));
-        }
-    }
-    Ok(())
-}
-
-fn validate_database_url(raw: Option<String>) -> Result<Option<String>, ConfigError> {
-    let Some(value) = raw
-        .map(|value| value.trim().to_string())
-        .filter(|value| !value.is_empty())
-    else {
-        return Ok(None);
-    };
-    let rest = value
-        .strip_prefix("postgres://")
-        .or_else(|| value.strip_prefix("postgresql://"))
-        .ok_or_else(|| {
-            ConfigError::new(
-                "DATABASE_URL",
-                "must be a valid postgres:// or postgresql:// URL",
-            )
-        })?;
-    if rest.trim().is_empty() {
-        return Err(ConfigError::new(
-            "DATABASE_URL",
-            "must be a valid postgres:// or postgresql:// URL",
-        ));
-    }
-    validate_database_query_keys(&value)?;
-    if value.parse::<sqlx::postgres::PgConnectOptions>().is_err() {
-        return Err(ConfigError::new(
-            "DATABASE_URL",
-            "must be a valid postgres:// or postgresql:// URL",
-        ));
-    }
-    Ok(Some(value))
-}
-
 fn parse_vault_env<F: Fn(&str) -> Option<String>>(get: &F) -> Result<VaultEnv, ConfigError> {
     match trimmed(get, "VAULT_ENV").as_deref() {
         None | Some("" | "development") => Ok(VaultEnv::Development),
@@ -356,7 +281,8 @@ where
         }
     };
 
-    let database_url = validate_database_url(get("DATABASE_URL"))?;
+    let database_url = Database::validate_url(get("DATABASE_URL").as_deref())
+        .map_err(|err| ConfigError::new("DATABASE_URL", err.message))?;
     let operator_key =
         validate_secret(get("OPERATOR_KEY"), "OPERATOR_KEY", MIN_OPERATOR_KEY_BYTES)?;
     let session_secret = validate_secret(
@@ -504,13 +430,15 @@ where
         trust_proxy_headers,
         session_max_age_secs: session_max_age_hours.saturating_mul(3_600),
         request_timeout: Some(Duration::from_secs(request_timeout_secs)),
-        mutation_rate_limit_per_minute,
-        read_rate_limit_per_minute,
-        mutation_rate_limit_window: Duration::from_secs(60),
-        operator_auth_max_failures,
-        operator_auth_global_max_failures,
-        operator_auth_window: Duration::from_secs(operator_auth_window_secs),
-        sse_max_subscribers,
+        limits: HardeningLimitsConfig {
+            mutation_rate_limit_per_minute,
+            read_rate_limit_per_minute,
+            mutation_rate_limit_window: Duration::from_secs(60),
+            operator_auth_max_failures,
+            operator_auth_global_max_failures,
+            operator_auth_window: Duration::from_secs(operator_auth_window_secs),
+            sse_max_subscribers,
+        },
     };
 
     Ok(ServeEnv {

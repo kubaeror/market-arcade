@@ -9,22 +9,22 @@ mod rfq;
 mod stream;
 mod tape;
 
-use std::collections::BTreeMap;
-
 use axum::Router;
 use axum::http::{HeaderMap, StatusCode};
 use axum::routing::{delete, get, post};
 use engine::world::World;
+use serde::Deserialize;
 use serde_json::json;
 
 use crate::error::ApiError;
+use crate::routes::pagination::QueryParamSource;
 use crate::session::{decode_cookie, read_cookie, require_claims, verify_session};
 use crate::state::AppState;
 
 /// Public Market sub-router (paths relative to `/api`).
 pub fn router() -> Router<AppState> {
     Router::new()
-        .route("/market/items", get(read_list::list_items))
+        .route("/market/items", get(read::list_items))
         .route("/market/facets", get(read::facets))
         .route("/market/movers", get(read::movers))
         .route("/market/order-profile", get(read::order_profile))
@@ -76,7 +76,7 @@ pub(crate) fn optional_viewer(
 ) -> Option<String> {
     let raw = read_cookie(headers, crate::session::COOKIE_NAME)?;
     let claims = decode_cookie(&state.session_secret, &raw)?;
-    let max_age_ms = i64::try_from(state.hardening.config.session_max_age_secs)
+    let max_age_ms = i64::try_from(state.hardening_config.session_max_age_secs)
         .unwrap_or(i64::MAX)
         .saturating_mul(1_000);
     if crate::session::claims_outside_lifetime(&claims, crate::state::now_ms(), max_age_ms) {
@@ -145,12 +145,28 @@ pub(crate) fn verified_read_owner(
     Ok(profile.id.clone())
 }
 
+/// Shared `depth` query parameter for order-book and stream reads.
+#[derive(Debug, Deserialize)]
+pub(crate) struct DepthQuery {
+    #[serde(default)]
+    pub depth: Option<String>,
+}
+
+impl QueryParamSource for DepthQuery {
+    fn query_param(&self, key: &str) -> Option<&str> {
+        match key {
+            "depth" => self.depth.as_deref(),
+            _ => None,
+        }
+    }
+}
+
 /// Parses an optional integer query parameter.
-pub(crate) fn query_i64(
-    query: &BTreeMap<String, String>,
+pub(crate) fn query_i64<Q: QueryParamSource + ?Sized>(
+    query: &Q,
     key: &str,
 ) -> Result<Option<i64>, ApiError> {
-    match query.get(key).map(|value| value.trim()) {
+    match query.query_param(key).map(str::trim) {
         None | Some("") => Ok(None),
         Some(raw) => raw
             .parse::<i64>()
@@ -160,11 +176,11 @@ pub(crate) fn query_i64(
 }
 
 /// Parses an optional unsigned integer query parameter.
-pub(crate) fn query_u64(
-    query: &BTreeMap<String, String>,
+pub(crate) fn query_u64<Q: QueryParamSource + ?Sized>(
+    query: &Q,
     key: &str,
 ) -> Result<Option<u64>, ApiError> {
-    match query.get(key).map(|value| value.trim()) {
+    match query.query_param(key).map(str::trim) {
         None | Some("") => Ok(None),
         Some(raw) => raw
             .parse::<u64>()
@@ -174,9 +190,12 @@ pub(crate) fn query_u64(
 }
 
 /// Parses an optional boolean query parameter (`true/false/1/0`).
-pub(crate) fn query_bool(query: &BTreeMap<String, String>, key: &str) -> Result<bool, ApiError> {
+pub(crate) fn query_bool<Q: QueryParamSource + ?Sized>(
+    query: &Q,
+    key: &str,
+) -> Result<bool, ApiError> {
     match query
-        .get(key)
+        .query_param(key)
         .map(|value| value.trim().to_ascii_lowercase())
     {
         None => Ok(false),

@@ -3,8 +3,8 @@
 use async_trait::async_trait;
 use sqlx::PgPool;
 
-use crate::codec::{CodecError, inspect_snapshot_header};
-use crate::delta::{StoredDelta, apply_delta_to_value, inspect_delta};
+use crate::codec::{CodecError, inspect_snapshot_header_structural};
+use crate::delta::{StoredDelta, apply_delta_value, decode_delta_envelope, inspect_delta};
 use crate::error::StoreError;
 use crate::store::{StoredWorld, WorldStore};
 use crate::writer_lock::{PgWriterLock, WriterGuard};
@@ -20,28 +20,22 @@ pub const STORE_TX_LOCK_KEY: i64 = 0x5641_554C_5437_3331;
 /// # Errors
 ///
 /// Returns [`StoreError::Migration`] when a migration fails.
-pub async fn run_migrations(pool: &PgPool) -> Result<(), StoreError> {
+pub(crate) async fn run_migrations(pool: &PgPool) -> Result<(), StoreError> {
     sqlx::migrate!("./migrations").run(pool).await?;
     Ok(())
 }
 
 /// PostgreSQL-backed world snapshot store (`world_state` single row).
 #[derive(Debug, Clone)]
-pub struct PgWorldStore {
+pub(crate) struct PgWorldStore {
     pool: PgPool,
 }
 
 impl PgWorldStore {
     /// Wraps an existing pool. Run [`run_migrations`] before first use.
     #[must_use]
-    pub fn new(pool: PgPool) -> Self {
+    pub(crate) fn new(pool: PgPool) -> Self {
         Self { pool }
-    }
-
-    /// Access to the underlying pool.
-    #[must_use]
-    pub fn pool(&self) -> &PgPool {
-        &self.pool
     }
 }
 
@@ -97,7 +91,7 @@ async fn checkpoint_schema_tx(
             .fetch_optional(&mut **tx)
             .await?;
     header
-        .map(|bytes| inspect_snapshot_header(&bytes).map(|meta| meta.schema_version))
+        .map(|bytes| inspect_snapshot_header_structural(&bytes).map(|meta| meta.schema_version))
         .transpose()
 }
 
@@ -224,14 +218,14 @@ impl WorldStore for PgWorldStore {
                 }
                 .into());
             }
-            let delta = row.decoded_delta()?;
+            let delta = decode_delta_envelope(&row.state)?;
             if delta.base_revision != current_revision {
                 return Err(StoreError::Journal(format!(
                     "journal chain gap: expected base revision {current_revision}, row {} has base {}",
                     delta.revision, delta.base_revision
                 )));
             }
-            apply_delta_to_value(&mut value, &delta)?;
+            apply_delta_value(&mut value, &delta)?;
             let row_schema = value
                 .get("schema_version")
                 .and_then(serde_json::Value::as_u64);
@@ -247,7 +241,7 @@ impl WorldStore for PgWorldStore {
             current_revision = delta.revision;
             saved_at = row_saved_at;
         }
-        let materialized = StoredWorld::from_world_value(value, saved_at)?;
+        let materialized = StoredWorld::from_raw_value(value, saved_at, stored.schema_version)?;
         if materialized.revision != current_revision {
             return Err(StoreError::Journal(format!(
                 "materialized revision {} disagrees with chain revision {current_revision}",

@@ -1,9 +1,76 @@
 //! Inventory query parsing and validation.
 
-use std::collections::BTreeMap;
+use serde::Deserialize;
 
 use crate::error::ApiError;
 use crate::routes::market::{query_bool, query_i64};
+use crate::routes::pagination::QueryParamSource;
+
+#[derive(Debug, Deserialize)]
+pub struct InventoryListQuery {
+    #[serde(default)]
+    group_by: Option<String>,
+    #[serde(default)]
+    sort: Option<String>,
+    #[serde(default)]
+    sort_dir: Option<String>,
+    #[serde(default)]
+    category: Option<String>,
+    #[serde(default)]
+    rarity: Option<String>,
+    #[serde(default)]
+    collection: Option<String>,
+    #[serde(default)]
+    wear: Option<String>,
+    #[serde(default)]
+    edition: Option<String>,
+    #[serde(default)]
+    float_min_micro: Option<String>,
+    #[serde(default)]
+    float_max_micro: Option<String>,
+    #[serde(default)]
+    locker_id: Option<String>,
+    #[serde(default)]
+    status: Option<String>,
+    #[serde(default)]
+    source: Option<String>,
+    #[serde(default)]
+    kind: Option<String>,
+    #[serde(default)]
+    search: Option<String>,
+    #[serde(default)]
+    min_value_cents: Option<String>,
+    #[serde(default)]
+    max_value_cents: Option<String>,
+    #[serde(default)]
+    has_stickers: Option<String>,
+}
+
+impl QueryParamSource for InventoryListQuery {
+    fn query_param(&self, key: &str) -> Option<&str> {
+        match key {
+            "group_by" => self.group_by.as_deref(),
+            "sort" => self.sort.as_deref(),
+            "sort_dir" => self.sort_dir.as_deref(),
+            "category" => self.category.as_deref(),
+            "rarity" => self.rarity.as_deref(),
+            "collection" => self.collection.as_deref(),
+            "wear" => self.wear.as_deref(),
+            "edition" => self.edition.as_deref(),
+            "float_min_micro" => self.float_min_micro.as_deref(),
+            "float_max_micro" => self.float_max_micro.as_deref(),
+            "locker_id" => self.locker_id.as_deref(),
+            "status" => self.status.as_deref(),
+            "source" => self.source.as_deref(),
+            "kind" => self.kind.as_deref(),
+            "search" => self.search.as_deref(),
+            "min_value_cents" => self.min_value_cents.as_deref(),
+            "max_value_cents" => self.max_value_cents.as_deref(),
+            "has_stickers" => self.has_stickers.as_deref(),
+            _ => None,
+        }
+    }
+}
 
 pub(super) struct InventoryQuery {
     pub(super) group_by: String,
@@ -26,10 +93,12 @@ pub(super) struct InventoryQuery {
     pub(super) has_stickers: bool,
 }
 
-pub(super) fn parse_query(query: &BTreeMap<String, String>) -> Result<InventoryQuery, ApiError> {
+pub(super) fn parse_query<Q: QueryParamSource + ?Sized>(
+    query: &Q,
+) -> Result<InventoryQuery, ApiError> {
     let get = |key: &str| {
         query
-            .get(key)
+            .query_param(key)
             .map(|value| value.trim().to_string())
             .filter(|value| !value.is_empty())
     };

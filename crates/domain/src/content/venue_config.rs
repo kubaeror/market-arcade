@@ -6,6 +6,7 @@ use serde::{Deserialize, Serialize};
 
 /// `fees` section (Exchange/Wanted/OTC commissions).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct VenueFeesConfig {
     /// Exchange commission in bps of received-side item gross.
     #[serde(default = "default_exchange_commission")]
@@ -37,6 +38,7 @@ impl Default for VenueFeesConfig {
 
 /// `quiet_desk` section (design §8.4).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(deny_unknown_fields)]
 pub struct QuietDeskConfig {
     /// Cipher cut by trust level 1–5 in bps of combined FVM.
     #[serde(default = "default_cut_tiers")]
@@ -70,6 +72,7 @@ fn default_sell_discount() -> Vec<i64> {
 
 /// Quiet Desk depth limits.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct QuietDepthConfig {
     /// Max units per SKU/counterparty/game day by trust level 1–5.
     #[serde(default = "default_depth_units")]
@@ -97,6 +100,7 @@ impl Default for QuietDepthConfig {
 
 /// Quiet Desk exposure anchors.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct QuietExposureConfig {
     /// Maximum exposure value (100).
     #[serde(default = "default_exposure_max")]
@@ -159,6 +163,7 @@ impl Default for QuietExposureConfig {
 
 /// Quiet Desk leak anchors.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct QuietLeakConfig {
     /// Base leak chance per trade in bps.
     #[serde(default = "default_leak_base")]
@@ -193,6 +198,7 @@ impl Default for QuietLeakConfig {
 
 /// `lot_house` section (design §8.5).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct LotHouseConfig {
     /// Bundle seller commission in bps.
     #[serde(default = "default_bundle_commission")]

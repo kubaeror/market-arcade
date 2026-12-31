@@ -42,7 +42,7 @@ pub fn build_router(state: AppState) -> Router {
             routes::client_errors::CLIENT_ERROR_MAX_BODY_BYTES,
         ));
     let observability_state = state.clone();
-    let mut api = Router::new()
+    let api = Router::new()
         .route("/health", get(routes::health::health))
         .route("/ready", get(routes::health::ready))
         .route("/metrics", get(routes::metrics::metrics))
@@ -108,9 +108,12 @@ pub fn build_router(state: AppState) -> Router {
         .merge(routes::trade_journal::router())
         .merge(routes::auto_buy::router())
         .merge(routes::portfolio::router());
-    if state.test_helpers {
-        api = api.merge(routes::test_helpers::router());
-    }
+    #[cfg(feature = "test-helpers")]
+    let api = if state.test_helpers {
+        api.merge(routes::test_helpers::router())
+    } else {
+        api
+    };
     let api = api
         .merge(client_errors)
         .merge(operator)

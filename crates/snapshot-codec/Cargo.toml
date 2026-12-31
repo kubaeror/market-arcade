@@ -1,0 +1,16 @@
+[package]
+name = "snapshot-codec"
+description = "VAULT730 pure snapshot codec: canonical JSON, envelopes, zstd/CRC/FNV and raw delta patches."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+zstd.workspace = true
+thiserror.workspace = true
+
+[lints]
+workspace = true

@@ -1,24 +1,24 @@
 //! Trader league, leaderboard and season routes (Task 9).
 
-use std::collections::BTreeMap;
-
 use axum::Json;
 use axum::body::Body;
-use axum::extract::{Query, State};
+use axum::extract::State;
 use axum::http::{HeaderMap, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use domain::content::agent::AGENT_ARCHETYPES;
 use engine::world_events::leagues::LeaderboardItem;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::dto::vault::RevisionEnvelope;
 use crate::error::ApiError;
+use crate::extract::ApiQuery;
 use crate::routes::market::{
     broadcast_market_revision, mutation_claims, optional_viewer, verified_owner,
 };
 use crate::routes::pagination::{
-    MAX_FILTER_QUERY_BYTES, MAX_LONG_CURSOR_BYTES, parse_cursor, parse_filter_query, parse_limit,
+    MAX_FILTER_QUERY_BYTES, MAX_LONG_CURSOR_BYTES, QueryParamSource, parse_cursor,
+    parse_filter_query, parse_limit,
 };
 use crate::state::AppState;
 
@@ -154,13 +154,47 @@ fn item_after_cursor(item: &LeaderboardItem, cursor: &(i64, String, String)) -> 
     }
 }
 
+#[derive(Debug, Deserialize)]
+struct LeaderboardQuery {
+    #[serde(default, rename = "type")]
+    type_filter: Option<String>,
+    #[serde(default)]
+    division: Option<String>,
+    #[serde(default)]
+    limit: Option<String>,
+    #[serde(default)]
+    query: Option<String>,
+    #[serde(default)]
+    archetype: Option<String>,
+    #[serde(default)]
+    status: Option<String>,
+    #[serde(default)]
+    cursor: Option<String>,
+}
+
+impl QueryParamSource for LeaderboardQuery {
+    fn query_param(&self, key: &str) -> Option<&str> {
+        match key {
+            "type" => self.type_filter.as_deref(),
+            "division" => self.division.as_deref(),
+            "limit" => self.limit.as_deref(),
+            "query" => self.query.as_deref(),
+            "archetype" => self.archetype.as_deref(),
+            "status" => self.status.as_deref(),
+            "cursor" => self.cursor.as_deref(),
+            _ => None,
+        }
+    }
+}
+
 #[allow(clippy::too_many_lines)]
 async fn leaderboard(
     State(state): State<AppState>,
-    Query(query): Query<BTreeMap<String, String>>,
+    ApiQuery(query): ApiQuery<LeaderboardQuery>,
 ) -> Result<Response, ApiError> {
     let filter = query
-        .get("type")
+        .type_filter
+        .as_deref()
         .map(|value| value.trim().to_ascii_lowercase())
         .filter(|value| !value.is_empty());
     if let Some(filter) = &filter
@@ -173,7 +207,8 @@ async fn leaderboard(
     }
     let participant_type = filter.as_deref().filter(|value| *value != "all");
     let division = query
-        .get("division")
+        .division
+        .as_deref()
         .map(|value| value.trim().to_string())
         .filter(|value| !value.is_empty());
     if division.as_deref().is_some_and(|value| value.len() > 100) {
@@ -186,7 +221,8 @@ async fn leaderboard(
     let search = parse_filter_query(&query, "query", MAX_FILTER_QUERY_BYTES)?
         .map(|value| value.to_ascii_lowercase());
     let archetype = query
-        .get("archetype")
+        .archetype
+        .as_deref()
         .map(|value| value.trim().to_ascii_lowercase())
         .filter(|value| !value.is_empty());
     if let Some(archetype) = &archetype
@@ -198,7 +234,8 @@ async fn leaderboard(
         ));
     }
     let status = query
-        .get("status")
+        .status
+        .as_deref()
         .map(|value| value.trim().to_ascii_lowercase())
         .filter(|value| !value.is_empty());
     if let Some(status) = &status

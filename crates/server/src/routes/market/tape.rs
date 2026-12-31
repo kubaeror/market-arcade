@@ -1,17 +1,62 @@
 //! Public Global Tape route and shared tape filter parser.
 
-use std::collections::BTreeMap;
-
 use axum::Json;
-use axum::extract::{Query, State};
+use axum::extract::State;
 use domain::enums::Venue;
 use engine::tape::{TAPE_ROLLUP_BUCKET_MS, TapeFilter};
+use serde::Deserialize;
 
 use crate::dto::market::TapeResponse;
 use crate::error::ApiError;
+use crate::extract::ApiQuery;
 use crate::routes::market::{query_bool, query_i64, query_u64};
-use crate::routes::pagination::{MAX_CURSOR_BYTES, parse_cursor, parse_limit};
+use crate::routes::pagination::{MAX_CURSOR_BYTES, QueryParamSource, parse_cursor, parse_limit};
 use crate::state::AppState;
+
+#[derive(Debug, Deserialize)]
+pub struct TapeQuery {
+    #[serde(default)]
+    pub actor: Option<String>,
+    #[serde(default)]
+    pub before_id: Option<String>,
+    #[serde(default)]
+    pub big: Option<String>,
+    #[serde(default)]
+    pub big_only: Option<String>,
+    #[serde(default)]
+    pub cursor: Option<String>,
+    #[serde(default)]
+    pub from_ms: Option<String>,
+    #[serde(default)]
+    pub limit: Option<String>,
+    #[serde(default)]
+    pub rollup_ms: Option<String>,
+    #[serde(default)]
+    pub sku: Option<String>,
+    #[serde(default)]
+    pub to_ms: Option<String>,
+    #[serde(default)]
+    pub venue: Option<String>,
+}
+
+impl QueryParamSource for TapeQuery {
+    fn query_param(&self, key: &str) -> Option<&str> {
+        match key {
+            "actor" => self.actor.as_deref(),
+            "before_id" => self.before_id.as_deref(),
+            "big" => self.big.as_deref(),
+            "big_only" => self.big_only.as_deref(),
+            "cursor" => self.cursor.as_deref(),
+            "from_ms" => self.from_ms.as_deref(),
+            "limit" => self.limit.as_deref(),
+            "rollup_ms" => self.rollup_ms.as_deref(),
+            "sku" => self.sku.as_deref(),
+            "to_ms" => self.to_ms.as_deref(),
+            "venue" => self.venue.as_deref(),
+            _ => None,
+        }
+    }
+}
 
 fn decode_tape_cursor(raw: &str) -> Result<u64, ApiError> {
     let digits = raw
@@ -26,8 +71,8 @@ fn decode_tape_cursor(raw: &str) -> Result<u64, ApiError> {
         .map_err(|_| ApiError::bad_request("invalid_request", "invalid cursor"))
 }
 
-fn parse_rollup_bucket_ms(query: &BTreeMap<String, String>) -> Result<Option<i64>, ApiError> {
-    let Some(raw) = query.get("rollup_ms").map(|value| value.trim()) else {
+fn parse_rollup_bucket_ms(query: &TapeQuery) -> Result<Option<i64>, ApiError> {
+    let Some(raw) = query.rollup_ms.as_deref().map(str::trim) else {
         return Ok(None);
     };
     if raw.is_empty() {
@@ -54,25 +99,29 @@ fn parse_rollup_bucket_ms(query: &BTreeMap<String, String>) -> Result<Option<i64
 ///
 /// Returns structured validation errors for bad venue/time/limit/cursor values.
 pub(crate) fn parse_tape_query(
-    query: &BTreeMap<String, String>,
+    query: &TapeQuery,
     forced_sku: Option<String>,
 ) -> Result<(TapeFilter, Option<i64>), ApiError> {
     let sku = forced_sku.or_else(|| {
         query
-            .get("sku")
-            .map(|value| value.trim().to_string())
+            .sku
+            .as_deref()
+            .map(str::trim)
             .filter(|value| !value.is_empty())
+            .map(str::to_string)
     });
-    let venue = match query.get("venue").map(|value| value.trim()) {
+    let venue = match query.venue.as_deref().map(str::trim) {
         None | Some("") => None,
         Some(raw) => Some(raw.parse::<Venue>().map_err(|_| {
             ApiError::bad_request("invalid_venue", format!("unknown venue `{raw}`"))
         })?),
     };
     let actor_id = query
-        .get("actor")
-        .map(|value| value.trim().to_string())
-        .filter(|value| !value.is_empty());
+        .actor
+        .as_deref()
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .map(str::to_string);
     let big_only = query_bool(query, "big_only")? || query_bool(query, "big")?;
     let from_ms = query_i64(query, "from_ms")?;
     let to_ms = query_i64(query, "to_ms")?;
@@ -122,7 +171,7 @@ pub(crate) fn parse_tape_query(
 /// Returns structured query validation errors.
 pub async fn tape(
     State(state): State<AppState>,
-    Query(query): Query<BTreeMap<String, String>>,
+    ApiQuery(query): ApiQuery<TapeQuery>,
 ) -> Result<Json<TapeResponse>, ApiError> {
     let (filter, rollup_bucket_ms) = parse_tape_query(&query, None)?;
     let world = state.world.lock().await;

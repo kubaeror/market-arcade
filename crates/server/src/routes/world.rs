@@ -1,11 +1,10 @@
 //! Bootstrap, world status, speed and `/api/me`.
 
-use std::collections::BTreeMap;
-
 use axum::Json;
-use axum::extract::{Path, Query, State};
+use axum::extract::{Path, State};
 use axum::http::HeaderMap;
 use domain::Difficulty;
+use serde::Deserialize;
 use serde_json::json;
 
 use crate::dto::{
@@ -14,8 +13,10 @@ use crate::dto::{
     NotificationsResponse, SpeedRequest, SpeedResponse, WorldStatusResponse,
 };
 use crate::error::ApiError;
-use crate::extract::ApiJson;
-use crate::routes::pagination::{MAX_FILTER_QUERY_BYTES, paginate_query, parse_filter_query};
+use crate::extract::{ApiJson, ApiQuery};
+use crate::routes::pagination::{
+    MAX_FILTER_QUERY_BYTES, QueryParamSource, paginate_query, parse_filter_query,
+};
 use crate::session::{require_claims, verify_session};
 use crate::state::{AppState, now_ms};
 use crate::views::{
@@ -215,10 +216,49 @@ pub async fn me(
 /// # Errors
 ///
 /// Returns structured authentication/session or query validation errors.
+#[derive(Debug, Deserialize)]
+pub struct NotificationsQuery {
+    #[serde(default)]
+    query: Option<String>,
+    #[serde(default)]
+    unread: Option<String>,
+    #[serde(default)]
+    kind: Option<String>,
+    #[serde(default)]
+    limit: Option<String>,
+    #[serde(default)]
+    per_page: Option<String>,
+    #[serde(default)]
+    page: Option<String>,
+    #[serde(default)]
+    cursor: Option<String>,
+}
+
+impl QueryParamSource for NotificationsQuery {
+    fn query_param(&self, key: &str) -> Option<&str> {
+        match key {
+            "query" => self.query.as_deref(),
+            "unread" => self.unread.as_deref(),
+            "kind" => self.kind.as_deref(),
+            "limit" => self.limit.as_deref(),
+            "per_page" => self.per_page.as_deref(),
+            "page" => self.page.as_deref(),
+            "cursor" => self.cursor.as_deref(),
+            _ => None,
+        }
+    }
+}
+
+/// Lists the authenticated profile's notifications with optional filters.
+///
+/// # Errors
+///
+/// Returns an [`ApiError`] when the session is invalid or query filters are
+/// malformed.
 pub async fn notifications(
     State(state): State<AppState>,
     headers: HeaderMap,
-    Query(query): Query<BTreeMap<String, String>>,
+    ApiQuery(query): ApiQuery<NotificationsQuery>,
 ) -> Result<Json<NotificationsResponse>, ApiError> {
     let claims = require_claims(&state, &headers)?;
     let search = parse_filter_query(&query, "query", MAX_FILTER_QUERY_BYTES)?

@@ -84,7 +84,7 @@ pub async fn require_operator(
     next: Next,
 ) -> Response {
     let client = client_key(
-        state.hardening.config.trust_proxy_headers,
+        state.hardening_config.trust_proxy_headers,
         request.headers(),
         request.extensions(),
     );

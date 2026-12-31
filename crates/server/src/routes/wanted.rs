@@ -1,24 +1,23 @@
 //! Task 7 Wanted Board routes: public board/filters/For you, ad creation,
 //! matches, fulfillment and cancellation.
 
-use std::collections::BTreeMap;
-
 use axum::Json;
-use axum::extract::{Path, Query, State};
+use axum::extract::{Path, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::Response;
 use engine::wanted::{WantedAdRequest, WantedFilter, WantedFulfillRequest};
+use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::dto::vault::RevisionEnvelope;
 use crate::error::ApiError;
-use crate::extract::ApiJson;
+use crate::extract::{ApiJson, ApiQuery};
 use crate::idempotency::{idempotency_key, into_http_response, request_hash, response_value};
 use crate::routes::market::{
     broadcast_market_revision, mutation_claims, optional_viewer, query_bool, verified_owner,
     verified_read_owner,
 };
-use crate::routes::pagination::paginate_query;
+use crate::routes::pagination::{QueryParamSource, paginate_query};
 use crate::state::AppState;
 
 pub fn router() -> axum::Router<AppState> {
@@ -32,13 +31,58 @@ pub fn router() -> axum::Router<AppState> {
         .route("/wanted/{id}/cancel", post(cancel_ad))
 }
 
-fn parse_filter(
-    query: &BTreeMap<String, String>,
+#[derive(Debug, Deserialize)]
+struct WantedQuery {
+    #[serde(default)]
+    status: Option<String>,
+    #[serde(default)]
+    sku: Option<String>,
+    #[serde(default)]
+    base_id: Option<String>,
+    #[serde(default)]
+    base: Option<String>,
+    #[serde(default)]
+    poster: Option<String>,
+    #[serde(default)]
+    for_you: Option<String>,
+    #[serde(default)]
+    mine: Option<String>,
+    #[serde(default)]
+    limit: Option<String>,
+    #[serde(default)]
+    per_page: Option<String>,
+    #[serde(default)]
+    page: Option<String>,
+    #[serde(default)]
+    cursor: Option<String>,
+}
+
+impl QueryParamSource for WantedQuery {
+    fn query_param(&self, key: &str) -> Option<&str> {
+        match key {
+            "status" => self.status.as_deref(),
+            "sku" => self.sku.as_deref(),
+            "base_id" => self.base_id.as_deref(),
+            "base" => self.base.as_deref(),
+            "poster" => self.poster.as_deref(),
+            "for_you" => self.for_you.as_deref(),
+            "mine" => self.mine.as_deref(),
+            "limit" => self.limit.as_deref(),
+            "per_page" => self.per_page.as_deref(),
+            "page" => self.page.as_deref(),
+            "cursor" => self.cursor.as_deref(),
+            _ => None,
+        }
+    }
+}
+
+fn parse_filter<Q: QueryParamSource + ?Sized>(
+    query: &Q,
     mine_override: bool,
 ) -> Result<WantedFilter, ApiError> {
     let get = |key: &str| {
         query
-            .get(key)
+            .query_param(key)
             .map(|value| value.trim().to_string())
             .filter(|value| !value.is_empty())
     };
@@ -55,7 +99,7 @@ fn parse_filter(
 async fn list_ads(
     State(state): State<AppState>,
     headers: HeaderMap,
-    Query(query): Query<BTreeMap<String, String>>,
+    ApiQuery(query): ApiQuery<WantedQuery>,
 ) -> Result<Json<Value>, ApiError> {
     let filter = parse_filter(&query, false)?;
     let world = state.world.lock().await;
@@ -87,7 +131,7 @@ async fn list_ads(
 async fn my_ads(
     State(state): State<AppState>,
     headers: HeaderMap,
-    Query(query): Query<BTreeMap<String, String>>,
+    ApiQuery(query): ApiQuery<WantedQuery>,
 ) -> Result<Json<Value>, ApiError> {
     let claims = mutation_claims(&state, &headers)?;
     let filter = parse_filter(&query, true)?;

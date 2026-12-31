@@ -88,16 +88,60 @@ fn extract_routes(source: &str, out: &mut Vec<Route>) {
 
 fn collect_route_files(root: &Path) -> Vec<PathBuf> {
     let mut files = vec![root.join("crates/server/src/app.rs")];
-    let routes_dir = root.join("crates/server/src/routes");
-    let mut entries: Vec<PathBuf> = fs::read_dir(&routes_dir)
-        .expect("routes dir")
-        .filter_map(Result::ok)
-        .map(|entry| entry.path())
-        .filter(|path| path.extension().is_some_and(|ext| ext == "rs"))
+    let mut route_files = Vec::new();
+    collect_rs_files(&root.join("crates/server/src/routes"), &mut route_files);
+    route_files.sort();
+    files.extend(route_files);
+    files
+}
+
+fn collect_rs_files(dir: &Path, out: &mut Vec<PathBuf>) {
+    let mut entries: Vec<PathBuf> = fs::read_dir(dir)
+        .unwrap_or_else(|err| panic!("read dir {}: {err}", dir.display()))
+        .map(|entry| entry.expect("directory entry").path())
         .collect();
     entries.sort();
-    files.extend(entries);
-    files
+    for path in entries {
+        if path.is_dir() {
+            collect_rs_files(&path, out);
+        } else if path.extension().is_some_and(|ext| ext == "rs") {
+            out.push(path);
+        }
+    }
+}
+
+#[test]
+fn collect_route_files_recurses_into_nested_route_directories() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let root = temp.path();
+    let routes = root.join("crates/server/src/routes");
+    fs::create_dir_all(routes.join("nested/deep")).expect("create nested routes dir");
+    fs::create_dir_all(root.join("crates/server/src")).expect("create src dir");
+    fs::write(root.join("crates/server/src/app.rs"), "// app").expect("write app.rs");
+    fs::write(routes.join("top.rs"), "// top").expect("write top.rs");
+    fs::write(routes.join("nested/deep.rs"), "// deep").expect("write deep.rs");
+    fs::write(routes.join("nested/deep/inner.rs"), "// inner").expect("write inner.rs");
+    fs::write(routes.join("nested/notes.txt"), "// not rust").expect("write non-rs file");
+
+    let files = collect_route_files(root);
+    let relative: Vec<String> = files
+        .iter()
+        .map(|path| {
+            path.strip_prefix(root)
+                .expect("path under temp root")
+                .to_string_lossy()
+                .replace('\\', "/")
+        })
+        .collect();
+    assert_eq!(
+        relative,
+        vec![
+            "crates/server/src/app.rs",
+            "crates/server/src/routes/nested/deep/inner.rs",
+            "crates/server/src/routes/nested/deep.rs",
+            "crates/server/src/routes/top.rs",
+        ]
+    );
 }
 
 #[test]

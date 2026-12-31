@@ -64,10 +64,11 @@ export const OUTPUT_BOOL_KEYS = [
   "image_db",
 ];
 
-// Reverse-dependency closure per crate directory. Extra entries are safe when
-// filtered to actual workspace members; future crates (snapshot-codec, runtime)
-// are configured now so they map correctly as soon as they appear in Cargo.toml.
-// `harness` is deliberately absent until B8 adds it (unknown crate -> full).
+// Reverse-dependency closure per crate directory. Entries are filtered to
+// actual workspace members; every workspace crate (domain, engine,
+// snapshot-codec, persistence, runtime, server, importer, harness) is mapped.
+// `harness` depends on domain/engine/snapshot-codec, so changes to those crates
+// also include it in `rust_packages`.
 export const CRATE_CLOSURES = {
   domain: [
     "domain",
@@ -77,6 +78,7 @@ export const CRATE_CLOSURES = {
     "runtime",
     "server",
     "importer",
+    "harness",
   ],
   engine: [
     "engine",
@@ -85,6 +87,7 @@ export const CRATE_CLOSURES = {
     "server",
     "importer",
     "snapshot-codec",
+    "harness",
   ],
   "snapshot-codec": [
     "snapshot-codec",
@@ -93,11 +96,13 @@ export const CRATE_CLOSURES = {
     "runtime",
     "server",
     "importer",
+    "harness",
   ],
   persistence: ["persistence", "runtime", "server", "importer"],
   runtime: ["runtime", "server"],
   server: ["server"],
   importer: ["importer"],
+  harness: ["harness"],
 };
 
 export const DATA_PAYLOAD_FILES = [
@@ -429,7 +434,7 @@ export function classify(files, options = {}) {
       flags.rust_engine = true;
       flags.replay = true;
     }
-    if (anyChanged("engine", "domain", "importer")) {
+    if (anyChanged("engine", "domain", "importer", "harness")) {
       flags.rust_data = true;
     }
     if (

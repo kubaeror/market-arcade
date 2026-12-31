@@ -1,0 +1,335 @@
+//! Market item read-model, book, tape and candle response DTOs.
+
+use engine::items::stickers::StickerPreview;
+use engine::market::{Candle, IndicativeBook, MarketDepthBook, MarketQuote, OrderBookView};
+use engine::tape::{TapeEntry, TapePage, TapeRollup};
+use serde::Serialize;
+use serde_json::Value;
+
+use super::facets::MarketOrderProfileResponse;
+
+/// One SKU summary card returned by `GET /api/market/items`.
+#[derive(Debug, Clone, Serialize)]
+#[allow(clippy::struct_excessive_bools)]
+pub struct MarketItemSummary {
+    /// SKU id.
+    pub sku: String,
+    /// Base item id.
+    pub base_id: String,
+    /// Full display name.
+    pub name: String,
+    /// Base item name without variant suffix.
+    pub base_name: String,
+    /// Category id.
+    pub category: String,
+    /// Category display name.
+    pub category_name: String,
+    /// Rarity id.
+    pub rarity: String,
+    /// Rarity display name.
+    pub rarity_name: String,
+    /// Rarity color (`#rrggbb`).
+    pub rarity_color: String,
+    /// Collection id.
+    pub collection: Option<String>,
+    /// Collection display name.
+    pub collection_name: Option<String>,
+    /// Wear code for unique skins.
+    pub wear: Option<String>,
+    /// Wear display name for unique skins.
+    pub wear_name: Option<String>,
+    /// Edition for unique skins.
+    pub edition: Option<String>,
+    /// SKU kind (`unique_skin_variant` or `stackable`).
+    pub kind: String,
+    /// Whether quantity-based.
+    pub stackable: bool,
+    /// Whether the SKU is a floatless unique variant (suppresses false
+    /// `0.0000` floats/range badges/percentiles).
+    pub floatless: bool,
+    /// Image filename under `/images/`.
+    pub image: String,
+    /// Liquidity tier (`high`, `medium`, `low`).
+    pub liquidity_tier: String,
+    /// Catalog tags.
+    pub tags: Vec<String>,
+    /// Provenance bucket.
+    pub provenance_class: String,
+    /// Provenance eligibility flag.
+    pub provenance_eligible: bool,
+    /// Variant minimum float in micro-units.
+    pub min_float_micro: Option<i64>,
+    /// Variant maximum float in micro-units.
+    pub max_float_micro: Option<i64>,
+    /// Catalog seed price in cents.
+    pub seed_price_cents: i64,
+    /// Simulated Steam reference price in cents.
+    pub reference_price_cents: i64,
+    /// Fair Value Mark in cents.
+    pub fvm_cents: i64,
+    /// FVM confidence in bps.
+    pub confidence_bps: i64,
+    /// Last trade price in cents.
+    pub last_price_cents: Option<i64>,
+    /// Best bid in cents.
+    pub best_bid_cents: Option<i64>,
+    /// Aggregate public quantity resting at the best bid (units). `None` when
+    /// the bid side is empty.
+    pub best_bid_qty: Option<u64>,
+    /// Best ask in cents.
+    pub best_ask_cents: Option<i64>,
+    /// Aggregate public quantity resting at the best ask (units). `None`
+    /// when the ask side is empty.
+    pub best_ask_qty: Option<u64>,
+    /// Mid price in cents.
+    pub mid_cents: Option<i64>,
+    /// Spread in bps of mid.
+    pub spread_bps: Option<i64>,
+    /// 24h price change in bps.
+    pub change_24h_bps: Option<i64>,
+    /// 7d price change in bps.
+    pub change_7d_bps: Option<i64>,
+    /// 24h volume in units.
+    pub volume_24h_qty: u64,
+    /// 24h gross volume in cents.
+    pub volume_24h_gross_cents: i64,
+    /// Sparkline closes (oldest to newest).
+    pub sparkline: Vec<i64>,
+    /// Best ask discount versus reference in bps (positive = cheaper).
+    pub discount_vs_reference_bps: Option<i64>,
+    /// Demand meta placeholder (Task 6 fills this; currently `null`).
+    pub demand: Value,
+    /// Representative cheapest-ask instance float in micro-units, if any.
+    pub preview_float_micro: Option<i64>,
+    /// Representative cheapest-ask float percentile within variant range in
+    /// bps (`0` = variant min, `10_000` = variant max, half-up).
+    pub preview_float_percentile_bps: Option<i64>,
+    /// Best rare-float tier key for the representative float (`min_float`,
+    /// `top_0_01_pct`, `top_0_1_pct`, `top_1_pct`, `top_5_pct`,
+    /// `top_10_pct`) when applicable.
+    pub preview_float_tier: Option<String>,
+    /// Deterministic rare-float achievement badges for the representative
+    /// float (`FloatRarity::badges` naming).
+    pub preview_float_badges: Vec<String>,
+    /// Representative cheapest-ask wear code (falls back to SKU wear).
+    pub preview_wear: Option<String>,
+    /// Representative cheapest-ask edition code (falls back to SKU edition).
+    pub preview_edition: Option<String>,
+    /// Applied sticker previews on the representative cheapest-ask instance.
+    pub preview_stickers: Vec<StickerPreview>,
+    /// Sticker slots allowed on this SKU (5 for eligible weapon skins; 0 for
+    /// knives, gloves and agents).
+    pub sticker_slots: u8,
+    /// Remaining legal sticker slots for the representative instance (or SKU
+    /// maximum when no preview instance exists).
+    pub sticker_slots_free: u8,
+    /// Purchase/delivery lock applied to fills at the current world time.
+    pub delivery_lock_ms: i64,
+    /// Whether the current price carries the Vault promo-purchase guard.
+    pub promo_purchase: bool,
+    /// Whether SKU + quantity order lines are accepted (stackable or floatless
+    /// unique), mirroring the Vault `bulk_purchasable` predicate.
+    pub bulk_purchasable: bool,
+    /// Source tag of the best executable bid offer (when present).
+    pub best_bid_source: Option<String>,
+    /// Source tag of the best executable ask offer (when present).
+    pub best_ask_source: Option<String>,
+    /// Total executable bid depth units in the capped top depth.
+    pub bid_depth_units: u64,
+    /// Total executable ask depth units in the capped top depth.
+    pub ask_depth_units: u64,
+    /// Number of executable bid price levels in the capped top depth.
+    pub bid_level_count: u64,
+    /// Number of executable ask price levels in the capped top depth.
+    pub ask_level_count: u64,
+    /// Number of executable offers visible in the capped top depth.
+    pub offer_count: u64,
+}
+
+/// Response for `GET /api/market/items`.
+#[derive(Debug, Clone, Serialize)]
+pub struct MarketItemsResponse {
+    /// Page of SKU summaries.
+    pub items: Vec<MarketItemSummary>,
+    /// Total matching SKUs before pagination.
+    pub total: usize,
+    /// 1-based page number.
+    pub page: usize,
+    /// Page size.
+    pub per_page: usize,
+    /// Total pages.
+    pub total_pages: usize,
+    /// Opaque cursor for the next page, when more matching SKUs remain.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub next_cursor: Option<String>,
+    /// World revision.
+    pub revision: u64,
+    /// World game time.
+    pub world_time_ms: i64,
+}
+
+/// Lightweight variant row on the item detail page.
+#[derive(Debug, Clone, Serialize)]
+pub struct MarketVariantSummary {
+    /// Variant SKU id.
+    pub sku: String,
+    /// Display name.
+    pub name: String,
+    /// Wear code.
+    pub wear: Option<String>,
+    /// Edition.
+    pub edition: Option<String>,
+    /// Image filename.
+    pub image: String,
+    /// Catalog seed price.
+    pub seed_price_cents: i64,
+    /// Reference price.
+    pub reference_price_cents: i64,
+    /// FVM.
+    pub fvm_cents: i64,
+    /// Last trade price.
+    pub last_price_cents: Option<i64>,
+    /// Best bid.
+    pub best_bid_cents: Option<i64>,
+    /// Best ask.
+    pub best_ask_cents: Option<i64>,
+    /// Provenance eligibility.
+    pub provenance_eligible: bool,
+}
+
+/// Response for `GET /api/market/items/{sku}`.
+#[derive(Debug, Clone, Serialize)]
+pub struct MarketItemDetail {
+    /// Summary card fields.
+    #[serde(flatten)]
+    pub item: MarketItemSummary,
+    /// Base item description.
+    pub description: Option<String>,
+    /// All variants sharing the base item.
+    pub variants: Vec<MarketVariantSummary>,
+    /// Recent public prints for this SKU (newest first).
+    pub recent_trades: Vec<TapeEntry>,
+    /// Full quote/statistics block.
+    pub stats: MarketQuote,
+    /// Analyst 7-day consensus snapshot (Task 9), if available.
+    pub consensus: Option<engine::world_events::ConsensusSnapshot>,
+    /// Display-only deterministic indicative Market Maker depth (omitted when
+    /// `market_maker.enabled` is false or simulation-backed account liquidity
+    /// is enabled).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub indicative_book: Option<IndicativeBook>,
+    /// Bounded executable account-owned depth book with owner labels/sources.
+    pub executable_book: MarketDepthBook,
+    /// Public T38/T39 order profile flags/fees for ticket controls.
+    pub order_profile: MarketOrderProfileResponse,
+    /// World revision.
+    pub revision: u64,
+    /// World game time.
+    pub world_time_ms: i64,
+}
+
+/// Response for `GET /api/market/items/{sku}/book`.
+#[derive(Debug, Clone, Serialize)]
+pub struct OrderBookResponse {
+    /// Book view fields.
+    #[serde(flatten)]
+    pub book: OrderBookView,
+    /// Display-only deterministic indicative Market Maker depth (omitted when
+    /// `market_maker.enabled` is false or simulation-backed account liquidity
+    /// is enabled).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub indicative_book: Option<IndicativeBook>,
+    /// Bounded executable account-owned depth book with owner labels/sources.
+    pub executable_book: MarketDepthBook,
+    /// World revision.
+    pub revision: u64,
+    /// World game time.
+    pub world_time_ms: i64,
+}
+
+/// Response for `GET /api/market/items/{sku}/candles`.
+#[derive(Debug, Clone, Serialize)]
+pub struct CandlesResponse {
+    /// SKU id.
+    pub sku: String,
+    /// Interval key (`5m`, `1h`, `1d`).
+    pub interval: String,
+    /// Tick length in game milliseconds.
+    pub tick_ms: i64,
+    /// Candles oldest-first.
+    pub items: Vec<Candle>,
+    /// Current reference price in cents.
+    pub reference_price_cents: i64,
+    /// Current FVM in cents.
+    pub fvm_cents: i64,
+    /// Effective candle limit (1..=500).
+    pub limit: usize,
+    /// Opaque cursor for the next older candle page, when more remain.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub next_cursor: Option<String>,
+    /// Effective rollup/downsample bucket width in base-interval units:
+    /// for `5m` and `1h` this is world ticks (hour native = `3600000/tick_ms`,
+    /// e.g. `12` at 5m ticks); for `1d` this is day-index units (`1` = native).
+    pub rollup_bucket_ticks: u64,
+    /// Number of native candles aggregated into `items`.
+    pub source_count: usize,
+    /// Exact summed volume (units) over returned candles.
+    pub volume_qty: u64,
+    /// Exact summed gross volume (cents) over returned candles.
+    pub volume_gross_cents: i64,
+    /// Exact summed trade count over returned candles.
+    pub trades: u64,
+    /// World game time.
+    pub world_time_ms: i64,
+}
+
+/// Response for `GET /api/tape`.
+#[derive(Debug, Clone, Serialize)]
+pub struct TapeResponse {
+    /// Print entries newest first.
+    pub items: Vec<TapeEntry>,
+    /// Total matching prints.
+    pub total: usize,
+    /// Cursor for the next older page.
+    pub next_cursor: Option<u64>,
+    /// Effective page limit (1..=200).
+    pub limit: usize,
+    /// Requested tape rollup bucket width in milliseconds, when requested.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub rollup_bucket_ms: Option<i64>,
+    /// Exact bounded rollup buckets (oldest first) when requested.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub rollups: Vec<TapeRollup>,
+    /// World revision.
+    pub revision: u64,
+    /// World game time.
+    pub world_time_ms: i64,
+}
+
+impl From<TapePage> for TapeResponse {
+    fn from(page: TapePage) -> Self {
+        Self {
+            items: page.items,
+            total: page.total,
+            next_cursor: page.next_cursor,
+            limit: 0,
+            rollup_bucket_ms: None,
+            rollups: Vec::new(),
+            revision: 0,
+            world_time_ms: 0,
+        }
+    }
+}
+
+/// Response for `GET /api/catalog/lookup`.
+#[derive(Debug, Clone, Serialize)]
+pub struct CatalogLookupResponse {
+    /// Requested SKU summaries in request order (known SKUs only).
+    pub items: Vec<MarketItemSummary>,
+    /// Requested SKU ids that are not present in the loaded catalog.
+    pub missing: Vec<String>,
+    /// World revision.
+    pub revision: u64,
+    /// World game time.
+    pub world_time_ms: i64,
+}

@@ -11,7 +11,7 @@ use crate::error::DomainError;
 
 /// Confidence buckets for the indicative quote source.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(default)]
+#[serde(default, deny_unknown_fields)]
 pub struct MarketMakerConfidencePenalty {
     /// Extra spread (bps) when the effective reference is a live `PriceBook`
     /// median.
@@ -34,7 +34,7 @@ impl Default for MarketMakerConfidencePenalty {
 
 /// `market_maker` section consumed by the indicative and backed Market Maker.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(default)]
+#[serde(default, deny_unknown_fields)]
 pub struct MarketMakerConfig {
     /// Whether the indicative depth is exposed (display-only).
     pub enabled: bool,

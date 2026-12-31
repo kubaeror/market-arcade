@@ -360,9 +360,11 @@ rather than `latest` for rollback clarity.
   the profile/revision survive, then creates another profile and checks the
   revision advances before clearing the row. `postgres_single_writer` exercises
   the PostgreSQL advisory single-writer lock; it was previously never run in
-  CI. All remain ignored by default in `cargo test --workspace`. The job has a
-  20-minute timeout, Rust cache and no secrets beyond the throwaway service
-  credentials.
+  CI. All remain ignored by default in their normal local commands
+  (`cargo test -p persistence`, `cargo test -p server --features test-helpers`;
+  the server tests are not run by `cargo test --workspace --exclude server`).
+  The job has a 20-minute timeout, Rust cache and no secrets beyond the
+  throwaway service credentials.
 - **Rust dependency audit (`audit-rust` in `ci.yml`, when `audit_rust` is
   selected):** installs current `cargo-audit` via `taiki-e/install-action` and
   runs `cargo audit`, which reads `.cargo/audit.toml`. Two advisories are
@@ -398,14 +400,17 @@ cargo update --dry-run
 cargo update
 cargo fmt --all -- --check
 cargo clippy --workspace --all-targets -- -D warnings
-cargo test --workspace --quiet
+cargo clippy -p server --all-features --all-targets -- -D warnings
+cargo clippy -p runtime --all-features --all-targets -- -D warnings
+cargo test -p server --features test-helpers --quiet
+cargo test --workspace --exclude server --quiet
 cargo run --locked -p importer -- validate --data-dir data
 cargo run --locked -p importer -- validate-content --data-dir data
 cargo run --locked -p importer -- validate-games --data-dir data
 cargo run --locked -p importer -- validate-pricebook --data-dir data
 cargo run --locked -p importer -- gen-content --data-dir data
 git diff --exit-code -- data/content
-cargo run --locked -p importer -- harness --data-dir data
+cargo run --locked -p harness -- --data-dir data
 
 # Web
 cd web
@@ -458,8 +463,10 @@ locally:
 
 - `cargo update` regenerated `Cargo.lock` cleanly; `cargo update --dry-run`
   reports only upstream-pinned transitives and the deferred `sqlx` major.
-- `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets -- -D warnings`
-  and `cargo test --workspace --quiet` pass.
+- `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets -- -D warnings`,
+  `cargo clippy -p server --all-features --all-targets -- -D warnings`,
+  `cargo test -p server --features test-helpers --quiet` and
+  `cargo test --workspace --exclude server --quiet` pass.
 - Catalog/content validation, content determinism check and short harness pass.
 - Web `npm outdated` is clean, `npm audit` reports 0 vulnerabilities,
   `npm run typecheck`, `npm test -- --run`, `npm run lint` and `npm run build`
@@ -474,11 +481,13 @@ locally:
 
 CI/security baseline addendum (2026-12-22, same branch):
 
-- `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets -- -D warnings`
-  and `cargo test --workspace --quiet` pass. One concurrent local run first
-  hit the timing-sensitive engine catch-up budget test (20.57 s vs 20 s debug
-  budget); it passed alone in 7.35 s and a clean full `cargo test --workspace
-  --quiet` rerun passed completely (only the 3 expected ignored tests:
+- `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets -- -D warnings`,
+  `cargo clippy -p server --all-features --all-targets -- -D warnings`,
+  `cargo test -p server --features test-helpers --quiet` and
+  `cargo test --workspace --exclude server --quiet` pass. One concurrent local
+  run first hit the timing-sensitive engine catch-up budget test (20.57 s vs
+  20 s debug budget); it passed alone in 7.35 s and a clean full rerun of
+  both test commands passed completely (only the 3 expected ignored tests:
   PostgreSQL x2, release perf).
 - Local `postgres:18-alpine` container: both ignored tests passed
   (`postgres_roundtrip_conflict_and_clear` and

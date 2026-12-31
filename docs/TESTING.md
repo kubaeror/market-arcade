@@ -73,12 +73,14 @@ Authoritative rules live in `scripts/ci/changed-suites.mjs`:
 
 - `crates/domain/**`, `crates/engine/**`, `crates/snapshot-codec/**`,
   `crates/persistence/**`, `crates/runtime/**`, `crates/server/**`,
-  `crates/importer/**` select their reverse-dependency closure in
-  `rust_packages`; any crate change sets `rust_lint` + `image_api`. Engine /
-  domain / snapshot-codec also set `rust_engine` + `replay`; engine / domain /
-  importer set `rust_data`; persistence / runtime / server / engine / domain /
-  snapshot-codec set `postgres` + `e2e`; importer alone does not trigger
-  Postgres/E2E/replay. `crates/<unknown>/**` fails safe to full.
+  `crates/importer/**`, `crates/harness/**` select their reverse-dependency
+  closure in `rust_packages`; any crate change sets `rust_lint` + `image_api`.
+  Engine / domain / snapshot-codec also set `rust_engine` + `replay`; engine /
+  domain / importer / harness set `rust_data` (harness depends on
+  domain/engine/snapshot-codec, so those closures include it); persistence /
+  runtime / server / engine / domain / snapshot-codec set `postgres` + `e2e`;
+  importer and harness alone do not trigger Postgres/E2E/replay.
+  `crates/<unknown>/**` fails safe to full.
 - `data/catalog.json`, `data/games.json`, `data/pricebook.json`,
   `data/content/**` → all of domain/engine/importer/server packages,
   `rust_engine`, `rust_data`, `e2e`, `image_api`; `data/images/**` →
@@ -170,6 +172,28 @@ secrets, action SHAs pinned to versions documented in `DEPENDENCIES.md`, and
 explicit job timeouts. Light jobs use sparse checkouts and
 `persist-credentials: false`.
 
+### Server test helpers feature gate
+
+`crates/server` has a non-default `test-helpers` Cargo feature that compiles
+the `/api/test/*` route handlers and forwards to `runtime/test-helpers`; runtime
+`TEST_HELPERS=1` is still required.
+The default build excludes them entirely (requests fall through to the
+unknown-route `404`), and feature-on with `TEST_HELPERS=0` returns the same
+`404`. Run the server suite, or any test that uses `/api/test/*`
+(`api_atomicity`, `api_auto_buy`, `api_immersion`, `api_journey_core`,
+`api_journey_inventory_items`, `api_journey_progression_world`,
+`api_journey_special`, `api_journey_venues`, `api_noop_paths`, `api_trade`,
+`api_test_helpers`, and `tests/common/mod.rs`), with the feature enabled:
+
+```sh
+cargo test -p server --features test-helpers
+cargo test --workspace --exclude server
+cargo check -p server                     # default build, feature off
+cargo test -p server --test arch_guards   # default build
+```
+
+`web/e2e/start-api.sh` builds the server with `--features test-helpers`.
+
 ## Nightly workflow (`nightly.yml`)
 
 Scheduled daily at `03:17 UTC` and runnable via **Actions → Nightly → Run
@@ -198,7 +222,7 @@ Jobs:
   3. `cargo test --locked --release -p engine --test full_sim_soak -- --ignored --nocapture --test-threads=1`
      (7-day week soak, 1k default/2k stress scale, x1000 replay/catch-up
      equivalence; step timeout 15m)
-  4. `cargo test --locked --release -p importer --test full_harness -- --ignored --nocapture --test-threads=1`
+  4. `cargo test --locked --release -p harness --test full_harness -- --ignored --nocapture --test-threads=1`
      (release boom lifecycle bounds with normal event mix, full-catalog
      all-tradable invariant sweep, 1k/2k compressed+uncompressed snapshot
      budgets and full-catalog machine-readable JSON matrix; step timeout 15m)
@@ -206,7 +230,7 @@ Jobs:
   duplicate separate `harness --json` step. Logs upload as artifact
   `nightly-harness-logs` (14-day retention).
 - **`harness-long`** (45-minute job timeout): `cargo run --locked --release
-  -p importer -- harness --long --data-dir data` (2 simulated weeks per
+  -p harness -- --long --data-dir data` (2 simulated weeks per
   difficulty), step timeout 35 minutes, log artifact
   `nightly-harness-long-logs` (14-day retention).
 - **`soak-extended`** (35-minute job timeout): ignored release 14-day
@@ -284,15 +308,15 @@ tests below; the heavy 14/30-day soak tiers are nightly/CI-only.
 
 ### T58 full invariant/soak harness
 
-The explicit invariant registry (`crates/engine/src/invariants.rs`) is shared
-by engine tests and the importer harness. Stable ids cover: cash/balance
+The explicit invariant registry (`crates/engine/src/invariants/mod.rs`) is shared
+by engine tests and the harness crate. Stable ids cover: cash/balance
 non-negativity, inventory non-negativity, supply-ledger partition/storage,
 exact money conservation (fees/external inflow), escrow/locks/collateral,
 market book integrity (including executable account-owned bid/ask coverage
 for every tradable scope SKU), Vault pricing/offers, promo-aware buy caps,
 quote-capacity reservations, cross-venue no-riskless-cross, tape/fill
 attribution, credit/deadline state, account isolation/inactive eligibility,
-and tape/ledger attribution. The importer harness additionally runs deep
+and tape/ledger attribution. The harness crate additionally runs deep
 checks: exact cash conservation, supply-ledger uniqueness/no phantom stock,
 snapshot codec reload/re-encode determinism, deadline pipeline counters,
 archive caps, documented wealth bounds (`gini_bps <= 9500`,
@@ -319,14 +343,14 @@ by `full_sim_invariants` and the agent/stress/boom runs).
 make full-sim-invariants
 # or: cargo test --locked --release -p engine --test full_sim_invariants -- --nocapture
 
-# Importer short harness with machine-readable summary (release CI)
-cargo run --locked --release -p importer -- harness --json --data-dir data
+# Harness crate short run with machine-readable summary (release CI)
+cargo run --locked --release -p harness -- --json --data-dir data
 
 # Nightly ignored release soak + 1k/2k scale + x1000/catch-up equivalence
 make full-sim-soak
 # or individually:
 cargo test --locked --release -p engine --test full_sim_soak -- --ignored --nocapture --test-threads=1
-cargo test --locked --release -p importer --test full_harness -- --ignored --nocapture --test-threads=1
+cargo test --locked --release -p harness --test full_harness -- --ignored --nocapture --test-threads=1
 ```
 
 Sticker Boom lifecycle bounds are calibrated under the full event mix: the
@@ -339,8 +363,9 @@ reports coverage/check samples/timing. `sim_flow` throughput benchmarks are
 shared-runner baseline at BASE `a4705dbb` and HEAD (x1000 day 8.1 s vs 15 s
 budget, 7-day catch-up 51 s vs 90 s, 30-day catch-up 233 s vs 420 s), keeping
 ~1.8x headroom while preserving tick/invariant assertions.
-`cargo test --workspace` contains no unmarked multi-day soak/1k/2k or
-wall-clock benchmark assertions: all heavy soak/scale/snapshot-budget/
+`cargo test -p server --features test-helpers` and
+`cargo test --workspace --exclude server` contain no unmarked multi-day
+soak/1k/2k or wall-clock benchmark assertions: all heavy soak/scale/snapshot-budget/
 full-catalog boom/all-tradable/JSON harness probes and throughput benchmarks
 are `#[ignore]` and run only in the bounded 60-minute `rust-harness` /
 `rust-slow` release jobs above (and the 45-minute `harness-long` job).
@@ -419,14 +444,17 @@ npm --prefix web run e2e -- e2e/09-games.spec.ts
 Gate wiring:
 
 - `make validate-data` runs `validate`, `validate-content`, `validate-games`
-  and `validate-pricebook`; `make test` also runs `cargo test --workspace`,
-  `validate-pricebook`, and `gen-games-check` (regenerates and asserts
+  and `validate-pricebook`; `make test` also runs `cargo test -p server
+  --features test-helpers`, `cargo test --workspace --exclude server`,
+  `validate-pricebook` and `gen-games-check` (regenerates and asserts
   byte-identical `data/games.json` + `docs/GAMES.md`); `make check` adds
   `lint`, `gen-content-check` and both compose config validations (`test`
   already runs `gen-games-check`; it is not duplicated as a `check`
   prerequisite).
-- `.github/workflows/ci.yml` is path-aware: `rust-lint` runs fmt/clippy,
-  `rust-tests` runs the selected workspace packages, `rust-engine` runs
+- `.github/workflows/ci.yml` is path-aware: `rust-lint` runs fmt/clippy
+  (workspace, server all-features, runtime all-features when present),
+  `rust-tests` runs the selected workspace packages (server with
+  `--features test-helpers` when declared), `rust-engine` runs
   fuzz/full-sim invariants, `rust-data` runs `validate`, `validate-content`,
   `validate-games`, `validate-pricebook`, content and games generation
   determinism diffs and the short balance harness. The `web` job runs
@@ -690,15 +718,18 @@ Measured next step (after the nightly workflow has run green for a few days):
 
 ## Long-gate execution guidance
 
-Full Rust workspace tests/clippy, web coverage/build/bundle checks and the
+Full Rust workspace tests (server with `test-helpers`, rest of workspace) and
+clippy, web coverage/build/bundle checks and the
 Playwright E2E suite can exceed a 10-minute foreground shell/tool wait. Run
 each long gate in background mode (or with an explicit timeout longer than 10
 minutes where the tool supports it), redirect full output to a log file, wait
 for process exit, and inspect the exit code and log before marking the gate
 passed. Never treat a timeout, interruption or truncated foreground wait as
 success. Split long gates into separate jobs when useful (for example
-`cargo test --workspace --no-fail-fast`, clippy, web coverage/build/bundle and
-E2E separately), use the focused fast subsets above while iterating, and if a
+`cargo test -p server --features test-helpers --no-fail-fast`,
+`cargo test --workspace --exclude server --no-fail-fast`, clippy, web
+coverage/build/bundle and E2E separately), use the focused fast subsets above
+while iterating, and if a
 gate truly cannot run in the environment record exactly what could not run and
 why.
 
@@ -747,10 +778,10 @@ node scripts/tests/test-sim-analytics.mjs
 node scripts/sim_analytics.mjs --input scripts/fixtures/sim_analytics/short_seed730.json --input scripts/fixtures/sim_analytics/long_seed730.json --strict
 cargo test --locked --release -p engine --test sim_flow -- --ignored --nocapture
 cargo test --locked --release -p engine --test full_sim_soak -- --ignored --nocapture --test-threads=1
-cargo test --locked --release -p importer --test full_harness -- --ignored --nocapture --test-threads=1
+cargo test --locked --release -p harness --test full_harness -- --ignored --nocapture --test-threads=1
 cargo test --locked --release -p server --test perf -- --ignored --nocapture
-cargo run --locked --release -p importer -- harness --long --data-dir data
-cargo run --locked --release -p importer -- harness --json --data-dir data
+cargo run --locked --release -p harness -- --long --data-dir data
+cargo run --locked --release -p harness -- --json --data-dir data
 TEST_DATABASE_URL=postgres://vault:vault@127.0.0.1:5432/vault \
   cargo test --locked --release -p persistence --test postgres_store -- --ignored --nocapture
 TEST_DATABASE_URL=postgres://vault:vault@127.0.0.1:5432/vault \

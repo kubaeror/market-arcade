@@ -5,19 +5,18 @@ mod entries;
 mod query;
 mod sort;
 
-use std::collections::BTreeMap;
-
 use axum::Json;
-use axum::extract::{Query, State};
+use axum::extract::State;
 use axum::http::HeaderMap;
 
 use crate::dto::inventory::InventoryResponse;
 use crate::error::ApiError;
+use crate::extract::ApiQuery;
 use crate::routes::market::{mutation_claims, verified_read_owner};
 use crate::state::AppState;
 
 use entries::build_response;
-use query::parse_query;
+use query::{InventoryListQuery, parse_query};
 
 /// `GET /api/inventory` — requires active session cookie.
 ///
@@ -27,7 +26,7 @@ use query::parse_query;
 pub async fn inventory(
     State(state): State<AppState>,
     headers: HeaderMap,
-    Query(query): Query<BTreeMap<String, String>>,
+    ApiQuery(query): ApiQuery<InventoryListQuery>,
 ) -> Result<Json<InventoryResponse>, ApiError> {
     let claims = mutation_claims(&state, &headers)?;
     let parsed = parse_query(&query)?;
@@ -45,7 +44,7 @@ pub async fn inventory(
 pub async fn inventory_groups(
     State(state): State<AppState>,
     headers: HeaderMap,
-    Query(query): Query<BTreeMap<String, String>>,
+    ApiQuery(query): ApiQuery<InventoryListQuery>,
 ) -> Result<Json<InventoryResponse>, ApiError> {
     let claims = mutation_claims(&state, &headers)?;
     let parsed = parse_query(&query)?;

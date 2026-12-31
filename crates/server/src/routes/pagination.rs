@@ -12,6 +12,8 @@
 
 use std::collections::BTreeMap;
 
+use serde::Deserialize;
+
 use crate::error::ApiError;
 
 /// Default page size for list reads that do not define their own default.
@@ -25,6 +27,47 @@ pub const MAX_FILTER_QUERY_BYTES: usize = 100;
 pub const MAX_CURSOR_BYTES: usize = 160;
 /// Maximum byte length for rich composite value cursors (leaderboard tuple).
 pub const MAX_LONG_CURSOR_BYTES: usize = 200;
+
+/// Read-only query parameter source shared by raw map queries and typed
+/// query structs. Implementations map each accepted query key to its raw
+/// value, returning `None` only when the key was absent (`Some("")` preserves
+/// the difference between a blank value and an absent parameter).
+pub trait QueryParamSource {
+    /// Raw value for `key` when the parameter was supplied.
+    fn query_param(&self, key: &str) -> Option<&str>;
+}
+
+impl QueryParamSource for BTreeMap<String, String> {
+    fn query_param(&self, key: &str) -> Option<&str> {
+        self.get(key).map(String::as_str)
+    }
+}
+
+/// Shared raw pagination query parameters (`limit`/`per_page`, `cursor`,
+/// `page`) for handlers that only paginate a collection.
+#[derive(Debug, Deserialize)]
+pub struct PaginationQuery {
+    #[serde(default)]
+    pub limit: Option<String>,
+    #[serde(default)]
+    pub per_page: Option<String>,
+    #[serde(default)]
+    pub page: Option<String>,
+    #[serde(default)]
+    pub cursor: Option<String>,
+}
+
+impl QueryParamSource for PaginationQuery {
+    fn query_param(&self, key: &str) -> Option<&str> {
+        match key {
+            "limit" => self.limit.as_deref(),
+            "per_page" => self.per_page.as_deref(),
+            "page" => self.page.as_deref(),
+            "cursor" => self.cursor.as_deref(),
+            _ => None,
+        }
+    }
+}
 
 /// Parsed offset/cursor page request shared by list handlers.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -49,15 +92,15 @@ fn invalid_cursor() -> ApiError {
 /// # Errors
 ///
 /// Returns `400 invalid_request` for non-integer, zero or negative values.
-pub fn parse_limit(
-    query: &BTreeMap<String, String>,
+pub fn parse_limit<Q: QueryParamSource + ?Sized>(
+    query: &Q,
     key: &str,
     default: usize,
     max: usize,
 ) -> Result<usize, ApiError> {
     let max = max.max(1);
     let default = default.clamp(1, max);
-    let Some(raw) = query.get(key).map(|value| value.trim()) else {
+    let Some(raw) = query.query_param(key).map(str::trim) else {
         return Ok(default);
     };
     if raw.is_empty() {
@@ -80,15 +123,15 @@ pub fn parse_limit(
 /// # Errors
 ///
 /// Returns `400 invalid_request` for non-integer or zero values.
-pub fn parse_limit_aliases(
-    query: &BTreeMap<String, String>,
+pub fn parse_limit_aliases<Q: QueryParamSource + ?Sized>(
+    query: &Q,
     keys: &[&str],
     default: usize,
     max: usize,
 ) -> Result<usize, ApiError> {
     for key in keys {
         if query
-            .get(*key)
+            .query_param(key)
             .is_some_and(|value| !value.trim().is_empty())
         {
             return parse_limit(query, key, default, max);
@@ -104,12 +147,12 @@ pub fn parse_limit_aliases(
 /// # Errors
 ///
 /// Returns `400 invalid_request` for oversized or malformed cursors.
-pub fn parse_cursor(
-    query: &BTreeMap<String, String>,
+pub fn parse_cursor<Q: QueryParamSource + ?Sized>(
+    query: &Q,
     key: &str,
     max_bytes: usize,
 ) -> Result<Option<String>, ApiError> {
-    let Some(raw) = query.get(key).map(|value| value.trim()) else {
+    let Some(raw) = query.query_param(key).map(str::trim) else {
         return Ok(None);
     };
     if raw.is_empty() {
@@ -133,12 +176,12 @@ pub fn parse_cursor(
 /// # Errors
 ///
 /// Returns `400 invalid_request` when the filter exceeds `max_bytes`.
-pub fn parse_filter_query(
-    query: &BTreeMap<String, String>,
+pub fn parse_filter_query<Q: QueryParamSource + ?Sized>(
+    query: &Q,
     key: &str,
     max_bytes: usize,
 ) -> Result<Option<String>, ApiError> {
-    let Some(raw) = query.get(key).map(|value| value.trim()) else {
+    let Some(raw) = query.query_param(key).map(str::trim) else {
         return Ok(None);
     };
     if raw.is_empty() {
@@ -182,8 +225,8 @@ pub fn decode_offset_cursor(raw: &str) -> Result<usize, ApiError> {
 /// # Errors
 ///
 /// Returns `400 invalid_request` for malformed limits, cursors or page values.
-pub fn parse_page_request(
-    query: &BTreeMap<String, String>,
+pub fn parse_page_request<Q: QueryParamSource + ?Sized>(
+    query: &Q,
     default_limit: usize,
     max_limit: usize,
 ) -> Result<PageRequest, ApiError> {
@@ -193,7 +236,7 @@ pub fn parse_page_request(
         let offset = decode_offset_cursor(raw)?;
         (offset, offset / limit + 1)
     } else {
-        let page = match query.get("page").map(|value| value.trim()) {
+        let page = match query.query_param("page").map(str::trim) {
             None | Some("") => 1_usize,
             Some(raw) => usize::try_from(
                 raw.parse::<u64>()
@@ -248,9 +291,9 @@ pub struct PageResult<T> {
 /// # Errors
 ///
 /// Returns `400 invalid_request` for malformed limit/cursor/page parameters.
-pub fn paginate_query<T>(
+pub fn paginate_query<T, Q: QueryParamSource + ?Sized>(
     items: Vec<T>,
-    query: &BTreeMap<String, String>,
+    query: &Q,
     default_limit: usize,
     max_limit: usize,
 ) -> Result<PageResult<T>, ApiError> {

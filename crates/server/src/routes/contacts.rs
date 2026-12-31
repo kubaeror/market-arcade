@@ -4,21 +4,24 @@ use std::collections::BTreeMap;
 
 use axum::Json;
 use axum::Router;
-use axum::extract::{Path, Query, State};
+use axum::extract::{Path, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::routing::{get, post};
 use domain::content::contacts::ContactVoice;
 use domain::enums::ContactId;
 use engine::contacts::ContactDefinition;
 use engine::progression::perks::EffectivePerk;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::json;
 
 use crate::error::ApiError;
+use crate::extract::ApiQuery;
 use crate::routes::market::{
     broadcast_market_revision, mutation_claims, optional_viewer, verified_owner,
 };
-use crate::routes::pagination::{MAX_FILTER_QUERY_BYTES, paginate_query, parse_filter_query};
+use crate::routes::pagination::{
+    MAX_FILTER_QUERY_BYTES, QueryParamSource, paginate_query, parse_filter_query,
+};
 use crate::state::AppState;
 
 /// Contacts sub-router (paths relative to `/api`).
@@ -204,10 +207,43 @@ fn build_contact_view(
     }
 }
 
+#[derive(Debug, Deserialize)]
+struct ContactsQuery {
+    #[serde(default)]
+    unlocked: Option<String>,
+    #[serde(default)]
+    path: Option<String>,
+    #[serde(default)]
+    service: Option<String>,
+    #[serde(default)]
+    limit: Option<String>,
+    #[serde(default)]
+    per_page: Option<String>,
+    #[serde(default)]
+    page: Option<String>,
+    #[serde(default)]
+    cursor: Option<String>,
+}
+
+impl QueryParamSource for ContactsQuery {
+    fn query_param(&self, key: &str) -> Option<&str> {
+        match key {
+            "unlocked" => self.unlocked.as_deref(),
+            "path" => self.path.as_deref(),
+            "service" => self.service.as_deref(),
+            "limit" => self.limit.as_deref(),
+            "per_page" => self.per_page.as_deref(),
+            "page" => self.page.as_deref(),
+            "cursor" => self.cursor.as_deref(),
+            _ => None,
+        }
+    }
+}
+
 async fn list_contacts(
     State(state): State<AppState>,
     headers: HeaderMap,
-    Query(query): Query<BTreeMap<String, String>>,
+    ApiQuery(query): ApiQuery<ContactsQuery>,
 ) -> Result<Json<serde_json::Value>, ApiError> {
     let world = state.world.lock().await;
     let viewer = optional_viewer(&state, &headers, &world);

@@ -11,14 +11,15 @@ use crate::dto::{
     WriterLockStatus,
 };
 use crate::state::AppState;
+use runtime::{DatabaseHealth, StoreMode, WriterLockStatus as RuntimeWriterLockStatus};
 
 /// Process liveness plus database reachability. Always returns HTTP 200 while
 /// the process serves requests; use `/api/ready` for load-balancer/container
 /// readiness decisions.
 pub async fn health(State(state): State<AppState>) -> Json<HealthResponse> {
-    let database = match &state.db {
-        Some(pool) if persistence::db::is_healthy(pool).await => DatabaseStatus::Ok,
-        _ => DatabaseStatus::Unavailable,
+    let database = match state.database_health().await {
+        DatabaseHealth::Ok => DatabaseStatus::Ok,
+        DatabaseHealth::Unavailable | DatabaseHealth::NotConfigured => DatabaseStatus::Unavailable,
     };
     Json(HealthResponse {
         status: "ok",
@@ -37,37 +38,26 @@ pub async fn health(State(state): State<AppState>) -> Json<HealthResponse> {
 /// session; HTTP 503 with a structured body otherwise. Probes run concurrently
 /// under bounded timeouts.
 pub async fn ready(State(state): State<AppState>) -> (StatusCode, Json<ReadyResponse>) {
-    let store = if state.db.is_some() {
-        "postgres"
-    } else {
-        "memory"
+    let store = match state.store_mode() {
+        StoreMode::Postgres => "postgres",
+        StoreMode::Memory => "memory",
     };
     // Run both bounded probes concurrently so worst-case readiness latency is
     // ~one probe budget (2 s), leaving margin under the 5 s Compose healthcheck
     // timeout even when both the pool and the writer-lock connection hang.
     let (database, writer_lock) = tokio::join!(
         async {
-            match &state.db {
-                Some(pool) if persistence::db::is_healthy(pool).await => ReadyDatabaseStatus::Ok,
-                Some(_) => ReadyDatabaseStatus::Unavailable,
-                None => ReadyDatabaseStatus::NotConfigured,
+            match state.database_health().await {
+                DatabaseHealth::Ok => ReadyDatabaseStatus::Ok,
+                DatabaseHealth::Unavailable => ReadyDatabaseStatus::Unavailable,
+                DatabaseHealth::NotConfigured => ReadyDatabaseStatus::NotConfigured,
             }
         },
         async {
-            match &state.writer_guard {
-                Some(guard) => {
-                    let probe = tokio::time::timeout(
-                        persistence::WRITER_HEALTH_TIMEOUT,
-                        guard.check_health(),
-                    )
-                    .await;
-                    if matches!(probe, Ok(Ok(()))) {
-                        WriterLockStatus::Ok
-                    } else {
-                        WriterLockStatus::Lost
-                    }
-                }
-                None => WriterLockStatus::NotApplicable,
+            match state.writer_lock_status().await {
+                RuntimeWriterLockStatus::Ok => WriterLockStatus::Ok,
+                RuntimeWriterLockStatus::Lost => WriterLockStatus::Lost,
+                RuntimeWriterLockStatus::NotApplicable => WriterLockStatus::NotApplicable,
             }
         }
     );

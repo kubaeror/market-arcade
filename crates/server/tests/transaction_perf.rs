@@ -1110,7 +1110,8 @@ async fn bench_transaction_commit_1k_2k() {
 
         let snapshot_start = Instant::now();
         let live = state.world.lock().await.clone();
-        let snapshot = StoredWorld::from_world(&live, now_ms()).expect("full snapshot");
+        let snapshot =
+            runtime::snapshot::stored_world_from_world(&live, now_ms()).expect("full snapshot");
         let snapshot_ms = snapshot_start.elapsed();
         let mut latencies = Vec::new();
         for index in 0..20 {

@@ -1,10 +1,8 @@
 //! Task 7 Lot House routes: unified lots, bundle lots, consignment auctions,
 //! liquidation reads/bids/buy-now, watchers, My lots/bids and operator cancel.
 
-use std::collections::BTreeMap;
-
 use axum::Json;
-use axum::extract::{Path, Query, State};
+use axum::extract::{Path, State};
 use axum::http::HeaderMap;
 use engine::lots::{CreateAuctionRequest, CreateBundleRequest, LotFilter, LotView};
 use serde::Deserialize;
@@ -12,12 +10,14 @@ use serde_json::{Value, json};
 
 use crate::dto::vault::RevisionEnvelope;
 use crate::error::ApiError;
-use crate::extract::ApiJson;
+use crate::extract::{ApiJson, ApiQuery};
 use crate::routes::market::{
     broadcast_market_revision, mutation_claims, optional_viewer, query_bool, verified_owner,
     verified_read_owner,
 };
-use crate::routes::pagination::{MAX_FILTER_QUERY_BYTES, paginate_query, parse_filter_query};
+use crate::routes::pagination::{
+    MAX_FILTER_QUERY_BYTES, QueryParamSource, paginate_query, parse_filter_query,
+};
 use crate::state::AppState;
 
 #[derive(Debug, Deserialize)]
@@ -57,14 +57,53 @@ pub fn router() -> axum::Router<AppState> {
         .route("/lots/{id}/watch", post(watch_lot))
 }
 
+#[derive(Debug, Deserialize)]
+struct LotsQuery {
+    #[serde(default)]
+    kind: Option<String>,
+    #[serde(default)]
+    status: Option<String>,
+    #[serde(default)]
+    owner: Option<String>,
+    #[serde(default)]
+    watching: Option<String>,
+    #[serde(default)]
+    search: Option<String>,
+    #[serde(default)]
+    limit: Option<String>,
+    #[serde(default)]
+    per_page: Option<String>,
+    #[serde(default)]
+    page: Option<String>,
+    #[serde(default)]
+    cursor: Option<String>,
+}
+
+impl QueryParamSource for LotsQuery {
+    fn query_param(&self, key: &str) -> Option<&str> {
+        match key {
+            "kind" => self.kind.as_deref(),
+            "status" => self.status.as_deref(),
+            "owner" => self.owner.as_deref(),
+            "watching" => self.watching.as_deref(),
+            "search" => self.search.as_deref(),
+            "limit" => self.limit.as_deref(),
+            "per_page" => self.per_page.as_deref(),
+            "page" => self.page.as_deref(),
+            "cursor" => self.cursor.as_deref(),
+            _ => None,
+        }
+    }
+}
+
 async fn list_lots(
     State(state): State<AppState>,
     headers: HeaderMap,
-    Query(query): Query<BTreeMap<String, String>>,
+    ApiQuery(query): ApiQuery<LotsQuery>,
 ) -> Result<Json<Value>, ApiError> {
     let get = |key: &str| {
         query
-            .get(key)
+            .query_param(key)
             .map(|value| value.trim().to_string())
             .filter(|value| !value.is_empty())
     };

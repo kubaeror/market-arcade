@@ -1,10 +1,8 @@
 //! `GET /api/exchange/trade/items` — CS.MONEY-style rich trade inventory
 //! query with server-side filters, sorting, facets and pagination.
 
-use std::collections::BTreeMap;
-
 use axum::Json;
-use axum::extract::{Query, State};
+use axum::extract::State;
 use axum::http::HeaderMap;
 use domain::catalog::Sku;
 use engine::exchange::{
@@ -16,17 +14,114 @@ use serde_json::{Value, json};
 
 use crate::dto::vault::RevisionEnvelope;
 use crate::error::ApiError;
-use crate::extract::ApiJson;
+use crate::extract::{ApiJson, ApiQuery};
 use crate::routes::market::{
     broadcast_market_revision, mutation_claims, optional_viewer, query_bool, query_i64, query_u64,
     verified_owner, verified_read_owner,
 };
 use crate::routes::pagination::{
-    MAX_FILTER_QUERY_BYTES, encode_offset_cursor, parse_filter_query, parse_page_request,
+    MAX_FILTER_QUERY_BYTES, QueryParamSource, encode_offset_cursor, parse_filter_query,
+    parse_page_request,
 };
 use crate::state::AppState;
 
-fn parse_trade_int(query: &BTreeMap<String, String>, key: &str) -> Result<Option<i64>, ApiError> {
+#[derive(Debug, Deserialize)]
+pub struct TradeItemsQuery {
+    #[serde(default)]
+    pub below_steam: Option<String>,
+    #[serde(default)]
+    pub categories: Option<String>,
+    #[serde(default)]
+    pub category: Option<String>,
+    #[serde(default)]
+    pub collection: Option<String>,
+    #[serde(default)]
+    pub cursor: Option<String>,
+    #[serde(default)]
+    pub edition: Option<String>,
+    #[serde(default)]
+    pub ending_within_ms: Option<String>,
+    #[serde(default)]
+    pub favorites: Option<String>,
+    #[serde(default)]
+    pub favorites_only: Option<String>,
+    #[serde(default)]
+    pub float_max_micro: Option<String>,
+    #[serde(default)]
+    pub float_min_micro: Option<String>,
+    #[serde(default)]
+    pub has_stickers: Option<String>,
+    #[serde(default)]
+    pub limit: Option<String>,
+    #[serde(default)]
+    pub lock: Option<String>,
+    #[serde(default)]
+    pub max_price_cents: Option<String>,
+    #[serde(default)]
+    pub min_discount_bps: Option<String>,
+    #[serde(default)]
+    pub min_price_cents: Option<String>,
+    #[serde(default)]
+    pub min_stickers: Option<String>,
+    #[serde(default)]
+    pub only_below_steam: Option<String>,
+    #[serde(default)]
+    pub page: Option<String>,
+    #[serde(default)]
+    pub partner: Option<String>,
+    #[serde(default)]
+    pub pattern_tier: Option<String>,
+    #[serde(default)]
+    pub per_page: Option<String>,
+    #[serde(default)]
+    pub rarity: Option<String>,
+    #[serde(default)]
+    pub search: Option<String>,
+    #[serde(default)]
+    pub sort: Option<String>,
+    #[serde(default)]
+    pub wear: Option<String>,
+}
+
+impl QueryParamSource for TradeItemsQuery {
+    fn query_param(&self, key: &str) -> Option<&str> {
+        match key {
+            "below_steam" => self.below_steam.as_deref(),
+            "categories" => self.categories.as_deref(),
+            "category" => self.category.as_deref(),
+            "collection" => self.collection.as_deref(),
+            "cursor" => self.cursor.as_deref(),
+            "edition" => self.edition.as_deref(),
+            "ending_within_ms" => self.ending_within_ms.as_deref(),
+            "favorites" => self.favorites.as_deref(),
+            "favorites_only" => self.favorites_only.as_deref(),
+            "float_max_micro" => self.float_max_micro.as_deref(),
+            "float_min_micro" => self.float_min_micro.as_deref(),
+            "has_stickers" => self.has_stickers.as_deref(),
+            "limit" => self.limit.as_deref(),
+            "lock" => self.lock.as_deref(),
+            "max_price_cents" => self.max_price_cents.as_deref(),
+            "min_discount_bps" => self.min_discount_bps.as_deref(),
+            "min_price_cents" => self.min_price_cents.as_deref(),
+            "min_stickers" => self.min_stickers.as_deref(),
+            "only_below_steam" => self.only_below_steam.as_deref(),
+            "page" => self.page.as_deref(),
+            "partner" => self.partner.as_deref(),
+            "pattern_tier" => self.pattern_tier.as_deref(),
+            "per_page" => self.per_page.as_deref(),
+            "rarity" => self.rarity.as_deref(),
+            "search" => self.search.as_deref(),
+            "sort" => self.sort.as_deref(),
+            "wear" => self.wear.as_deref(),
+            _ => None,
+        }
+    }
+}
+
+fn parse_trade_int<Q: QueryParamSource + ?Sized>(
+    query: &Q,
+    key: &str,
+) -> Result<Option<i64>, ApiError> {
     let Some(value) = query_i64(query, key)? else {
         return Ok(None);
     };
@@ -40,9 +135,8 @@ fn parse_trade_int(query: &BTreeMap<String, String>, key: &str) -> Result<Option
 }
 
 fn parse_selection(
-    query: &BTreeMap<String, String>,
+    raw: Option<&str>,
     single_key: &str,
-    list_key: &str,
     allowed: &[&str],
 ) -> Result<Vec<String>, ApiError> {
     let mut out: Vec<String> = Vec::new();
@@ -66,24 +160,18 @@ fn parse_selection(
         }
         Ok(())
     };
-    let mut keys = vec![single_key];
-    if list_key != single_key {
-        keys.push(list_key);
-    }
-    for key in keys {
-        if let Some(raw) = query.get(key).map(|value| value.trim())
-            && !raw.is_empty()
-        {
-            for token in raw.split(',') {
-                push(token)?;
-            }
+    if let Some(raw) = raw.map(str::trim)
+        && !raw.is_empty()
+    {
+        for token in raw.split(',') {
+            push(token)?;
         }
     }
     Ok(out)
 }
 
 fn parse_categories(
-    query: &BTreeMap<String, String>,
+    query: &TradeItemsQuery,
     catalog_skus: &[Sku],
 ) -> Result<Vec<String>, ApiError> {
     let mut categories: Vec<String> = Vec::new();
@@ -108,13 +196,14 @@ fn parse_categories(
         Ok(())
     };
     if let Some(value) = query
-        .get("category")
-        .map(|value| value.trim())
+        .category
+        .as_deref()
+        .map(str::trim)
         .filter(|value| !value.is_empty())
     {
         push(value)?;
     }
-    if let Some(raw) = query.get("categories").map(|value| value.trim())
+    if let Some(raw) = query.categories.as_deref().map(str::trim)
         && !raw.is_empty()
     {
         for token in raw.split(',') {
@@ -126,21 +215,21 @@ fn parse_categories(
 
 #[allow(clippy::too_many_lines)]
 fn parse_trade_query(
-    query: &BTreeMap<String, String>,
+    query: &TradeItemsQuery,
     catalog_skus: &[Sku],
 ) -> Result<TradeQuery, ApiError> {
-    let get = |key: &str| {
-        query
-            .get(key)
-            .map(|value| value.trim().to_string())
+    let get = |value: Option<&str>| {
+        value
+            .map(str::trim)
             .filter(|value| !value.is_empty())
+            .map(str::to_string)
     };
-    let sort_raw = get("sort").unwrap_or_else(|| "default".to_string());
+    let sort_raw = get(query.sort.as_deref()).unwrap_or_else(|| "default".to_string());
     let sort = TradeSort::parse(&sort_raw).ok_or_else(|| {
         ApiError::bad_request("invalid_request", format!("unknown sort `{sort_raw}`"))
     })?;
-    let lock_raw =
-        get("lock").map_or_else(|| "any".to_string(), |value| value.to_ascii_lowercase());
+    let lock_raw = get(query.lock.as_deref())
+        .map_or_else(|| "any".to_string(), |value| value.to_ascii_lowercase());
     let mut lock_instant_only = false;
     let mut lock_locked_only = false;
     let parsed_ending = parse_trade_int(query, "ending_within_ms")?;
@@ -173,10 +262,13 @@ fn parse_trade_query(
         }
     };
     let categories = parse_categories(query, catalog_skus)?;
-    let wears = parse_selection(query, "wear", "wear", &["fn", "mw", "ft", "ww", "bs"])?;
+    let wears = parse_selection(
+        query.wear.as_deref(),
+        "wear",
+        &["fn", "mw", "ft", "ww", "bs"],
+    )?;
     let editions = parse_selection(
-        query,
-        "edition",
+        query.edition.as_deref(),
         "edition",
         &["normal", "stattrak", "souvenir"],
     )?;
@@ -251,12 +343,13 @@ fn parse_trade_query(
 pub(super) async fn trade_items(
     State(state): State<AppState>,
     headers: HeaderMap,
-    Query(query): Query<BTreeMap<String, String>>,
+    ApiQuery(query): ApiQuery<TradeItemsQuery>,
 ) -> Result<Json<Value>, ApiError> {
     let parsed = parse_trade_query(&query, &state.catalog.skus)?;
     let partner_id = query
-        .get("partner")
-        .map(|value| value.trim())
+        .partner
+        .as_deref()
+        .map(str::trim)
         .filter(|value| !value.is_empty())
         .unwrap_or("trade_desk")
         .to_string();

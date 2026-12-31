@@ -116,7 +116,7 @@ controller performs the external GitHub push and Coolify deployment at
   (`serve`, `migrate`, `reset`), `/api/health` liveness + `/api/ready`
   readiness (including writer-lock health) and `/api/bootstrap` data
   version/count reporting, and non-production `/api/test/*` helpers gated by
-  `TEST_HELPERS=1`.
+  the `test-helpers` Cargo feature + `TEST_HELPERS=1`.
 - Frontend (`web/`): React 19 + TypeScript + Vite + Tailwind v4 storefront and
   trading terminal (dense dark CS2 skin-market styling, route-level code
   splitting, accessible dialogs/forms, responsive 360–1680 px layouts),
@@ -126,7 +126,7 @@ controller performs the external GitHub push and Coolify deployment at
 - Tooling: `importer validate`, `validate-content`, `validate-games`,
   `validate-pricebook`, deterministic `gen-content` and `gen-games` (regenerates
   `data/games.json` + `docs/GAMES.md` and fails on drift), catalog/PriceBook
-  importers, and the headless balance harness (`harness`, `--long`).
+  importers, and the headless balance harness (`vault730-harness`, `--long`).
 - Documentation: [`docs/DEVELOPMENT.md`](docs/DEVELOPMENT.md) (devcontainer,
   one-command local stack/seeding, local dev secrets/cookies, test commands,
   reset/teardown, troubleshooting), [`docs/DEPLOY.md`](docs/DEPLOY.md) (Coolify runbook,
@@ -167,7 +167,8 @@ controller performs the external GitHub push and Coolify deployment at
 - **Rust workspace:** `domain` (pure types/config/schemas, zero I/O), `engine`
   (pure deterministic game systems), `persistence` (Postgres snapshot store and
   migrations), `server` (Axum REST/SSE, sessions, operator CLI, test helpers),
-  `importer` (catalog/content tooling, validators, balance harness). Frontend
+  `importer` (catalog/content tooling, validators), `harness` (headless
+  balance/invariant harness library and `vault730-harness` CLI). Frontend
   is `web/` (React 19 + TypeScript + Vite + Tailwind CSS v4).
 - **Promo-buyback guard (R14):** promo-purchased items carry a
   `promo_purchase` marker whose Vault buyback is capped at `purchase_basis ×
@@ -268,10 +269,13 @@ operator lot cancel. Operator routes require `Authorization: Bearer
 
 ### Test helpers (non-production)
 
-For frontend E2E tests (Task 17) and integration tests, start the API with
-env `TEST_HELPERS=1` to enable `/api/test/*` routes; when unset/0 every
-`/api/test/*` path is a standard `404 not_found` and no handlers are
-registered. Never enable in production. Helpers: `GET /api/test/status`,
+For frontend E2E tests (Task 17) and integration tests, build the server with
+the `test-helpers` Cargo feature (`cargo build -p server --features test-helpers`)
+and start it with env `TEST_HELPERS=1` to enable `/api/test/*` routes. The
+default build compiles no helper handlers, so `/api/test/*` falls through to
+the standard `404 not_found`; with the feature compiled in but `TEST_HELPERS`
+unset/0 the helpers are still disabled and return the same `404 not_found`.
+Never enable in production. Helpers: `GET /api/test/status`,
 `POST /api/test/funds`, `/api/test/items`, `/api/test/ticks`,
 `/api/test/contacts`, `/api/test/events`, `/api/test/armory`,
 `/api/test/campaign`, `/api/test/quests`, `/api/test/fast-forward` (backdates
@@ -286,7 +290,8 @@ examples are in `docs/API.md`.
 # (long; see docs/DEVELOPMENT.md for excluded gates).
 make check
 
-# Workspace tests, validators, short harness, web typecheck/lint/Vitest/build
+# Rust tests (server with test-helpers, other crates without), validators,
+# short harness, web typecheck/lint/Vitest/build
 # (excludes fmt/clippy lint, content determinism, E2E, long harness/perf; see
 # DEVELOPMENT.md: make lint / make gen-content-check / make e2e / make harness-long / make perf)
 make test
@@ -308,7 +313,10 @@ make ci-full                    # long: meta/docs/backend/web/e2e/ops/compose (+
 make lint
 cargo fmt --all -- --check
 cargo clippy --workspace --all-targets -- -D warnings
-cargo test --workspace
+cargo clippy -p server --all-features --all-targets -- -D warnings
+cargo clippy -p runtime --all-features --all-targets -- -D warnings
+cargo test -p server --features test-helpers
+cargo test --workspace --exclude server
 
 # Catalog/content/games/PriceBook validation and deterministic generation checks
 cargo run --locked -p importer -- validate --data-dir data
@@ -338,7 +346,7 @@ cargo run -p importer -- validate-pricebook --data-dir data
 # Headless balance harness (no HTTP, release): scripted profiles + bots, metrics, invariants
 make harness                    # short CI suite: 1 game day per difficulty
 make harness-long               # 2 simulated weeks per difficulty
-cargo run --release -p importer -- harness --data-dir data [--long] [--days N]
+cargo run --locked --release -p harness -- --data-dir data [--long] [--days N]
 
 # Release performance benchmark (snapshot size/encode/decode, 7-day catch-up, x1000 day)
 make perf
@@ -410,7 +418,7 @@ production values (secrets) live in Coolify, never in git.
 | `SESSION_SECRET` | api     | HMAC key for the signed `vault_session` cookie     |
 | `DATA_DIR`       | api     | Catalog/content/images root (`/data` in compose, `data` for `make dev-api`) |
 | `WORLD_SEED`     | api     | Optional u64 seed for a brand-new world (random when unset; ignored when a snapshot exists) |
-| `TEST_HELPERS`   | api     | Non-production: exactly `1` registers `/api/test/*` helpers (default disabled) |
+| `TEST_HELPERS`   | api     | Non-production: build with `--features test-helpers` and set exactly `1` to register `/api/test/*` helpers (default build excludes them) |
 | `ALLOW_MEMORY_STORE` | api | Explicit local-dev/E2E opt-in (`1`) for the ephemeral in-memory store when `DATABASE_URL` is unset; startup refuses to boot otherwise |
 | `DB_PORT`        | db      | Host port for `make dev-db` (loopback, default 5432) |
 | `PORT`           | api     | API listen port (default 8080)                     |
@@ -432,8 +440,10 @@ values in Coolify, never in git.
 crates/domain        Pure types, JSON parsing, catalog/content/pricebook schemas (zero I/O)
 crates/engine        Deterministic game systems (no HTTP/DB/file I/O)
 crates/persistence   Postgres snapshot store, migrations, in-memory store
-crates/server        Axum REST + SSE transport, sessions, clock/SSE, operator CLI, test helpers
-crates/importer      Catalog/content/games/PriceBook CLI: import-catalog, import-pricebook, gen-content, gen-games, validators, docs, balance harness
+crates/runtime       Transport-neutral runtime core: state, persistence facade, clock/SSE/mutations, snapshot prep
+crates/server        Axum REST + SSE transport, sessions, clock/SSE facades, operator CLI, test helpers
+crates/importer      Catalog/content/games/PriceBook CLI: import-catalog, import-pricebook, gen-content, gen-games, validators, docs
+crates/harness       Headless balance/invariant harness library + vault730-harness CLI (scripted profiles, bots, stress/boom scenarios, invariants)
 web/                 React 19 + TypeScript + Vite + Tailwind v4 SPA (incl. Games Arcade pages); Vitest tests in src/, Playwright specs in e2e/
 data/                Committed catalog.json + images/ + content/ JSON + games.json (pricebook.json generated offline)
 docs/                API.md, ARCHITECTURE.md, BACKUP.md, BALANCE.md, CATALOG.md, CONTENT.md, DEFERRED.md, DEPENDENCIES.md, DEPLOY.md, DEVELOPMENT.md, GAMES.md, PRICEBOOK.md, TESTING.md

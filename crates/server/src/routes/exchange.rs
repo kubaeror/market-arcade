@@ -1,10 +1,8 @@
 //! Task 7 Exchange and OTC routes: partners, offer builder/preview/inbox,
 //! OTC desk quote/execute/history.
 
-use std::collections::BTreeMap;
-
 use axum::Json;
-use axum::extract::{Path, Query, State};
+use axum::extract::{Path, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::Response;
 use engine::exchange::{ExchangeOfferRequest, OtcQuoteRequest};
@@ -14,15 +12,15 @@ use serde_json::{Value, json};
 use crate::dto::exchange::{ExchangeOfferView, OfferInstanceSummary};
 use crate::dto::vault::RevisionEnvelope;
 use crate::error::ApiError;
-use crate::extract::ApiJson;
+use crate::extract::{ApiJson, ApiQuery};
 use crate::idempotency::{idempotency_key, into_http_response, request_hash, response_value};
 use crate::routes::market::{
     broadcast_market_revision, mutation_claims, optional_viewer, verified_owner,
     verified_read_owner,
 };
 use crate::routes::pagination::{
-    MAX_CURSOR_BYTES, MAX_FILTER_QUERY_BYTES, paginate_query, parse_cursor, parse_filter_query,
-    parse_limit,
+    MAX_CURSOR_BYTES, MAX_FILTER_QUERY_BYTES, PaginationQuery, QueryParamSource, paginate_query,
+    parse_cursor, parse_filter_query, parse_limit,
 };
 use crate::state::AppState;
 
@@ -33,6 +31,57 @@ mod trade;
 pub struct DeclineBody {
     #[serde(default)]
     pub reason: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct PartnersQuery {
+    #[serde(default)]
+    pub limit: Option<String>,
+    #[serde(default)]
+    pub query: Option<String>,
+    #[serde(default)]
+    pub cursor: Option<String>,
+}
+
+impl QueryParamSource for PartnersQuery {
+    fn query_param(&self, key: &str) -> Option<&str> {
+        match key {
+            "limit" => self.limit.as_deref(),
+            "query" => self.query.as_deref(),
+            "cursor" => self.cursor.as_deref(),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Debug, Deserialize)]
+pub struct OffersQuery {
+    #[serde(default)]
+    pub filter: Option<String>,
+    #[serde(default, rename = "box")]
+    pub box_filter: Option<String>,
+    #[serde(default)]
+    pub limit: Option<String>,
+    #[serde(default)]
+    pub per_page: Option<String>,
+    #[serde(default)]
+    pub page: Option<String>,
+    #[serde(default)]
+    pub cursor: Option<String>,
+}
+
+impl QueryParamSource for OffersQuery {
+    fn query_param(&self, key: &str) -> Option<&str> {
+        match key {
+            "filter" => self.filter.as_deref(),
+            "box" => self.box_filter.as_deref(),
+            "limit" => self.limit.as_deref(),
+            "per_page" => self.per_page.as_deref(),
+            "page" => self.page.as_deref(),
+            "cursor" => self.cursor.as_deref(),
+            _ => None,
+        }
+    }
 }
 
 fn offer_view(
@@ -126,7 +175,7 @@ pub fn router() -> axum::Router<AppState> {
 async fn list_partners(
     State(state): State<AppState>,
     headers: HeaderMap,
-    Query(query): Query<BTreeMap<String, String>>,
+    ApiQuery(query): ApiQuery<PartnersQuery>,
 ) -> Result<Json<Value>, ApiError> {
     let limit = parse_limit(
         &query,
@@ -238,14 +287,15 @@ async fn create_offer(
 async fn list_offers(
     State(state): State<AppState>,
     headers: HeaderMap,
-    Query(query): Query<BTreeMap<String, String>>,
+    ApiQuery(query): ApiQuery<OffersQuery>,
 ) -> Result<Json<Value>, ApiError> {
     let claims = mutation_claims(&state, &headers)?;
     let world = state.world.lock().await;
     let owner = verified_read_owner(&world, &claims)?;
     let filter = query
-        .get("filter")
-        .or_else(|| query.get("box"))
+        .filter
+        .as_deref()
+        .or(query.box_filter.as_deref())
         .map(|value| value.trim().to_ascii_lowercase());
     if let Some(filter) = filter.as_deref()
         && !matches!(filter, "all" | "incoming" | "outgoing" | "open")
@@ -409,7 +459,7 @@ async fn cancel_offer(
 async fn list_desks(
     State(state): State<AppState>,
     headers: HeaderMap,
-    Query(query): Query<BTreeMap<String, String>>,
+    ApiQuery(query): ApiQuery<PaginationQuery>,
 ) -> Result<Json<Value>, ApiError> {
     let world = state.world.lock().await;
     let viewer = optional_viewer(&state, &headers, &world);
@@ -470,7 +520,7 @@ async fn execute_otc(
 async fn otc_history(
     State(state): State<AppState>,
     headers: HeaderMap,
-    Query(query): Query<BTreeMap<String, String>>,
+    ApiQuery(query): ApiQuery<PaginationQuery>,
 ) -> Result<Json<Value>, ApiError> {
     let claims = mutation_claims(&state, &headers)?;
     let world = state.world.lock().await;

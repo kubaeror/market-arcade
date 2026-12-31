@@ -2,13 +2,13 @@
 //! reusing the global SSE boot epoch, monotonic event ids, `Last-Event-ID`
 //! replay/resync semantics, coalescing and bounded payloads/backpressure.
 
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::VecDeque;
 use std::convert::Infallible;
 use std::pin::Pin;
 use std::task::{Context, Poll};
 use std::time::Duration;
 
-use axum::extract::{Path, Query, State};
+use axum::extract::{Path, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::sse::{Event, KeepAlive, Sse};
 use axum::response::{IntoResponse, Response};
@@ -20,8 +20,9 @@ use engine::market::stream::{BookStreamDelta, BookStreamSnapshot, MAX_BOOK_STREA
 use engine::world::World;
 
 use crate::error::ApiError;
+use crate::extract::ApiQuery;
 use crate::hardening::SsePermit;
-use crate::routes::market::{query_u64, sku_not_found};
+use crate::routes::market::{DepthQuery, query_u64, sku_not_found};
 use crate::sse::{EventId, StampedEvent, SubscriptionPlan, parse_event_id};
 use crate::state::AppState;
 
@@ -213,7 +214,7 @@ pub async fn book_stream(
     State(state): State<AppState>,
     headers: HeaderMap,
     Path(sku_id): Path<String>,
-    Query(query): Query<BTreeMap<String, String>>,
+    ApiQuery(query): ApiQuery<DepthQuery>,
 ) -> Result<Response, ApiError> {
     {
         let world = state.world.lock().await;

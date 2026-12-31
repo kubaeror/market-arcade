@@ -10,8 +10,10 @@ use serde_json::Value;
 use crate::dto::{
     ActiveProfileSummary, AvatarDto, BalancesDto, CatchupDto, ContactTrustDto, JournalDto,
     LockRulesDto, LockerDto, MeResponse, NotificationDto, OfflineReportSummary, OperatorCodeView,
-    OperatorProfileView, ProfileSummary, SessionInfo,
+    OperatorProfileView, ProfileSummary,
 };
+
+pub use runtime::types::session_info;
 
 /// Maps an engine avatar into its DTO.
 #[must_use]
@@ -47,26 +49,6 @@ pub fn active_profile_summary(profile: &Profile) -> ActiveProfileSummary {
         avatar: avatar_dto(profile),
         difficulty: profile.difficulty,
     }
-}
-
-/// Builds the public session summary, if a session is active.
-#[must_use]
-pub fn session_info(world: &World) -> Option<SessionInfo> {
-    let session = world.active_session.as_ref()?;
-    let profile_name = world.profile(&session.profile_id).map_or_else(
-        || session.profile_id.clone(),
-        |profile| profile.name.clone(),
-    );
-    Some(SessionInfo {
-        session_id: session.id.clone(),
-        profile_id: session.profile_id.clone(),
-        profile_name,
-        speed: session.speed,
-        started_at_ms: session.started_at_ms,
-        last_heartbeat_ms: session.last_heartbeat_ms,
-        catching_up: session.catching_up,
-        action_count: session.action_count,
-    })
 }
 
 /// Builds the last catch-up summary, if any.

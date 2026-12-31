@@ -9,7 +9,8 @@ mod common;
 
 use axum::http::{Method, StatusCode};
 use common::{create_profile, send_json};
-use persistence::WorldStore;
+use persistence::Database;
+use runtime::DatabaseHealth;
 use server::app::build_router;
 use server::bootstrap::{ServerConfig, bootstrap};
 
@@ -36,19 +37,20 @@ async fn postgres_bootstrap_persists_world_and_restarts() {
     let url = std::env::var("TEST_DATABASE_URL")
         .or_else(|_| std::env::var("DATABASE_URL"))
         .expect("set TEST_DATABASE_URL or DATABASE_URL");
-    let pool = persistence::db::connect(&url).await.expect("connect");
-    persistence::run_migrations(&pool).await.expect("migrate");
+    let database = Database::connect(&url).await.expect("connect");
+    database.run_migrations().await.expect("migrate");
 
-    let store = persistence::PgWorldStore::new(pool);
+    let store = database.open_store();
     store.clear().await.expect("clear prior world");
 
     let first_state = bootstrap(postgres_config(&url, 730))
         .await
         .expect("bootstrap with PostgreSQL");
-    let Some(db_pool) = &first_state.db else {
-        panic!("bootstrap must keep the PostgreSQL pool when reachable");
-    };
-    assert!(persistence::db::is_healthy(db_pool).await);
+    assert!(
+        first_state.database_configured(),
+        "bootstrap must keep the PostgreSQL handle when reachable"
+    );
+    assert_eq!(first_state.database_health().await, DatabaseHealth::Ok);
 
     let initial = store.load().await.expect("load").expect("persisted row");
     assert_eq!(initial.revision, 1);
@@ -78,8 +80,8 @@ async fn postgres_bootstrap_persists_world_and_restarts() {
         .await
         .expect("restart bootstrap with PostgreSQL");
     assert!(
-        second_state.db.is_some(),
-        "restart must keep PostgreSQL pool"
+        second_state.database_configured(),
+        "restart must keep PostgreSQL handle"
     );
     let second_app = build_router(second_state.clone());
     let profiles = send_json(&second_app, Method::GET, "/api/profiles", &[], None).await;

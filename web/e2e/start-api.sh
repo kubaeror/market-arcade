@@ -9,7 +9,7 @@
 set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 cd "$ROOT"
-cargo build -p server >/dev/null 2>&1 || cargo build -p server
+cargo build -p server --features test-helpers >/dev/null 2>&1 || cargo build -p server --features test-helpers
 exec env -i \
   PATH="${PATH:-/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin}" \
   HOME="${HOME:-/tmp}" \

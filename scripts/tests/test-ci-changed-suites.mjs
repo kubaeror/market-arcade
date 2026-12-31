@@ -30,6 +30,7 @@ const FUTURE_MEMBERS = [
   "runtime",
   "server",
   "importer",
+  "harness",
 ];
 const FUTURE_SORTED = FUTURE_MEMBERS.slice().sort().join(" ");
 
@@ -218,7 +219,7 @@ test("engine src closure includes snapshot-codec when present", () => {
   ]);
   assert.equal(
     result.rust_packages,
-    ["engine", "importer", "persistence", "runtime", "server", "snapshot-codec"].join(" "),
+    ["engine", "harness", "importer", "persistence", "runtime", "server", "snapshot-codec"].join(" "),
   );
 });
 
@@ -226,7 +227,7 @@ test("engine closure filtered to current workspace crates", () => {
   const result = classifyFuture(["crates/engine/src/lib.rs"]);
   assert.deepEqual(
     pkgs(result).filter((p) => CURRENT_MEMBERS.includes(p)),
-    ["engine", "importer", "persistence", "server"],
+    ["engine", "harness", "importer", "persistence", "runtime", "server", "snapshot-codec"],
   );
 });
 
@@ -243,7 +244,7 @@ test("snapshot-codec src sets engine/replay/postgres/e2e but not rust_data", () 
   ]);
   assert.equal(
     result.rust_packages,
-    ["engine", "importer", "persistence", "runtime", "server", "snapshot-codec"].join(" "),
+    ["engine", "harness", "importer", "persistence", "runtime", "server", "snapshot-codec"].join(" "),
   );
 });
 
@@ -289,6 +290,13 @@ test("importer src closure is importer only without postgres/e2e/replay", () => 
   assert.equal(result.rust_packages, "importer");
 });
 
+test("harness src closure is harness only and runs rust_data", () => {
+  const result = classifyFuture(["crates/harness/src/lib.rs"]);
+  assert.equal(result.full, false);
+  assertOnlyFlags(result, ["rust_lint", "rust_data", "image_api"]);
+  assert.equal(result.rust_packages, "harness");
+});
+
 test("crate manifests trigger same closure plus audit_rust", () => {
   const serverManifest = classifyFuture(["crates/server/Cargo.toml"]);
   assert.equal(serverManifest.full, false);
@@ -320,10 +328,6 @@ test("unknown crate source and manifest fall back to full + unclassified", () =>
   const src = classifyFuture(["crates/newcrate/src/lib.rs"]);
   assertFull(src, FUTURE_SORTED);
   assert.deepEqual(src.unclassified, ["crates/newcrate/src/lib.rs"]);
-
-  const harness = classifyFuture(["crates/harness/src/lib.rs"]);
-  assertFull(harness, FUTURE_SORTED);
-  assert.deepEqual(harness.unclassified, ["crates/harness/src/lib.rs"]);
 
   const manifest = classifyFuture(["crates/newcrate/Cargo.toml"]);
   assertFull(manifest, FUTURE_SORTED);
@@ -746,6 +750,7 @@ test("real Cargo.toml workspace members are all mapped with valid closures", () 
       "runtime",
       "server",
       "importer",
+      "harness",
     ],
     engine: [
       "engine",
@@ -754,10 +759,22 @@ test("real Cargo.toml workspace members are all mapped with valid closures", () 
       "server",
       "importer",
       "snapshot-codec",
+      "harness",
+    ],
+    "snapshot-codec": [
+      "snapshot-codec",
+      "engine",
+      "persistence",
+      "runtime",
+      "server",
+      "importer",
+      "harness",
     ],
     persistence: ["persistence", "runtime", "server", "importer"],
+    runtime: ["runtime", "server"],
     server: ["server"],
     importer: ["importer"],
+    harness: ["harness"],
   };
 
   for (const member of actual) {

@@ -35,12 +35,56 @@ Runtime validation is layered: the API image build runs `validate` and
 the deterministic `gen-content` diff); `domain` parsers enforce shared
 envelope versions, runtime section shapes, unique quest ids and catalog
 cross-references at startup; `engine::world::validate_runtime_data` checks the
-cross-crate runtime subset; and
-`crates/importer/tests/runtime_schema_completeness.rs` compares the importer
-authoring model with the runtime schema/engine parsers across envelope
-versions, key config anchors, representative contact/quest fields and counts,
-events/firms/office section counts, and hydration parser outputs (not a full
-field-by-field diff). See `docs/ARCHITECTURE.md` ("Runtime data validation").
+cross-crate runtime subset (`domain::content::parse_content` →
+`GameConfig::validate` plus catalog/runtime checks). The server intentionally
+does not depend on `importer`; full authoring validation stays in CI/build.
+Guard tests keep the layers aligned:
+`crates/importer/tests/runtime_schema_completeness.rs` checks the original
+envelope/anchor/count/hydration assertions plus recursive field-by-field
+parity (importer↔domain config payloads after only documented
+envelope/authoring/default-insurance normalization, all seven importer
+authoring payloads vs committed raw documents, and domain typed views vs raw
+subsets), pins the golden runtime `config_fingerprint`/`content_fingerprint`
+and `GameConfig` serialization length, and verifies importer type aliases
+resolve to the canonical domain config types;
+`crates/importer/tests/config_validator_parity.rs` differentially
+checks the importer and domain config validators (shared hard invariants,
+documented authoring-only divergences, safety property); and
+`crates/importer/tests/content_docs_drift.rs` keeps this document in sync with
+committed config sections and vocabulary constants. See
+`docs/ARCHITECTURE.md` ("Runtime data validation").
+
+### Canonical config schema
+
+`domain::content::config` is the single canonical config schema with two views
+over the same shared section types:
+
+- authoring `Config` (payload without the shared envelope; exact committed
+  field order, `#[serde(deny_unknown_fields)]`, every top-level field required)
+  plus `Units`; the importer's `content::config` re-exports it and its old type
+  names as aliases, and keeps only authoring policy (generator literals and
+  validation, including the `units`/`comments` contract);
+- runtime `GameConfig` (snapshot/config-fingerprint contract; no
+  `units`/`comments`, unknown future top-level sections ignored).
+
+Canonical shared section structs reject unknown fields
+(`#[serde(deny_unknown_fields)]`) while keeping their documented serde defaults
+for legacy/partial runtime documents: authoring `Config` requires every
+top-level section, and nested fields with documented serde defaults fall back
+to those defaults when missing (previously the importer rejected all missing
+nested fields); required nested fields without a default still reject missing
+values. The importer still enforces all authoring semantic anchors, ranges,
+cross-section checks, and the historical narrow authoring bounds that widened
+domain types now accept (quiet-desk non-negative/u8 ranges, locker limits and
+string auto-file rules, league cohort/threshold/division order <= 255).
+`credit.insurance` is always emitted by authoring `Config` (matching committed
+`config.json` and byte-identical `gen-content`) while runtime `CreditConfig`
+omits default insurance from snapshots/fingerprints.
+
+Other content documents (`contacts.json`, `quests.json`, `events.json`,
+`office.json`, `firms.json`, `agent_identities.json`) still use importer
+authoring models vs domain typed views behind the parity guards above; their
+schema unification is incremental follow-up only while those guards stay green.
 
 ## Units and conventions
 
@@ -481,7 +525,7 @@ optional P1/P2 surfaces stay disabled.
   EV/RTP is never modified), `min_ev_edge_bps` 500. When `enabled=false`
   legacy unboxer/craft/armory/games bot behavior runs unchanged with no
   `BotsState.game_demand` budgets/metrics serialized. When enabled, the
-  shared deterministic demand planner (`sim/bots/venues/games.rs`) routes
+  shared deterministic demand planner (`sim/bots/venues/games/`) routes
   containers/trade-ups/stickers/Armory/Games through the real engine paths
   with per-archetype propensities (unboxer/alchemist, casual, collector, whale,
   flipper, sniper, market-maker, analyst) multiplied by EV/price edge
@@ -656,8 +700,9 @@ implement them — see "Engine requirements").
   for threshold kinds (`net_worth`, `contact_trust`, `league_join`) the level
   or 1 with `min_value_cents` where applicable.
 - `min_value_cents` adds a per-unit/total threshold (profit, volume, net worth).
-- `filters`: `venue[]` (market, vault_retail, vault_buyback, exchange, wanted,
-  otc, quiet, bundle, auction, liquidation), `category`, `rarity`, `base_id`,
+- `filters`: `venue[]` (`market`, `vault_retail`, `vault_buyback`, `exchange`,
+  `wanted`, `otc`, `quiet`, `bundle`, `auction`, `liquidation`), `category`,
+  `rarity`, `base_id`,
   `sku`, `wear`, `edition`, `promo`, `contact` (contact id or `trade_desk`),
   `event_kinds[]` (active world event kinds snapshot at action time, or the
   witnessed kind for `witness_event`), `source` (quiet, container, armory,
@@ -753,6 +798,9 @@ re-fires the same flash event kind inside that window.
 
 Each macro template carries `duration_range_ms` `[min_ms, max_ms]` with
 `0 < min_ms < max_ms` (same inclusive-roll semantics as flash events).
+
+Market regimes (used by event gating and prediction resolvers): `calm`, `bull`,
+`euphoria`, `fear`, `crash`, `recovery`.
 
 These are the **fixed event kinds Task 9 consumes**; news templates,
 prediction resolvers and quest `event_kinds` filters reference exactly this

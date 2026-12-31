@@ -179,7 +179,7 @@ pub fn require_claims_at(
         .ok_or_else(|| ApiError::unauthorized("A valid session cookie is required"))?;
     let claims = decode_cookie(&state.session_secret, &raw)
         .ok_or_else(|| ApiError::unauthorized("A valid session cookie is required"))?;
-    let max_age_ms = i64::try_from(state.hardening.config.session_max_age_secs)
+    let max_age_ms = i64::try_from(state.hardening_config.session_max_age_secs)
         .unwrap_or(i64::MAX)
         .saturating_mul(1_000);
     if claims_outside_lifetime(&claims, now_ms, max_age_ms) {

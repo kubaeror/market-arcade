@@ -1,10 +1,8 @@
 //! Task 7 Quiet Desk routes: Cipher-gated, own-profile only. No public SSE
 //! broadcasts are emitted for Quiet reads or mutations.
 
-use std::collections::BTreeMap;
-
 use axum::Json;
-use axum::extract::{Path, Query, State};
+use axum::extract::{Path, State};
 use axum::http::HeaderMap;
 use engine::quiet::{QuietDealRequest, QuietHistoryFilter, QuietIndicationRequest};
 use serde::Deserialize;
@@ -12,15 +10,45 @@ use serde_json::{Value, json};
 
 use crate::dto::vault::RevisionEnvelope;
 use crate::error::ApiError;
-use crate::extract::ApiJson;
+use crate::extract::{ApiJson, ApiQuery};
 use crate::routes::market::{mutation_claims, verified_owner, verified_read_owner};
-use crate::routes::pagination::paginate_query;
+use crate::routes::pagination::{QueryParamSource, paginate_query};
 use crate::state::AppState;
 
 #[derive(Debug, Deserialize)]
 pub struct DeclineBody {
     #[serde(default)]
     pub reason: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct QuietQuery {
+    #[serde(default)]
+    pub profile_id: Option<String>,
+    #[serde(default)]
+    pub status: Option<String>,
+    #[serde(default)]
+    pub limit: Option<String>,
+    #[serde(default)]
+    pub per_page: Option<String>,
+    #[serde(default)]
+    pub page: Option<String>,
+    #[serde(default)]
+    pub cursor: Option<String>,
+}
+
+impl QueryParamSource for QuietQuery {
+    fn query_param(&self, key: &str) -> Option<&str> {
+        match key {
+            "profile_id" => self.profile_id.as_deref(),
+            "status" => self.status.as_deref(),
+            "limit" => self.limit.as_deref(),
+            "per_page" => self.per_page.as_deref(),
+            "page" => self.page.as_deref(),
+            "cursor" => self.cursor.as_deref(),
+            _ => None,
+        }
+    }
 }
 
 pub fn router() -> axum::Router<AppState> {
@@ -42,8 +70,8 @@ pub fn router() -> axum::Router<AppState> {
         .route("/quiet/deals/{id}/counter", post(counter_deal))
 }
 
-fn check_foreign_query(query: &BTreeMap<String, String>, owner: &str) -> Result<(), ApiError> {
-    if let Some(profile_id) = query.get("profile_id").map(|value| value.trim())
+fn check_foreign_query(query: &QuietQuery, owner: &str) -> Result<(), ApiError> {
+    if let Some(profile_id) = query.profile_id.as_deref().map(str::trim)
         && !profile_id.is_empty()
         && profile_id != owner
     {
@@ -81,7 +109,7 @@ enum QuietAction {
 async fn counterparties(
     State(state): State<AppState>,
     headers: HeaderMap,
-    Query(query): Query<BTreeMap<String, String>>,
+    ApiQuery(query): ApiQuery<QuietQuery>,
 ) -> Result<Json<Value>, ApiError> {
     let claims = mutation_claims(&state, &headers)?;
     let world = state.world.lock().await;
@@ -104,7 +132,7 @@ async fn counterparties(
 async fn indications(
     State(state): State<AppState>,
     headers: HeaderMap,
-    Query(query): Query<BTreeMap<String, String>>,
+    ApiQuery(query): ApiQuery<QuietQuery>,
 ) -> Result<Json<Value>, ApiError> {
     let claims = mutation_claims(&state, &headers)?;
     let world = state.world.lock().await;
@@ -125,7 +153,7 @@ async fn indications(
 async fn exposure(
     State(state): State<AppState>,
     headers: HeaderMap,
-    Query(query): Query<BTreeMap<String, String>>,
+    ApiQuery(query): ApiQuery<QuietQuery>,
 ) -> Result<Json<RevisionEnvelope<engine::quiet::QuietExposureView>>, ApiError> {
     let claims = mutation_claims(&state, &headers)?;
     let world = state.world.lock().await;
@@ -142,7 +170,7 @@ async fn exposure(
 async fn history(
     State(state): State<AppState>,
     headers: HeaderMap,
-    Query(query): Query<BTreeMap<String, String>>,
+    ApiQuery(query): ApiQuery<QuietQuery>,
 ) -> Result<Json<Value>, ApiError> {
     let claims = mutation_claims(&state, &headers)?;
     let world = state.world.lock().await;
@@ -163,14 +191,15 @@ async fn history(
 async fn deals(
     State(state): State<AppState>,
     headers: HeaderMap,
-    Query(query): Query<BTreeMap<String, String>>,
+    ApiQuery(query): ApiQuery<QuietQuery>,
 ) -> Result<Json<Value>, ApiError> {
     let claims = mutation_claims(&state, &headers)?;
     let world = state.world.lock().await;
     let owner = verified_read_owner(&world, &claims)?;
     check_foreign_query(&query, &owner)?;
     let status = query
-        .get("status")
+        .status
+        .as_deref()
         .map(|value| value.trim().to_ascii_lowercase())
         .filter(|value| !value.is_empty());
     let filter = QuietHistoryFilter { status };
@@ -190,7 +219,7 @@ async fn deal_detail(
     State(state): State<AppState>,
     headers: HeaderMap,
     Path(id): Path<String>,
-    Query(query): Query<BTreeMap<String, String>>,
+    ApiQuery(query): ApiQuery<QuietQuery>,
 ) -> Result<Json<RevisionEnvelope<engine::quiet::QuietDeal>>, ApiError> {
     let claims = mutation_claims(&state, &headers)?;
     let world = state.world.lock().await;

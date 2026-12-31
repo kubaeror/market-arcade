@@ -4,8 +4,11 @@ members = [
     "crates/domain",
     "crates/engine",
     "crates/persistence",
+    "crates/runtime",
     "crates/server",
     "crates/importer",
+    "crates/harness",
+    "crates/snapshot-codec",
 ]
 
 [workspace.package]

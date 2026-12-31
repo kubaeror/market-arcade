@@ -51,15 +51,22 @@ dev-reset:
 dev-seed:
 	scripts/dev-seed.sh
 
-# Workspace/frontend tests (excludes fmt/clippy lint, gen-content determinism, E2E, long harness/perf).
+# Rust/frontend tests (server with `test-helpers` feature, remaining crates without it;
+# excludes fmt/clippy lint, gen-content determinism, E2E, long harness/perf).
 test:
-	cargo test --workspace
+	@if bash scripts/ci/server-has-test-helpers.sh; then \
+		cargo test -p server --features test-helpers; \
+	else \
+		echo "crates/server has no test-helpers feature on this branch; running server tests without it"; \
+		cargo test -p server; \
+	fi
+	cargo test --workspace --exclude server
 	cargo run --locked -p importer -- validate --data-dir data
 	cargo run --locked -p importer -- validate-content --data-dir data
 	cargo run --locked -p importer -- validate-games --data-dir data
 	cargo run --locked -p importer -- validate-pricebook --data-dir data
 	$(MAKE) gen-games-check
-	cargo run --locked --release -p importer -- harness --data-dir data
+	cargo run --locked --release -p harness -- --data-dir data
 	npm --prefix web run typecheck
 	npm --prefix web run lint
 	npm --prefix web test -- --run
@@ -137,7 +144,7 @@ ci-backend:
 	cargo run --locked -p importer -- validate-games --data-dir data
 	cargo run --locked -p importer -- validate-pricebook --data-dir data
 	$(MAKE) gen-content-check gen-games-check
-	cargo run --locked --release -p importer -- harness --data-dir data
+	cargo run --locked --release -p harness -- --data-dir data
 
 # Web job checks: typecheck, lint, single coverage Vitest run, build, bundle
 # budget (no npm audit; run `npm --prefix web audit --omit=dev --audit-level=high`
@@ -226,11 +233,11 @@ gen-games-check: gen-games
 
 # Headless balance harness (short CI suite: 1 game day per difficulty).
 harness:
-	cargo run --locked --release -p importer -- harness --data-dir data
+	cargo run --locked --release -p harness -- --data-dir data
 
 # Long balance harness (2 simulated weeks per difficulty).
 harness-long:
-	cargo run --locked --release -p importer -- harness --long --data-dir data
+	cargo run --locked --release -p harness -- --long --data-dir data
 
 # Full-sim invariant matrix (fast release PR/nightly gate).
 full-sim-invariants:
@@ -239,7 +246,7 @@ full-sim-invariants:
 # Nightly release probes: soak/scale/x1000 + boom/1k-2k snapshots/JSON matrix.
 full-sim-soak:
 	cargo test --locked --release -p engine --test full_sim_soak -- --ignored --nocapture --test-threads=1
-	cargo test --locked --release -p importer --test full_harness -- --ignored --nocapture --test-threads=1
+	cargo test --locked --release -p harness --test full_harness -- --ignored --nocapture --test-threads=1
 
 # Release performance check: snapshot encode/decode, 7-day catch-up, x1000 day.
 perf:
@@ -249,6 +256,8 @@ perf:
 lint:
 	cargo fmt --all -- --check
 	cargo clippy --workspace --all-targets -- -D warnings
+	cargo clippy -p server --all-features --all-targets -- -D warnings
+	cargo clippy -p runtime --all-features --all-targets -- -D warnings
 	npm --prefix web run typecheck
 	npm --prefix web run lint
 

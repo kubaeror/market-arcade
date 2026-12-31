@@ -7,6 +7,7 @@ use serde::{Deserialize, Serialize};
 
 /// `bots` section: named ecosphere counts and finite capital tiers.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(deny_unknown_fields)]
 pub struct BotsConfig {
     /// Active counts keyed by difficulty then archetype.
     #[serde(default)]
@@ -18,6 +19,7 @@ pub struct BotsConfig {
 
 /// One bot capital tier entry.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct CapitalTierConfig {
     /// Tier number (1–4).
     pub tier: u8,

@@ -8,6 +8,7 @@ use crate::error::DomainError;
 
 /// `crafting` section: containers, trade-up, sticker craft and unique pricing.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(deny_unknown_fields)]
 pub struct CraftingConfig {
     /// Container opening bounds.
     #[serde(default)]
@@ -25,6 +26,7 @@ pub struct CraftingConfig {
 
 /// Container opening configuration.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct ContainerCraftConfig {
     /// Maximum containers per single open request.
     #[serde(default = "default_500_u64")]
@@ -62,6 +64,7 @@ impl Default for ContainerCraftConfig {
 
 /// Trade-up contract input counts.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct TradeUpConfig {
     /// Standard contract inputs for Consumer..Classified.
     #[serde(default = "default_10_u64")]
@@ -89,6 +92,7 @@ impl Default for TradeUpConfig {
 
 /// Sticker craft configuration.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct StickerCraftConfig {
     /// Maximum sticker slots per eligible weapon skin instance.
     #[serde(default = "default_5_u8")]
@@ -130,6 +134,7 @@ impl Default for StickerCraftConfig {
 
 /// Unique instance pricing premium caps.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct UniquePricingConfig {
     /// Maximum low-float premium in bps.
     #[serde(default = "default_1000_u64")]

@@ -15,20 +15,22 @@ use engine::world::{
     WORLD_SCHEMA_VERSION, World, initialize_new_world_with_pricebook, snapshot_metadata_for,
     validate_runtime_data,
 };
-use persistence::{
-    MemoryWorldStore, PgWorldStore, StoreError, StoredWorld, WorldStore, WriterGuard,
-};
-use sqlx::PgPool;
 use tokio::sync::{Mutex, broadcast};
 use tracing::{info, warn};
 
 use crate::hardening::{HardeningConfig, HardeningState};
 use crate::observability::Observability;
-use crate::snapshot::PersistenceStats;
 use crate::sse::{SseHub, replay_events_from_env};
 use crate::state::{
     AppState, CancelToken, DEFAULT_TICK_PERSIST_INTERVAL_MS, TickPersistControl, now_ms,
     snapshot_fingerprint,
+};
+use runtime::read_models::ProjectionCacheCore;
+use runtime::snapshot::PersistenceStats;
+use runtime::state::RuntimeState;
+use runtime::{
+    Database, MemoryWorldStore, StoreError, StoredWorld, WorldStore, WriterGuard, connect_database,
+    decode_snapshot_value, open_store, run_migrations,
 };
 
 /// Attempts made when connecting to PostgreSQL at startup before aborting
@@ -184,7 +186,10 @@ pub fn load_content_data(content_dir: &Path) -> Result<ContentBundle, DomainErro
 }
 
 fn snapshot_from_world(world: &World, saved_at_ms: i64) -> Result<StoredWorld, BootstrapError> {
-    Ok(StoredWorld::from_world(world, saved_at_ms)?)
+    Ok(runtime::snapshot::stored_world_from_world(
+        world,
+        saved_at_ms,
+    )?)
 }
 
 /// Connects to PostgreSQL when configured, runs migrations, then boots with
@@ -219,8 +224,8 @@ pub async fn bootstrap(config: ServerConfig) -> Result<AppState, BootstrapError>
                 attempt_number = attempt_number.saturating_add(1);
                 let attempt = attempt_number;
                 async move {
-                    match persistence::db::connect(&url).await {
-                        Ok(pool) => Ok(pool),
+                    match connect_database(&url).await {
+                        Ok(database) => Ok(database),
                         Err(err) => {
                             if attempt < attempts {
                                 let delay_ms = DB_CONNECT_BASE_DELAY_MS
@@ -241,7 +246,7 @@ pub async fn bootstrap(config: ServerConfig) -> Result<AppState, BootstrapError>
         )
         .await;
         match connected {
-            Ok(pool) => Some(pool),
+            Ok(database) => Some(Arc::new(database)),
             Err(err) => {
                 tracing::error!(
                     %err,
@@ -261,12 +266,12 @@ pub async fn bootstrap(config: ServerConfig) -> Result<AppState, BootstrapError>
         None
     };
     let (store, writer_guard): (Arc<dyn WorldStore>, Option<Arc<dyn WriterGuard>>) = match &db {
-        Some(pool) => {
-            let pg_store = PgWorldStore::new(pool.clone());
-            let guard = pg_store.acquire_writer_guard().await?;
-            persistence::run_migrations(pool).await?;
+        Some(database) => {
+            let store = open_store(database);
+            let guard = store.acquire_writer_guard().await?;
+            run_migrations(database).await?;
             info!("connected to PostgreSQL, acquired writer advisory lock and ran migrations");
-            (Arc::new(pg_store), guard.map(Arc::from))
+            (store, guard.map(Arc::from))
         }
         None => (Arc::new(MemoryWorldStore::new()), None),
     };
@@ -300,7 +305,7 @@ async fn probe_writer_guard(
 async fn bootstrap_inner(
     config: ServerConfig,
     store: Arc<dyn WorldStore>,
-    db: Option<PgPool>,
+    db: Option<Arc<Database>>,
     writer_guard: Option<Arc<dyn WriterGuard>>,
 ) -> Result<AppState, BootstrapError> {
     let catalog = Arc::new(load_catalog_data(&config.data_dir)?);
@@ -340,7 +345,7 @@ async fn bootstrap_inner(
     let (world, last_saved_revision, journal_schema_ready) = if let Some(stored) = loaded {
         let row_revision = stored.revision;
         let mut baseline_schema_ready = stored.schema_version == WORLD_SCHEMA_VERSION;
-        let value = persistence::decode_snapshot_value(&stored.state)?;
+        let value = decode_snapshot_value(&stored.state)?;
         let mut world = World::from_snapshot_value(value)?;
         world.hydrate_loaded_snapshot(&catalog, &content)?;
         if let Some(loaded) = &loaded_games {
@@ -504,27 +509,13 @@ async fn bootstrap_inner(
     info!(sse_replay_events, "configured SSE replay buffer");
     let event_hub = Arc::new(SseHub::new(sse_replay_events));
     let observability = Arc::new(Observability::new(now));
-    let state = AppState {
+    let runtime = RuntimeState {
         store,
         writer_guard,
-        catalog,
-        catalog_index,
-        content: Arc::new(content),
-        config: Arc::new(game_config),
-        pricebook: loaded_pricebook.map(Arc::new),
-        games_catalog: loaded_games
-            .as_ref()
-            .map(|loaded| Arc::clone(&loaded.catalog)),
+        database: Arc::new(std::sync::Mutex::new(db)),
         world: Arc::new(Mutex::new(world)),
         events,
         event_hub,
-        db,
-        data_dir: config.data_dir,
-        allowed_images,
-        operator_key: Arc::new(config.operator_key),
-        session_secret: Arc::new(config.session_secret.into_bytes()),
-        version: config.version,
-        test_helpers: config.test_helpers,
         save_lock: Arc::new(Mutex::new(())),
         tick_commit_lock: Arc::new(Mutex::new(())),
         last_saved_revision: Arc::new(AtomicU64::new(last_saved_revision)),
@@ -548,22 +539,40 @@ async fn bootstrap_inner(
             .max(1),
         tick_persist: Arc::new(TickPersistControl::default()),
         catchup_failed: Arc::new(std::sync::atomic::AtomicBool::new(false)),
+        runtime_heartbeat: Arc::new(std::sync::Mutex::new(None)),
         shutdown: CancelToken::new(),
         catchup_task: Arc::new(Mutex::new(None)),
-        runtime_heartbeat: Arc::new(std::sync::Mutex::new(None)),
         read_model_builds: Arc::new(AtomicU64::new(0)),
-        projections: Arc::new(crate::projection::ProjectionCache::new()),
-        event_log: Arc::new(std::sync::Mutex::new(event_log)),
-        event_log_marker: Arc::new(std::sync::Mutex::new(event_log_marker)),
-        screener_cache: Arc::new(std::sync::Mutex::new(crate::state::ScreenerCache::default())),
         market_list_core_cache: Arc::new(std::sync::Mutex::new(
             crate::state::MarketListCoreCache::default(),
         )),
+        projections: Arc::new(ProjectionCacheCore::new()),
+        event_log: Arc::new(std::sync::Mutex::new(event_log)),
+        event_log_marker: Arc::new(std::sync::Mutex::new(event_log_marker)),
+        hardening: Arc::new(HardeningState::new(config.hardening.limits.clone())),
+        observability,
+    };
+    let state = AppState {
+        runtime: Arc::new(runtime),
+        hardening_config: Arc::new(config.hardening.clone()),
+        catalog,
+        catalog_index,
+        content: Arc::new(content),
+        config: Arc::new(game_config),
+        pricebook: loaded_pricebook.map(Arc::new),
+        games_catalog: loaded_games
+            .as_ref()
+            .map(|loaded| Arc::clone(&loaded.catalog)),
+        data_dir: config.data_dir,
+        allowed_images,
+        operator_key: Arc::new(config.operator_key),
+        session_secret: Arc::new(config.session_secret.into_bytes()),
+        version: config.version,
+        test_helpers: config.test_helpers,
+        screener_cache: Arc::new(std::sync::Mutex::new(crate::state::ScreenerCache::default())),
         economy_metrics_cache: Arc::new(std::sync::Mutex::new(
             crate::state::EconomyMetricsCache::default(),
         )),
-        hardening: Arc::new(HardeningState::new(config.hardening.clone())),
-        observability,
     };
     if restart_pending {
         let handle = crate::clock::spawn_recovery_catchup_task(state.clone());

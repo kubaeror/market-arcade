@@ -24,8 +24,10 @@ in React Router, and the build is a static SPA served by Caddy (`/api/*` and
 ## Quality gates
 
 `npm run lint` fails on any warning (`oxlint --deny-warnings`). From the repo
-root, `make lint` runs Rust fmt/clippy plus web typecheck and lint, `make test`
-runs workspace tests, validators, harness and web typecheck/lint/Vitest/build
+root, `make lint` runs Rust fmt/clippy (workspace + server all-features) plus
+web typecheck and lint, `make test` runs server tests with `--features
+test-helpers`, the remaining workspace tests, validators, harness and web
+typecheck/lint/Vitest/build
 (excluding Rust fmt/clippy, content determinism, E2E and long harness/perf),
 and `make check` adds content determinism plus both compose config validations
 as a fast local subset (excludes E2E). Local CI helper targets are `make
@@ -57,12 +59,14 @@ mode) and Playwright Chromium (`npx playwright install chromium`, or
 `npm run e2e` starts two disposable local web servers and stops them after the
 run:
 
-1. `e2e/start-api.sh` launches `target/debug/vault730-server` with an in-memory
-   world store (`DATABASE_URL` unset by an explicit `env -i` allowlist, so
-   ambient dev/compose variables cannot leak in), fixed `WORLD_SEED=730`, and
+1. `e2e/start-api.sh` builds with `cargo build -p server --features test-helpers`
+   and launches `target/debug/vault730-server` with an in-memory world store
+   (`DATABASE_URL` unset by an explicit `env -i` allowlist, so ambient
+   dev/compose variables cannot leak in), fixed `WORLD_SEED=730`, and
    `TEST_HELPERS=1` on `127.0.0.1:8080`. The `/api/test/*` helper routes are
-   **non-production only**; they are absent unless `TEST_HELPERS=1` and must
-   never be enabled on a shared/public deployment.
+   **non-production only**; they are compiled only with `--features
+   test-helpers`, absent unless `TEST_HELPERS=1` and must never be enabled on
+   a shared/public deployment.
 2. Vite dev server on `127.0.0.1:5173`, proxying `/api` and `/images` to the
    API.
 

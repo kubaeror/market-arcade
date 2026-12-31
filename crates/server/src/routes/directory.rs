@@ -5,24 +5,24 @@
 //! agent profile. Neither route requires authentication and neither exposes
 //! private account/order data or raw internal actor ids.
 
-use std::collections::BTreeMap;
-
 use axum::Json;
 use axum::Router;
 use axum::body::Body;
-use axum::extract::{Path, Query, State};
+use axum::extract::{Path, State};
 use axum::http::{StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
 use domain::content::agent::AGENT_ARCHETYPES;
 use engine::WorldError;
 use engine::sim::bots::{AgentDirectoryQuery, AgentPublicProfileView};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use crate::dto::vault::RevisionEnvelope;
 use crate::error::ApiError;
+use crate::extract::ApiQuery;
 use crate::routes::pagination::{
-    MAX_CURSOR_BYTES, MAX_FILTER_QUERY_BYTES, parse_cursor, parse_filter_query, parse_limit,
+    MAX_CURSOR_BYTES, MAX_FILTER_QUERY_BYTES, QueryParamSource, parse_cursor, parse_filter_query,
+    parse_limit,
 };
 use crate::state::AppState;
 
@@ -55,16 +55,43 @@ pub fn router() -> Router<AppState> {
         .route("/agents/{id}", get(agent_profile))
 }
 
-fn query_string(query: &BTreeMap<String, String>, key: &str) -> Option<String> {
+#[derive(Debug, Deserialize)]
+struct AgentsQuery {
+    #[serde(default)]
+    limit: Option<String>,
+    #[serde(default)]
+    status: Option<String>,
+    #[serde(default)]
+    archetype: Option<String>,
+    #[serde(default)]
+    query: Option<String>,
+    #[serde(default)]
+    cursor: Option<String>,
+}
+
+impl QueryParamSource for AgentsQuery {
+    fn query_param(&self, key: &str) -> Option<&str> {
+        match key {
+            "limit" => self.limit.as_deref(),
+            "status" => self.status.as_deref(),
+            "archetype" => self.archetype.as_deref(),
+            "query" => self.query.as_deref(),
+            "cursor" => self.cursor.as_deref(),
+            _ => None,
+        }
+    }
+}
+
+fn query_string<Q: QueryParamSource + ?Sized>(query: &Q, key: &str) -> Option<String> {
     query
-        .get(key)
+        .query_param(key)
         .map(|value| value.trim().to_string())
         .filter(|value| !value.is_empty())
 }
 
 async fn list_agents(
     State(state): State<AppState>,
-    Query(query): Query<BTreeMap<String, String>>,
+    ApiQuery(query): ApiQuery<AgentsQuery>,
 ) -> Result<Response, ApiError> {
     let limit = parse_limit(
         &query,

@@ -48,8 +48,6 @@ enum Command {
     GenGames(GenGamesArgs),
     /// Validate data/games.json against catalog, pricebook, content and economic rules
     ValidateGames(ValidateGamesArgs),
-    /// Run the headless balance harness (scripted profiles + bots, metrics)
-    Harness(HarnessArgs),
     /// Run config-gated offline deterministic scenarios and optional telemetry export
     Scenario(ScenarioArgs),
 }
@@ -175,25 +173,6 @@ struct ValidateGamesArgs {
 }
 
 #[derive(Debug, Args)]
-struct HarnessArgs {
-    /// Data directory containing catalog.json and content/
-    #[arg(long, default_value = "data")]
-    data_dir: PathBuf,
-    /// Run the long two-week scenario instead of the short CI one-day scenario
-    #[arg(long)]
-    long: bool,
-    /// Explicit simulated game-day override
-    #[arg(long)]
-    days: Option<u32>,
-    /// Emit machine-readable JSON report instead of the human metric table
-    #[arg(long)]
-    json: bool,
-    /// Population override for scale runs: committed (default), 1k or 2k
-    #[arg(long, default_value = "committed")]
-    population: String,
-}
-
-#[derive(Debug, Args)]
 struct ScenarioArgs {
     /// Data directory containing catalog.json and content/
     #[arg(long, default_value = "data")]
@@ -228,7 +207,6 @@ fn run(cli: Cli) -> anyhow::Result<()> {
         Command::ValidatePricebook(args) => run_validate_pricebook_command(&args),
         Command::GenGames(args) => run_gen_games_command(&args),
         Command::ValidateGames(args) => run_validate_games_command(&args),
-        Command::Harness(args) => run_harness_command(&args),
         Command::Scenario(args) => run_scenario_command(&args),
     }
 }
@@ -333,23 +311,6 @@ fn run_validate_games_command(args: &ValidateGamesArgs) -> anyhow::Result<()> {
         None => importer::games::validate_games_dir(&args.data_dir)?,
     };
     print_games_summary("games valid", &summary);
-    Ok(())
-}
-
-fn run_harness_command(args: &HarnessArgs) -> anyhow::Result<()> {
-    let population = match args.population.as_str() {
-        "committed" => importer::harness::HarnessPopulation::Committed,
-        "1k" => importer::harness::HarnessPopulation::Default1k,
-        "2k" => importer::harness::HarnessPopulation::Stress2k,
-        other => anyhow::bail!("unsupported --population `{other}` (expected committed, 1k or 2k)"),
-    };
-    importer::harness::run_harness(&importer::harness::HarnessOptions {
-        data_dir: args.data_dir.clone(),
-        long: args.long,
-        days: args.days,
-        json: args.json,
-        population,
-    })?;
     Ok(())
 }
 

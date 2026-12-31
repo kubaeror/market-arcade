@@ -78,7 +78,7 @@ pub(super) fn difficulty(id: &str, name: &str, description: &str) -> (String, Di
     (id.to_owned(), profile)
 }
 
-pub(super) fn division(id: &str, order: u8) -> LeagueDivisionConfig {
+pub(super) fn division(id: &str, order: u32) -> LeagueDivisionConfig {
     LeagueDivisionConfig {
         id: id.to_owned(),
         order,

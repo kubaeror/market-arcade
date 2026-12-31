@@ -10,10 +10,10 @@ use std::sync::Arc;
 use anyhow::{Context, bail};
 use domain::Difficulty;
 use engine::world::initialize_new_world_with_pricebook;
-use persistence::{PgWorldStore, StoredWorld, WorldStore, WriterGuard};
 
 use crate::bootstrap::{load_catalog_data, load_content_data, random_world_seed};
 use crate::state::now_ms;
+use runtime::{Database, StoredWorld, WorldStore, WriterGuard};
 
 /// Applies pending PostgreSQL migrations to `database_url`.
 ///
@@ -26,12 +26,10 @@ use crate::state::now_ms;
 ///
 /// Returns an error when the database cannot be reached or a migration fails.
 pub async fn migrate_database(database_url: &str) -> anyhow::Result<()> {
-    let pool = persistence::db::connect(database_url)
+    let database = Database::connect(database_url)
         .await
         .context("connect to PostgreSQL")?;
-    persistence::run_migrations(&pool)
-        .await
-        .context("run migrations")?;
+    database.run_migrations().await.context("run migrations")?;
     Ok(())
 }
 
@@ -134,10 +132,10 @@ fn initialize_reset_world(
 /// snapshot cannot be replaced.
 pub async fn reset_database(options: &ResetOptions) -> anyhow::Result<ResetSummary> {
     let context = ResetContext::load(&options.data_dir)?;
-    let pool = persistence::db::connect(&options.database_url)
+    let database = Database::connect(&options.database_url)
         .await
         .context("connect to PostgreSQL")?;
-    let store = PgWorldStore::new(pool.clone());
+    let store = database.open_store();
     // Acquire the same exclusive advisory lock as the API server before any
     // migration/snapshot write: refuse safely while a live API owns the world.
     let writer_guard = store
@@ -148,9 +146,7 @@ pub async fn reset_database(options: &ResetOptions) -> anyhow::Result<ResetSumma
         )?
         .context("PostgreSQL writer guard unavailable")?;
     let outcome: anyhow::Result<ResetSummary> = async {
-        persistence::run_migrations(&pool)
-            .await
-            .context("run migrations")?;
+        database.run_migrations().await.context("run migrations")?;
         let now = now_ms();
         let seed = options.seed.unwrap_or_else(random_world_seed);
         let mut world = initialize_reset_world(&context, seed, now)?;
@@ -163,10 +159,10 @@ pub async fn reset_database(options: &ResetOptions) -> anyhow::Result<ResetSumma
             }
             None => None,
         };
-        let snapshot = StoredWorld::from_world(&world, now)
+        let snapshot = runtime::snapshot::stored_world_from_world(&world, now)
             .map_err(|err| anyhow::anyhow!("snapshot: {err}"))?;
         let revision = snapshot.revision;
-        write_reset_snapshot(&store, writer_guard.as_ref(), snapshot).await?;
+        write_reset_snapshot(store.as_ref(), writer_guard.as_ref(), snapshot).await?;
         Ok(ResetSummary {
             seed,
             revision,
@@ -287,12 +283,13 @@ mod tests {
 
     use async_trait::async_trait;
     use persistence::{MemoryWorldStore, StoreError, StoredWorld, WorldStore, WriterGuard};
+    use runtime::snapshot::stored_world_from_value;
     use serde_json::json;
 
     use super::{ResetContext, initialize_reset_world, write_reset_snapshot};
 
     fn snapshot(revision: u64) -> StoredWorld {
-        StoredWorld::from_world_value(
+        stored_world_from_value(
             json!({ "schema_version": engine::world::WORLD_SCHEMA_VERSION, "revision": revision }),
             1_000,
         )

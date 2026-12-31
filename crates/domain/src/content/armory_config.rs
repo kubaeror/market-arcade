@@ -10,6 +10,7 @@ use crate::error::DomainError;
 
 /// `armory` section: pass price, credit math, rotation and XP caps.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct ArmoryConfig {
     /// Armory Pass price in cents (default 999 = $9.99).
     #[serde(default = "default_armory_pass_price")]

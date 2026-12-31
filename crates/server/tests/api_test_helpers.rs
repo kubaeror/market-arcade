@@ -4,7 +4,9 @@
 mod common;
 
 use axum::http::{Method, StatusCode};
-use common::{create_profile, select_profile, send_json, test_app, test_app_with_helpers};
+use common::{
+    create_profile, select_profile, send_json, send_raw, test_app, test_app_with_helpers,
+};
 use serde_json::json;
 
 #[tokio::test]
@@ -119,4 +121,20 @@ async fn campaign_and_quest_helpers_advance_progress_for_e2e_setup() {
     .await;
     assert_eq!(paths.status, StatusCode::OK);
     assert_eq!(paths.json["campaign"]["paths_unlocked"], true);
+}
+
+#[tokio::test]
+async fn test_helper_routes_share_api_body_limit() {
+    let (app, _state) = test_app_with_helpers(917).await;
+    let huge = format!("{{\"padding\":\"{}\"}}", "a".repeat(70 * 1024));
+    let too_large = send_raw(
+        &app,
+        Method::POST,
+        "/api/test/funds",
+        Some("application/json"),
+        huge,
+    )
+    .await;
+    assert_eq!(too_large.status, StatusCode::PAYLOAD_TOO_LARGE);
+    assert_eq!(too_large.json["error"]["code"], "payload_too_large");
 }

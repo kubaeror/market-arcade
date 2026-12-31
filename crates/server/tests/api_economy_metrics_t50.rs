@@ -585,10 +585,7 @@ async fn economy_pause_survives_journal_replay_and_restart() {
         !journal.is_empty(),
         "pause commit should append a journal delta"
     );
-    let last_delta = journal
-        .last()
-        .expect("journal row")
-        .decoded_delta()
+    let last_delta = runtime::snapshot::decoded_delta(journal.last().expect("journal row"))
         .expect("decode delta");
     assert_eq!(
         last_delta.sets.get("operator_paused"),
@@ -623,10 +620,7 @@ async fn economy_pause_survives_journal_replay_and_restart() {
     .await;
     assert_eq!(resumed.status, StatusCode::OK, "{:?}", resumed.json);
     let journal = store.load_journal().await.expect("load journal");
-    let last_delta = journal
-        .last()
-        .expect("journal row")
-        .decoded_delta()
+    let last_delta = runtime::snapshot::decoded_delta(journal.last().expect("journal row"))
         .expect("decode delta");
     assert!(
         last_delta

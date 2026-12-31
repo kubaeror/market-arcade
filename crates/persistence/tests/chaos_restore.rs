@@ -3,16 +3,28 @@
 
 use std::collections::BTreeMap;
 
-use engine::world::{WORLD_SCHEMA_VERSION, WorldDelta};
-use persistence::{
-    MemoryWorldStore, StoreError, StoredDelta, StoredWorld, WorldStore, decode_snapshot_value,
-    encode_snapshot_value, inspect_snapshot,
-};
+use persistence::{MemoryWorldStore, StoreError, StoredDelta, StoredWorld, WorldStore};
 use serde_json::{Value, json};
+use snapshot_codec::{
+    RawDelta, SchemaBounds, decode_snapshot_value, encode_delta_envelope, encode_snapshot_value,
+    inspect_snapshot,
+};
+
+const SCHEMA_VERSION: u32 = 2;
+const OLDEST_SCHEMA_VERSION: u32 = 1;
+
+fn schema_bounds() -> SchemaBounds {
+    SchemaBounds::new(OLDEST_SCHEMA_VERSION, SCHEMA_VERSION)
+}
+
+fn stored_snapshot(value: &Value, saved_at_ms: i64) -> StoredWorld {
+    let encoded = encode_snapshot_value(value, schema_bounds()).expect("encode snapshot");
+    StoredWorld::from_encoded(encoded, saved_at_ms).expect("stored snapshot")
+}
 
 fn snapshot_value(revision: u64, marker: &str) -> Value {
     json!({
-        "schema_version": WORLD_SCHEMA_VERSION,
+        "schema_version": SCHEMA_VERSION,
         "revision": revision,
         "marker": marker,
         "profiles": [{"id": "p_0001", "name": "Restore Drill"}],
@@ -24,15 +36,17 @@ fn delta(base: u64, revision: u64, marker: &str) -> StoredDelta {
     let mut sets = BTreeMap::new();
     sets.insert("revision".to_string(), json!(revision));
     sets.insert("marker".to_string(), json!(marker));
-    StoredDelta::from_world_delta(
-        &WorldDelta {
-            base_revision: base,
-            revision,
-            sets,
-            removes: Vec::new(),
-        },
-        WORLD_SCHEMA_VERSION,
+    let raw = RawDelta {
+        base_revision: base,
+        revision,
+        sets,
+        removes: Vec::new(),
+    };
+    let (state, _) = encode_delta_envelope(&raw, SCHEMA_VERSION).expect("encode delta");
+    StoredDelta::from_encoded(
+        state,
         2_000 + i64::try_from(revision).unwrap_or(0),
+        Some(SCHEMA_VERSION),
     )
     .expect("delta")
 }
@@ -40,13 +54,13 @@ fn delta(base: u64, revision: u64, marker: &str) -> StoredDelta {
 #[tokio::test]
 async fn restore_from_backup_equality_after_mutations_and_corruption_rejection() {
     let store = MemoryWorldStore::new();
-    let original = StoredWorld::from_world_value(snapshot_value(1, "backup"), 1_000).expect("snap");
+    let original = stored_snapshot(&snapshot_value(1, "backup"), 1_000);
     store.save(original.clone()).await.expect("save baseline");
 
     // Back up the exact persisted envelope bytes and metadata (as a dump would
     // preserve the database row byte-for-byte).
     let backup_bytes = original.state.clone();
-    let backup_meta = inspect_snapshot(&backup_bytes).expect("backup envelope");
+    let backup_meta = inspect_snapshot(&backup_bytes, schema_bounds()).expect("backup envelope");
 
     // Advance the live store through journal deltas + a checkpoint.
     store
@@ -63,8 +77,7 @@ async fn restore_from_backup_equality_after_mutations_and_corruption_rejection()
         live.decoded_value().expect("v")["marker"],
         json!("mutation-2")
     );
-    let checkpoint =
-        StoredWorld::from_world_value(snapshot_value(4, "checkpoint"), 3_000).expect("checkpoint");
+    let checkpoint = stored_snapshot(&snapshot_value(4, "checkpoint"), 3_000);
     store.save(checkpoint).await.expect("save checkpoint");
     assert_eq!(store.load().await.expect("load").unwrap().revision, 4);
 
@@ -91,10 +104,11 @@ async fn restore_from_backup_equality_after_mutations_and_corruption_rejection()
 
     // Re-encoding the restored decoded state produces a valid canonical envelope
     // with the same decoded value (drill verifies usable restore).
-    let reencoded = encode_snapshot_value(&loaded.decoded_value().expect("decoded"))
-        .expect("re-encode restored snapshot");
+    let reencoded =
+        encode_snapshot_value(&loaded.decoded_value().expect("decoded"), schema_bounds())
+            .expect("re-encode restored snapshot");
     assert_eq!(
-        decode_snapshot_value(&reencoded).expect("decode re-encoded"),
+        decode_snapshot_value(&reencoded, schema_bounds()).expect("decode re-encoded"),
         original.decoded_value().expect("original decoded")
     );
 

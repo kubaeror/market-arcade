@@ -1,20 +1,20 @@
 //! Newsroom, The Vault Gazette and wire feed routes (Task 9).
 
-use std::collections::BTreeMap;
-
 use axum::Json;
-use axum::extract::{Path, Query, State};
+use axum::extract::{Path, State};
 use axum::http::HeaderMap;
+use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::dto::vault::RevisionEnvelope;
 use crate::error::ApiError;
+use crate::extract::ApiQuery;
 use crate::routes::market::{
     broadcast_market_revision, mutation_claims, query_bool, query_u64, verified_owner,
 };
 use crate::routes::pagination::{
-    MAX_CURSOR_BYTES, MAX_FILTER_QUERY_BYTES, parse_cursor, parse_filter_query,
-    parse_limit_aliases, parse_page_request,
+    MAX_CURSOR_BYTES, MAX_FILTER_QUERY_BYTES, PaginationQuery, QueryParamSource, parse_cursor,
+    parse_filter_query, parse_limit_aliases, parse_page_request,
 };
 use crate::state::AppState;
 
@@ -29,9 +29,81 @@ pub fn router() -> axum::Router<AppState> {
         .route("/wires", get(list_wires))
 }
 
+#[derive(Debug, Deserialize)]
+struct NewsListQuery {
+    #[serde(default)]
+    category: Option<String>,
+    #[serde(default)]
+    channel: Option<String>,
+    #[serde(default)]
+    section: Option<String>,
+    #[serde(default)]
+    sku: Option<String>,
+    #[serde(default)]
+    event_id: Option<String>,
+    #[serde(default)]
+    q: Option<String>,
+    #[serde(default)]
+    rumor: Option<String>,
+    #[serde(default)]
+    limit: Option<String>,
+    #[serde(default)]
+    per_page: Option<String>,
+    #[serde(default)]
+    page: Option<String>,
+    #[serde(default)]
+    cursor: Option<String>,
+}
+
+impl QueryParamSource for NewsListQuery {
+    fn query_param(&self, key: &str) -> Option<&str> {
+        match key {
+            "category" => self.category.as_deref(),
+            "channel" => self.channel.as_deref(),
+            "section" => self.section.as_deref(),
+            "sku" => self.sku.as_deref(),
+            "event_id" => self.event_id.as_deref(),
+            "q" => self.q.as_deref(),
+            "rumor" => self.rumor.as_deref(),
+            "limit" => self.limit.as_deref(),
+            "per_page" => self.per_page.as_deref(),
+            "page" => self.page.as_deref(),
+            "cursor" => self.cursor.as_deref(),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Debug, Deserialize)]
+struct WireListQuery {
+    #[serde(default)]
+    channel: Option<String>,
+    #[serde(default)]
+    limit: Option<String>,
+    #[serde(default)]
+    per_page: Option<String>,
+    #[serde(default)]
+    before_id: Option<String>,
+    #[serde(default)]
+    cursor: Option<String>,
+}
+
+impl QueryParamSource for WireListQuery {
+    fn query_param(&self, key: &str) -> Option<&str> {
+        match key {
+            "channel" => self.channel.as_deref(),
+            "limit" => self.limit.as_deref(),
+            "per_page" => self.per_page.as_deref(),
+            "before_id" => self.before_id.as_deref(),
+            "cursor" => self.cursor.as_deref(),
+            _ => None,
+        }
+    }
+}
+
 async fn list_news(
     State(state): State<AppState>,
-    Query(query): Query<BTreeMap<String, String>>,
+    ApiQuery(query): ApiQuery<NewsListQuery>,
 ) -> Result<Json<Value>, ApiError> {
     let page_request = parse_page_request(&query, 20, 100)?;
     let page = page_request.page;
@@ -171,7 +243,7 @@ async fn mark_read(
 
 async fn list_gazette(
     State(state): State<AppState>,
-    Query(query): Query<BTreeMap<String, String>>,
+    ApiQuery(query): ApiQuery<PaginationQuery>,
 ) -> Result<Json<Value>, ApiError> {
     let world = state.world.lock().await;
     let now = world.world_time_ms;
@@ -248,7 +320,7 @@ async fn gazette_detail(
 
 async fn list_wires(
     State(state): State<AppState>,
-    Query(query): Query<BTreeMap<String, String>>,
+    ApiQuery(query): ApiQuery<WireListQuery>,
 ) -> Result<Json<Value>, ApiError> {
     let channel = parse_filter_query(&query, "channel", MAX_FILTER_QUERY_BYTES)?
         .map(|value| value.to_ascii_lowercase());

@@ -1,10 +1,8 @@
 //! Vault Shop trade routes: public tradable shop catalog, read-only preview
 //! and idempotent atomic execute.
 
-use std::collections::BTreeMap;
-
 use axum::Json;
-use axum::extract::{Query, State};
+use axum::extract::State;
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use engine::exchange::{
@@ -12,22 +10,95 @@ use engine::exchange::{
     query_shop_catalog,
 };
 use engine::world::World;
+use serde::Deserialize;
 
 use crate::dto::vault::RevisionEnvelope;
 use crate::error::ApiError;
-use crate::extract::ApiJson;
+use crate::extract::{ApiJson, ApiQuery};
 use crate::http_cache::{CacheMeta, EtagBuilder, not_modified, with_cache_headers};
 use crate::idempotency::{idempotency_key, into_http_response, request_hash, response_value};
 use crate::routes::market::{
     broadcast_market_revision, mutation_claims, optional_viewer, query_bool, query_i64,
     verified_owner,
 };
-use crate::routes::pagination::{MAX_FILTER_QUERY_BYTES, parse_filter_query};
+use crate::routes::pagination::{MAX_FILTER_QUERY_BYTES, QueryParamSource, parse_filter_query};
 use crate::state::AppState;
 
 const SHOP_EXECUTE_SCOPE: &str = "exchange.shop_trade.execute";
 
-fn non_negative(query: &BTreeMap<String, String>, key: &str) -> Result<Option<i64>, ApiError> {
+#[derive(Debug, Deserialize)]
+pub struct ShopItemsQuery {
+    #[serde(default)]
+    pub category: Option<String>,
+    #[serde(default)]
+    pub categories: Option<String>,
+    #[serde(default)]
+    pub collection: Option<String>,
+    #[serde(default)]
+    pub cursor: Option<String>,
+    #[serde(default)]
+    pub edition: Option<String>,
+    #[serde(default)]
+    pub in_stock: Option<String>,
+    #[serde(default)]
+    pub limit: Option<String>,
+    #[serde(default)]
+    pub max_price_cents: Option<String>,
+    #[serde(default)]
+    pub min_discount_bps: Option<String>,
+    #[serde(default)]
+    pub min_price_cents: Option<String>,
+    #[serde(default)]
+    pub only_promo: Option<String>,
+    #[serde(default)]
+    pub only_sale: Option<String>,
+    #[serde(default)]
+    pub page: Option<String>,
+    #[serde(default)]
+    pub per_page: Option<String>,
+    #[serde(default)]
+    pub q: Option<String>,
+    #[serde(default)]
+    pub rarity: Option<String>,
+    #[serde(default)]
+    pub search: Option<String>,
+    #[serde(default)]
+    pub sort: Option<String>,
+    #[serde(default)]
+    pub wear: Option<String>,
+}
+
+impl QueryParamSource for ShopItemsQuery {
+    fn query_param(&self, key: &str) -> Option<&str> {
+        match key {
+            "category" => self.category.as_deref(),
+            "categories" => self.categories.as_deref(),
+            "collection" => self.collection.as_deref(),
+            "cursor" => self.cursor.as_deref(),
+            "edition" => self.edition.as_deref(),
+            "in_stock" => self.in_stock.as_deref(),
+            "limit" => self.limit.as_deref(),
+            "max_price_cents" => self.max_price_cents.as_deref(),
+            "min_discount_bps" => self.min_discount_bps.as_deref(),
+            "min_price_cents" => self.min_price_cents.as_deref(),
+            "only_promo" => self.only_promo.as_deref(),
+            "only_sale" => self.only_sale.as_deref(),
+            "page" => self.page.as_deref(),
+            "per_page" => self.per_page.as_deref(),
+            "q" => self.q.as_deref(),
+            "rarity" => self.rarity.as_deref(),
+            "search" => self.search.as_deref(),
+            "sort" => self.sort.as_deref(),
+            "wear" => self.wear.as_deref(),
+            _ => None,
+        }
+    }
+}
+
+fn non_negative<Q: QueryParamSource + ?Sized>(
+    query: &Q,
+    key: &str,
+) -> Result<Option<i64>, ApiError> {
     let Some(value) = query_i64(query, key)? else {
         return Ok(None);
     };
@@ -40,10 +111,7 @@ fn non_negative(query: &BTreeMap<String, String>, key: &str) -> Result<Option<i6
     Ok(Some(value))
 }
 
-fn parse_categories(
-    state: &AppState,
-    query: &BTreeMap<String, String>,
-) -> Result<Vec<String>, ApiError> {
+fn parse_categories(state: &AppState, query: &ShopItemsQuery) -> Result<Vec<String>, ApiError> {
     let mut categories: Vec<String> = Vec::new();
     let mut push = |raw: &str| -> Result<(), ApiError> {
         let raw_value = raw.trim();
@@ -71,13 +139,14 @@ fn parse_categories(
         Ok(())
     };
     if let Some(value) = query
-        .get("category")
-        .map(|value| value.trim())
+        .category
+        .as_deref()
+        .map(str::trim)
         .filter(|value| !value.is_empty())
     {
         push(value)?;
     }
-    if let Some(raw) = query.get("categories").map(|value| value.trim())
+    if let Some(raw) = query.categories.as_deref().map(str::trim)
         && !raw.is_empty()
     {
         for token in raw.split(',') {
@@ -90,19 +159,19 @@ fn parse_categories(
 #[allow(clippy::too_many_lines)]
 fn parse_shop_query(
     state: &AppState,
-    query: &BTreeMap<String, String>,
+    query: &ShopItemsQuery,
 ) -> Result<ShopCatalogQuery, ApiError> {
-    let get = |key: &str| {
-        query
-            .get(key)
-            .map(|value| value.trim().to_string())
+    let get = |value: Option<&str>| {
+        value
+            .map(str::trim)
             .filter(|value| !value.is_empty())
+            .map(str::to_string)
     };
-    let sort_raw = get("sort").unwrap_or_else(|| "name_asc".to_string());
+    let sort_raw = get(query.sort.as_deref()).unwrap_or_else(|| "name_asc".to_string());
     let sort = ShopCatalogSort::parse(&sort_raw).ok_or_else(|| {
         ApiError::bad_request("invalid_sort", format!("unknown shop sort `{sort_raw}`"))
     })?;
-    let wear = get("wear").map(|value| value.to_ascii_lowercase());
+    let wear = get(query.wear.as_deref()).map(|value| value.to_ascii_lowercase());
     if let Some(wear) = &wear
         && !matches!(wear.as_str(), "fn" | "mw" | "ft" | "ww" | "bs")
     {
@@ -111,7 +180,7 @@ fn parse_shop_query(
             format!("unknown wear `{wear}`"),
         ));
     }
-    let edition = get("edition").map(|value| value.to_ascii_lowercase());
+    let edition = get(query.edition.as_deref()).map(|value| value.to_ascii_lowercase());
     if let Some(edition) = &edition
         && !matches!(edition.as_str(), "normal" | "stattrak" | "souvenir")
     {
@@ -213,7 +282,7 @@ fn shop_list_etag(
 pub(super) async fn shop_items(
     State(state): State<AppState>,
     headers: HeaderMap,
-    Query(query): Query<BTreeMap<String, String>>,
+    ApiQuery(query): ApiQuery<ShopItemsQuery>,
 ) -> Result<Response, ApiError> {
     let parsed = parse_shop_query(&state, &query)?;
     let world = state.world.lock().await;

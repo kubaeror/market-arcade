@@ -1,17 +1,18 @@
 //! Portfolio read routes: bounded net-worth history.
 
-use std::collections::BTreeMap;
-
 use axum::Json;
 use axum::Router;
-use axum::extract::{Query, State};
+use axum::extract::State;
 use axum::http::HeaderMap;
 use axum::routing::get;
+use serde::Deserialize;
 
 use crate::dto::PortfolioHistoryResponse;
 use crate::error::ApiError;
+use crate::extract::ApiQuery;
 use crate::routes::pagination::{
-    MAX_CURSOR_BYTES, decode_offset_cursor, encode_offset_cursor, parse_cursor, parse_limit,
+    MAX_CURSOR_BYTES, QueryParamSource, decode_offset_cursor, encode_offset_cursor, parse_cursor,
+    parse_limit,
 };
 use crate::session::{require_claims, verify_session};
 use crate::state::AppState;
@@ -21,10 +22,28 @@ pub fn router() -> Router<AppState> {
     Router::new().route("/portfolio/history", get(history))
 }
 
+#[derive(Debug, Deserialize)]
+struct PortfolioHistoryQuery {
+    #[serde(default)]
+    limit: Option<String>,
+    #[serde(default)]
+    cursor: Option<String>,
+}
+
+impl QueryParamSource for PortfolioHistoryQuery {
+    fn query_param(&self, key: &str) -> Option<&str> {
+        match key {
+            "limit" => self.limit.as_deref(),
+            "cursor" => self.cursor.as_deref(),
+            _ => None,
+        }
+    }
+}
+
 async fn history(
     State(state): State<AppState>,
     headers: HeaderMap,
-    Query(query): Query<BTreeMap<String, String>>,
+    ApiQuery(query): ApiQuery<PortfolioHistoryQuery>,
 ) -> Result<Json<PortfolioHistoryResponse>, ApiError> {
     let claims = require_claims(&state, &headers)?;
     let limit = parse_limit(&query, "limit", 90, 90)?;

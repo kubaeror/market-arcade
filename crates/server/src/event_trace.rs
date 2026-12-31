@@ -20,7 +20,9 @@ use engine::world::World;
 use serde::Serialize;
 
 use crate::error::ApiError;
-use crate::routes::pagination::{MAX_FILTER_QUERY_BYTES, paginate_query, parse_filter_query};
+use crate::routes::pagination::{
+    MAX_FILTER_QUERY_BYTES, QueryParamSource, paginate_query, parse_filter_query,
+};
 
 /// One resolved account cash delta row in a trace view.
 #[derive(Debug, Clone, Serialize)]
@@ -230,7 +232,10 @@ pub fn trace_entry_view(world: &World, entry: &CommandLogEntry) -> TraceEntryVie
     }
 }
 
-fn parse_u64_query(query: &BTreeMap<String, String>, key: &str) -> Result<Option<u64>, ApiError> {
+fn parse_u64_query<Q: QueryParamSource + ?Sized>(
+    query: &Q,
+    key: &str,
+) -> Result<Option<u64>, ApiError> {
     let Some(raw) = parse_filter_query(query, key, 32)? else {
         return Ok(None);
     };
@@ -262,10 +267,10 @@ fn trace_error(err: EventLogError) -> ApiError {
 /// Returns structured validation, unavailable revision/tick or invalid event
 /// log errors.
 #[allow(clippy::too_many_lines)]
-pub fn build_operator_trace(
+pub fn build_operator_trace<Q: QueryParamSource + ?Sized>(
     world: &World,
     log: &ReplayLog,
-    query: &BTreeMap<String, String>,
+    query: &Q,
     server_time_ms: i64,
 ) -> Result<OperatorTraceResponse, ApiError> {
     let requested_revision = parse_u64_query(query, "revision")?;
