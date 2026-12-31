@@ -1338,28 +1338,12 @@ impl World {
         }
         let credits = self.armory_credits_for(&actor_id);
         if credits > 0 {
-            let rotation = crate::progression::armory::current_rotation_index(self);
-            let chosen_offer = {
-                let cached = self.armory_offer_cache.offers_for(self, rotation);
-                if let Some(offers) = cached {
-                    offers
-                        .iter()
-                        .filter(|offer| {
-                            i64::try_from(offer.cost_credits).unwrap_or(i64::MAX) <= credits
-                        })
-                        .min_by_key(|offer| (offer.cost_credits, offer.id.as_str()))
-                        .map(|offer| (offer.id.clone(), offer.cost_credits))
-                } else {
-                    let offers = crate::progression::armory::armory_offers(self, rotation);
-                    offers
-                        .iter()
-                        .filter(|offer| {
-                            i64::try_from(offer.cost_credits).unwrap_or(i64::MAX) <= credits
-                        })
-                        .min_by_key(|offer| (offer.cost_credits, offer.id.as_str()))
-                        .map(|offer| (offer.id.clone(), offer.cost_credits))
-                }
-            };
+            let views = self.armory_offer_views(&actor_id);
+            let chosen_offer = views
+                .iter()
+                .filter(|view| view.can_redeem)
+                .min_by_key(|view| (view.offer.cost_credits, view.offer.id.as_str()))
+                .map(|view| (view.offer.id.clone(), view.offer.cost_credits));
             if let Some((offer_id, offer_cost_credits)) = chosen_offer {
                 let redeem_score = self.demand_action_score(
                     &firm,
@@ -1418,22 +1402,15 @@ impl World {
         }
         let credits = self.armory_credits_for(&firm.actor_id);
         if credits > 0 {
-            let rotation = crate::progression::armory::current_rotation_index(self);
-            let generated;
-            let offers = if let Some(offers) = self.armory_offer_cache.offers_for(self, rotation) {
-                offers
-            } else {
-                generated = crate::progression::armory::armory_offers(self, rotation);
-                &generated
-            };
-            let chosen = offers
+            let views = self.armory_offer_views(&firm.actor_id);
+            let chosen = views
                 .iter()
-                .filter(|offer| i64::try_from(offer.cost_credits).unwrap_or(i64::MAX) <= credits)
+                .filter(|view| view.can_redeem)
                 .min_by(|left, right| {
-                    (left.cost_credits, left.id.as_str())
-                        .cmp(&(right.cost_credits, right.id.as_str()))
+                    (left.offer.cost_credits, left.offer.id.as_str())
+                        .cmp(&(right.offer.cost_credits, right.offer.id.as_str()))
                 })
-                .map(|offer| (offer.id.clone(), offer.cost_credits));
+                .map(|view| (view.offer.id.clone(), view.offer.cost_credits));
             if let Some((offer_id, _offer_cost_credits)) = chosen
                 && crate::progression::armory::redeem_armory_offer(
                     self,
