@@ -1519,11 +1519,22 @@ fn perf_stage_a_vault_inner_profile_200_ticks() {
                 stack_id: None,
             }],
         };
+        let mut buyback_ok = 0_usize;
         bench_profile_call(
             "preview_buyback",
             READS,
             &format!("actor={actor_id} stack_sku={stack_sku}"),
-            || world.preview_buyback(&actor_id, &buyback_request),
+            || {
+                let result = world.preview_buyback(&actor_id, &buyback_request);
+                if result.is_ok() {
+                    buyback_ok += 1;
+                }
+                result
+            },
+        );
+        assert!(
+            buyback_ok > 0,
+            "preview_buyback benchmark must not silently measure only errors (0/{READS} Ok)"
         );
     } else {
         println!(
