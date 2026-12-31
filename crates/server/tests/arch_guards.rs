@@ -971,11 +971,23 @@ fn production_source_without_tests(source: &str) -> String {
     strip_cfg_test_items(&masked)
 }
 
+/// Sibling `tests.rs` / `tests/*.rs` modules are compiled only under
+/// `#[cfg(test)]` from their parent module and are not production code.
+fn is_test_only_module_path(path: &str) -> bool {
+    path == "tests.rs"
+        || path.ends_with("/tests.rs")
+        || path.starts_with("tests/")
+        || path.contains("/tests/")
+}
+
 fn forbidden_pure_token_counts(
     sources: &BTreeMap<String, String>,
 ) -> BTreeMap<String, BTreeMap<String, usize>> {
     let mut violations = BTreeMap::new();
     for (path, source) in sources {
+        if is_test_only_module_path(path) {
+            continue;
+        }
         let production = production_source_without_tests(source);
         let mut counts = BTreeMap::new();
         for token in FORBIDDEN_PURE_TOKENS {
@@ -1008,6 +1020,40 @@ fn domain_and_engine_production_code_has_no_io_or_wall_clock() {
     assert!(
         violations.is_empty(),
         "domain/engine production code must not use I/O or wall clock:\n{violations:#?}"
+    );
+}
+
+#[test]
+fn purity_scan_ignores_external_test_modules_but_checks_production_sources() {
+    let sources = BTreeMap::from([
+        (
+            "crates/engine/src/foo/tests.rs".to_string(),
+            "fn fixture() { let _ = std::fs::read_to_string(\"x\"); let _ = SystemTime::now(); }\n"
+                .to_string(),
+        ),
+        (
+            "crates/engine/src/foo/prod.rs".to_string(),
+            "fn prod() { let _ = std::fs::read_to_string(\"x\"); let _ = SystemTime::now(); }\n"
+                .to_string(),
+        ),
+        (
+            "crates/engine/src/foo/inline.rs".to_string(),
+            "#[cfg(test)]\nmod tests { fn t() { let _ = std::fs::read_to_string(\"x\"); let _ = SystemTime::now(); } }\n"
+                .to_string(),
+        ),
+    ]);
+    let violations = forbidden_pure_token_counts(&sources);
+    assert!(
+        violations.contains_key("crates/engine/src/foo/prod.rs"),
+        "production source tokens must still be reported: {violations:#?}"
+    );
+    assert!(
+        !violations.contains_key("crates/engine/src/foo/tests.rs"),
+        "external tests.rs module must be ignored: {violations:#?}"
+    );
+    assert!(
+        !violations.contains_key("crates/engine/src/foo/inline.rs"),
+        "inline #[cfg(test)] module must remain stripped: {violations:#?}"
     );
 }
 
@@ -1147,13 +1193,7 @@ fn server_production_sources_have_no_direct_persistence_imports() {
     let sources = load_crate_sources("server");
     let mut violations = BTreeMap::new();
     for (path, source) in &sources {
-        // Sibling `tests.rs` / `tests/*.rs` modules are compiled only under
-        // `#[cfg(test)]` from their parent module and are not production code.
-        if path == "tests.rs"
-            || path.ends_with("/tests.rs")
-            || path.starts_with("tests/")
-            || path.contains("/tests/")
-        {
+        if is_test_only_module_path(path) {
             continue;
         }
         let production = production_source_without_tests(source);
