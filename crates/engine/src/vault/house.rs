@@ -86,6 +86,30 @@ impl crate::world::World {
         true
     }
 
+    /// Liquid Treasury reserve plus escrowed bankroll held by active
+    /// prediction markets (funded out of the reserve at creation).
+    #[must_use]
+    fn house_effective_reserve_cents(&self) -> i64 {
+        let escrowed = self
+            .predictions
+            .markets
+            .values()
+            .filter(|market| {
+                matches!(
+                    market.status,
+                    crate::predictions::PredictionMarketStatus::Open
+                        | crate::predictions::PredictionMarketStatus::Closed
+                )
+            })
+            .map(|market| market.house_bankroll_cents.max(0))
+            .fold(0_i64, i64::saturating_add);
+        self.vault
+            .house
+            .treasury
+            .reserve_cents
+            .saturating_add(escrowed)
+    }
+
     /// External recapitalization: refills the Treasury reserve to the
     /// configured share of the target as an explicit external inflow.
     /// Returns the amount injected in cents.
@@ -96,7 +120,9 @@ impl crate::world::World {
             .unwrap_or(10_000)
             .clamp(0, 10_000);
         let desired = crate::valuation::mul_div_sat(target, share_bps, 10_000);
-        let shortfall = desired.saturating_sub(treasury.reserve_cents).max(0);
+        let shortfall = desired
+            .saturating_sub(self.house_effective_reserve_cents())
+            .max(0);
         if shortfall <= 0 {
             return 0;
         }
@@ -136,7 +162,7 @@ impl crate::world::World {
     pub fn update_vault_house_tick(&mut self, now_ms: i64) -> i64 {
         let interval = self.vault_house_recap_interval_ms();
         let last = self.vault.house.treasury.last_recap_at_ms;
-        if self.vault.house.treasury.reserve_cents >= self.vault.house.treasury.target_cents {
+        if self.house_effective_reserve_cents() >= self.vault.house.treasury.target_cents {
             return 0;
         }
         if last != 0 && now_ms.saturating_sub(last) < interval {

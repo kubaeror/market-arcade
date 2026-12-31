@@ -79,7 +79,12 @@ fn total_successful(world: &World) -> u64 {
 
 #[test]
 fn scheduler_drives_real_activity_across_all_venues_and_archetypes() {
-    let mut world = enabled_world(730);
+    let mut world = enabled_world_with(730, |config| {
+        // Cover active prediction-market escrow so house buybacks retain the
+        // liquid operating depth this mixed-venue activity fixture expects.
+        config.vault.house.reserve_target_cents = 36_000_000;
+    })
+    .0;
     assert!(world.bots.initialized);
     assert_eq!(world.generated_active_agent_count(), 16);
     assert!(world.bots.active_count() >= 16);

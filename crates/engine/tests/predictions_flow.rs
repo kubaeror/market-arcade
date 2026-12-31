@@ -1115,6 +1115,87 @@ fn house_backed_bankroll_solvency_and_residual_pool_accounting() {
 }
 
 #[test]
+fn house_recap_counts_escrowed_prediction_bankroll_as_effective_reserve() {
+    let (mut world, _alice) = setup();
+    let target = world.vault.house.treasury.target_cents;
+    assert_eq!(world.vault.house.treasury.reserve_cents, target);
+    let created = world.ensure_prediction_markets(T0);
+    assert!(created >= 3);
+    let escrowed: i64 = world
+        .predictions
+        .markets
+        .values()
+        .map(|market| market.house_bankroll_cents)
+        .sum();
+    assert!(escrowed > 0);
+    assert!(world.vault.house.treasury.reserve_cents < target);
+
+    let minted_before = world.economy.minted_house_capital_cents;
+    let inflows_before = world.vault.house.treasury.external_inflows_cents;
+    assert_eq!(
+        world.update_vault_house_tick(T0 + TICK),
+        0,
+        "escrowed bankroll must cover the liquid reserve shortfall"
+    );
+    assert_eq!(world.economy.minted_house_capital_cents, minted_before);
+    assert_eq!(
+        world.vault.house.treasury.external_inflows_cents,
+        inflows_before
+    );
+
+    // A genuine shortfall beyond escrowed bankroll still recapitalizes.
+    let drain = 1_000_000_i64;
+    world.vault.house.treasury.reserve_cents = world
+        .vault
+        .house
+        .treasury
+        .reserve_cents
+        .saturating_sub(drain);
+    assert_eq!(
+        world.update_vault_house_tick(T0 + TICK * 2),
+        drain,
+        "genuine shortfall must be externally recapitalized"
+    );
+    assert_eq!(
+        world.economy.minted_house_capital_cents,
+        minted_before.saturating_add(drain)
+    );
+    assert_eq!(
+        world.vault.house.treasury.external_inflows_cents,
+        inflows_before.saturating_add(drain)
+    );
+    assert_eq!(world.vault.house.treasury.last_recap_at_ms, T0 + TICK * 2);
+
+    // Recap cadence is unchanged: no second recap inside the interval.
+    world.vault.house.treasury.reserve_cents = world
+        .vault
+        .house
+        .treasury
+        .reserve_cents
+        .saturating_sub(drain);
+    assert_eq!(world.update_vault_house_tick(T0 + TICK * 2 + 1), 0);
+
+    // Resolved markets no longer contribute bankroll to the effective reserve.
+    let (mut resolved_world, _alice) = setup();
+    resolved_world.ensure_prediction_markets(T0);
+    for market in resolved_world.predictions.markets.values_mut() {
+        market.status = PredictionMarketStatus::Resolved;
+    }
+    let liquid_shortfall = resolved_world
+        .vault
+        .house
+        .treasury
+        .target_cents
+        .saturating_sub(resolved_world.vault.house.treasury.reserve_cents);
+    assert!(liquid_shortfall > 0);
+    assert_eq!(
+        resolved_world.update_vault_house_tick(T0 + TICK),
+        liquid_shortfall,
+        "resolved markets must not mask a genuine liquid shortfall"
+    );
+}
+
+#[test]
 fn prediction_bankroll_is_escrowed_and_survives_spend_and_concurrent_resolutions() {
     let (mut world, alice) = setup();
     let reserve_before = world.vault.house.treasury.reserve_cents;
