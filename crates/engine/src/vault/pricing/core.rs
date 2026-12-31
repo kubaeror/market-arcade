@@ -1,7 +1,3 @@
-//! VAULT730 integer pricing: retail markup, demand/stock pressure, buyback
-//! margin with step-downs, hard `buyback ≤ sale × (1 − min_margin)` guard,
-//! promo pricing and unique instance attribute premiums.
-
 use serde::{Deserialize, Serialize};
 
 use domain::content::config::VaultConfig;
@@ -14,6 +10,11 @@ use crate::market::state::SkuMarketState;
 use crate::valuation::mul_div_sat;
 use crate::vault::promos::PromoView;
 use crate::vault::state::{IntakeState, Promo};
+use crate::vault::unique::{
+    UniquePremiums, apply_premium, unique_premiums, unique_premiums_cashout,
+};
+
+use super::buyback::buyback_guard_cap;
 
 /// Rounded bps scaling (`value × bps / 10 000`, half-up).
 #[must_use]
@@ -30,8 +31,6 @@ pub fn floor_bps(value: i64, bps: i64) -> i64 {
     let product = i128::from(value) * i128::from(bps);
     i64::try_from(product / 10_000).unwrap_or(i64::MAX)
 }
-
-pub use crate::vault::unique::*;
 
 /// Full stock quote for one SKU under a viewer difficulty.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -142,15 +141,8 @@ pub fn difficulty_for(world: &crate::world::World, owner_id: Option<&str>) -> Va
     }
 }
 
-/// Computes the hard guard cap `floor(sale × (1 − margin))`.
-#[must_use]
-pub fn buyback_guard_cap(sale_cents: i64, min_margin_bps: i64) -> i64 {
-    let remaining = 10_000i64.saturating_sub(min_margin_bps.clamp(0, 9_999));
-    floor_bps(sale_cents.max(0), remaining.max(0))
-}
-
 /// Effective sale bps for a SKU before attribute premiums.
-fn sku_sale_bps_values(
+pub(super) fn sku_sale_bps_values(
     world: &crate::world::World,
     target_units_micro: i64,
     demand_bps: i64,
@@ -447,69 +439,6 @@ pub fn sku_quote(
     })
 }
 
-/// Stable source tag for the ledger-backed Vault house book (T35/T36).
-pub const VAULT_HOUSE_BACKING_SOURCE: &str = "vault_house_book";
-
-/// Vault house retail/buyback account backing summary for one SKU.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct VaultHouseBacking {
-    /// SKU id.
-    pub sku: String,
-    /// Concrete house account actor id owning retail stock/escrow.
-    pub actor_id: String,
-    /// Public display label.
-    pub public_label: String,
-    /// Stable source tag (`vault_house_book`).
-    pub source: String,
-    /// Whether the SKU is retail-sellable.
-    pub retail_sellable: bool,
-    /// Whether the house buyback currently accepts the SKU.
-    pub buyback_accepting: bool,
-    /// Whether retail offers are account-backed executable offers (T41b
-    /// ledger/account check still applies; summary flag is coordination-only).
-    pub executable: bool,
-    /// Live ledger house units.
-    pub house_units: u64,
-    /// Live ledger total units.
-    pub live_units: u64,
-    /// Recorded lazy house baseline capacity plan units.
-    pub lazy_baseline_units: u64,
-}
-
-/// Exposes the real house account/ledger backing for Vault retail and
-/// buyback offers on `sku` (T35 backing interface for T36 API/UI selection).
-///
-/// # Errors
-///
-/// Returns [`WorldError::InvalidSku`] for unknown SKUs.
-pub fn vault_house_backing(
-    world: &crate::world::World,
-    sku: &str,
-) -> Result<VaultHouseBacking, WorldError> {
-    let quote = sku_quote(world, sku, None)?;
-    let supply = world.supply_ledger.sku_supply(sku);
-    let live_units = supply.map_or(0, crate::inventory::SkuSupply::live_units);
-    let house_units = supply.map_or(0, |supply| supply.house_units);
-    let lazy_baseline_units = supply.map_or(0, |supply| supply.lazy_house_issued_units);
-    let retail_sellable = world.is_sku_retail_sellable(sku);
-    Ok(VaultHouseBacking {
-        sku: sku.to_string(),
-        actor_id: crate::vault::state::HOUSE_RETAIL_ACTOR.to_string(),
-        public_label: crate::economy::public_actor_label(
-            world,
-            crate::vault::state::HOUSE_RETAIL_ACTOR,
-        ),
-        source: VAULT_HOUSE_BACKING_SOURCE.to_string(),
-        retail_sellable,
-        buyback_accepting: quote.buyback_cents.is_some(),
-        executable: retail_sellable
-            && (world.vault_virtual_stock_enabled() || house_units > 0 || lazy_baseline_units > 0),
-        house_units,
-        live_units,
-        lazy_baseline_units,
-    })
-}
-
 /// Computes a compact list/filter key for `sku` with the same pricing rules
 /// as [`sku_quote`], without building summary/string allocations.
 ///
@@ -605,341 +534,6 @@ pub fn instance_quote(
     })
 }
 
-/// Minimum and maximum configured Vault retail markup across every difficulty
-/// profile (Standard 1,600 bps fallback when no profiles are configured).
-fn retail_markup_bounds_bps(world: &crate::world::World) -> (i64, i64) {
-    let mut min_bps: Option<i64> = None;
-    let mut max_bps: Option<i64> = None;
-    for profile in world.rules.difficulties.values() {
-        let markup = profile.vault_base_markup_bps.max(0);
-        min_bps = Some(min_bps.map_or(markup, |current| current.min(markup)));
-        max_bps = Some(max_bps.map_or(markup, |current| current.max(markup)));
-    }
-    (min_bps.unwrap_or(1_600), max_bps.unwrap_or(1_600))
-}
-
-/// Conservative, viewer-independent Vault retail ask cap (cents) for `sku`.
-///
-/// Automated venues value/bid against the cheapest configured difficulty ask
-/// so a buyer on any difficulty (notably Casual) can never buy Vault stock
-/// below an automated cash-out/bid cap. Promo discounts are already
-/// difficulty-independent and still flow through this path.
-#[must_use]
-pub fn min_effective_retail_ask_cents(world: &crate::world::World, sku: &str) -> Option<i64> {
-    let meta = world.catalog.sku(sku)?;
-    if !world.catalog.sku_meta_is_retail_sellable(meta) {
-        return None;
-    }
-    let promo_discount_bps = world.vault_active_promo_discount_bps_at(sku, world.world_time_ms);
-    min_effective_retail_ask_cents_with_meta(world, sku, meta, promo_discount_bps)
-}
-
-/// Maximum configured-difficulty Vault retail ask (cents) for `sku`.
-///
-/// Diagnostic/upper-bound helper; automated caps deliberately use the
-/// conservative [`min_effective_retail_ask_cents`] because a cap above the
-/// cheapest difficulty ask would re-open cross-difficulty arbitrage.
-#[must_use]
-pub fn max_effective_retail_ask_cents(world: &crate::world::World, sku: &str) -> Option<i64> {
-    let meta = world.catalog.sku(sku)?;
-    if !world.catalog.sku_meta_is_retail_sellable(meta) {
-        return None;
-    }
-    let promo_discount_bps = world.vault_active_promo_discount_bps_at(sku, world.world_time_ms);
-    max_effective_retail_ask_cents_with_meta(world, sku, meta, promo_discount_bps)
-}
-
-/// Viewer-independent Vault retail ask cap (cents) used by every automated
-/// bid/valuation path, including Market desk quotes; see
-/// [`min_effective_retail_ask_cents`].
-#[must_use]
-pub fn effective_retail_ask_cents(world: &crate::world::World, sku: &str) -> Option<i64> {
-    min_effective_retail_ask_cents(world, sku)
-}
-
-/// Conservative automated retail ask cap from catalog metadata already in
-/// hand and a caller-supplied active promo discount for `sku`.
-#[must_use]
-pub(crate) fn effective_retail_ask_cents_with_meta(
-    world: &crate::world::World,
-    sku: &str,
-    meta: &crate::catalog_index::SkuMeta,
-    promo_discount_bps: Option<u64>,
-) -> Option<i64> {
-    min_effective_retail_ask_cents_with_meta(world, sku, meta, promo_discount_bps)
-}
-
-/// Conservative automated cap from catalog metadata and active promo
-/// discount.
-#[must_use]
-pub(crate) fn min_effective_retail_ask_cents_with_meta(
-    world: &crate::world::World,
-    sku: &str,
-    meta: &crate::catalog_index::SkuMeta,
-    promo_discount_bps: Option<u64>,
-) -> Option<i64> {
-    let (min_markup, _) = retail_markup_bounds_bps(world);
-    effective_retail_ask_cents_with_meta_and_markup(
-        world,
-        sku,
-        meta,
-        promo_discount_bps,
-        min_markup,
-    )
-}
-
-/// Maximum-difficulty retail ask from catalog metadata and active promo
-/// discount (diagnostic/test upper bound only).
-#[must_use]
-pub(crate) fn max_effective_retail_ask_cents_with_meta(
-    world: &crate::world::World,
-    sku: &str,
-    meta: &crate::catalog_index::SkuMeta,
-    promo_discount_bps: Option<u64>,
-) -> Option<i64> {
-    let (_, max_markup) = retail_markup_bounds_bps(world);
-    effective_retail_ask_cents_with_meta_and_markup(
-        world,
-        sku,
-        meta,
-        promo_discount_bps,
-        max_markup,
-    )
-}
-
-fn effective_retail_ask_cents_with_meta_and_markup(
-    world: &crate::world::World,
-    sku: &str,
-    meta: &crate::catalog_index::SkuMeta,
-    promo_discount_bps: Option<u64>,
-    markup_bps: i64,
-) -> Option<i64> {
-    if !world.catalog.sku_meta_is_retail_sellable(meta) {
-        return None;
-    }
-    let reference = world.market_reference_price(sku).ok()?.max(1);
-    let difficulty = VaultDifficulty {
-        markup_bps: markup_bps.max(0),
-        margin_bps: 0,
-        intake_capacity_micro: 1_000_000,
-        promo_stock_multiplier_micro: 1_000_000,
-    };
-    let (target_units_micro, demand_bps, buyback_pressure_bps) =
-        world.vault_effective_sale_inputs(sku);
-    let stock = world.vault_stock_units_for_meta(sku, meta);
-    let (sale_bps, _pressure) = sku_sale_bps_values(
-        world,
-        target_units_micro,
-        demand_bps,
-        buyback_pressure_bps,
-        stock,
-        difficulty,
-        promo_discount_bps,
-    );
-    let min_sale = world.rules.vault.pricing.min_sale_cents.max(1);
-    let sale = round_bps(reference, sale_bps.max(1)).max(min_sale);
-    Some(sale.max(world.container_sale_floor_cents(sku).unwrap_or(0)))
-}
-
-/// Computes the effective Vault retail ask cap and promo-aware buy cap for one
-/// SKU at `now_ms`, sharing the active-promo lookup when `now_ms` matches the
-/// stored world time (the common tick path).
-#[must_use]
-pub(crate) fn automated_buy_caps(
-    world: &crate::world::World,
-    sku: &str,
-    now_ms: i64,
-) -> (Option<i64>, crate::vault::promos::PromoBuyCap) {
-    if now_ms == world.world_time_ms {
-        let discount = world.vault_active_promo_discount_bps_at(sku, now_ms);
-        automated_buy_caps_with_promo_discount(world, sku, now_ms, discount)
-    } else {
-        (
-            min_effective_retail_ask_cents(world, sku),
-            crate::vault::promos::PromoBuyCap::for_sku(world, sku, now_ms),
-        )
-    }
-}
-
-/// Same as [`automated_buy_caps`] with a caller-supplied active promo discount
-/// valid for both the stored world time and `now_ms` (callers only use this
-/// when the two timestamps are equal).
-pub(crate) fn automated_buy_caps_with_promo_discount(
-    world: &crate::world::World,
-    sku: &str,
-    now_ms: i64,
-    discount: Option<u64>,
-) -> (Option<i64>, crate::vault::promos::PromoBuyCap) {
-    let meta = world.catalog.sku(sku);
-    let retail_ask =
-        meta.and_then(|meta| min_effective_retail_ask_cents_with_meta(world, sku, meta, discount));
-    let promo_cap = if meta.is_some_and(|meta| world.catalog.sku_meta_is_tradable(meta)) {
-        crate::vault::promos::PromoBuyCap::for_eligible_sku_with_active_discount(
-            world, sku, now_ms, discount,
-        )
-    } else {
-        crate::vault::promos::PromoBuyCap::for_sku_with_active_discount(
-            world, sku, now_ms, discount,
-        )
-    };
-    (retail_ask, promo_cap)
-}
-
-/// Standard-difficulty pricing values constant across all SKUs within one
-/// buyback sweep.
-pub(crate) struct BuybackPricingContext {
-    difficulty: VaultDifficulty,
-}
-
-impl BuybackPricingContext {
-    pub(crate) fn new(world: &crate::world::World) -> Self {
-        Self {
-            difficulty: difficulty_for(world, None),
-        }
-    }
-}
-
-/// Effective Vault buyback quote (cents) for Standard/anonymous viewer,
-/// matching `sku_quote(world, sku, None)?.buyback_cents` without building the
-/// full quote view, promo availability or supply-history payload.
-pub(crate) fn effective_buyback_cents(world: &crate::world::World, sku: &str) -> Option<i64> {
-    let promo_discount = world.vault_active_promo_discount_bps_at(sku, world.world_time_ms);
-    effective_buyback_cents_with_promo_discount(world, sku, promo_discount)
-}
-
-/// Same as [`effective_buyback_cents`] with a caller-supplied active promo
-/// discount for `sku` at the stored world time.
-pub(crate) fn effective_buyback_cents_with_promo_discount(
-    world: &crate::world::World,
-    sku: &str,
-    promo_discount: Option<u64>,
-) -> Option<i64> {
-    let context = BuybackPricingContext::new(world);
-    effective_buyback_cents_with_context(world, sku, promo_discount, &context)
-}
-
-/// Same as [`effective_buyback_cents_with_promo_discount`] with per-sweep
-/// context shared by all SKUs.
-#[allow(clippy::too_many_lines)]
-pub(crate) fn effective_buyback_cents_with_context(
-    world: &crate::world::World,
-    sku: &str,
-    promo_discount: Option<u64>,
-    context: &BuybackPricingContext,
-) -> Option<i64> {
-    let meta = world.catalog.sku(sku)?;
-    if !world.catalog.sku_meta_is_tradable(meta) {
-        return None;
-    }
-    if world.vault_reserve_cents() < world.rules.vault.house.reserve_min_operating_cents.max(0) {
-        return None;
-    }
-    let reference = world.market_reference_price(sku).ok()?.max(1);
-    let difficulty = context.difficulty;
-    let vault_state = world.vault.skus.get(sku);
-    let (target_units_micro, demand_bps, buyback_pressure_bps) = match vault_state {
-        Some(state) => (
-            state.target_units_micro,
-            state.demand_bps,
-            state.buyback_pressure_bps,
-        ),
-        None => world.vault_effective_sale_inputs(sku),
-    };
-    let target_micro_for_caps = target_units_micro.max(1_000_000);
-    let stock = world.vault_stock_units_for_meta(sku, meta);
-    let intake_state = if let Some(state) = vault_state {
-        state.intake_state
-    } else if world.vault_virtual_stock_enabled() {
-        crate::vault::virtual_stock::intake_state_for_target(
-            &world.rules.vault,
-            target_micro_for_caps,
-            stock,
-        )
-    } else {
-        IntakeState::Open
-    };
-    if !intake_state.accepts_buyback() {
-        return None;
-    }
-    let category_state = world
-        .vault
-        .category_states
-        .get(&meta.category)
-        .copied()
-        .unwrap_or_else(|| world.vault_category_state(&meta.category));
-    if !category_state.accepts_buyback() {
-        return None;
-    }
-    let (sale_bps, _pressure) = sku_sale_bps_values(
-        world,
-        target_units_micro,
-        demand_bps,
-        buyback_pressure_bps,
-        stock,
-        difficulty,
-        promo_discount,
-    );
-    let min_sale = world.rules.vault.pricing.min_sale_cents.max(1);
-    let sale_cents = round_bps(reference, sale_bps.max(1))
-        .max(min_sale)
-        .max(world.container_sale_floor_cents(sku).unwrap_or(0));
-    let tier_multiplier_bps = if intake_state == IntakeState::Limited {
-        let tiers = &world.rules.vault.intake.states.limited_tier_multipliers_bps;
-        if tiers.is_empty() {
-            10_000
-        } else {
-            let k_soft = i64::try_from(world.rules.vault.intake.k_soft_bps).unwrap_or(13_000);
-            let k_hard = i64::try_from(world.rules.vault.intake.k_hard_bps).unwrap_or(20_000);
-            let soft = u64::try_from(
-                (mul_div_sat(target_micro_for_caps, k_soft, 10_000) / 1_000_000).max(1),
-            )
-            .unwrap_or(1);
-            let hard = u64::try_from(
-                (mul_div_sat(target_micro_for_caps, k_hard, 10_000) / 1_000_000).max(1),
-            )
-            .unwrap_or(1)
-            .max(soft.saturating_add(1));
-            let span = hard.saturating_sub(soft).max(1);
-            let offset = stock.saturating_sub(soft).min(span);
-            let ratio = mul_div_sat(
-                i64::try_from(offset).unwrap_or(i64::MAX),
-                10_000,
-                i64::try_from(span).unwrap_or(1),
-            );
-            let max_idx = i64::try_from(tiers.len() - 1).unwrap_or(0);
-            let idx = mul_div_sat(ratio, max_idx.max(1), 10_000).clamp(0, max_idx);
-            let idx = usize::try_from(idx).unwrap_or(0);
-            i64::try_from(tiers[idx]).unwrap_or(10_000)
-        }
-    } else {
-        10_000
-    };
-    let margin_bps = difficulty.margin_bps;
-    let vault = &world.rules.vault;
-    let target = (target_micro_for_caps / 1_000_000).max(1);
-    let stock_i = i64::try_from(stock).unwrap_or(i64::MAX);
-    let overstock = (stock_i.saturating_sub(target)).max(0);
-    let overstock_adjustment = mul_div_sat(margin_bps, overstock, target.saturating_mul(2));
-    let buyback_pressure = buyback_pressure_bps.max(0);
-    let raw_ratio = 10_000i64
-        .saturating_sub(margin_bps)
-        .saturating_sub(overstock_adjustment)
-        .saturating_sub(buyback_pressure)
-        .clamp(0, 10_000);
-    let normal_raw = round_bps(reference, raw_ratio).max(vault.pricing.min_buyback_cents.max(1));
-    let raw_buyback = round_bps(normal_raw, tier_multiplier_bps);
-    let stepped = round_bps(raw_buyback, world.vault_reserve_multiplier_bps());
-    let min_buyback = vault.pricing.min_buyback_cents.max(1);
-    let guard_cap = buyback_guard_cap(
-        sale_cents,
-        i64::try_from(vault.min_buyback_margin_bps).unwrap_or(300),
-    );
-    if guard_cap < min_buyback {
-        return None;
-    }
-    Some(stepped.min(guard_cap).max(min_buyback))
-}
-
 /// Computes the normal (non-promo) retail sale price in cents for one unique
 /// instance under viewer difficulty, including its attribute premiums.
 ///
@@ -999,35 +593,4 @@ pub fn market_state_opt<'a>(
 #[must_use]
 pub fn pct_half_up(value: i64, bps: i64) -> i64 {
     mul_div_half_up(value, bps, 10_000).unwrap_or(0)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::world::initialize_new_world;
-
-    #[test]
-    fn effective_buyback_matches_sku_quote_for_anonymous_viewer() {
-        let (catalog, content) = crate::test_support::load_curated_catalog_and_content();
-        let now_ms = 1_700_006_400_000;
-        let world =
-            initialize_new_world(&catalog, &content, &content.config, 730, now_ms).expect("world");
-        let skus: Vec<String> = world.catalog.skus.keys().cloned().collect();
-        assert!(!skus.is_empty());
-        let pricing_ctx = BuybackPricingContext::new(&world);
-        for sku in skus {
-            let quote = sku_quote(&world, &sku, None).expect("quote");
-            assert_eq!(
-                effective_buyback_cents(&world, &sku),
-                quote.buyback_cents,
-                "lightweight buyback mismatch for {sku}"
-            );
-            let discount = world.vault_active_promo_discount_bps_at(&sku, world.world_time_ms);
-            assert_eq!(
-                effective_buyback_cents_with_context(&world, &sku, discount, &pricing_ctx),
-                quote.buyback_cents,
-                "context buyback mismatch for {sku}"
-            );
-        }
-    }
 }
