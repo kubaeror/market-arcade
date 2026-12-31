@@ -8209,7 +8209,7 @@ by default, tiny fixtures stay disabled): `agent_hooks_enabled`,
 `max_open_loans_per_borrower`. Validity bounds/rate-order/tenor/principal/caps
 are validated at config load.
 
-Engine: `crates/engine/src/credit/interbank.rs` exposes
+Engine modules: `crates/engine/src/credit/interbank/{mod,types,pricing,offers,loans,collateral,tick}.rs`. `credit::interbank` exposes
 `open_interbank_offer`, `cancel_interbank_offer`, `draw_interbank_loan`,
 `repay_interbank_loan`, `on_interbank_tick` (called from `on_credit_tick`;
 gates internally on `credit.interbank.enabled`), `interbank_quote_risk_rate`,
