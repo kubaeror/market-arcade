@@ -1316,7 +1316,12 @@ impl World {
             let Some(ask) = quote.best_ask_cents else {
                 continue;
             };
-            let fair = self.bot_fundamental_fair_cents(&sku);
+            // Fundamental valuation may tighten the specialist cap but must
+            // never loosen it above the conservative FVM-derived bound.
+            let fair = quote
+                .fvm_cents
+                .max(1)
+                .min(self.bot_fundamental_fair_cents(&sku).max(1));
             let guard = self.bot_confidence_guard_bps(&sku);
             let tier_guard = self.bot_supply_tier_guard_bps(&sku);
             let fundamental_guard = self.bot_fundamental_pressure_guard_bps(&sku);
