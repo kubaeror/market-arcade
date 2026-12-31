@@ -72,7 +72,7 @@ Jobs:
   3. `cargo test --locked --release -p engine --test full_sim_soak -- --ignored --nocapture --test-threads=1`
      (7-day week soak, 1k default/2k stress scale, x1000 replay/catch-up
      equivalence; step timeout 15m)
-  4. `cargo test --locked --release -p importer --test full_harness -- --ignored --nocapture --test-threads=1`
+  4. `cargo test --locked --release -p harness --test full_harness -- --ignored --nocapture --test-threads=1`
      (release boom lifecycle bounds with normal event mix, full-catalog
      all-tradable invariant sweep, 1k/2k compressed+uncompressed snapshot
      budgets and full-catalog machine-readable JSON matrix; step timeout 15m)
@@ -80,7 +80,7 @@ Jobs:
   duplicate separate `harness --json` step. Logs upload as artifact
   `nightly-harness-logs` (14-day retention).
 - **`harness-long`** (45-minute job timeout): `cargo run --locked --release
-  -p importer -- harness --long --data-dir data` (2 simulated weeks per
+  -p harness -- --long --data-dir data` (2 simulated weeks per
   difficulty), step timeout 35 minutes, log artifact
   `nightly-harness-long-logs` (14-day retention).
 - **`soak-extended`** (35-minute job timeout): ignored release 14-day
@@ -156,14 +156,14 @@ tests below; the heavy 14/30-day soak tiers are nightly/CI-only.
 ### T58 full invariant/soak harness
 
 The explicit invariant registry (`crates/engine/src/invariants/mod.rs`) is shared
-by engine tests and the importer harness. Stable ids cover: cash/balance
+by engine tests and the harness crate. Stable ids cover: cash/balance
 non-negativity, inventory non-negativity, supply-ledger partition/storage,
 exact money conservation (fees/external inflow), escrow/locks/collateral,
 market book integrity (including executable account-owned bid/ask coverage
 for every tradable scope SKU), Vault pricing/offers, promo-aware buy caps,
 quote-capacity reservations, cross-venue no-riskless-cross, tape/fill
 attribution, credit/deadline state, account isolation/inactive eligibility,
-and tape/ledger attribution. The importer harness additionally runs deep
+and tape/ledger attribution. The harness crate additionally runs deep
 checks: exact cash conservation, supply-ledger uniqueness/no phantom stock,
 snapshot codec reload/re-encode determinism, deadline pipeline counters,
 archive caps, documented wealth bounds (`gini_bps <= 9500`,
@@ -190,14 +190,14 @@ by `full_sim_invariants` and the agent/stress/boom runs).
 make full-sim-invariants
 # or: cargo test --locked --release -p engine --test full_sim_invariants -- --nocapture
 
-# Importer short harness with machine-readable summary (release CI)
-cargo run --locked --release -p importer -- harness --json --data-dir data
+# Harness crate short run with machine-readable summary (release CI)
+cargo run --locked --release -p harness -- --json --data-dir data
 
 # Nightly ignored release soak + 1k/2k scale + x1000/catch-up equivalence
 make full-sim-soak
 # or individually:
 cargo test --locked --release -p engine --test full_sim_soak -- --ignored --nocapture --test-threads=1
-cargo test --locked --release -p importer --test full_harness -- --ignored --nocapture --test-threads=1
+cargo test --locked --release -p harness --test full_harness -- --ignored --nocapture --test-threads=1
 ```
 
 Sticker Boom lifecycle bounds are calibrated under the full event mix: the
@@ -583,10 +583,10 @@ node scripts/tests/test-sim-analytics.mjs
 node scripts/sim_analytics.mjs --input scripts/fixtures/sim_analytics/short_seed730.json --input scripts/fixtures/sim_analytics/long_seed730.json --strict
 cargo test --locked --release -p engine --test sim_flow -- --ignored --nocapture
 cargo test --locked --release -p engine --test full_sim_soak -- --ignored --nocapture --test-threads=1
-cargo test --locked --release -p importer --test full_harness -- --ignored --nocapture --test-threads=1
+cargo test --locked --release -p harness --test full_harness -- --ignored --nocapture --test-threads=1
 cargo test --locked --release -p server --test perf -- --ignored --nocapture
-cargo run --locked --release -p importer -- harness --long --data-dir data
-cargo run --locked --release -p importer -- harness --json --data-dir data
+cargo run --locked --release -p harness -- --long --data-dir data
+cargo run --locked --release -p harness -- --json --data-dir data
 TEST_DATABASE_URL=postgres://vault:vault@127.0.0.1:5432/vault \
   cargo test --locked --release -p persistence --test postgres_store -- --ignored --nocapture
 TEST_DATABASE_URL=postgres://vault:vault@127.0.0.1:5432/vault \

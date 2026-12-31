@@ -58,7 +58,7 @@ test:
 	cargo run --locked -p importer -- validate-content --data-dir data
 	cargo run --locked -p importer -- validate-games --data-dir data
 	$(MAKE) gen-games-check
-	cargo run --locked --release -p importer -- harness --data-dir data
+	cargo run --locked --release -p harness -- --data-dir data
 	npm --prefix web run typecheck
 	npm --prefix web run lint
 	npm --prefix web test -- --run
@@ -109,11 +109,11 @@ gen-games-check: gen-games
 
 # Headless balance harness (short CI suite: 1 game day per difficulty).
 harness:
-	cargo run --locked --release -p importer -- harness --data-dir data
+	cargo run --locked --release -p harness -- --data-dir data
 
 # Long balance harness (2 simulated weeks per difficulty).
 harness-long:
-	cargo run --locked --release -p importer -- harness --long --data-dir data
+	cargo run --locked --release -p harness -- --long --data-dir data
 
 # Full-sim invariant matrix (fast release PR/nightly gate).
 full-sim-invariants:
@@ -122,7 +122,7 @@ full-sim-invariants:
 # Nightly release probes: soak/scale/x1000 + boom/1k-2k snapshots/JSON matrix.
 full-sim-soak:
 	cargo test --locked --release -p engine --test full_sim_soak -- --ignored --nocapture --test-threads=1
-	cargo test --locked --release -p importer --test full_harness -- --ignored --nocapture --test-threads=1
+	cargo test --locked --release -p harness --test full_harness -- --ignored --nocapture --test-threads=1
 
 # Release performance check: snapshot encode/decode, 7-day catch-up, x1000 day.
 perf:

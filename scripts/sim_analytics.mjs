@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Deterministic simulation analytics / calibration report generator (T63).
 //
-// Consumes `importer harness --json` reports (or bounded fixture files with the
+// Consumes `vault730-harness --json` reports (or bounded fixture files with the
 // same required subset), validates the schema, compares scenarios, and emits a
 // stable canonical JSON report. No network/production access; built-in Node
 // modules only.

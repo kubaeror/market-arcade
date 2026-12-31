@@ -126,7 +126,7 @@ jobs:
         timeout-minutes: 15
         run: |
           set -o pipefail
-          cargo test --locked --release -p importer --test full_harness -- --ignored --nocapture --test-threads=1 2>&1 \
+          cargo test --locked --release -p harness --test full_harness -- --ignored --nocapture --test-threads=1 2>&1 \
             | tee nightly-logs/harness-release-probes.log
       - name: Upload harness nightly logs
         if: always()
@@ -152,7 +152,7 @@ jobs:
         run: |
           mkdir -p nightly-logs
           set -o pipefail
-          cargo run --locked --release -p importer -- harness --long --data-dir data 2>&1 \
+          cargo run --locked --release -p harness -- --long --data-dir data 2>&1 \
             | tee nightly-logs/harness-long.log
       - name: Upload long harness log
         if: always()

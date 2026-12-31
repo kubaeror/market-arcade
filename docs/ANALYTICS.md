@@ -109,7 +109,7 @@ bash scripts/compare_replay_fingerprints.sh <artifacts-dir> 3
 ## Simulation analytics / calibration report
 
 `scripts/sim_analytics.mjs` is a built-in-module-only Node ESM CLI that reads
-one or more deterministic harness reports (`importer harness --json` output or
+one or more deterministic harness reports (`vault730-harness --json` output or
 a bounded fixture with the same required subset), validates the schema,
 computes per-scenario wealth/activity distributions and calibration checks, and
 emits a stable canonical JSON report (`schema: "sim_analytics.v1"`). It never
@@ -124,7 +124,7 @@ make sim-analytics
 ```
 
 Input contract (strict; extra fields from the full harness report are ignored
-and real `harness --json` output is accepted):
+and real `vault730-harness --json` output is accepted):
 
 - top level: `seed` non-negative integer, `days` integer `1..=90`, `long`
   boolean, `total_ms` non-negative number, non-empty `agents` array (unique

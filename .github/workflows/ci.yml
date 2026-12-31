@@ -65,7 +65,7 @@ jobs:
           git diff --exit-code -- data/games.json docs/GAMES.md
       - name: Balance harness (short suite, release)
         timeout-minutes: 20
-        run: cargo run --locked --release -p importer -- harness --data-dir data
+        run: cargo run --locked --release -p harness -- --data-dir data
 
   postgres:
     name: PostgreSQL integration (persistence, server bootstrap)

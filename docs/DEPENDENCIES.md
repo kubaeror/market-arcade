@@ -346,7 +346,7 @@ cargo run --locked -p importer -- validate --data-dir data
 cargo run --locked -p importer -- validate-content --data-dir data
 cargo run --locked -p importer -- gen-content --data-dir data
 git diff --exit-code -- data/content
-cargo run --locked -p importer -- harness --data-dir data
+cargo run --locked -p harness -- --data-dir data
 
 # Web
 cd web

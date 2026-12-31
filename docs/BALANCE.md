@@ -293,7 +293,7 @@ verify `/api/health` (38,330 SKUs / 473 containers), `/api/market-data/status`
 
 ## Faza 4 immersion refresh (short harness, seed 730, 1 game day / 288 ticks)
 
-Command: `cargo run --locked -p importer -- harness --data-dir data`
+Command: `cargo run --locked -p harness -- --data-dir data`
 (debug, `total_ms=55 215` latest run; all invariants pass — non-negative profile/venue/bot
 balances, bot budgets, buyback guard, promo-aware caps and Quiet off-tape
 privacy). Faza 4 adds 2 flash event kinds (`armory_drop`, `vault_flash_sale`),
@@ -362,8 +362,10 @@ harness separately.
 
 ## Headless harness
 
-Implementation: `crates/importer/src/harness/` (`mod.rs`, `agent/` for the
-scripted-agent simulation, `stress.rs` for corner/flood stress scenarios).
+Implementation: `crates/harness/src/` (`lib.rs` for the library API,
+`main.rs` for the thin `vault730-harness` CLI, `agent/` for the
+scripted-agent simulation, `stress.rs` for corner/flood stress scenarios,
+`boom/` for Sticker Boom and promo-loop scenarios).
 It loads the committed `data/` files through the domain parsers, builds pure
 engine worlds (`engine::world::initialize_new_world`) and never uses HTTP or a
 database.
@@ -371,15 +373,15 @@ database.
 ```sh
 # Short CI suite: 1 game day (288 ticks) per difficulty, seed 730.
 # Release mode is used for the full 38k-SKU catalog (debug exceeds CI budget).
-cargo run --release -p importer -- harness --data-dir data
+cargo run --locked --release -p harness -- --data-dir data
 make harness
 
 # Long release suite: 14 game days (4 032 ticks) per difficulty.
-cargo run --release -p importer -- harness --long --data-dir data
+cargo run --locked --release -p harness -- --long --data-dir data
 make harness-long
 
 # Explicit override (1..=90 days).
-cargo run --release -p importer -- harness --data-dir data --days 7
+cargo run --locked --release -p harness -- --data-dir data --days 7
 ```
 
 Each difficulty run creates a scripted primary profile and a second collector
@@ -394,13 +396,13 @@ balances, bot weekly budgets, the Vault buyback guard on sampled SKUs, that
 Quiet settlements append no public tape entries, that promo-aware bot caps
 hold in the active and post-expiry cooling probes, and runs the shared
 cross-venue invariant registry (`engine::invariants`,
-`crates/importer/src/harness/invariants.rs`, reused by T58) on final agent,
+`crates/harness/src/invariants.rs`, reused by T58) on final agent,
 stress, Sticker Boom and promo-loop worlds, reporting
 `invariants_runs`/`checks`/`scope_skus`/`samples` in metrics.
 
 ### Long run — release, seed 730, 14 game days / 4 032 ticks
 
-Command: `cargo run --release -p importer -- harness --long --data-dir data`
+Command: `cargo run --locked --release -p harness -- --long --data-dir data`
 (final Trade+Catalog+perf integration run: `total_ms=59 544` / 59.5 s
 including all three difficulties, stress scenarios and the dedicated Sticker
 Boom/promo-loop lifecycle scenarios; the `sim_ms` column is per-difficulty
@@ -438,7 +440,7 @@ engine time).
 
 ### Short CI run — debug, seed 730, 1 game day / 288 ticks
 
-Command: `cargo run -p importer -- harness --data-dir data` (final
+Command: `cargo run --locked -p harness -- --data-dir data` (final
 Trade+Catalog+perf integration run: total 45.9 s wall time; bounded for CI).
 
 | Metric | Casual | Standard | Hardcore |
@@ -479,7 +481,7 @@ difficulties).
 
 ### Sticker Boom lifecycle scenario (seed 730, Standard)
 
-Dedicated harness scenario (`crates/importer/src/harness/boom.rs`): clears
+Dedicated harness scenario (`crates/harness/src/boom/`): clears
 the auto-bootstrapped boom, warms up bots, triggers `boom_sticker_boom`, then
 advances through the mid-boom peak and the full unwind/end window. It asserts
 bounded reference/FVM rise, FVM/meta/demand climb, public tape + bot activity,
@@ -721,7 +723,7 @@ completes and produces an Offline Report.
 The long release harness was re-run on the final branch commit:
 
 ```sh
-cargo run --release -p importer -- harness --long --data-dir data
+cargo run --locked --release -p harness -- --long --data-dir data
 ```
 
 Result: exit 0, seed 730, 14 game days / 4 032 ticks per difficulty;
@@ -755,7 +757,7 @@ above reflect the final deterministic values), with leak, redemption and
 repayment/liquidation behavior also covered by targeted engine tests. `validate-content` and deterministic `gen-content`
 remain byte-identical.
 
-Short CI harness (`cargo run --locked -p importer -- harness --data-dir data`)
+Short CI harness (`cargo run --locked -p harness -- --data-dir data`)
 also passed (exit 0, `total_ms=28 807`, wall 29.03 s). An isolated idle re-run
 of the release performance benchmark
 (`cargo test --release -p server --test perf -- --ignored --nocapture`,
@@ -772,7 +774,7 @@ Measured on the final economy-depth branch with the committed release config
 (`population.enabled=true`, default 1,000 active agents, 2,000 stress) and
 seed 730. Full-catalog release harness short run (1 simulated day per
 difficulty, 15/15 invariant checks passing;
-`cargo test --locked --release -p importer --test full_harness
+`cargo test --locked --release -p harness --test full_harness
 machine_readable_harness_summary_serializes_invariant_matrix -- --ignored
 --nocapture`, `total_ms=489,156`):
 

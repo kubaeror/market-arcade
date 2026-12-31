@@ -278,11 +278,11 @@ The full typed schema and all defaults live in
   cross-venue and attribution checks, account isolation, credit/deadlines,
   deterministic reload/replay).
 - Fast PR gate: `cargo test --locked -p engine --test full_sim_invariants`
-  and the release short harness (`cargo run --locked --release -p importer --
-  harness --json --data-dir data`).
+  and the release short harness (`cargo run --locked --release -p harness --
+  --json --data-dir data`).
 - Nightly/ignored release gates: 7-day soak and 1k/2k scale budgets
   (`full_sim_soak`), full-catalog all-tradable sweep and snapshot budgets
-  (`full_harness`), plus 2-week `harness --long`. Measured release short
+  (`full_harness`), plus 2-week `vault730-harness --long`. Measured release short
   harness (seed 730, 1 simulated day, full 38k catalog): ~105–112 s sim per
   difficulty, snapshot ~39.0 MB uncompressed / ~3.24 MB compressed,
   all 15 invariant checks passing; production seed 730 reset measurement was

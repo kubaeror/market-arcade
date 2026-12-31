@@ -126,7 +126,7 @@ controller performs the external GitHub push and Coolify deployment at
 - Tooling: `importer validate`, `validate-content`, `validate-games`,
   deterministic `gen-content` and `gen-games` (regenerates `data/games.json` +
   `docs/GAMES.md` and fails on drift), catalog/PriceBook importers, and the
-  headless balance harness (`harness`, `--long`).
+  headless balance harness (`vault730-harness`, `--long`).
 - Documentation: [`docs/DEVELOPMENT.md`](docs/DEVELOPMENT.md) (devcontainer,
   one-command local stack/seeding, local dev secrets/cookies, test commands,
   reset/teardown, troubleshooting), [`docs/DEPLOY.md`](docs/DEPLOY.md) (Coolify runbook,
@@ -167,7 +167,8 @@ controller performs the external GitHub push and Coolify deployment at
 - **Rust workspace:** `domain` (pure types/config/schemas, zero I/O), `engine`
   (pure deterministic game systems), `persistence` (Postgres snapshot store and
   migrations), `server` (Axum REST/SSE, sessions, operator CLI, test helpers),
-  `importer` (catalog/content tooling, validators, balance harness). Frontend
+  `importer` (catalog/content tooling, validators), `harness` (headless
+  balance/invariant harness library and `vault730-harness` CLI). Frontend
   is `web/` (React 19 + TypeScript + Vite + Tailwind CSS v4).
 - **Promo-buyback guard (R14):** promo-purchased items carry a
   `promo_purchase` marker whose Vault buyback is capped at `purchase_basis ×
@@ -329,7 +330,7 @@ cargo run -p importer -- validate-pricebook --data-dir data
 # Headless balance harness (no HTTP, release): scripted profiles + bots, metrics, invariants
 make harness                    # short CI suite: 1 game day per difficulty
 make harness-long               # 2 simulated weeks per difficulty
-cargo run --release -p importer -- harness --data-dir data [--long] [--days N]
+cargo run --locked --release -p harness -- --data-dir data [--long] [--days N]
 
 # Release performance benchmark (snapshot size/encode/decode, 7-day catch-up, x1000 day)
 make perf
@@ -416,7 +417,8 @@ crates/engine        Deterministic game systems (no HTTP/DB/file I/O)
 crates/persistence   Postgres snapshot store, migrations, in-memory store
 crates/runtime       Transport-neutral runtime core: state, persistence facade, clock/SSE/mutations, snapshot prep
 crates/server        Axum REST + SSE transport, sessions, clock/SSE facades, operator CLI, test helpers
-crates/importer      Catalog/content/games/PriceBook CLI: import-catalog, import-pricebook, gen-content, gen-games, validators, docs, balance harness
+crates/importer      Catalog/content/games/PriceBook CLI: import-catalog, import-pricebook, gen-content, gen-games, validators, docs
+crates/harness       Headless balance/invariant harness library + vault730-harness CLI (scripted profiles, bots, stress/boom scenarios, invariants)
 web/                 React 19 + TypeScript + Vite + Tailwind v4 SPA (incl. Games Arcade pages); Vitest tests in src/, Playwright specs in e2e/
 data/                Committed catalog.json + images/ + content/ JSON + games.json (pricebook.json generated offline)
 docs/                API.md, ARCHITECTURE.md, BACKUP.md, BALANCE.md, CATALOG.md, CONTENT.md, DEFERRED.md, DEPENDENCIES.md, DEPLOY.md, DEVELOPMENT.md, GAMES.md, PRICEBOOK.md, TESTING.md
