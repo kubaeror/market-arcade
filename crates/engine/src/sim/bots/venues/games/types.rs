@@ -1,5 +1,6 @@
 pub(super) const EV_RATIO_BASELINE_BPS: i64 = 8_500;
 pub(super) const CASE_SCAN_LIMIT: usize = 100;
+pub(super) const MAX_DEMAND_SCORE_BPS: i64 = 10_000;
 
 /// One NPC demand action family. Ordered canonically for deterministic gating.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]

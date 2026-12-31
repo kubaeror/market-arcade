@@ -93,39 +93,89 @@ impl AgentModelState {
 
     /// Enforces every persisted cap; used on hydration and before writes.
     pub fn enforce_caps(&mut self, config: &SimulationAgentModelsConfig, current_tick: u64) {
+        let _ = self.normalize_caps(config, current_tick);
+        self.enforce_byte_budget();
+    }
+
+    /// Applies the same age/cap normalization as hydration on live tick state.
+    ///
+    /// Every live write path (signal delivery, outcome learning, decision tick)
+    /// enforces the serialized byte budget on mutation. When normalization
+    /// changes nothing the bounded shape is unchanged, so the byte-budget check
+    /// (which serializes to JSON) stays off the steady-state tick path; when
+    /// normalization changes the shape, the budget is re-enforced.
+    pub(crate) fn prune_live_state(
+        &mut self,
+        config: &SimulationAgentModelsConfig,
+        current_tick: u64,
+    ) {
+        if self.normalize_caps(config, current_tick) {
+            self.enforce_byte_budget();
+        }
+    }
+
+    fn normalize_caps(&mut self, config: &SimulationAgentModelsConfig, current_tick: u64) -> bool {
+        let mut changed = false;
         let max_dev = i64::try_from(config.max_belief_deviation_bps)
             .unwrap_or(2_500)
             .clamp(0, 10_000);
-        self.learned_bias_bps = self.learned_bias_bps.clamp(-max_dev, max_dev);
-        self.learned_value_weight_delta_bps = self
+        let learned_bias = self.learned_bias_bps.clamp(-max_dev, max_dev);
+        if learned_bias != self.learned_bias_bps {
+            self.learned_bias_bps = learned_bias;
+            changed = true;
+        }
+        let value_weight = self
             .learned_value_weight_delta_bps
             .clamp(-MAX_LEARNED_WEIGHT_DELTA_BPS, MAX_LEARNED_WEIGHT_DELTA_BPS);
-        self.learning_steps = self.learning_steps.min(MAX_PERSISTED_LEARNING_STEPS);
-        if let Some(last_tick) = self.last_decision_tick.as_mut() {
-            *last_tick = (*last_tick).min(current_tick);
+        if value_weight != self.learned_value_weight_delta_bps {
+            self.learned_value_weight_delta_bps = value_weight;
+            changed = true;
+        }
+        if self.learning_steps > MAX_PERSISTED_LEARNING_STEPS {
+            self.learning_steps = MAX_PERSISTED_LEARNING_STEPS;
+            changed = true;
+        }
+        if let Some(last_tick) = self.last_decision_tick.as_mut()
+            && *last_tick > current_tick
+        {
+            *last_tick = current_tick;
+            changed = true;
         }
         let decay_ticks = u64::from(config.signal_decay_ticks)
             .min(u64::from(config.memory_horizon_ticks))
             .max(1);
+        let before_len = self.signal_memory.len();
         self.signal_memory.retain(|entry| {
             entry.observed_tick <= current_tick
                 && current_tick.saturating_sub(entry.observed_tick) <= decay_ticks
                 && !entry.sku.trim().is_empty()
         });
+        if self.signal_memory.len() != before_len {
+            changed = true;
+        }
         for entry in &mut self.signal_memory {
+            let old_len = entry.sku.len();
             truncate_sku(&mut entry.sku);
-            entry.delta_bps = i32::try_from(
+            if entry.sku.len() != old_len {
+                changed = true;
+            }
+            let delta = i32::try_from(
                 i64::from(entry.delta_bps)
                     .clamp(-MAX_STORED_SIGNAL_DELTA_BPS, MAX_STORED_SIGNAL_DELTA_BPS),
             )
             .unwrap_or(0);
+            if delta != entry.delta_bps {
+                entry.delta_bps = delta;
+                changed = true;
+            }
         }
         let cap = Self::signal_capacity(config);
         if self.signal_memory.len() > cap {
             let overflow = self.signal_memory.len() - cap;
             self.signal_memory.drain(0..overflow);
+            changed = true;
         }
-        self.enforce_byte_budget();
+        changed
     }
 
     /// Deterministically prunes oldest signal entries until the serialized
@@ -225,7 +275,14 @@ impl AgentModelState {
         total.clamp(-max_dev, max_dev)
     }
 
-    /// Clamps learned parameters after hydration/profile changes.
+    /// Clamps learned parameters and enforces the byte budget after live
+    /// writes (hydration uses `enforce_caps`/`normalize_caps` instead).
+    ///
+    /// This static/config-level clamp intentionally does not take
+    /// `current_tick` and does not clamp `last_decision_tick`; live decision
+    /// callers only write scheduler ticks <= the current tick, and
+    /// future-tick clamping is enforced by `normalize_caps` on hydration and
+    /// live tick pruning (which receive `current_tick`).
     pub(crate) fn clamp_bounds(&mut self, config: &SimulationAgentModelsConfig) {
         let max_dev = i64::try_from(config.max_belief_deviation_bps)
             .unwrap_or(2_500)

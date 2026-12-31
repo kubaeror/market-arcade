@@ -263,12 +263,15 @@ impl CatalogIndex {
     /// catalogs lacking derived indexes).
     #[must_use]
     pub fn variant_sku(&self, base_id: &str, wear: &str, edition: &str) -> Option<&str> {
-        let key = (base_id.to_string(), wear.to_string(), edition.to_string());
-        if let Some(sku) = self.variant_skus.get(&key) {
-            return Some(sku.as_str());
-        }
         if !self.variant_skus.is_empty() {
-            return None;
+            return self.variant_skus.get(base_id).and_then(|variants| {
+                variants
+                    .iter()
+                    .find_map(|(existing_wear, existing_edition, sku)| {
+                        (existing_wear == wear && existing_edition == edition)
+                            .then_some(sku.as_str())
+                    })
+            });
         }
         if self.skus.is_empty() {
             return None;

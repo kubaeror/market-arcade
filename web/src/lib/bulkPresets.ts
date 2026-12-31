@@ -612,3 +612,21 @@ export function formatPriceOffsetPercent(bps: number): string {
   }
   return String(bps / 100)
 }
+
+/** Splits a SKU filter input on commas/newlines, trimming and dropping blanks. */
+export function parseFilterTerms(text: string): string[] {
+  return text
+    .split(/[,\n]/)
+    .map((value) => value.trim())
+    .filter((value) => value.length > 0)
+}
+
+/** Parses an editable group quantity cap; invalid/empty returns null. */
+export function parseQtyCap(text: string): number | null {
+  const trimmed = text.trim()
+  if (!/^\d+$/.test(trimmed)) {
+    return null
+  }
+  const value = Number(trimmed)
+  return Number.isInteger(value) && value >= 1 && value <= 10_000 ? value : null
+}

@@ -2,6 +2,7 @@ use std::collections::BTreeMap;
 use std::hint::black_box;
 use std::time::{Duration, Instant};
 
+use domain::enums::TradePlatform;
 use engine::world::{World, initialize_new_world};
 use server::bootstrap::{default_data_dir, load_catalog_data, load_content_data};
 
@@ -40,6 +41,34 @@ pub(super) fn mean_ms(slice: &[Duration]) -> f64 {
     let total_ms: f64 = slice.iter().map(|duration| to_ms(*duration)).sum();
     let count = f64::from(u32::try_from(slice.len()).unwrap_or(u32::MAX).max(1));
     total_ms / count
+}
+
+pub(super) fn select_capacity_eligible_buyback_sku(
+    world: &World,
+    actor_id: &str,
+) -> Option<String> {
+    world
+        .inventory
+        .stacks
+        .values()
+        .filter(|stack| {
+            stack.owner_id == actor_id
+                && stack.qty > 0
+                && !stack.is_collateral()
+                && !stack.is_locked_for(world.world_time_ms, TradePlatform::NonMarket)
+        })
+        .find_map(|stack| {
+            let request = engine::vault::BuybackRequest {
+                items: vec![engine::vault::BuybackLineRequest {
+                    instance_id: None,
+                    sku: Some(stack.sku.clone()),
+                    qty: Some(1),
+                    stack_id: None,
+                }],
+            };
+            let preview = world.preview_buyback(actor_id, &request).ok()?;
+            (preview.total_cents > 0).then(|| stack.sku.clone())
+        })
 }
 
 pub(super) fn report_component_times(name: &str, durations: &[Duration], extra: &str) {

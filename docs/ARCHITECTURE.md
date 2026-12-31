@@ -946,8 +946,11 @@ Snapshot save/load and tick performance are measured in release mode by
   `tick_persist_requests`/`tick_persist_coalesced`/`tick_persist_flushes`,
   last duration/serialization/store-write ms, serialized bytes and save/world
   lock wait & hold last/max ms. Coalesced saves log at `debug` and failures at
-  `warn` without per-tick info noise or secrets. Snapshot size bound remains
-  `<32 MB` (enforced by the server snapshot tests).
+  `warn` without per-tick info noise or secrets. Snapshot size bounds are
+  `< 96 MiB` canonical JSON (measured ~56.4 MiB for the 7-day 38,330-SKU
+  full catalog) and `< 32 MiB` compressed stored snapshot (measured ~4.2 MB),
+  enforced by the server perf/snapshot tests; curated-world harness snapshots
+  remain ~19–24 MB.
 - **Integration hooks:** `/api/metrics` reads
   `state.persistence_metrics()` (mapping `save_succeeded`/`save_failed` and
   `last_save_duration_ms`/serialized bytes into the compatibility counters and

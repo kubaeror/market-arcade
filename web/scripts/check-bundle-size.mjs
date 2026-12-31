@@ -9,18 +9,19 @@ import path from 'node:path'
 
 const DIST_DIR = path.resolve(fileURLToPath(new URL('../dist', import.meta.url)))
 
-// Budgets are bytes. Measured baseline on 2026-12-28 after the T38/T39
-// advanced ticket/preview and T56/T57 realism/event-market UI chunks (no new
-// runtime dependencies):
-//   total JS (all chunks): 2,641,394 raw / 807,852 gzip
+// Budgets are bytes. Measured baseline on 2026-12-30 after the web
+// architecture refactor module splits (module-split chunk overhead over the
+// 2026-12-28 baseline total JS 2,641,394 raw / 807,852 gzip; no new runtime
+// dependencies):
+//   total JS (all chunks): 2,674,429 raw / 816,371 gzip
 //   total CSS: 198,663 raw / 27,962 gzip (1 file)
-//   entry JS (index-C4oQKhoQ.js): 481,717 raw / 148,310 gzip
-//   largest JS (entry): 481,717 raw / 148,310 gzip
+//   entry JS (index-DhVVxLRA.js): 482,100 raw / 148,355 gzip
+//   largest JS (entry): 482,100 raw / 148,355 gzip
 // Budgets carry ~1% headroom over the measured baseline; update budgets
 // deliberately when a reviewed change grows the bundle (and record the new
 // numbers here and in docs/TESTING.md).
 const BUDGETS = {
-  totalJs: { raw: 2_668_000, gzip: 817_000 },
+  totalJs: { raw: 2_700_000, gzip: 825_000 },
   totalCss: { raw: 207_000, gzip: 29_000 },
   largestJs: { raw: 600_000, gzip: 175_000 },
   entryJs: { raw: 600_000, gzip: 175_000 },

@@ -13,7 +13,7 @@ Shipped in the backlog follow-up (all config-gated/default-disabled where applic
 - **T56** realism systems: sponsorships/ownership/league prizes, public analyst forecast track records and rumor cycles, negotiation/counteroffers/auction/prediction depth, read-only `/api/realism/overview` / `/api/analyst/track-records` and profile/analyst web panels. Sponsorship creation and Wanted counteroffer/response mutation APIs are engine-only manual APIs in this release (no HTTP mutation routes or automatic tick/bot callers).
 - **T57** narrative/regulatory/tournament event markets: `events.json` templates, `/api/event-markets`, T45/prediction settlement linkage and legacy-hall extension.
 - **T62** nightly extended soak/chaos/restore drills and runbooks (`docs/RUNBOOKS.md`).
-- **T63** bounded fuzz/mutation suite, cross-platform replay parity CI and simulation analytics (`docs/ANALYTICS.md`).
+- **T63** bounded fuzz/mutation suite, replay determinism CI and simulation analytics (`docs/ANALYTICS.md`).
 
 Still deferred after this pass:
 

@@ -10,7 +10,8 @@ function isProduction(path: string): boolean {
   return (
     /\.(ts|tsx)$/.test(path) &&
     !/\.(test|spec)\.(ts|tsx)$/.test(path) &&
-    !path.endsWith('/test/setup.ts')
+    !/\.testSupport\.(ts|tsx)$/.test(path) &&
+    !path.includes('/test/')
   )
 }
 

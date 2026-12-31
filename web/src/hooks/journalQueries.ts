@@ -76,7 +76,7 @@ export function useJournalSources(enabled = true) {
   const me = useMe(enabled)
   const profileId = me.data?.id
   const tape = useQuery({
-    queryKey: ['tape', { actor: profileId, limit: 200, journal: true }] as const,
+    queryKey: [...queryKeys.tapeRoot, { actor: profileId, limit: 200, journal: true }] as const,
     queryFn: () => marketApi.tape({ actor: profileId, limit: 200 }),
     enabled: enabled && Boolean(profileId),
     staleTime: 3_000,

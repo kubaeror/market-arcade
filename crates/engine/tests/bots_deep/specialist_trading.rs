@@ -47,6 +47,19 @@ fn unboxer_specialist_opens_positive_ev_and_respects_budget() {
         state.reference_anchor_cents = 100_000;
         state.fvm_cents = 100_000;
     }
+    // Owned/free containers open without paying Vault retail replacement;
+    // mint one so the positive-EV opening path is exercised deterministically.
+    world
+        .mint_stack(
+            &unboxer.actor_id,
+            &container_sku,
+            1,
+            100,
+            "test",
+            None,
+            None,
+        )
+        .expect("owned container");
     if let Some(bot) = world.bots.bots.get_mut(&unboxer.id) {
         bot.focus_skus = vec![container_sku.clone()];
     }
@@ -103,6 +116,28 @@ fn unboxer_specialist_opens_positive_ev_and_respects_budget() {
     guarded.ensure_bots_initialized(T0);
     let guarded_unboxer = find_bot(&guarded, "unboxer_alchemist");
     isolate_other_bots(&mut guarded, std::slice::from_ref(&guarded_unboxer.id));
+    // Clear seeded containers so a free owned open cannot bypass the budget
+    // guard; only Vault-purchased containers could be opened here.
+    let seeded_containers: Vec<String> = guarded
+        .inventory
+        .stacks
+        .values()
+        .filter(|stack| {
+            stack.owner_id == guarded_unboxer.actor_id
+                && guarded.catalog.container_by_sku(&stack.sku).is_some()
+        })
+        .map(|stack| stack.id.clone())
+        .collect();
+    for id in seeded_containers {
+        // No public fixture helper removes stacks without going through real
+        // sell/burn paths. Direct removal can leave the transient owner index
+        // holding stale stack IDs until a rebuild, which is fixture-safe here:
+        // owned-stack/available-unit reads filter IDs through
+        // `inventory.stacks`, and the bot candidate/preview path resolves actual
+        // stack qty so a stale container SKU only surfaces as an unowned
+        // purchase attempt that the tiny budget blocks.
+        guarded.inventory.stacks.remove(&id);
+    }
     let owned_before: BTreeSet<String> = guarded
         .inventory
         .stacks

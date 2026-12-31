@@ -140,6 +140,31 @@ fn npc_game_demand_scores_respond_to_ev_price_regime_and_config_deterministicall
         pressured > baseline_restored,
         "fundamental pressure must raise demand ({pressured} vs {baseline_restored})"
     );
+
+    // Negative attention bonus (oversupply/minted pressure) lowers demand and
+    // remains clamped to the 0..=10_000 score range.
+    for sku in &drop_skus {
+        world.fundamentals.skus.insert(
+            sku.clone(),
+            SkuFundamentalFlow {
+                minted_units: 1_000_000,
+                burned_units: 0,
+                demand_events: 4,
+                notional_cents: 10_000,
+            },
+        );
+    }
+    let pressured_down = world
+        .game_demand_score_bps(actor, "case_open", 42)
+        .expect("negative-pressure score");
+    assert!(
+        pressured_down < baseline_restored,
+        "negative attention bonus must lower demand ({pressured_down} vs {baseline_restored})"
+    );
+    assert!(
+        (0..=10_000).contains(&pressured_down),
+        "negative pressure score must stay clamped: {pressured_down}"
+    );
     world.fundamentals.skus.clear();
 
     // Active event boom raises demand attention deterministically.

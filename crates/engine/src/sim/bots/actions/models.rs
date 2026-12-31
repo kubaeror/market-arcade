@@ -490,6 +490,19 @@ impl World {
         true
     }
 
+    /// Ages and clamps live per-agent model state once per bot tick so
+    /// in-memory state stays canonical for persistence/snapshots.
+    pub(crate) fn prune_agent_model_state(&mut self, now_ms: i64) {
+        if !self.rules.simulation.agent_models.enabled {
+            return;
+        }
+        let current_tick = self.model_tick(now_ms);
+        let config = &self.rules.simulation.agent_models;
+        for bot in self.bots.bots.values_mut() {
+            bot.model_state.prune_live_state(config, current_tick);
+        }
+    }
+
     /// Hydrates and clamps model state on legacy/loaded snapshots.
     pub(crate) fn hydrate_agent_models(&mut self) {
         let config = &self.rules.simulation.agent_models;
@@ -535,8 +548,10 @@ impl World {
         if !self.rules.simulation.agent_models.enabled {
             return;
         }
+        let config = &self.rules.simulation.agent_models;
         if let Some(bot) = self.bots.bots.get_mut(firm_id) {
             bot.model_state.last_decision_tick = Some(tick);
+            bot.model_state.clamp_bounds(config);
         }
     }
 

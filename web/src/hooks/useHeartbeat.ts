@@ -3,6 +3,7 @@ import { useQueryClient } from '@tanstack/react-query'
 
 import { isApiError } from '../api/client'
 import { worldApi } from '../api/endpoints'
+import { queryKeys } from '../api/queryKeys'
 
 /**
  * Keeps the active session alive (heartbeat expected every 10 s) while the
@@ -30,10 +31,10 @@ export function useHeartbeat(active: boolean, intervalSeconds = 10): void {
             error.code,
           )
         ) {
-          queryClient.removeQueries({ queryKey: ['me'] })
-          void queryClient.invalidateQueries({ queryKey: ['world', 'status'] })
-          void queryClient.invalidateQueries({ queryKey: ['bootstrap'] })
-          void queryClient.invalidateQueries({ queryKey: ['profiles'] })
+          queryClient.removeQueries({ queryKey: queryKeys.me })
+          void queryClient.invalidateQueries({ queryKey: queryKeys.status })
+          void queryClient.invalidateQueries({ queryKey: queryKeys.bootstrap })
+          void queryClient.invalidateQueries({ queryKey: queryKeys.profiles })
         }
       }
     }

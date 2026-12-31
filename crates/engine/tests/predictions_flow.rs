@@ -1115,6 +1115,319 @@ fn house_backed_bankroll_solvency_and_residual_pool_accounting() {
 }
 
 #[test]
+fn house_recap_counts_escrowed_prediction_bankroll_as_effective_reserve() {
+    let (mut world, _alice) = setup();
+    let target = world.vault.house.treasury.target_cents;
+    assert_eq!(world.vault.house.treasury.reserve_cents, target);
+    let created = world.ensure_prediction_markets(T0);
+    assert!(created >= 3);
+    let escrowed: i64 = world
+        .predictions
+        .markets
+        .values()
+        .map(|market| market.house_bankroll_cents)
+        .sum();
+    assert!(escrowed > 0);
+    assert!(world.vault.house.treasury.reserve_cents < target);
+
+    let minted_before = world.economy.minted_house_capital_cents;
+    let inflows_before = world.vault.house.treasury.external_inflows_cents;
+    assert_eq!(
+        world.update_vault_house_tick(T0 + TICK),
+        0,
+        "escrowed bankroll must cover the liquid reserve shortfall"
+    );
+    assert_eq!(world.economy.minted_house_capital_cents, minted_before);
+    assert_eq!(
+        world.vault.house.treasury.external_inflows_cents,
+        inflows_before
+    );
+
+    // A genuine shortfall beyond escrowed bankroll still recapitalizes.
+    let drain = 1_000_000_i64;
+    world.vault.house.treasury.reserve_cents = world
+        .vault
+        .house
+        .treasury
+        .reserve_cents
+        .saturating_sub(drain);
+    assert_eq!(
+        world.update_vault_house_tick(T0 + TICK * 2),
+        drain,
+        "genuine shortfall must be externally recapitalized"
+    );
+    assert_eq!(
+        world.economy.minted_house_capital_cents,
+        minted_before.saturating_add(drain)
+    );
+    assert_eq!(
+        world.vault.house.treasury.external_inflows_cents,
+        inflows_before.saturating_add(drain)
+    );
+    assert_eq!(world.vault.house.treasury.last_recap_at_ms, T0 + TICK * 2);
+
+    // Recap cadence is unchanged when liquid stays at/above the operating
+    // floor (avoid conflating cadence with an immediate floor repair).
+    let (mut cadence_world, _alice) = setup();
+    cadence_world.ensure_prediction_markets(T0);
+    let cadence_target = cadence_world.vault.house.treasury.target_cents;
+    let cadence_min = cadence_world.vault.house.treasury.min_operating_cents;
+    let cadence_escrow = 1_000_000_i64;
+    let mut cadence_market = cadence_world
+        .predictions
+        .markets
+        .values()
+        .next()
+        .cloned()
+        .expect("market template");
+    cadence_market.id = "pred_cadence".to_string();
+    cadence_market.status = PredictionMarketStatus::Open;
+    cadence_market.house_bankroll_cents = cadence_escrow;
+    cadence_world.predictions.markets.clear();
+    cadence_world
+        .predictions
+        .markets
+        .insert(cadence_market.id.clone(), cadence_market);
+    let cadence_reserve = cadence_target - cadence_escrow - 500_000;
+    assert!(cadence_reserve >= cadence_min);
+    cadence_world.vault.house.treasury.reserve_cents = cadence_reserve;
+    cadence_world.vault.house.treasury.last_recap_at_ms = 0;
+    let cadence_minted_before = cadence_world.economy.minted_house_capital_cents;
+    let cadence_inflows_before = cadence_world.vault.house.treasury.external_inflows_cents;
+    assert_eq!(
+        cadence_world.update_vault_house_tick(T0 + TICK),
+        500_000,
+        "initial target shortfall recaps on cadence"
+    );
+    let cadence_drain = 1_000_000_i64;
+    cadence_world.vault.house.treasury.reserve_cents = cadence_world
+        .vault
+        .house
+        .treasury
+        .reserve_cents
+        .saturating_sub(cadence_drain);
+    assert!(
+        cadence_world.vault.house.treasury.reserve_cents >= cadence_min,
+        "cadence case must stay at/above the operating floor"
+    );
+    assert_eq!(
+        cadence_world.update_vault_house_tick(T0 + TICK + 1),
+        0,
+        "no second recap inside the interval while liquid stays above the floor"
+    );
+    assert_eq!(
+        cadence_world.economy.minted_house_capital_cents,
+        cadence_minted_before + 500_000
+    );
+    assert_eq!(
+        cadence_world.vault.house.treasury.external_inflows_cents,
+        cadence_inflows_before + 500_000
+    );
+    let cadence_interval = cadence_world.vault_house_recap_interval_ms();
+    assert_eq!(
+        cadence_world.update_vault_house_tick(T0 + TICK + cadence_interval),
+        cadence_drain,
+        "shortfall recaps once the interval elapses"
+    );
+    assert_eq!(
+        cadence_world.economy.minted_house_capital_cents,
+        cadence_minted_before + 500_000 + cadence_drain
+    );
+    assert_eq!(
+        cadence_world.vault.house.treasury.external_inflows_cents,
+        cadence_inflows_before + 500_000 + cadence_drain
+    );
+
+    // Closed markets still contribute their escrowed bankroll as effective
+    // reserve until settlement.
+    let (mut closed_world, _alice) = setup();
+    closed_world.ensure_prediction_markets(T0);
+    for market in closed_world.predictions.markets.values_mut() {
+        market.status = PredictionMarketStatus::Closed;
+    }
+    let closed_minted_before = closed_world.economy.minted_house_capital_cents;
+    let closed_inflows_before = closed_world.vault.house.treasury.external_inflows_cents;
+    assert_eq!(
+        closed_world.update_vault_house_tick(T0 + TICK),
+        0,
+        "closed markets must keep counting escrowed bankroll"
+    );
+    assert_eq!(
+        closed_world.economy.minted_house_capital_cents,
+        closed_minted_before
+    );
+    assert_eq!(
+        closed_world.vault.house.treasury.external_inflows_cents,
+        closed_inflows_before
+    );
+
+    // Resolved markets no longer contribute bankroll to the effective reserve.
+    let (mut resolved_world, _alice) = setup();
+    resolved_world.ensure_prediction_markets(T0);
+    for market in resolved_world.predictions.markets.values_mut() {
+        market.status = PredictionMarketStatus::Resolved;
+    }
+    // Zero/negative bankroll markets must not double-count or reduce the
+    // effective reserve (bankroll contribution clamps at zero).
+    let template = resolved_world
+        .predictions
+        .markets
+        .values()
+        .next()
+        .cloned()
+        .expect("market template");
+    for (index, (id, bankroll)) in [
+        ("pred_zero_bankroll", 0_i64),
+        ("pred_negative_bankroll", -250),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let mut extra = template.clone();
+        extra.id = id.to_string();
+        extra.serial = template
+            .serial
+            .saturating_add(u64::try_from(index + 1).unwrap_or(1));
+        extra.status = PredictionMarketStatus::Closed;
+        extra.house_bankroll_cents = bankroll;
+        extra.positions.clear();
+        resolved_world
+            .predictions
+            .markets
+            .insert(id.to_string(), extra);
+    }
+    let liquid_shortfall = resolved_world
+        .vault
+        .house
+        .treasury
+        .target_cents
+        .saturating_sub(resolved_world.vault.house.treasury.reserve_cents);
+    assert!(liquid_shortfall > 0);
+    assert_eq!(
+        resolved_world.update_vault_house_tick(T0 + TICK),
+        liquid_shortfall,
+        "resolved markets must not mask a genuine liquid shortfall"
+    );
+}
+
+#[test]
+fn house_recap_restores_operating_floor_within_cadence_after_prediction_escrow() {
+    let (mut world, _alice) = setup();
+    let target = world.vault.house.treasury.target_cents;
+    let min_operating = world.vault.house.treasury.min_operating_cents;
+    assert!(min_operating > 1_000_000);
+    assert!(min_operating < target);
+    assert!(world.ensure_prediction_markets(T0) >= 3);
+    let escrowed: i64 = world
+        .predictions
+        .markets
+        .values()
+        .map(|market| market.house_bankroll_cents)
+        .sum();
+    let liquid_before = world.vault.house.treasury.reserve_cents;
+    assert!(escrowed > 0);
+    assert_eq!(liquid_before.saturating_add(escrowed), target);
+
+    // A recent recap normally blocks target recaps for the whole cadence.
+    world.vault.house.treasury.last_recap_at_ms = T0;
+    let floor_breach = 1_000_000_i64;
+    let payout = liquid_before - min_operating + floor_breach;
+    let liquid_after = liquid_before - payout;
+    assert_eq!(liquid_after, min_operating - floor_breach);
+    assert!(liquid_after < min_operating);
+    world.vault.house.treasury.reserve_cents = liquid_after;
+
+    let effective_shortfall = target
+        .saturating_sub(liquid_after.saturating_add(escrowed))
+        .max(0);
+    let floor_shortfall = min_operating.saturating_sub(liquid_after).max(0);
+    let expected_shortfall = effective_shortfall.max(floor_shortfall);
+    assert_eq!(expected_shortfall, payout);
+    assert!(expected_shortfall > 0);
+    assert!(
+        expected_shortfall < target,
+        "floor repair must be bounded by the shortfall, not a full-target faucet"
+    );
+    let minted_before = world.economy.minted_house_capital_cents;
+    let inflows_before = world.vault.house.treasury.external_inflows_cents;
+    let now = T0 + TICK;
+    assert_eq!(
+        world.update_vault_house_tick(now),
+        expected_shortfall,
+        "operating-floor breach recaps immediately inside the cadence"
+    );
+    assert_eq!(
+        world.vault.house.treasury.reserve_cents,
+        liquid_after + expected_shortfall
+    );
+    assert!(world.vault.house.treasury.reserve_cents >= min_operating);
+    assert_eq!(
+        world.economy.minted_house_capital_cents,
+        minted_before.saturating_add(expected_shortfall)
+    );
+    assert_eq!(
+        world.vault.house.treasury.external_inflows_cents,
+        inflows_before.saturating_add(expected_shortfall)
+    );
+    assert_eq!(world.vault.house.treasury.last_recap_at_ms, now);
+
+    // Even when escrow covers the target shortfall, a liquid floor breach is
+    // repaired with only the floor deficit, and zero shortfall mints nothing.
+    let market_id = world
+        .predictions
+        .markets
+        .values()
+        .next()
+        .expect("market")
+        .id
+        .clone();
+    world
+        .predictions
+        .markets
+        .get_mut(&market_id)
+        .expect("market")
+        .house_bankroll_cents += payout;
+    world.vault.house.treasury.reserve_cents = min_operating - floor_breach;
+    assert!(
+        (min_operating - floor_breach).saturating_add(escrowed + payout) >= target,
+        "escrow must cover the target while liquid breaches the floor"
+    );
+    let minted_before = world.economy.minted_house_capital_cents;
+    let inflows_before = world.vault.house.treasury.external_inflows_cents;
+    assert_eq!(
+        world.update_vault_house_tick(now + 1),
+        floor_breach,
+        "floor-only shortfall must not mint to the full target"
+    );
+    assert_eq!(world.vault.house.treasury.reserve_cents, min_operating);
+    assert_eq!(
+        world.economy.minted_house_capital_cents,
+        minted_before.saturating_add(floor_breach)
+    );
+    assert_eq!(
+        world.vault.house.treasury.external_inflows_cents,
+        inflows_before.saturating_add(floor_breach)
+    );
+    assert_eq!(world.vault.house.treasury.last_recap_at_ms, now + 1);
+
+    let minted_after_repair = world.economy.minted_house_capital_cents;
+    let inflows_after_repair = world.vault.house.treasury.external_inflows_cents;
+    assert_eq!(
+        world.update_vault_house_tick(now + 2),
+        0,
+        "no recap when there is no remaining shortfall"
+    );
+    assert_eq!(
+        world.economy.minted_house_capital_cents,
+        minted_after_repair
+    );
+    assert_eq!(
+        world.vault.house.treasury.external_inflows_cents,
+        inflows_after_repair
+    );
+}
+
+#[test]
 fn prediction_bankroll_is_escrowed_and_survives_spend_and_concurrent_resolutions() {
     let (mut world, alice) = setup();
     let reserve_before = world.vault.house.treasury.reserve_cents;

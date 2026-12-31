@@ -2,7 +2,7 @@ use domain::enums::Wallet;
 use domain::rng::splitmix64;
 
 use super::super::super::{BotFirm, fnv1a_local, regime_risk_multiplier_bps};
-use super::types::{EV_RATIO_BASELINE_BPS, GameDemandAction};
+use super::types::{EV_RATIO_BASELINE_BPS, GameDemandAction, MAX_DEMAND_SCORE_BPS};
 use crate::valuation::mul_div_sat;
 use crate::world::World;
 
@@ -118,7 +118,7 @@ impl World {
                 }
             }
             GameDemandAction::ContainerOpen => {
-                if let Some((_sku, rtp, attention)) =
+                if let Some((_sku, rtp, attention, _estimated)) =
                     self.demand_container_score_inputs(firm, tick, hot)
                 {
                     (rtp, attention)
@@ -293,7 +293,24 @@ impl World {
         let calendar_multiplier =
             self.calendar_activity_multiplier_bps(now_ms, Some(&firm.archetype), Some("games"));
         score = mul_div_sat(score, calendar_multiplier, 10_000);
-        score.saturating_add(attention_bonus).clamp(0, 10_000)
+        // Scale attention boosts by remaining headroom (or current score for
+        // negative pressure) so high base propensity/calibration cannot mask
+        // event/fundamental/promo boosts by saturating the additive term. A
+        // pre-boost score already clamped at MAX_DEMAND_SCORE_BPS has zero
+        // remaining headroom and stays saturated at the destination ceiling;
+        // that edge is accepted because the final score is always 0..=MAX.
+        let base_score = score.clamp(0, MAX_DEMAND_SCORE_BPS);
+        let boost = attention_bonus.clamp(-MAX_DEMAND_SCORE_BPS, MAX_DEMAND_SCORE_BPS);
+        let adjusted = if boost >= 0 {
+            base_score.saturating_add(mul_div_sat(
+                MAX_DEMAND_SCORE_BPS - base_score,
+                boost,
+                MAX_DEMAND_SCORE_BPS,
+            ))
+        } else {
+            base_score.saturating_sub(mul_div_sat(base_score, -boost, MAX_DEMAND_SCORE_BPS))
+        };
+        adjusted.clamp(0, MAX_DEMAND_SCORE_BPS)
     }
 
     pub(super) fn demand_action_score(

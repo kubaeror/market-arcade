@@ -137,17 +137,7 @@ fn perf_stage_a_vault_components_200_ticks() {
         &format!("actor={actor_id} sku={sku} ok_count={preview_ok} error_count={preview_errors}"),
     );
 
-    let buyback_stack_sku = world
-        .inventory
-        .stacks
-        .values()
-        .find(|stack| {
-            stack.owner_id == actor_id
-                && stack.qty > 0
-                && !stack.is_collateral()
-                && !stack.is_locked_for(world.world_time_ms, TradePlatform::NonMarket)
-        })
-        .map(|stack| stack.sku.clone());
+    let buyback_stack_sku = select_capacity_eligible_buyback_sku(&world, &actor_id);
     if let Some(stack_sku) = buyback_stack_sku {
         let buyback_request = engine::vault::BuybackRequest {
             items: vec![engine::vault::BuybackLineRequest {
@@ -198,7 +188,7 @@ fn perf_stage_a_vault_components_200_ticks() {
         );
     } else {
         println!(
-            "perf_stage_a_vault: component=preview_buyback skipped=no_owned_unlocked_stack actor={actor_id}"
+            "perf_stage_a_vault: component=preview_buyback skipped=no_capacity_eligible_stack actor={actor_id}"
         );
     }
 
@@ -448,17 +438,7 @@ fn perf_stage_a_vault_inner_profile_200_ticks() {
         &format!("actor={actor_id} sku={sku}"),
         || world.preview_checkout(&actor_id, &checkout_request),
     );
-    let buyback_stack_sku = world
-        .inventory
-        .stacks
-        .values()
-        .find(|stack| {
-            stack.owner_id == actor_id
-                && stack.qty > 0
-                && !stack.is_collateral()
-                && !stack.is_locked_for(world.world_time_ms, TradePlatform::NonMarket)
-        })
-        .map(|stack| stack.sku.clone());
+    let buyback_stack_sku = select_capacity_eligible_buyback_sku(&world, &actor_id);
     if let Some(stack_sku) = buyback_stack_sku {
         let buyback_request = engine::vault::BuybackRequest {
             items: vec![engine::vault::BuybackLineRequest {
@@ -468,11 +448,26 @@ fn perf_stage_a_vault_inner_profile_200_ticks() {
                 stack_id: None,
             }],
         };
+        let mut buyback_ok = 0_usize;
         bench_profile_call(
             "preview_buyback",
             READS,
             &format!("actor={actor_id} stack_sku={stack_sku}"),
-            || world.preview_buyback(&actor_id, &buyback_request),
+            || {
+                let result = world.preview_buyback(&actor_id, &buyback_request);
+                if result.is_ok() {
+                    buyback_ok += 1;
+                }
+                result
+            },
+        );
+        assert!(
+            buyback_ok > 0,
+            "preview_buyback benchmark must not silently measure only errors (0/{READS} Ok)"
+        );
+    } else {
+        println!(
+            "perf_stage_a_profile: preview_buyback skipped=no_capacity_eligible_stack actor={actor_id}"
         );
     }
     let _ = world.ensure_vault_house_supply(&sku);

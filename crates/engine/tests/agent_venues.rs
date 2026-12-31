@@ -79,7 +79,16 @@ fn total_successful(world: &World) -> u64 {
 
 #[test]
 fn scheduler_drives_real_activity_across_all_venues_and_archetypes() {
-    let mut world = enabled_world(730);
+    let mut world = enabled_world_with(730, |config| {
+        // Test-only override (production default stays 20_000_000): active
+        // prediction-market escrow debits the liquid Treasury reserve, and the
+        // default target can leave the liquid reserve at its operating floor
+        // while escrow is active, pausing house buybacks until settlement.
+        // Raise the target only here so this mixed-venue fixture still covers
+        // active Vault buybacks alongside predictions.
+        config.vault.house.reserve_target_cents = 36_000_000;
+    })
+    .0;
     assert!(world.bots.initialized);
     assert_eq!(world.generated_active_agent_count(), 16);
     assert!(world.bots.active_count() >= 16);

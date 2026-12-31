@@ -3,12 +3,9 @@ import { CheckCircle2 } from 'lucide-react'
 
 import type { BuybackResultResponse } from '../../api/types'
 import { formatQty, formatSignedUsd, formatUsd } from '../../lib/format'
+import type { SellReceiptLine } from '../../lib/sellReceipt'
 
-export interface SellReceiptLine {
-  name: string
-  qty: number
-  totalCents: number | null
-}
+export type { SellReceiptLine } from '../../lib/sellReceipt'
 
 export function SellSuccessView({
   result,

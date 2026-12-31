@@ -493,6 +493,7 @@ impl World {
         }
         self.predictions.last_tick_index = Some(tick_index);
         let now = tick_end_ms;
+        let reserve_before = self.vault_reserve_cents();
         self.ensure_prediction_markets(now);
         let ids: Vec<String> = self.predictions.markets.keys().cloned().collect();
         for id in ids {
@@ -514,5 +515,12 @@ impl World {
             }
         }
         self.refresh_all_prediction_marks();
+        // Settlement releases escrowed market bankroll back to the house
+        // Treasury after the Market/WorldEvents sweeps have run. A higher
+        // reserve can lift the Vault buyback step-down multiplier, so cancel
+        // any automated ask that would now sit below the higher buyback.
+        if self.vault_reserve_cents() > reserve_before {
+            self.cancel_undervalued_automated_sell_orders_tick(now);
+        }
     }
 }

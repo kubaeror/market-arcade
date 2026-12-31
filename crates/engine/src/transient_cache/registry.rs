@@ -11,6 +11,7 @@ pub(crate) struct TransientCaches {
     pub(super) derived_fast: Mutex<DerivedFastCache>,
     pub(super) sku_fvm: Mutex<SkuFvmCache>,
     pub(super) container_floors: Mutex<ContainerFloorCache>,
+    pub(crate) container_ev_models: Mutex<crate::items::containers::ContainerEvModelCache>,
     pub(super) derived_history: Mutex<DerivedHistoryCache>,
     pub(super) derived_noise_origins: Mutex<DerivedNoiseCache>,
     pub(crate) npc_tape: Mutex<crate::world_events::rivals::npc::RivalryTapeCache>,

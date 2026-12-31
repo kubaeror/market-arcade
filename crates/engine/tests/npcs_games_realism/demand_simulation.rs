@@ -114,12 +114,21 @@ fn npc_game_demand_fresh_sim_runs_real_economy_paths_with_caps_and_conservation(
         "container consumption delta {container_burned} vs opens {}",
         metrics.container_opens
     );
-    let sticker_flow = world
-        .fundamental_flow("sticker-34_stack")
-        .expect("sticker flow recorded");
+    // Category-level lower bound is valid: sticker crafts are the only path
+    // that burns sticker supply units (`record_burn(..., "sticker_craft")`),
+    // scrapes record demand/notional flow without a second burn (the sticker
+    // was already burned at craft time), and a craft may apply multiple
+    // stickers per action so burned units >= successful crafts.
+    let sticker_burned: u64 = world
+        .catalog
+        .skus_in_category("stickers")
+        .iter()
+        .filter_map(|sku| world.fundamental_flow(sku))
+        .map(|flow| flow.burned_units)
+        .sum();
     assert!(
-        sticker_flow.burned_units >= metrics.sticker_crafts,
-        "sticker consumption delta {sticker_flow:?} vs crafts {}",
+        sticker_burned >= metrics.sticker_crafts,
+        "sticker consumption delta {sticker_burned} vs crafts {}",
         metrics.sticker_crafts
     );
     assert!(

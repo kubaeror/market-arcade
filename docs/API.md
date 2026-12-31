@@ -8636,14 +8636,29 @@ required; `domain::content::config` now parses the existing `credit` and
 ### Performance budgets (R11, measured release build)
 
 Release benchmark budgets (documented and covered by timed tests where
-practical; debug tests use looser guards):
-- x1000 tick throughput: one game day (288 ticks) release ≤ 2.5 s (measured
-  1.05 s on the reference container); debug ≤ 20 s.
-- 7-day offline catch-up (2 016 ticks, x1): release ≤ 12 s (measured 8.07 s);
-  debug one-day guard ≤ 20 s (measured ≈ 5.3 s).
-- 30-day offline catch-up (8 640 ticks, x1): release ≤ 60 s (measured 46.09 s);
-  run via `cargo test --release -p engine --test sim_flow release_30_day
-  --ignored --nocapture`.
+practical; debug tests use looser guards). Historical R11 budget figures
+(12 s / 2.5 s / 60 s) were measured on the curated 4,108-SKU engine world and
+are superseded as active guards by the hardware-calibrated `sim_flow` release
+limits (15 s / 90 s / 420 s per `docs/TESTING.md`). The production `data/`
+catalog now has 38,330 SKUs (9.3× larger) and the server perf test enforces
+separate full-catalog budgets:
+- Curated-world engine test: x1000 one game day (288 ticks) active release
+  guard ≤ 15 s (historical R11 ≤ 2.5 s; measured 1.05 s on the reference
+  container), debug guard ≤ 120 s.
+- Full-catalog server perf test (`crates/server/tests/perf.rs`, seed 730,
+  1,000 active agents): x1000 one game day release ≤ 120 s (measured
+  37.2–56.9 s); 7-day offline catch-up (2 016 ticks, x1) release ≤ 600 s
+  (measured 222.6–314.6 s); canonical JSON snapshot `< 96 MiB` (measured
+  59,126,450 B / ~56.4 MiB) and compressed stored snapshot `< 32 MiB`
+  (measured 4,184,687 B).
+- Curated-world engine test 7-day offline catch-up (2 016 ticks, x1): active
+  release guard ≤ 90 s (historical R11 ≤ 12 s; measured 8.07 s); debug
+  one-day guard ≤ 90 s (same `sim_flow` limit for debug and release).
+- 30-day offline catch-up (8 640 ticks, x1, curated engine test): active
+  release guard ≤ 420 s (debug ≤ 600 s; historical R11 ≤ 60 s; measured
+  46.09 s); run via
+  `cargo test --release -p engine --test sim_flow release_30_day --ignored
+  --nocapture`.
 - Market state retains open orders plus at most 1 000 terminal orders (oldest
   unreferenced history pruned past a hysteresis threshold) so book scans stay
   bounded across long catch-ups without dropping open orders or active

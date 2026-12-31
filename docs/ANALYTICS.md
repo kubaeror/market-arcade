@@ -3,7 +3,7 @@
 > Related docs: [`docs/TESTING.md`](TESTING.md) · [`docs/BALANCE.md`](BALANCE.md) · [`docs/ECONOMY_SIMULATION.md`](ECONOMY_SIMULATION.md) · [`docs/RUNBOOKS.md`](RUNBOOKS.md)
 
 This document covers the deterministic in-repo fuzz/mutation suite, the
-cross-platform replay fingerprint matrix and the simulation analytics /
+replay determinism fingerprint gate and the simulation analytics /
 calibration report generator. All commands are offline, deterministic and use
 committed fixtures or bounded synthetic inputs; none contact production or
 external networks.
@@ -50,7 +50,7 @@ cargo test --locked -p engine --test fuzz_mutation -- --nocapture
 VAULT730_FUZZ_ITERATIONS=256 cargo test --locked --release -p engine --test fuzz_mutation -- --nocapture
 ```
 
-## Cross-platform replay determinism matrix
+## Replay determinism fingerprint
 
 `crates/engine/tests/replay_determinism.rs` builds a fixed deterministic
 scenario from the committed `testdata/curated` fixture (`seed=730`, fixed
@@ -73,41 +73,29 @@ target_os=<os>
 target_arch=<arch>
 ```
 
-Path-aware CI jobs in `.github/workflows/ci.yml` (selected only when the
+Path-aware CI job in `.github/workflows/ci.yml` (selected only when the
 `replay` suite flag is set by `scripts/ci/changed-suites.mjs`, e.g. changes to
 engine/domain/snapshot-codec, `scripts/compare_replay_fingerprints.sh`, or a
 full fallback):
 
-- `replay-matrix` runs the test on three standard GitHub-hosted runners:
-  `ubuntu-latest` (Linux x86_64), `macos-latest` (macOS hosted) and
-  `windows-latest` (Windows x86_64), pinning `dtolnay/rust-toolchain` to
-  `1.98.1`, `actions/checkout` to its verified commit SHA and
-  `Swatinem/rust-cache` to its verified SHA. Each job uploads
-  `replay-artifacts/replay-fingerprint.txt` as
-  `replay-fingerprint-<target>` (7-day retention).
-- `replay-compare` downloads all `replay-fingerprint-*` artifacts with the
-  pinned `actions/download-artifact` SHA and runs
-  `scripts/compare_replay_fingerprints.sh replay-artifacts 3`, which
-  recursively validates scenario/seed/ticks/numeric schema_version/fingerprint
-  fields (artifact schema version is derived from `WORLD_SCHEMA_VERSION` and
-  asserted by the Rust test) and fails non-zero on any mismatch, malformed
-  value, missing artifact or count shortfall.
-
-Runner rationale: the `engine`/`domain` crates are pure Rust (no database,
-network, OS time or RNG in rules); the test reads only committed repository
-data, so the three standard hosted runner labels are feasible without custom
-infrastructure. macOS/Windows jobs consume hosted-runner minutes (and may be
-paid on private repositories); if budget becomes a constraint, the matrix can
-be cut to Linux + one non-Linux runner or moved to `workflow_dispatch`/nightly
-while keeping the same compare contract. Only the Linux x86_64 path is
-executed locally in this repository's development environment; macOS/Windows
-are verified by CI.
+- `replay` runs the test on `ubuntu-latest` (Linux x86_64), pinning
+  `dtolnay/rust-toolchain` to `1.98.1`, `actions/checkout` to its verified
+  commit SHA and `Swatinem/rust-cache` to its verified SHA. It executes
+  `cargo test --locked -p engine --test replay_determinism -- --nocapture`.
+- Production is deployed only as Linux x86_64 containers, so mandatory hosted
+  macOS/Windows gates were removed: they cost extra runner minutes/quota
+  without matching the deployment target. The
+  `scripts/compare_replay_fingerprints.sh` utility and
+  `scripts/tests/test-replay-fingerprint.sh` test remain available for local or
+  ops artifact comparisons; `scripts/compare_replay_fingerprints.sh` validates
+  scenario/seed/ticks/numeric schema_version/fingerprint fields and count
+  shortfalls when given artifacts produced via `REPLAY_FINGERPRINT_OUT`.
 
 ```sh
 REPLAY_FINGERPRINT_OUT=/tmp/replay-fingerprint.txt \
   cargo test --locked -p engine --test replay_determinism -- --nocapture
 bash scripts/tests/test-replay-fingerprint.sh
-bash scripts/compare_replay_fingerprints.sh <artifacts-dir> 3
+bash scripts/compare_replay_fingerprints.sh <artifacts-dir> <expected-count>
 ```
 
 ## Simulation analytics / calibration report

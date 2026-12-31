@@ -25,13 +25,41 @@ impl crate::world::World {
     ///
     /// Returns [`WorldError::OrderNotFound`] for unknown/foreign groups or
     /// [`WorldError::OrderNotOpen`] when the group is already terminal.
-    #[allow(clippy::too_many_lines)]
     pub fn cancel_iceberg_group(
         &mut self,
         owner_id: &str,
         iceberg_id: &str,
         target_order_id: Option<&str>,
         now_ms: i64,
+    ) -> Result<CancelOrderOutcome, WorldError> {
+        self.cancel_iceberg_group_internal(
+            owner_id,
+            iceberg_id,
+            target_order_id,
+            now_ms,
+            true,
+            false,
+        )
+    }
+
+    /// Internal iceberg-group cancellation with optional revision/accounting
+    /// side effects for deferred tick sweeps.
+    ///
+    /// `bump_revision` increments the world revision exactly once; deferred
+    /// batch/tick sweeps pass `false` to keep revision-neutral. `refresh_accounting`
+    /// prunes terminal order history and refreshes bot accounting for `owner_id`;
+    /// deferred sweeps pass `false` and instead run
+    /// [`Self::finish_deferred_cancellations`] once per batch so cleanup and
+    /// accounting refresh happen once per affected owner.
+    #[allow(clippy::too_many_arguments, clippy::too_many_lines)]
+    pub(crate) fn cancel_iceberg_group_internal(
+        &mut self,
+        owner_id: &str,
+        iceberg_id: &str,
+        target_order_id: Option<&str>,
+        now_ms: i64,
+        bump_revision: bool,
+        refresh_accounting: bool,
     ) -> Result<CancelOrderOutcome, WorldError> {
         let Some(group) = self.market.icebergs.get(iceberg_id).cloned() else {
             return Err(WorldError::OrderNotFound);
@@ -126,7 +154,13 @@ impl crate::world::World {
                 Some(order_view(&synthetic))
             })
             .ok_or(WorldError::OrderNotFound)?;
-        self.revision = self.revision.saturating_add(1);
+        if refresh_accounting {
+            self.prune_terminal_orders();
+            self.refresh_agent_accounting_if_bot(owner_id);
+        }
+        if bump_revision {
+            self.revision = self.revision.saturating_add(1);
+        }
         Ok(CancelOrderOutcome {
             order: view,
             cancelled: true,

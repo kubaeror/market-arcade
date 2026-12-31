@@ -188,7 +188,7 @@ export function useToggleTradeFavorite(profileId: string) {
       exchangeApi.toggleFavorite(sku, favorite),
     onSuccess: (data: TradeFavoritesResponse) => {
       queryClient.setQueryData(queryKeys.tradeFavorites(profileId), data)
-      void queryClient.invalidateQueries({ queryKey: ['exchange', 'trade'] })
+      void queryClient.invalidateQueries({ queryKey: queryKeys.exchangeTradeRoot })
     },
   })
 }

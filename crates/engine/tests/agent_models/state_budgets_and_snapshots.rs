@@ -12,7 +12,8 @@ use engine::sim::bots::{
 use engine::world::World;
 
 use super::support::{
-    cfg_i64, enabled_world, isolated_market_maker_world, legacy_world, worst_case_model_state,
+    cfg_i64, enabled_world, isolated_market_maker_world, legacy_world,
+    world_with_agent_models_enabled, worst_case_model_state,
 };
 
 #[test]
@@ -543,6 +544,228 @@ fn generated_population_profiles_are_distinct_bounded_and_snapshot_safe() {
     }));
     let defaulted = hydrated.agent_model_state(&legacy_id).expect("state");
     assert!(defaulted.is_empty());
+}
+
+#[test]
+fn live_tick_pruning_expires_signals_and_preserves_snapshot_roundtrip() {
+    let mut world = world_with_agent_models_enabled(true);
+    let firm_id = world
+        .bots
+        .bots
+        .values()
+        .find(|bot| bot.is_active())
+        .map(|bot| bot.id.clone())
+        .expect("bot");
+    let tick = u64::try_from(world.world_time_ms / world.rules.tick_ms.max(1)).unwrap_or(0);
+    let sku = "expired_signal_regression_sku";
+    assert!(world.record_agent_signal(&firm_id, sku, 900, AgentSignalKind::Private, tick));
+    assert!(
+        world
+            .agent_model_state(&firm_id)
+            .expect("state")
+            .signal_memory
+            .iter()
+            .any(|entry| entry.sku == sku),
+        "recorded signal must be visible before it expires"
+    );
+    let config = world.rules.simulation.agent_models.clone();
+    let decay_ticks = u64::from(config.signal_decay_ticks)
+        .min(u64::from(config.memory_horizon_ticks))
+        .max(1);
+    world.advance_ticks(decay_ticks + 2);
+    let state = world.agent_model_state(&firm_id).expect("state");
+    assert!(
+        state.signal_memory.iter().all(|entry| entry.sku != sku),
+        "live ticks must prune signals past the decay horizon"
+    );
+    assert!(
+        state.signal_memory.iter().all(|entry| {
+            entry.observed_tick <= tick + decay_ticks + 2
+                && tick + decay_ticks + 2 - entry.observed_tick <= decay_ticks
+        }),
+        "live signal memory must stay inside the decay window"
+    );
+    let value = world.to_snapshot_value().expect("snapshot");
+    let decoded = World::from_snapshot_value(value.clone()).expect("decode snapshot");
+    let reencoded = decoded.to_snapshot_value().expect("reencode snapshot");
+    assert_eq!(
+        value, reencoded,
+        "live pruning keeps snapshot decode/reencode canonical"
+    );
+    assert_eq!(
+        world.agent_model_state(&firm_id),
+        decoded.agent_model_state(&firm_id),
+        "model state must survive snapshot roundtrip after live pruning"
+    );
+}
+
+#[test]
+fn live_tick_pruning_clears_archived_bot_signals_and_skips_when_disabled() {
+    // Archived/former rows persisted in the bot registry must still have
+    // stale signal memory pruned on live ticks (matching hydration).
+    let mut archived_world = world_with_agent_models_enabled(true);
+    let archived_id = archived_world
+        .bots
+        .bots
+        .values()
+        .find(|bot| bot.is_active())
+        .map(|bot| bot.id.clone())
+        .expect("bot");
+    let tick = u64::try_from(archived_world.world_time_ms / archived_world.rules.tick_ms.max(1))
+        .unwrap_or(0);
+    let sku = "archived_stale_signal_sku";
+    {
+        let bot = archived_world
+            .bots
+            .bots
+            .get_mut(&archived_id)
+            .expect("archived bot row");
+        bot.status = "former".to_string();
+        bot.model_state = AgentModelState {
+            signal_memory: vec![AgentSignalMemory {
+                sku: sku.to_string(),
+                delta_bps: 500,
+                observed_tick: tick,
+                kind: AgentSignalKind::Private,
+            }],
+            ..AgentModelState::default()
+        };
+    }
+    assert!(
+        !archived_world.bots.bots[&archived_id].is_active(),
+        "fixture row must be archived/inactive"
+    );
+    let config = archived_world.rules.simulation.agent_models.clone();
+    let decay_ticks = u64::from(config.signal_decay_ticks)
+        .min(u64::from(config.memory_horizon_ticks))
+        .max(1);
+    archived_world.advance_ticks(decay_ticks + 2);
+    let archived_state = archived_world
+        .agent_model_state(&archived_id)
+        .expect("archived state");
+    assert!(
+        archived_state.signal_memory.is_empty(),
+        "archived bot stale signals must be pruned on live ticks"
+    );
+
+    // Disabled config makes the live pruning pass a strict no-op: an already
+    // recorded state is left untouched even past the decay horizon.
+    let mut disabled_world = world_with_agent_models_enabled(true);
+    let firm_id = disabled_world
+        .bots
+        .bots
+        .values()
+        .find(|bot| bot.is_active())
+        .map(|bot| bot.id.clone())
+        .expect("bot");
+    let tick = u64::try_from(disabled_world.world_time_ms / disabled_world.rules.tick_ms.max(1))
+        .unwrap_or(0);
+    assert!(disabled_world.record_agent_signal(
+        &firm_id,
+        "disabled_tick_signal_sku",
+        500,
+        AgentSignalKind::News,
+        tick
+    ));
+    let state_before = disabled_world
+        .agent_model_state(&firm_id)
+        .expect("state before disabled ticks")
+        .clone();
+    disabled_world
+        .rules
+        .make_mut()
+        .simulation
+        .agent_models
+        .enabled = false;
+    let config = disabled_world.rules.simulation.agent_models.clone();
+    let decay_ticks = u64::from(config.signal_decay_ticks)
+        .min(u64::from(config.memory_horizon_ticks))
+        .max(1);
+    disabled_world.advance_ticks(decay_ticks + 2);
+    assert_eq!(
+        disabled_world.agent_model_state(&firm_id),
+        Some(&state_before),
+        "disabled-config ticks must leave existing model state untouched"
+    );
+}
+
+#[test]
+fn decision_tick_enforces_model_byte_budget_and_snapshot_roundtrip() {
+    let (mut world, firm_id, _, _) =
+        isolated_market_maker_world(true, ["value_hunter", "patient_entry", "risk_averse"]);
+    let tick_ms = world.rules.tick_ms.max(1);
+    let tick = u64::try_from(world.world_time_ms / tick_ms).unwrap_or(0);
+    let config = world.rules.simulation.agent_models.clone();
+    let max_dev = cfg_i64(config.max_belief_deviation_bps);
+    let near_budget_state = |quote_padding: usize| {
+        let mut remaining = quote_padding;
+        let signal_memory = (0..MAX_PERSISTED_SIGNAL_ENTRIES)
+            .map(|index| {
+                let quotes = remaining.min(MAX_SIGNAL_SKU_LEN - 1);
+                remaining -= quotes;
+                let mut sku = "\"".repeat(quotes);
+                sku.push_str(&"a".repeat(MAX_SIGNAL_SKU_LEN - quotes - 1));
+                sku.push(char::from(b'0' + u8::try_from(index).unwrap_or(0)));
+                AgentSignalMemory {
+                    sku,
+                    delta_bps: 2_000,
+                    observed_tick: tick,
+                    kind: AgentSignalKind::Private,
+                }
+            })
+            .collect();
+        AgentModelState {
+            learned_bias_bps: max_dev,
+            learned_value_weight_delta_bps: engine::sim::bots::MAX_LEARNED_WEIGHT_DELTA_BPS,
+            learning_steps: 400,
+            signal_memory,
+            last_decision_tick: None,
+        }
+    };
+    let state = (0..=MAX_SIGNAL_SKU_LEN * MAX_PERSISTED_SIGNAL_ENTRIES)
+        .find_map(|quotes| {
+            let candidate = near_budget_state(quotes);
+            let mut with_decision = candidate.clone();
+            with_decision.last_decision_tick = Some(tick);
+            (candidate.serialized_bytes() <= MAX_AGENT_MODEL_STATE_BYTES
+                && with_decision.serialized_bytes() > MAX_AGENT_MODEL_STATE_BYTES)
+                .then_some(candidate)
+        })
+        .expect("construct state just below the byte budget");
+    assert!(state.serialized_bytes() <= MAX_AGENT_MODEL_STATE_BYTES);
+    assert_eq!(state.signal_memory.len(), MAX_PERSISTED_SIGNAL_ENTRIES);
+    world.bots.bots.get_mut(&firm_id).expect("bot").model_state = state;
+    for step in 1..=12_u64 {
+        let tick_end_ms = i64::try_from(tick + step)
+            .unwrap_or(i64::MAX)
+            .saturating_mul(tick_ms);
+        world.world_time_ms = tick_end_ms;
+        world.on_sim_bots_actions(tick_end_ms);
+        if world
+            .agent_model_state(&firm_id)
+            .expect("state")
+            .last_decision_tick
+            .is_some()
+        {
+            break;
+        }
+    }
+    let state = world.agent_model_state(&firm_id).expect("state");
+    assert!(
+        state.last_decision_tick.is_some(),
+        "isolated market maker must record a decision"
+    );
+    assert!(
+        state.serialized_bytes() <= MAX_AGENT_MODEL_STATE_BYTES,
+        "decision tick must keep live model state within the byte budget"
+    );
+    let value = world.to_snapshot_value().expect("snapshot");
+    let decoded = World::from_snapshot_value(value.clone()).expect("decode snapshot");
+    let reencoded = decoded.to_snapshot_value().expect("reencode snapshot");
+    assert_eq!(
+        value, reencoded,
+        "budget-enforced live state keeps snapshot decode/reencode canonical"
+    );
 }
 
 fn metric_bytes_cap(active: usize) -> usize {

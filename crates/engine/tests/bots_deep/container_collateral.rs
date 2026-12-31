@@ -163,7 +163,11 @@ fn unboxer_deep_path_ignores_collateral_only_container() {
     if let Some(stack) = world.inventory.stacks.get_mut(&col_container) {
         stack.collateral_id = Some("loan".to_string());
     }
-    // Free key exists so only the container holding is collateralized.
+    // Free container and key exist so only the other container holding is
+    // collateralized; a legal open must consume the free stacks only.
+    let free_container = world
+        .mint_stack(&unboxer.actor_id, &sku, 1, 100, "test", None, None)
+        .expect("free container");
     let free_key = world
         .mint_stack(&unboxer.actor_id, &key_sku, 1, 100, "test", None, None)
         .expect("free key");
@@ -204,12 +208,16 @@ fn unboxer_deep_path_ignores_collateral_only_container() {
     }
     assert!(
         opened,
-        "unboxer must buy/open despite collateral-only container"
+        "unboxer must open owned/free container despite collateral-only container"
     );
     assert_eq!(
         world.inventory.stacks.get(&col_container).map(|s| s.qty),
         Some(1),
         "collateral container remains intact"
+    );
+    assert!(
+        !world.inventory.stacks.contains_key(&free_container),
+        "free container consumed"
     );
     assert!(
         !world.inventory.stacks.contains_key(&free_key),

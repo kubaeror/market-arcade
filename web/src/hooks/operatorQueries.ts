@@ -10,7 +10,7 @@ import type {
 } from '../api/types'
 
 function invalidateOperator(queryClient: ReturnType<typeof useQueryClient>) {
-  void queryClient.invalidateQueries({ queryKey: ['operator'] })
+  void queryClient.invalidateQueries({ queryKey: queryKeys.operatorRoot })
   void queryClient.invalidateQueries({ queryKey: queryKeys.profiles })
   void queryClient.invalidateQueries({ queryKey: queryKeys.bootstrap })
   void queryClient.invalidateQueries({ queryKey: queryKeys.status })
@@ -18,11 +18,11 @@ function invalidateOperator(queryClient: ReturnType<typeof useQueryClient>) {
   void queryClient.invalidateQueries({ queryKey: queryKeys.actors })
   void queryClient.invalidateQueries({ queryKey: queryKeys.hallOfFame })
   void queryClient.invalidateQueries({ queryKey: queryKeys.league })
-  void queryClient.invalidateQueries({ queryKey: ['wanted'] })
-  void queryClient.invalidateQueries({ queryKey: ['lots'] })
-  void queryClient.invalidateQueries({ queryKey: ['quiet'] })
-  void queryClient.invalidateQueries({ queryKey: ['exchange'] })
-  void queryClient.invalidateQueries({ queryKey: ['tape'] })
+  void queryClient.invalidateQueries({ queryKey: queryKeys.wanted })
+  void queryClient.invalidateQueries({ queryKey: queryKeys.lots })
+  void queryClient.invalidateQueries({ queryKey: queryKeys.quiet })
+  void queryClient.invalidateQueries({ queryKey: queryKeys.exchange })
+  void queryClient.invalidateQueries({ queryKey: queryKeys.tapeRoot })
 }
 
 export function useOperatorWorld(operatorKey: string) {

@@ -86,17 +86,48 @@ impl crate::world::World {
         true
     }
 
+    /// Liquid Treasury reserve plus escrowed bankroll held by active
+    /// prediction markets (funded out of the reserve at creation).
+    #[must_use]
+    fn house_effective_reserve_cents(&self) -> i64 {
+        let escrowed = self
+            .predictions
+            .markets
+            .values()
+            .filter(|market| {
+                matches!(
+                    market.status,
+                    crate::predictions::PredictionMarketStatus::Open
+                        | crate::predictions::PredictionMarketStatus::Closed
+                )
+            })
+            .map(|market| market.house_bankroll_cents.max(0))
+            .fold(0_i64, i64::saturating_add);
+        self.vault
+            .house
+            .treasury
+            .reserve_cents
+            .saturating_add(escrowed)
+    }
+
     /// External recapitalization: refills the Treasury reserve to the
-    /// configured share of the target as an explicit external inflow.
-    /// Returns the amount injected in cents.
+    /// configured share of the target, or at least to the liquid operating
+    /// floor, as an explicit external inflow. Returns the amount injected in
+    /// cents.
     pub fn recap_vault_house(&mut self, now_ms: i64) -> i64 {
         let treasury = &self.vault.house.treasury;
         let target = treasury.target_cents.max(0);
+        let min_operating = treasury.min_operating_cents.max(0);
+        let liquid = treasury.reserve_cents;
         let share_bps = i64::try_from(self.rules.vault.house.recap_target_share_bps)
             .unwrap_or(10_000)
             .clamp(0, 10_000);
         let desired = crate::valuation::mul_div_sat(target, share_bps, 10_000);
-        let shortfall = desired.saturating_sub(treasury.reserve_cents).max(0);
+        let target_shortfall = desired
+            .saturating_sub(self.house_effective_reserve_cents())
+            .max(0);
+        let floor_shortfall = min_operating.saturating_sub(liquid).max(0);
+        let shortfall = target_shortfall.max(floor_shortfall);
         if shortfall <= 0 {
             return 0;
         }
@@ -131,12 +162,20 @@ impl crate::world::World {
         shortfall
     }
 
-    /// Tick hook: runs external recapitalization when the configured cadence
+    /// Tick hook: repairs a liquid operating-floor breach immediately,
+    /// otherwise runs external recapitalization when the configured cadence
     /// elapsed and the reserve is below target.
     pub fn update_vault_house_tick(&mut self, now_ms: i64) -> i64 {
+        let treasury = &self.vault.house.treasury;
+        let liquid = treasury.reserve_cents;
+        let min_operating = treasury.min_operating_cents.max(0);
+        if liquid < min_operating {
+            return self.recap_vault_house(now_ms);
+        }
+        let target = treasury.target_cents;
         let interval = self.vault_house_recap_interval_ms();
-        let last = self.vault.house.treasury.last_recap_at_ms;
-        if self.vault.house.treasury.reserve_cents >= self.vault.house.treasury.target_cents {
+        let last = treasury.last_recap_at_ms;
+        if self.house_effective_reserve_cents() >= target {
             return 0;
         }
         if last != 0 && now_ms.saturating_sub(last) < interval {

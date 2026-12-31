@@ -91,10 +91,22 @@ impl World {
             let Ok(preview) = self.preview_container_open_ev(&firm.actor_id, &preview) else {
                 continue;
             };
-            let container_cost = self.bot_container_cost_cents(&sku);
-            let key_cost = key_sku
-                .as_deref()
-                .map_or(0, |key| self.bot_container_cost_cents(key));
+            let need_container = preview.container_qty == 0;
+            let need_key = container.requires_key && preview.key_qty == 0;
+            let container_cost = if need_container {
+                self.bot_container_cost_cents(&sku)
+            } else {
+                0
+            };
+            let key_cost = if need_key {
+                key_sku
+                    .as_deref()
+                    .map_or(0, |key| self.bot_container_cost_cents(key))
+            } else {
+                0
+            };
+            // Required EV only charges pieces that must be bought from Vault;
+            // owned/free inventory still needs positive EV via the max(1) floor.
             let replacement_cost = container_cost.saturating_add(key_cost).max(1);
             let finite = self.bot_finite_supply(&sku)
                 || key_sku
@@ -118,8 +130,6 @@ impl World {
             if preview.ev_per_open_cents < required_ev {
                 continue;
             }
-            let need_container = preview.container_qty == 0;
-            let need_key = container.requires_key && preview.key_qty == 0;
             if !need_container && !need_key && !preview.can_open {
                 continue;
             }
@@ -149,12 +159,16 @@ impl World {
                         .unwrap_or(i64::MAX)
                         .saturating_mul(quote_key),
                 );
+            let remaining = self.bot_budget_remaining_fresh(&firm.id, now_ms);
             if purchase_total > 0 {
-                let remaining = self.bot_budget_remaining_fresh(&firm.id, now_ms);
                 let vault_cash = self.venue_balance(&firm.actor_id, Wallet::Vault);
                 if remaining < purchase_total || vault_cash < purchase_total {
                     continue;
                 }
+            } else if remaining <= 0 {
+                // Zero-cost owned/free opens skip the purchase affordability
+                // check above and are gated by this remaining > 0 check.
+                continue;
             }
             if buy_container_qty > 0
                 && !self.bot_buy_vault_sku(&firm.id, &sku, buy_container_qty, now_ms)
@@ -247,7 +261,12 @@ impl World {
             let Some(ask) = quote.best_ask_cents else {
                 continue;
             };
-            let fair = self.bot_fundamental_fair_cents(&sku);
+            // Fundamental valuation may tighten the specialist cap but must
+            // never loosen it above the conservative FVM-derived bound.
+            let fair = quote
+                .fvm_cents
+                .max(1)
+                .min(self.bot_fundamental_fair_cents(&sku).max(1));
             let guard = self.bot_confidence_guard_bps(&sku);
             let tier_guard = self.bot_supply_tier_guard_bps(&sku);
             let fundamental_guard = self.bot_fundamental_pressure_guard_bps(&sku);
