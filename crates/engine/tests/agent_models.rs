@@ -1215,6 +1215,85 @@ fn live_tick_pruning_expires_signals_and_preserves_snapshot_roundtrip() {
 }
 
 #[test]
+fn decision_tick_enforces_model_byte_budget_and_snapshot_roundtrip() {
+    let (mut world, firm_id, _, _) =
+        isolated_market_maker_world(true, ["value_hunter", "patient_entry", "risk_averse"]);
+    let tick_ms = world.rules.tick_ms.max(1);
+    let tick = u64::try_from(world.world_time_ms / tick_ms).unwrap_or(0);
+    let config = world.rules.simulation.agent_models.clone();
+    let max_dev = cfg_i64(config.max_belief_deviation_bps);
+    let near_budget_state = |quote_padding: usize| {
+        let mut remaining = quote_padding;
+        let signal_memory = (0..MAX_PERSISTED_SIGNAL_ENTRIES)
+            .map(|index| {
+                let quotes = remaining.min(MAX_SIGNAL_SKU_LEN - 1);
+                remaining -= quotes;
+                let mut sku = "\"".repeat(quotes);
+                sku.push_str(&"a".repeat(MAX_SIGNAL_SKU_LEN - quotes - 1));
+                sku.push(char::from(b'0' + u8::try_from(index).unwrap_or(0)));
+                AgentSignalMemory {
+                    sku,
+                    delta_bps: 2_000,
+                    observed_tick: tick,
+                    kind: AgentSignalKind::Private,
+                }
+            })
+            .collect();
+        AgentModelState {
+            learned_bias_bps: max_dev,
+            learned_value_weight_delta_bps: engine::sim::bots::MAX_LEARNED_WEIGHT_DELTA_BPS,
+            learning_steps: 400,
+            signal_memory,
+            last_decision_tick: None,
+        }
+    };
+    let state = (0..=MAX_SIGNAL_SKU_LEN * MAX_PERSISTED_SIGNAL_ENTRIES)
+        .find_map(|quotes| {
+            let candidate = near_budget_state(quotes);
+            let mut with_decision = candidate.clone();
+            with_decision.last_decision_tick = Some(tick);
+            (candidate.serialized_bytes() <= MAX_AGENT_MODEL_STATE_BYTES
+                && with_decision.serialized_bytes() > MAX_AGENT_MODEL_STATE_BYTES)
+                .then_some(candidate)
+        })
+        .expect("construct state just below the byte budget");
+    assert!(state.serialized_bytes() <= MAX_AGENT_MODEL_STATE_BYTES);
+    assert_eq!(state.signal_memory.len(), MAX_PERSISTED_SIGNAL_ENTRIES);
+    world.bots.bots.get_mut(&firm_id).expect("bot").model_state = state;
+    for step in 1..=12_u64 {
+        let tick_end_ms = i64::try_from(tick + step)
+            .unwrap_or(i64::MAX)
+            .saturating_mul(tick_ms);
+        world.world_time_ms = tick_end_ms;
+        world.on_sim_bots_actions(tick_end_ms);
+        if world
+            .agent_model_state(&firm_id)
+            .expect("state")
+            .last_decision_tick
+            .is_some()
+        {
+            break;
+        }
+    }
+    let state = world.agent_model_state(&firm_id).expect("state");
+    assert!(
+        state.last_decision_tick.is_some(),
+        "isolated market maker must record a decision"
+    );
+    assert!(
+        state.serialized_bytes() <= MAX_AGENT_MODEL_STATE_BYTES,
+        "decision tick must keep live model state within the byte budget"
+    );
+    let value = world.to_snapshot_value().expect("snapshot");
+    let decoded = World::from_snapshot_value(value.clone()).expect("decode snapshot");
+    let reencoded = decoded.to_snapshot_value().expect("reencode snapshot");
+    assert_eq!(
+        value, reencoded,
+        "budget-enforced live state keeps snapshot decode/reencode canonical"
+    );
+}
+
+#[test]
 fn generated_population_profiles_are_distinct_bounded_and_snapshot_safe() {
     let mut first = enabled_world(730);
     let mut second = enabled_world(730);

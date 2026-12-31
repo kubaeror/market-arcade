@@ -548,8 +548,10 @@ impl World {
         if !self.rules.simulation.agent_models.enabled {
             return;
         }
+        let config = &self.rules.simulation.agent_models;
         if let Some(bot) = self.bots.bots.get_mut(firm_id) {
             bot.model_state.last_decision_tick = Some(tick);
+            bot.model_state.clamp_bounds(config);
         }
     }
 

@@ -99,9 +99,11 @@ impl AgentModelState {
 
     /// Applies the same age/cap normalization as hydration on live tick state.
     ///
-    /// When nothing changed the serialized shape is unchanged, so the byte
-    /// budget check (which serializes to JSON) stays off the steady-state tick
-    /// path; every mutation path already enforces the budget on writes.
+    /// Every live write path (signal delivery, outcome learning, decision tick)
+    /// enforces the serialized byte budget on mutation. When normalization
+    /// changes nothing the bounded shape is unchanged, so the byte-budget check
+    /// (which serializes to JSON) stays off the steady-state tick path; when
+    /// normalization changes the shape, the budget is re-enforced.
     pub(crate) fn prune_live_state(
         &mut self,
         config: &SimulationAgentModelsConfig,
