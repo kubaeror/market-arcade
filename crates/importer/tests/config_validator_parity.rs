@@ -21,6 +21,8 @@ use importer::model::Catalog;
 use importer::validate::load_catalog;
 use serde_json::{Value, json};
 
+type ConfigMutation = (&'static str, fn(&mut Value));
+
 fn data_dir() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data")
 }
@@ -288,5 +290,122 @@ fn documented_authoring_only_divergences_match_expected_layers() {
             "documented divergence `{name}`: domain must accept, got {domain:?}"
         );
         assert_no_authored_valid_runtime_invalid_gap(name, &importer, &domain);
+    }
+}
+
+/// Canonical domain types widened several former unsigned/narrow importer
+/// fields. The authoring validator keeps the historical parse-time bounds so
+/// authored documents cannot smuggle values the old importer rejected.
+#[test]
+#[allow(clippy::too_many_lines)]
+fn widened_canonical_types_keep_authoring_bounds() {
+    let dir = data_dir();
+    let catalog = load_catalog(&dir).expect("load catalog");
+    let bundle = load_content(&dir.join("content")).expect("load content");
+    let base = committed_raw_config(&dir);
+
+    let cases: Vec<ConfigMutation> = vec![
+        ("quiet_desk.cut_tiers_bps negative", |value| {
+            value["quiet_desk"]["cut_tiers_bps"] = json!([-400, 350, 300, 250, 200]);
+        }),
+        ("quiet_desk.buy_premium_range_bps negative", |value| {
+            value["quiet_desk"]["buy_premium_range_bps"] = json!([-1, 12_500]);
+        }),
+        ("quiet_desk.sell_discount_range_bps negative", |value| {
+            value["quiet_desk"]["sell_discount_range_bps"] = json!([8_000, -1]);
+        }),
+        ("quiet_desk.exposure.max above u8", |value| {
+            value["quiet_desk"]["exposure"]["max"] = json!(256);
+        }),
+        ("quiet_desk.exposure.resume_threshold negative", |value| {
+            value["quiet_desk"]["exposure"]["resume_threshold"] = json!(-1);
+        }),
+        (
+            "quiet_desk.exposure.cooling_off_threshold negative",
+            |value| {
+                value["quiet_desk"]["exposure"]["max"] = json!(100);
+                value["quiet_desk"]["exposure"]["cooling_off_threshold"] = json!(-4);
+                value["quiet_desk"]["exposure"]["resume_threshold"] = json!(-5);
+            },
+        ),
+        ("quiet_desk.exposure.decay_per_game_day negative", |value| {
+            value["quiet_desk"]["exposure"]["decay_per_game_day"] = json!(-1);
+        }),
+        (
+            "quiet_desk.exposure.base_increment_per_trade above u8",
+            |value| {
+                value["quiet_desk"]["exposure"]["base_increment_per_trade"] = json!(256);
+            },
+        ),
+        (
+            "quiet_desk.exposure.counterparty_risk_increment negative",
+            |value| {
+                value["quiet_desk"]["exposure"]["counterparty_risk_increment"] = json!(-1);
+            },
+        ),
+        (
+            "quiet_desk.exposure.trust_increment_reduction_bps negative",
+            |value| {
+                value["quiet_desk"]["exposure"]["trust_increment_reduction_bps"] =
+                    json!([0, 0, -1, 2_000, 3_000]);
+            },
+        ),
+        ("quiet_desk.leak.base_chance_bps negative", |value| {
+            value["quiet_desk"]["leak"]["base_chance_bps"] = json!(-1);
+        }),
+        (
+            "quiet_desk.leak.chance_per_exposure_point_bps negative",
+            |value| {
+                value["quiet_desk"]["leak"]["chance_per_exposure_point_bps"] = json!(-1);
+            },
+        ),
+        (
+            "quiet_desk.leak.trust_chance_reduction_bps negative",
+            |value| {
+                value["quiet_desk"]["leak"]["trust_chance_reduction_bps"] =
+                    json!([0, 1_000, 2_000, -1, 4_000]);
+            },
+        ),
+        ("lockers.max_lockers above u8", |value| {
+            value["lockers"]["max_lockers"] = json!(256);
+        }),
+        ("lockers.max_auto_file_rules above u8", |value| {
+            value["lockers"]["max_auto_file_rules"] = json!(256);
+        }),
+        (
+            "lockers.default_auto_file_rules non-string number",
+            |value| {
+                value["lockers"]["default_auto_file_rules"] = json!([1]);
+            },
+        ),
+        (
+            "lockers.default_auto_file_rules non-string object",
+            |value| {
+                value["lockers"]["default_auto_file_rules"] = json!([{"rule": "x"}]);
+            },
+        ),
+        ("leagues.cohort_size_range above u8", |value| {
+            value["leagues"]["cohort_size_range"] = json!([20, 256]);
+        }),
+        ("leagues.inactivity_action_threshold above u8", |value| {
+            value["leagues"]["inactivity_action_threshold"] = json!(256);
+        }),
+        ("leagues.divisions order above u8", |value| {
+            value["leagues"]["divisions"][0]["order"] = json!(256);
+        }),
+    ];
+
+    for (name, mutation) in cases {
+        let raw = mutate_config(&base, mutation);
+        let importer = importer_validate_config(&catalog, &bundle, &raw);
+        let domain = domain_validate_config(&raw);
+        assert!(
+            importer.is_err(),
+            "authoring bound `{name}`: importer unexpectedly accepted {importer:?}"
+        );
+        assert!(
+            domain.is_ok(),
+            "authoring-only bound `{name}` should stay accepted by widened domain types: {domain:?}"
+        );
     }
 }

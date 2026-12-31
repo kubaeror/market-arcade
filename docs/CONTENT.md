@@ -73,8 +73,10 @@ for legacy/partial runtime documents: authoring `Config` requires every
 top-level section, and nested fields with documented serde defaults fall back
 to those defaults when missing (previously the importer rejected all missing
 nested fields); required nested fields without a default still reject missing
-values. The importer still enforces all authoring semantic anchors, ranges and
-cross-section checks.
+values. The importer still enforces all authoring semantic anchors, ranges,
+cross-section checks, and the historical narrow authoring bounds that widened
+domain types now accept (quiet-desk non-negative/u8 ranges, locker limits and
+string auto-file rules, league cohort/threshold/division order <= 255).
 `credit.insurance` is always emitted by authoring `Config` (matching committed
 `config.json` and byte-identical `gen-content`) while runtime `CreditConfig`
 omits default insurance from snapshots/fingerprints.
