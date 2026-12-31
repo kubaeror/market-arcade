@@ -173,8 +173,8 @@ ci-compose:
 # Broad local CI pass (long: builds Rust/web, runs E2E): meta/docs/backend/
 # web/e2e/ops/compose, plus ci-postgres only when TEST_DATABASE_URL is set.
 # Not full CI parity: excludes rust-engine fuzz_mutation/full_sim_invariants,
-# replay-matrix/replay-compare (multi-OS), audit-rust/audit-web and image
-# builds/Trivy (run those manually; see docs/DEVELOPMENT.md).
+# replay (Linux replay determinism), audit-rust/audit-web and image builds/Trivy
+# (run those manually; see docs/DEVELOPMENT.md).
 ci-full:
 	$(MAKE) ci-meta
 	$(MAKE) ci-docs

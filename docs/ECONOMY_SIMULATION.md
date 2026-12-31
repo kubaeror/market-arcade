@@ -294,9 +294,9 @@ The full typed schema and all defaults live in
   persistence backup/restore equality, restore-drill script and runbooks in
   [`docs/RUNBOOKS.md`](RUNBOOKS.md).
 - T63 quality gates: bounded fuzz/mutation property suite (`fuzz_mutation`),
-  cross-platform replay fingerprint matrix/compare (`replay_determinism` +
-  `scripts/compare_replay_fingerprints.sh`) and deterministic simulation
-  analytics calibration (`scripts/sim_analytics.mjs`); see
+  Linux replay fingerprint gate (`replay_determinism`; optional local artifact
+  comparison via `scripts/compare_replay_fingerprints.sh`) and deterministic
+  simulation analytics calibration (`scripts/sim_analytics.mjs`); see
   [`docs/ANALYTICS.md`](ANALYTICS.md).
 
 ## Known boundaries and deferred backlog

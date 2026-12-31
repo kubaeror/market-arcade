@@ -36,11 +36,10 @@ is the script plus `scripts/tests/test-ci-changed-suites.mjs`, which runs in
 | `rust-engine` | `rust_engine` | Bounded `fuzz_mutation` (64 iterations) and release `full_sim_invariants` |
 | `rust-data` | `rust_data` | `validate`, `validate-content`, `validate-games`, **`validate-pricebook`**; content/games determinism diffs; release short harness |
 | `postgres` | `postgres` | Pinned Postgres 18 service, throwaway creds: `postgres_store`, `postgres_bootstrap`, **`postgres_single_writer`** (`--test-threads=1`) |
-| `replay-matrix` | `replay` | Linux/macOS/Windows replay fingerprint matrix (upload artifacts) |
-| `replay-compare` | `changes` + `replay-matrix` succeeded | Downloads and compares fingerprints (`scripts/compare_replay_fingerprints.sh`) |
+| `replay` | `replay` | Linux x86_64 replay fingerprint test (`replay_determinism`, pinned toolchain 1.98.1); no macOS/Windows matrix |
 | `web` | `web` | Sparse web+docs checkout; `npm ci`; conditional `audit_web` audit; typecheck; single **`npm run test:coverage`** run (replaces separate test+coverage); coverage summary/artifact; lint; build; bundle budget |
 | `e2e` | `e2e` | Playwright Chromium full suite (axe + responsive); report uploaded on failure |
-| `ops-scripts` | `ops` | Backup/restore/restore-drill, replay-compare, sim-analytics script tests |
+| `ops-scripts` | `ops` | Backup/restore/restore-drill, replay fingerprint compare script, sim-analytics script tests |
 | `audit-rust` | `audit_rust` | `cargo audit` (toolchain + pinned `taiki-e/install-action`, policy in `.cargo/audit.toml`) |
 | `audit-web` | `audit_web` | `npm audit --package-lock-only --omit=dev --audit-level=high` (sparse `web` checkout) |
 | `compose` | `compose` | `docker compose config -q` for local and Coolify compose with dummy env |
@@ -48,9 +47,8 @@ is the script plus `scripts/tests/test-ci-changed-suites.mjs`, which runs in
 
 Every conditional job has `needs: changes` and
 `if: needs.changes.result == 'success' && needs.changes.outputs.<flag> == 'true'`
-(`rust-tests`: `rust_packages != ''`; `replay-compare` additionally requires
-`replay-matrix` success). Every job has an explicit timeout, and every action
-is pinned to a 40-char SHA documented in `DEPENDENCIES.md`.
+(`rust-tests`: `rust_packages != ''`). Every job has an explicit timeout, and
+every action is pinned to a 40-char SHA documented in `DEPENDENCIES.md`.
 
 ### `CI Gate` — skipped vs pending
 
@@ -117,11 +115,11 @@ includes Postgres only with `TEST_DATABASE_URL`), and
 `make ci-plan BASE=origin/main` to print what the local diff would trigger.
 `make ci-backend` covers fmt/clippy/workspace+server tests/validators/
 determinism/short harness but excludes `rust-engine` (`fuzz_mutation`,
-`full_sim_invariants`), replay matrix/compare, audits, Postgres, E2E and
-image builds; `make ci-web` does not run npm audits; `make ci-full` runs
+`full_sim_invariants`), `replay`, audits, Postgres, E2E and image builds;
+`make ci-web` does not run npm audits; `make ci-full` runs
 meta/docs/backend/web/e2e/ops/compose (+ `ci-postgres` when
-`TEST_DATABASE_URL` is set) and excludes `rust-engine`, `replay-matrix`/
-`replay-compare` (multi-OS), `audit-rust`/`audit-web` and image builds/Trivy.
+`TEST_DATABASE_URL` is set) and excludes `rust-engine`, `replay` (Linux replay
+determinism), `audit-rust`/`audit-web` and image builds/Trivy.
 Run the missing gates manually when needed, e.g. `make full-sim-invariants`,
 `cargo test --locked -p engine --test fuzz_mutation -- --nocapture`,
 `cargo audit`, `npm --prefix web audit --omit=dev --audit-level=high` (see
@@ -235,15 +233,14 @@ Jobs:
   network): bounded release fuzz/mutation suite
   (`VAULT730_FUZZ_ITERATIONS=256 cargo test --locked --release -p engine
   --test fuzz_mutation -- --nocapture`, step timeout 15 minutes; default
-  workspace run uses 64 iterations) plus replay-fingerprint comparison and
-  deterministic simulation analytics fixture-script tests; logs uploaded as
+  workspace run uses 64 iterations) plus replay-fingerprint comparison script
+  tests and deterministic simulation analytics fixture-script tests; logs uploaded as
   `nightly-fuzz-analytics-logs` (14-day retention). CI `rust-engine` runs the
   same bounded fuzz suite explicitly when `rust_engine` is selected (64
   iterations, 10-minute step timeout), the `ops-scripts` job validates all
-  stub/analytics scripts when `ops` is selected (10 minutes), and the
-  `replay-matrix`/`replay-compare` jobs fingerprint Linux/macOS/Windows hosted
-  runners and compare artifacts when `replay` is selected (20-minute matrix /
-  5-minute compare).
+  stub/analytics scripts when `ops` is selected (10 minutes), and the `replay`
+  job runs the deterministic fingerprint test on Linux x86_64 when `replay` is
+  selected (20-minute job, 15-minute step).
 
 T62 operation details (restore drill, RTO/RPO, alert thresholds and operator
 steps) live in [`docs/RUNBOOKS.md`](RUNBOOKS.md). Nightly runs only deterministic
@@ -251,7 +248,7 @@ fixtures/mocks/throwaway Postgres service; no production service or external
 network is contacted. Local verification uses the targeted tests and script
 tests below; the heavy 14/30-day soak tiers are nightly/CI-only.
 
-### T63 fuzz/mutation, replay matrix and simulation analytics
+### T63 fuzz/mutation, replay determinism and simulation analytics
 
 - **Fuzz/mutation:** `crates/engine/tests/fuzz_mutation.rs` — bounded
   deterministic malformed JSON + mutable-`splitmix64` boundary command corpus
@@ -264,15 +261,17 @@ tests below; the heavy 14/30-day soak tiers are nightly/CI-only.
   (`VAULT730_FUZZ_ITERATIONS` clamped 16..=512), 120 s ceiling per test; CI
   `rust-engine` explicit step 64 iterations/10-minute timeout; nightly
   `fuzz-analytics` release step 256 iterations/15-minute timeout.
-- **Cross-platform replay determinism:** `crates/engine/tests/replay_determinism.rs`
-  emits canonical 16-hex FNV-1a fingerprint over sorted JSON for fixed
-  seed/T0/speed/commands/12 ticks; CI `replay-matrix` runs `ubuntu-latest`,
-  `macos-latest`, `windows-latest` (pinned toolchain 1.98.1), uploads
-  fingerprint artifacts, and `replay-compare` validates/downloads them with
-  `scripts/compare_replay_fingerprints.sh` (pinned `actions/download-artifact`
-  SHA). Runner feasibility/rationale and costs (hosted macOS/Windows minutes)
-  are documented in [`docs/ANALYTICS.md`](ANALYTICS.md); only Linux x86_64 is
-  exercised locally, macOS/Windows are CI-verified.
+- **Replay determinism (Linux):** `crates/engine/tests/replay_determinism.rs`
+  emits a canonical 16-hex FNV-1a fingerprint over sorted JSON for fixed
+  seed/T0/speed/commands/12 ticks. CI `replay` runs `ubuntu-latest` (Linux
+  x86_64, pinned toolchain 1.98.1) with `cargo test --locked -p engine --test
+  replay_determinism -- --nocapture`. Deployment is Linux x86_64 containers
+  only, so mandatory macOS/Windows gates were removed; the
+  `scripts/compare_replay_fingerprints.sh` utility and its
+  `scripts/tests/test-replay-fingerprint.sh` test remain available for local or
+  ops artifact comparisons (`ops-scripts`/nightly), without CI artifact
+  upload/download jobs. Rationale is documented in
+  [`docs/ANALYTICS.md`](ANALYTICS.md).
 - **Simulation analytics:** `scripts/sim_analytics.mjs` validates harness-shaped
   JSON (`short_seed730.json`/`long_seed730.json` fixtures), emits deterministic
   wealth/activity distributions, comparison deltas and calibration checks

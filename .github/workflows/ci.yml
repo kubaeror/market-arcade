@@ -360,24 +360,12 @@ jobs:
       - name: PostgreSQL single-writer lock test
         run: cargo test --locked -p server --test postgres_single_writer -- --ignored --nocapture --test-threads=1
 
-  replay-matrix:
-    name: Replay determinism matrix (${{ matrix.target }})
+  replay:
+    name: Replay determinism (Linux x86_64)
     needs: changes
     if: needs.changes.result == 'success' && needs.changes.outputs.replay == 'true'
-    runs-on: ${{ matrix.runner }}
+    runs-on: ubuntu-latest
     timeout-minutes: 20
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - runner: ubuntu-latest
-            target: linux-x86_64
-          # Hosted macOS runner: proves cross-OS/architecture deterministic
-          # integer/JSON replay; macOS/Windows minutes consume hosted quota.
-          - runner: macos-latest
-            target: macos-hosted
-          - runner: windows-latest
-            target: windows-x86_64
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -388,37 +376,7 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - name: Deterministic replay fingerprint (bounded scenario)
         timeout-minutes: 15
-        shell: bash
-        env:
-          REPLAY_FINGERPRINT_OUT: replay-artifacts/replay-fingerprint.txt
         run: cargo test --locked -p engine --test replay_determinism -- --nocapture
-      - name: Upload replay fingerprint
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: replay-fingerprint-${{ matrix.target }}
-          path: replay-artifacts/replay-fingerprint.txt
-          retention-days: 7
-          if-no-files-found: error
-
-  replay-compare:
-    name: Replay determinism cross-platform compare
-    needs: [changes, replay-matrix]
-    if: needs.changes.result == 'success' && needs.replay-matrix.result == 'success'
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          sparse-checkout: |
-            scripts
-          persist-credentials: false
-      - name: Download replay fingerprint artifacts
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          pattern: replay-fingerprint-*
-          path: replay-artifacts
-      - name: Compare replay fingerprints across runners
-        run: bash scripts/compare_replay_fingerprints.sh replay-artifacts 3
 
   web:
     name: Web (install, typecheck, test coverage, lint, build)
@@ -621,8 +579,7 @@ jobs:
       - rust-engine
       - rust-data
       - postgres
-      - replay-matrix
-      - replay-compare
+      - replay
       - web
       - e2e
       - ops-scripts
